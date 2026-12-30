@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 // BiharmonicMeshDeformer: this file holds the options, results and Compute(). Further parts:
 //   BiharmonicMeshDeformer.Refinement.cs: double-double residuals and the refined fast Cholesky solve
@@ -19,6 +20,19 @@ namespace g3
     public partial class BiharmonicMeshDeformer
     {
         public enum Status { Success, InvalidInput, UnanchoredComponent, DegenerateTriangle, NumericalRange, LinearSolveFailed, NonFiniteResult, ResourceLimit }
+
+        /// <summary>Verdict of the optional self-intersection check (<see cref="Settings.CheckSelfIntersections"/>).</summary>
+        public enum SelfIntersectionStatus
+        {
+            /// <summary>The option is off, or the solve produced no mesh.</summary>
+            NotChecked,
+            /// <summary>The returned mesh has no self-intersection (exact check).</summary>
+            Clean,
+            /// <summary>The returned mesh intersects itself and the input does not.</summary>
+            Intersects,
+            /// <summary>The returned mesh intersects itself, and so does the input, so the crossings are not attributed to the deformation.</summary>
+            InputIntersects
+        }
 
         const long DefaultMaxMatrixContributions = 10_000_000;
         // A regular vertex (valence 6) adds 28 contributions, so 64 per vertex leaves room for irregular meshes while dense stars stay bounded.
@@ -45,6 +59,12 @@ namespace g3
             public double RelativeTolerance = 1e-8;
             /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback. While the value is 10,000,000 (the default, also when set explicitly), the assembly bound is 64 per vertex of <see cref="Mesh"/> when that is more, up to 15,000,000; any other value bounds assembly exactly. The sparse-QR limits always derive from this value alone. An input admitted only by this growth is also refused when its Cholesky factor would exceed 150,000,000 values. Peak memory is roughly 300 bytes per contribution on grid-like surfaces and up to 900 on surfaces with many handles.</summary>
             public long MaxMatrixContributions = DefaultMaxMatrixContributions;
+            /// <summary>
+            /// When true, the returned mesh is tested for self-intersections (<see cref="gs.MeshRepairMetrics.HasSelfIntersections(DMesh3)"/>, exact)
+            /// and the verdict is reported in <see cref="ResultInfo.SelfIntersections"/>. Repeated calls on the same instance and unchanged input
+            /// reuse the box tree and rest-pose verdict. Default false: behaviour is bit for bit unchanged.
+            /// </summary>
+            public bool CheckSelfIntersections = false;
         }
 
         public class ResultInfo {
@@ -61,10 +81,13 @@ namespace g3
             /// (every vertex is a handle). A backward-error check, not a bound on the position error of an ill-conditioned system.</summary>
             public double Residual;
             public bool Converged { get { return Status == Status.Success; } }
+            /// <summary>Verdict of the self-intersection check of <see cref="Mesh"/>; <c>NotChecked</c> unless <see cref="Settings.CheckSelfIntersections"/> is set and the solve produced a mesh.</summary>
+            public SelfIntersectionStatus SelfIntersections = SelfIntersectionStatus.NotChecked;
         }
 
         public DMesh3 Mesh;
         public Settings Options = new Settings();
+        DeformerCrossingChecker crossingChecker;
 
         internal enum SolvePath { None, FastCholesky, FastCholeskyRefined, EscalatedSchur, EscalatedSparseQR }
         internal enum QrOutcome { Success, NumericalFailure, ResourceLimit }
@@ -73,6 +96,25 @@ namespace g3
         internal long LastQrWork { get; private set; }
 
         public BiharmonicMeshDeformer(DMesh3 mesh) { Mesh = mesh; }
+
+        SelfIntersectionStatus CheckResultCrossings(DMesh3 deformed)
+        {
+            if (deformed == null || !Options.CheckSelfIntersections)
+                return SelfIntersectionStatus.NotChecked;
+            DeformerCrossingChecker checker = Interlocked.Exchange(ref crossingChecker, null);
+            if (checker == null || !checker.Matches(Mesh))
+                checker = new DeformerCrossingChecker(Mesh);
+            try {
+                DeformerCrossingChecker.Verdict v = checker.Check(deformed);
+                return v switch {
+                    DeformerCrossingChecker.Verdict.Clean => SelfIntersectionStatus.Clean,
+                    DeformerCrossingChecker.Verdict.InputIntersects => SelfIntersectionStatus.InputIntersects,
+                    _ => SelfIntersectionStatus.Intersects
+                };
+            } finally {
+                Interlocked.CompareExchange(ref crossingChecker, checker, null);
+            }
+        }
 
         // Largest over free vertices of |gradient_i| / sum of the absolute contributions to gradient_i, with the
         // gradient of 1/2 u^T L^T M^-1 L u. Normalized per vertex, so a coarse component is not judged against the
@@ -273,8 +315,9 @@ namespace g3
                 if (!HasArea(Mesh, original, lookup)) { result.Status = Status.DegenerateTriangle; return result; }
                 var allFixed = new DMesh3(Mesh);
                 foreach (var h in handles) allFixed.SetVertex(h.Key, h.Value);
-                if (allFixed.HasVertexNormals) MeshNormals.QuickCompute(allFixed);
+                if (allFixed.HasVertexNormals || allFixed.NormalsLeftOut) MeshNormals.QuickCompute(allFixed);
                 result.Mesh = allFixed; result.Status = Status.Success;
+                result.SelfIntersections = CheckResultCrossings(allFixed);
                 return result;
             }
             int[] coordRank;
@@ -609,8 +652,10 @@ namespace g3
                 if (!position.IsFinite) { result.Status = Status.NonFiniteResult; return result; }
                 output.SetVertex(ids[i], position);
             }
-            if (output.HasVertexNormals) MeshNormals.QuickCompute(output);
-            result.Mesh = output; result.Status = Status.Success; return result;
+            if (output.HasVertexNormals || output.NormalsLeftOut) MeshNormals.QuickCompute(output);
+            result.Mesh = output; result.Status = Status.Success;
+            result.SelfIntersections = CheckResultCrossings(output);
+            return result;
         }
     }
 }

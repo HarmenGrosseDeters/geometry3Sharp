@@ -104,6 +104,7 @@ namespace g3cli
                 if (qr.Status != QuadRemeshStatus.Success || qr.Result == null || qr.Result.FaceCount == 0) {
                     var failure = new JsonObject() { ["quad_status"] = status, ["used_edge_length"] = Val(edge) };
                     if (qr.Status == QuadRemeshStatus.FieldFailed) failure["field_status"] = ToSnake(qr.FieldStatus.ToString());
+                    if (qr.SuggestedEdgeLength > 0) failure["suggested_edge_length"] = Val(qr.SuggestedEdgeLength);
                     throw new CommandException(ResultCodes.OperationFailed, "quad remeshing failed: " + status + (qr.Error != null ? " (" + qr.Error + ")" : ""), failure);
                 }
                 DPolyMesh result = qr.Result;

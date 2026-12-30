@@ -326,7 +326,7 @@ namespace geometry3Sharp.Tests
                     var w1 = System.Diagnostics.Stopwatch.StartNew();
                     var with = M(150).Compute(input);
                     w1.Stop();
-                    Assert.Equal(Triangulation2Status.Success, with.Status);
+                    Assert.Equal(Triangulation2Status.PointLimit, with.Status);
                     Assert.True(with.Mesh.SteinerLimitReached);
                     // (a run stopped by the limit is not relocated: the second phase cannot insert anything there either)
                     Assert.Equal(0, QualityMesh2.Refiner.RelocatedForTests);

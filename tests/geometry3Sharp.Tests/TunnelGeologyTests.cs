@@ -202,7 +202,7 @@ namespace geometry3Sharp.Tests
             foreach (string seed in new[] { "7", "3" }) {
                 string r = GeologyScript.Run("{\"Seed\":" + seed + ",\"Rings\":8}");
                 Assert.Contains("rings=8 bad=0", r);
-                Assert.Contains("chain=9fdf5710bf365c61 out=dc2ebde7852970cb", r);          // the world does not depend on the geology
+                Assert.Contains("chain=73cda9e9c107d301 out=b5e0b4340353e89c", r);          // the world does not depend on the geology
                 double Get(string key) => double.Parse(System.Text.RegularExpressions.Regex.Match(r, key + "=([0-9.E+-]+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
                 Assert.True(Get("ore") + Get("water") <= Get("removed") + 1e-9);
                 Assert.Equal(Get("oreInitial"), Get("ore") + Get("oreLeft"), 8);              // every ore volume is mined or still in the ground
@@ -223,7 +223,7 @@ namespace geometry3Sharp.Tests
         public void Script_Pinned_ToTheBrowserCheck()
         {
             string r = GeologyScript.Run("{\"Seed\":7,\"Rings\":8}");
-            Assert.Contains("rock=10.5572137107 ore=0.863693037659 water=1.14769194519 breaches=1 retries=0", r);
+            Assert.Contains("rock=10.5572137126 ore=0.863693037659 water=1.14769194519 breaches=1 retries=0", r);
             Assert.Contains("geoHash=47f8a0b18e31db90", r);
         }
     }

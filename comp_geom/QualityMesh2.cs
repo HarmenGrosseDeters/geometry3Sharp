@@ -722,6 +722,8 @@ namespace g3
             readonly HashSet<long> unsplittable = new HashSet<long>(PairKeys.Comparer);
             readonly HashSet<long> exempt = new HashSet<long>(EdgeKeyComparer.Instance);
             long limit, inserted, splits;
+            /// <summary> in <see cref="WorkRemains"/>: splits run up to their insertion, which is not made </summary>
+            bool probing;
             /// <summary> vertices below this id existed before refinement: input points and crossings, the apexes of input angles </summary>
             int firstSteiner;
 
@@ -942,7 +944,38 @@ namespace g3
                     coarseDirty = null; k.Dirty = null;
                 }
                 if (options.SmoothingPasses > 0) SmoothSteiner();
+                // a refusal at the limit does not yet say that the mesh lacks a point (the triangle may be one that cannot be split)
+                if (b.SteinerLimitReached) b.SteinerLimitReached = WorkRemains();
+                if (b.SteinerLimitReached)
+                    b.diagnostics.Add("steiner limit reached: refinement stopped at " + limit.ToString(System.Globalization.CultureInfo.InvariantCulture) + " Steiner points (mesh is valid constrained Delaunay, but angle/size bounds may remain unmet)");
                 return null;
+            }
+
+            /// <summary>
+            /// The limit refused an insertion: does one remain to be made on the finished mesh? Every bad triangle and encroached
+            /// subsegment is tried again as if there were no limit, up to the insertion itself, which is not made: the mesh does not
+            /// change. True also where this does not settle (not expected).
+            /// </summary>
+            bool WorkRemains()
+            {
+                probing = true;
+                inserted = limit;
+                b.SteinerLimitReached = false;
+                QueueAll();
+                long work = 0, cap = 8L * k.TriangleSlots + 1000;
+                while (!b.SteinerLimitReached && (segments.Count > 0 || triangles.Count > 0)) {
+                    if ((++work & 255) == 0) b.cancel.ThrowIfCancellationRequested();
+                    if (work > cap) return true;
+                    if (segments.Count > 0) {
+                        long key = segments.Dequeue();
+                        int e = k.FindEdge((int)(key >> 32), (int)(key & 0xffffffff));
+                        if (e >= 0 && k.Seg[e] >= 0 && Encroached(e) && SplitSegment(e) != null) return true;
+                        continue;
+                    }
+                    int t = triangles.Dequeue();
+                    if (t < k.TriangleSlots && InDomain(t) && Bad(t) && SplitTriangle(t) != null) return true;
+                }
+                return b.SteinerLimitReached;
             }
 
             /// <summary>

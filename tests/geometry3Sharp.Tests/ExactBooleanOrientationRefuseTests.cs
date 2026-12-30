@@ -53,8 +53,13 @@ namespace geometry3Sharp.Tests
         public void FlippedCubeTool_IsRefusedByDefault_UnlessConsistentlyOriented(int k, double expected)
         {
             // [-1,2]^3 minus the unit cube with k faces flipped: 0 flipped gives 26; 1 to 5 flipped are inconsistent and
-            // refused, naming the tool; 6 flipped is a consistently inside-out tool, used as given (an empty solid: 27)
+            // refused, naming the tool; 6 flipped is a consistently inside-out tool: refused as that (RefuseInsideOutInputs), or used as given (an empty solid: 27)
             var b = new ExactMeshBoolean(Box(-1, -1, -1, 2, 2, 2), FlippedCube(k), D);
+            if (k == 6) {
+                Assert.False(b.Compute());
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.InsideOutInput, b.Status);
+                b.RefuseInsideOutInputs = false;
+            }
             Assert.Equal(ExactMeshBoolean.OrientationModes.Refuse, b.Orientation);
             if (double.IsNaN(expected)) {
                 Assert.False(b.Compute());
@@ -83,6 +88,9 @@ namespace geometry3Sharp.Tests
             // the earlier behaviour, pinned: the larger part by area keeps its orientation; three flipped faces of six is a
             // tie (the first triangle keeps its orientation) and from there the tool is inside-out, an empty solid
             var b = new ExactMeshBoolean(Box(-1, -1, -1, 2, 2, 2), FlippedCube(k), D) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+            Assert.Equal(k < 3, b.Compute());
+            Assert.Equal(k < 3 ? ExactMeshBoolean.BooleanStatus.Success : ExactMeshBoolean.BooleanStatus.InsideOutInput, b.Status);
+            b.RefuseInsideOutInputs = false;
             Assert.True(b.Compute(), b.Error);
             Assert.Equal(expected, Volume(b.Result), 9);
             Assert.Equal(k == 0 || k == 6 ? 0 : 2 * Math.Min(k, 6 - k), b.ReorientedTriangles);
@@ -92,7 +100,7 @@ namespace geometry3Sharp.Tests
         public void Pipeline_RefusesAnInconsistentlyOrientedInput_ByDefault()
         {
             var parts = new List<DMesh3> { Box(-1, -1, -1, 2, 2, 2), FlippedCube(3) };
-            var p = new SolidBooleanPipeline(parts, D);
+            var p = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false };
             Assert.Equal(ExactMeshBoolean.OrientationModes.Refuse, p.Orientation);
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InconsistentOrientation, p.Status);
@@ -101,10 +109,10 @@ namespace geometry3Sharp.Tests
             Assert.Empty(p.Report.RepairedInputs);
             // the earlier behaviour on request
             // (the area majority makes this tool inside-out, an empty solid: the pipeline refuses that unless it is allowed)
-            var legacy = new SolidBooleanPipeline(parts, D) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+            var legacy = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
             Assert.False(legacy.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, legacy.Status);
-            legacy = new SolidBooleanPipeline(parts, D) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowInsideOutInputs = true };
+            legacy = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowInsideOutInputs = true };
             Assert.True(legacy.Compute(), legacy.Error);
             Assert.Equal(27, Volume(legacy.Result), 9);
         }
@@ -156,9 +164,9 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(frame);
             for (int k = 0; k <= 6; ++k) {
-                var reference = new ExactMeshBoolean(Box(-1, -1, -1, 2, 2, 2), FlippedCube(k), D);
+                var reference = new ExactMeshBoolean(Box(-1, -1, -1, 2, 2, 2), FlippedCube(k), D) { RefuseInsideOutInputs = false };
                 bool refOk = reference.Compute();
-                var b = new ExactMeshBoolean(Invariance.Transformed(Box(-1, -1, -1, 2, 2, 2), s), Invariance.Transformed(FlippedCube(k), s), D);
+                var b = new ExactMeshBoolean(Invariance.Transformed(Box(-1, -1, -1, 2, 2, 2), s), Invariance.Transformed(FlippedCube(k), s), D) { RefuseInsideOutInputs = false };
                 bool ok = b.Compute();
                 Assert.Equal(k == 0 || k == 6, ok);
                 Assert.Equal(refOk, ok);

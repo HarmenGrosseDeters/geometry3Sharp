@@ -8,7 +8,7 @@ namespace gs
     {
         /// <summary>
         /// above SliverDihedralDegrees: the finished tets are improved once more, until no dihedral angle is below this many degrees (15 suits most inputs, for about 10 % more time).
-        /// The new tets are used only if their smallest angle is not smaller and they meet every limit on the input (MaxVolumeError, MaxRelativeDistance, RequireSameTopology), else the tets before
+        /// The new tets are used only if their smallest angle is not smaller and they meet every limit on the input (as MaxVolumeError), else the tets before
         /// stay: Counts["final_angle"] is 1 or 0, and absent if this step did not run. Unlike a larger SliverDihedralDegrees it cannot turn a success into a failure and changes neither the refinement nor the
         /// finer tries. It does not run where the first improvement missed SliverDihedralDegrees, without Improve, or on tets that keep the input surface
         /// (KeepInputSurface, a used SurfaceTolerance). Targets.WorstMinDihedral has the angle reached.

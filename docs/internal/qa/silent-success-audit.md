@@ -91,7 +91,7 @@ Already tracked, not re-filed: #1548 (volume reference of an unoriented soup, cl
 |---|---|---|---|---|
 | MeshBoolean (legacy) | `Compute()` true | always true (documented; upstream code) | documented | not probed |
 | QuadRemesher | `Status` Success | at least one face; `PureQuadStatus` says which check failed (never silent) | (c): no claim of closedness or deviation in the status | not probed |
-| QualityMesh2 / ConstrainedDelaunayMesh2 | `Triangulation2Status.Success` | "a verified triangulation" (topology); `BadTriangles` lists only angle violations, not area or size violations next to locked segments (documented open item m3.locks); `SteinerLimitReached` is a flag, not a status | (c), documented | not probed |
+| QualityMesh2 / ConstrainedDelaunayMesh2 | `Triangulation2Status.Success` | "a verified triangulation" (topology); `BadTriangles` lists only angle violations, not area or size violations next to locked segments (documented open item m3.locks); `SteinerLimitReached` is a flag, not a status; since 2026-12-29 the status is `PointLimit` there | (c), documented | not probed |
 | MeshHausdorffDistance | `Converged`, `UpperBound` | upper bound certified only with `CertifiedUpper` (off by default); `g3cli` reports `distance` = UpperBound without it | documented | not probed |
 | MeshWindingNumberSolidify | `TopologyCertified` | certificate against the input's winding level set; fixed for the oriented copy in #935 | (a), fixed | not probed |
 

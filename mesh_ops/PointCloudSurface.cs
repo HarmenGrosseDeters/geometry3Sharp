@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
+using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -17,7 +18,11 @@ namespace gs
     /// cloud) takes the signed distance to the wrap, blended over half that distance into the winding number field. So a hole is
     /// bridged by the wrap and not by the sagging winding number field, and the winding number is evaluated only within
     /// about 1.5 * HoleFactor local spacings of the points (the narrow band). The result is therefore not guaranteed to enclose the
-    /// points (the guarantee of the wrap): it is the iso-surface of a blended field.
+    /// points (the guarantee of the wrap): it is the iso-surface of a blended field. When ScannerPositions is set, PointCloudNormals
+    /// does not escalate Alpha, so the wrap can enter a gap instead of enclosing the oriented solid; when sampled points just inside
+    /// the winding surface fall outside the wrap, the winding number is used throughout. If over 5 % of the bypassed surface area
+    /// has its triangle centroid farther than 3.7 * Spacing from the nearest point, the surface is rebuilt with the wrap;
+    /// WrapBypassed reports whether the final result bypassed the wrap, and WrapAreaFraction is computed in both cases.
     ///
     /// The result is cleaned of small closed components (bubbles of the winding number field of noisy data): components with less
     /// than MinComponentAreaFraction of the area of the largest are removed, and the number removed and their share of the area are
@@ -30,6 +35,7 @@ namespace gs
     /// (about (extent / CubeSize)^3 nodes with a nearest-point query and, near the data, a winding number evaluation each; the
     /// grid is evaluated in parallel). Compute() can be called again; parallel and serial runs give the same mesh.
     /// </summary>
+    [Experimental("G3EXP001")]
     public class PointCloudSurface
     {
         public enum SurfaceStatus
@@ -101,8 +107,10 @@ namespace gs
         public int ComponentsRemoved;
         /// <summary> removed area as a fraction of the area before the cleanup </summary>
         public double RemovedAreaFraction;
-        /// <summary> the part of the result area that lies in the no-data zone (where the wrap decides): holes, gaps </summary>
+        /// <summary> the part of the result area away from the points (holes, gaps), computed both with the wrap and when the wrap is bypassed </summary>
         public double WrapAreaFraction;
+        /// <summary> true if the final result bypassed the alpha wrap (pure winding number); false if the wrap was used (including after a fallback rebuild) </summary>
+        public bool WrapBypassed { get; private set; }
         /// <summary> time of the phases in milliseconds: normals, trees, grid, cleanup </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
 
@@ -114,7 +122,7 @@ namespace gs
         public bool Compute()
         {
             Result = null; NormalsStage = null; Spacing = UsedCubeSize = 0; GridNodes = 0; BandNodes = 0; DenseNodeCache = false; LatticeNodes = LatticeEvaluations = 0;
-            ComponentsRemoved = 0; RemovedAreaFraction = 0; WrapAreaFraction = 0; Error = "";
+            ComponentsRemoved = 0; RemovedAreaFraction = 0; WrapAreaFraction = 0; WrapBypassed = false; Error = "";
             PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             UncoveredFraction = 0;
@@ -158,6 +166,7 @@ namespace gs
             DMesh3 wrap = NormalsStage.Wrap;
             var wrapTree = new DMeshAABBTree3(wrap, true);
             wrapTree.FindNearestTriangle(ps.GetVertex(0));
+            bool useWrap = !AllowWrapBypass || ScannerPositions == null || WrapEnclosesSolid(ps, pointSpacing, pointTree, wrapTree, HoleFactor, Parallel);
 
             PhaseMilliseconds["trees"] = timer.ElapsedMilliseconds; timer.Restart();
             UsedCubeSize = CubeSize > 0 ? CubeSize : Spacing / 2.5;
@@ -170,7 +179,6 @@ namespace gs
                 return false;
             }
 
-            long band = 0, latticeEvaluations = 0;
             double hole = HoleFactor;
             // marching cubes asks for every node up to four times (once per cell around it): remember the values of all nodes, those in the
             // band and those the wrap decides (#1842: the wrap-only nodes were evaluated four times, 70 % of the time). A value is a pure function
@@ -182,106 +190,140 @@ namespace gs
             double ox = bounds.Min.x, oy = bounds.Min.y, oz = bounds.Min.z, cs = UsedCubeSize;
             long nodesX = MathUtil.FloorToLongSaturating(bounds.Width / cs) + 3, nodesY = MathUtil.FloorToLongSaturating(bounds.Height / cs) + 3;
             long nodesZ = MathUtil.FloorToLongSaturating(bounds.Depth / cs) + 3;
-            long[] memo = null;
             double denseNodes = (double)nodesX * nodesY * nodesZ;             // (in double: the product of a raised MaxGridNodes can overflow a long)
-            if (denseNodes <= DenseNodeLimit) {
-                try { memo = new long[(long)denseNodes]; } catch (OutOfMemoryException) { memo = null; }
-                if (memo != null)
-                    for (long i = 0; i < memo.LongLength; ++i) memo[i] = UnknownNodeBits;
-            }
-            DenseNodeCache = memo != null;
-            var bandMemo = memo == null ? new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance) : null;
-            RawFieldF rawField = null;
-            // marching cubes finds the root of an edge once per cell around it, with the same points each time (#3412)
-            var rootMemo = new System.Collections.Concurrent.ConcurrentDictionary<Vector3d, double>();
-            Func<Vector3d, double> offLatticeField = (p) => rawField(p, out bool offLattice);
-            Func<Vector3d, double> field = (p) => {
-                // (the root finder of marching cubes also asks for points between the nodes: those are not remembered)
-                double fx = (p.x - ox) / cs, fy = (p.y - oy) / cs, fz = (p.z - oz) / cs;
-                double rx = Math.Round(fx), ry = Math.Round(fy), rz = Math.Round(fz);
-                // a lattice node is Min + cs * index, so it is off by the rounding of the coordinate only; the points of the root finder
-                // are at least 1e-5 of an edge away from a node
-                double tx = Math.Min(1e-6, 1e-9 + 8 * 2.3e-16 * Math.Max(Math.Abs(p.x), Math.Abs(ox)) / cs);
-                double ty = Math.Min(1e-6, 1e-9 + 8 * 2.3e-16 * Math.Max(Math.Abs(p.y), Math.Abs(oy)) / cs);
-                double tz = Math.Min(1e-6, 1e-9 + 8 * 2.3e-16 * Math.Max(Math.Abs(p.z), Math.Abs(oz)) / cs);
-                if (Math.Abs(fx - rx) > tx || Math.Abs(fy - ry) > ty || Math.Abs(fz - rz) > tz)
-                    return rootMemo.GetOrAdd(p, offLatticeField);
-                long ix = MathUtil.ToLongSaturating(rx), iy = MathUtil.ToLongSaturating(ry), iz = MathUtil.ToLongSaturating(rz);
-                if (ix < 0 || iy < 0 || iz < 0 || ix >= nodesX || iy >= nodesY || iz >= nodesZ)
-                    return rawField(p, out bool outside);          // (not a node of the grid: not remembered)
-                long key = (iz * nodesY + iy) * nodesX + ix;
-                double v;
-                if (memo == null) {
-                    // the band-only memo (a wrap-only node is not remembered)
-                    if (bandMemo.TryGetValue(key, out v)) return v;
-                    System.Threading.Interlocked.Increment(ref latticeEvaluations);
-                    v = rawField(p, out bool inBandOnly);
-                    if (inBandOnly) bandMemo[key] = v;
-                    return v;
-                }
-                long bits = System.Threading.Volatile.Read(ref memo[key]);         // (atomic for a long also on 32-bit runtimes)
-                if (bits != UnknownNodeBits) return BitConverter.Int64BitsToDouble(bits);
-                System.Threading.Interlocked.Increment(ref latticeEvaluations);
-                v = rawField(p, out bool inBand);
-                System.Threading.Volatile.Write(ref memo[key], BitConverter.DoubleToInt64Bits(v));
-                return v;
-            };
-            rawField = (Vector3d p, out bool inBand) => {
-                inBand = false;
-                int j = pointTree.FindNearestPoint(p);
-                double s = pointSpacing[j];
-                double d = ps.GetVertex(j).Distance(p);
-                double r = hole * s;
-                double mask = d <= r ? 0 : (d >= 1.5 * r ? 1 : Smooth((d - r) / (0.5 * r)));
-                double wrapField = 0;
-                if (mask > 0) {
-                    double sqr;
-                    int t = wrapTree.FindNearestTriangle(p, out sqr);
-                    double dist = t == DMesh3.InvalidID ? double.MaxValue : Math.Sqrt(sqr);
-                    wrapField = wrapTree.IsInside(p) ? -dist : dist;
-                    if (mask >= 1) return wrapField;
-                }
-                inBand = true;
-                System.Threading.Interlocked.Increment(ref band);
-                double w = pointTree.FastWindingNumber(p);
-                double windField = (0.5 - w) * s;
-                return mask > 0 ? (1 - mask) * windField + mask * wrapField : windField;
-            };
+            long gridMs = 0, cleanupMs = 0;
 
-            var mc = new MarchingCubes() {
-                Implicit = new FuncImplicit(field), Bounds = bounds, CubeSize = UsedCubeSize, IsoValue = 0,
-                RootMode = MarchingCubes.RootfindingModes.LerpSteps, ParallelCompute = Parallel
-            };
-            if (memo != null)
-                EvaluateNearSurfaceOnly(memo, field, ps, bounds, cs, nodesX, nodesY, nodesZ);
-            mc.Generate();
-            GridNodes = (long)mc.CellDimensions.x * mc.CellDimensions.y * mc.CellDimensions.z;
-            LatticeNodes = (long)(mc.CellDimensions.x + 1) * (mc.CellDimensions.y + 1) * (mc.CellDimensions.z + 1);
-            LatticeEvaluations = latticeEvaluations;
-            BandNodes = band;
-            PhaseMilliseconds["grid"] = timer.ElapsedMilliseconds; timer.Restart();
-            DMesh3 mesh = mc.Mesh;
-            if (mesh == null || mesh.TriangleCount == 0) {
+            DMesh3 buildSurface(bool withWrap)
+            {
+                long band = 0, latticeEvaluations = 0;
+                long[] memo = null;
+                if (denseNodes <= DenseNodeLimit) {
+                    try { memo = new long[(long)denseNodes]; } catch (OutOfMemoryException) { memo = null; }
+                    if (memo != null)
+                        for (long i = 0; i < memo.LongLength; ++i) memo[i] = UnknownNodeBits;
+                }
+                DenseNodeCache = memo != null;
+                var bandMemo = memo == null ? new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance) : null;
+                RawFieldF rawField = null;
+                // marching cubes finds the root of an edge once per cell around it, with the same points each time (#3412)
+                var rootMemo = new System.Collections.Concurrent.ConcurrentDictionary<Vector3d, double>();
+                Func<Vector3d, double> offLatticeField = (p) => rawField(p, out bool offLattice);
+                Func<Vector3d, double> field = (p) => {
+                    // (the root finder of marching cubes also asks for points between the nodes: those are not remembered)
+                    double fx = (p.x - ox) / cs, fy = (p.y - oy) / cs, fz = (p.z - oz) / cs;
+                    double rx = Math.Round(fx), ry = Math.Round(fy), rz = Math.Round(fz);
+                    // a lattice node is Min + cs * index, so it is off by the rounding of the coordinate only; the points of the root finder
+                    // are at least 1e-5 of an edge away from a node
+                    double tx = Math.Min(1e-6, 1e-9 + 8 * 2.3e-16 * Math.Max(Math.Abs(p.x), Math.Abs(ox)) / cs);
+                    double ty = Math.Min(1e-6, 1e-9 + 8 * 2.3e-16 * Math.Max(Math.Abs(p.y), Math.Abs(oy)) / cs);
+                    double tz = Math.Min(1e-6, 1e-9 + 8 * 2.3e-16 * Math.Max(Math.Abs(p.z), Math.Abs(oz)) / cs);
+                    if (Math.Abs(fx - rx) > tx || Math.Abs(fy - ry) > ty || Math.Abs(fz - rz) > tz)
+                        return rootMemo.GetOrAdd(p, offLatticeField);
+                    long ix = MathUtil.ToLongSaturating(rx), iy = MathUtil.ToLongSaturating(ry), iz = MathUtil.ToLongSaturating(rz);
+                    if (ix < 0 || iy < 0 || iz < 0 || ix >= nodesX || iy >= nodesY || iz >= nodesZ)
+                        return rawField(p, out bool outside);          // (not a node of the grid: not remembered)
+                    long key = (iz * nodesY + iy) * nodesX + ix;
+                    double v;
+                    if (memo == null) {
+                        // the band-only memo (a wrap-only node is not remembered)
+                        if (bandMemo.TryGetValue(key, out v)) return v;
+                        System.Threading.Interlocked.Increment(ref latticeEvaluations);
+                        v = rawField(p, out bool inBandOnly);
+                        if (inBandOnly) bandMemo[key] = v;
+                        return v;
+                    }
+                    long bits = System.Threading.Volatile.Read(ref memo[key]);         // (atomic for a long also on 32-bit runtimes)
+                    if (bits != UnknownNodeBits) return BitConverter.Int64BitsToDouble(bits);
+                    System.Threading.Interlocked.Increment(ref latticeEvaluations);
+                    v = rawField(p, out bool inBand);
+                    System.Threading.Volatile.Write(ref memo[key], BitConverter.DoubleToInt64Bits(v));
+                    return v;
+                };
+                rawField = (Vector3d p, out bool inBand) => {
+                    inBand = false;
+                    int j = pointTree.FindNearestPoint(p);
+                    double s = pointSpacing[j];
+                    double d = ps.GetVertex(j).Distance(p);
+                    double r = hole * s;
+                    double mask = d <= r ? 0 : (d >= 1.5 * r ? 1 : Smooth((d - r) / (0.5 * r)));
+                    double wrapField = 0;
+                    if (withWrap && mask > 0) {
+                        double sqr;
+                        int t = wrapTree.FindNearestTriangle(p, out sqr);
+                        double dist = t == DMesh3.InvalidID ? double.MaxValue : Math.Sqrt(sqr);
+                        wrapField = wrapTree.IsInside(p) ? -dist : dist;
+                        if (mask >= 1) return wrapField;
+                    }
+                    inBand = true;
+                    System.Threading.Interlocked.Increment(ref band);
+                    double w = pointTree.FastWindingNumber(p);
+                    double windField = (0.5 - w) * s;
+                    return withWrap && mask > 0 ? (1 - mask) * windField + mask * wrapField : windField;
+                };
+
+                var mc = new MarchingCubes() {
+                    Implicit = new FuncImplicit(field), Bounds = bounds, CubeSize = UsedCubeSize, IsoValue = 0,
+                    RootMode = MarchingCubes.RootfindingModes.LerpSteps, ParallelCompute = Parallel
+                };
+                if (memo != null)
+                    EvaluateNearSurfaceOnly(memo, field, ps, bounds, cs, nodesX, nodesY, nodesZ);
+                mc.Generate();
+                GridNodes = (long)mc.CellDimensions.x * mc.CellDimensions.y * mc.CellDimensions.z;
+                LatticeNodes = (long)(mc.CellDimensions.x + 1) * (mc.CellDimensions.y + 1) * (mc.CellDimensions.z + 1);
+                LatticeEvaluations = latticeEvaluations;
+                BandNodes = band;
+                gridMs += timer.ElapsedMilliseconds; timer.Restart();
+                DMesh3 built = mc.Mesh;
+                if (built == null || built.TriangleCount == 0)
+                    return null;
+
+                // small closed components (bubbles of the winding number field): removed, counted, reported
+                var comps = new MeshConnectedComponents(built);
+                comps.FindConnectedT();
+                double[] areas = comps.Components.Select(c => c.Indices.Sum(t => built.GetTriArea(t))).ToArray();
+                double total = areas.Sum(), biggest = areas.Max();
+                double removed = 0;
+                int removedCount = 0;
+                for (int i = 0; i < areas.Length; ++i) {
+                    if (areas[i] >= MinComponentAreaFraction * biggest) continue;
+                    foreach (int t in comps.Components[i].Indices) built.RemoveTriangle(t, true);
+                    removed += areas[i]; removedCount++;
+                }
+                ComponentsRemoved = removedCount;
+                RemovedAreaFraction = total > 0 ? removed / total : 0;
+                Result = built;
+                return built;
+            }
+
+            DMesh3 mesh = buildSurface(useWrap);
+            if (mesh == null) {
+                PhaseMilliseconds["grid"] = gridMs;
                 Status = SurfaceStatus.EmptyResult; Error = "the iso-surface is empty"; return false;
             }
 
-            // small closed components (bubbles of the winding number field): removed, counted, reported
-            var comps = new MeshConnectedComponents(mesh);
-            comps.FindConnectedT();
-            double[] areas = comps.Components.Select(c => c.Indices.Sum(t => mesh.GetTriArea(t))).ToArray();
-            double total = areas.Sum(), biggest = areas.Max();
-            double removed = 0;
-            int removedCount = 0;
-            for (int i = 0; i < areas.Length; ++i) {
-                if (areas[i] >= MinComponentAreaFraction * biggest) continue;
-                foreach (int t in comps.Components[i].Indices) mesh.RemoveTriangle(t, true);
-                removed += areas[i]; removedCount++;
+            if (!useWrap) {
+                double farArea = 0, totalArea = 0, farLimit = BypassFarFactor * Spacing;
+                foreach (int t in mesh.TriangleIndices()) {
+                    double a = mesh.GetTriArea(t);
+                    totalArea += a;
+                    Vector3d c = mesh.GetTriCentroid(t);
+                    int j = pointTree.FindNearestPoint(c);
+                    if (ps.GetVertex(j).Distance(c) > farLimit) farArea += a;
+                }
+                if (totalArea > 0 && farArea > BypassMaxFarAreaFraction * totalArea) {
+                    cleanupMs += timer.ElapsedMilliseconds; timer.Restart();
+                    useWrap = true;
+                    mesh = buildSurface(true);
+                    if (mesh == null) {
+                        PhaseMilliseconds["grid"] = gridMs;
+                        PhaseMilliseconds["cleanup"] = cleanupMs;
+                        Status = SurfaceStatus.EmptyResult; Error = "the iso-surface is empty"; return false;
+                    }
+                }
             }
-            ComponentsRemoved = removedCount;
-            RemovedAreaFraction = total > 0 ? removed / total : 0;
-            Result = mesh;
+            WrapBypassed = !useWrap;
 
-            // the share of the surface in the no-data zone
+            // the part of the result away from the points (computed both with the wrap and when the wrap is bypassed)
             double wrapArea = 0, all = 0;
             foreach (int t in mesh.TriangleIndices()) {
                 double a = mesh.GetTriArea(t);
@@ -292,7 +334,9 @@ namespace gs
             }
             WrapAreaFraction = all > 0 ? wrapArea / all : 0;
 
-            PhaseMilliseconds["cleanup"] = timer.ElapsedMilliseconds;
+            cleanupMs += timer.ElapsedMilliseconds; timer.Restart();
+            PhaseMilliseconds["grid"] = gridMs;
+            PhaseMilliseconds["cleanup"] = cleanupMs;
             // every point should be near the result: a component removed as a bubble that holds data (a small separate object) is not a bubble
             var resultTree = new DMeshAABBTree3(mesh, true);
             int uncovered = 0;
@@ -446,6 +490,48 @@ namespace gs
         /// (the root finder's points between the nodes are not counted): at most about one per node (two threads can evaluate the same node)
         /// </summary>
         internal long LatticeNodes, LatticeEvaluations;
+
+        /// <summary> Internal test hook: false disables the scanner-mode hollow-wrap bypass so a fallback rebuild can be compared bit for bit. </summary>
+        internal bool AllowWrapBypass = true;
+
+        const int WrapCheckSamples = 2000;
+        const double HollowWrapThreshold = 0.10;
+        const double BypassFarFactor = 3.7;
+        const double BypassMaxFarAreaFraction = 0.05;
+
+        // With ScannerPositions, PointCloudNormals skips alpha escalation, so the wrap can enter a gap and form a thin hollow skin
+        // around the points rather than enclosing the solid. Sample points just inside the oriented surface: if more than
+        // HollowWrapThreshold of those inside the winding number (w > 0.5) lie outside the wrap, the wrap does not enclose the solid.
+        // If no sample lies inside the winding number (e.g. a very thin solid where the probe overshoots), keep the wrap.
+        private static bool WrapEnclosesSolid(DMesh3 ps, double[] pointSpacing, PointAABBTree3 pointTree, DMeshAABBTree3 wrapTree, double hole, bool parallel)
+        {
+            int m = ps.VertexCount;
+            if (m == 0) return true;
+            int step = Math.Max(1, m / WrapCheckSamples);
+            int sampleCount = (m - 1) / step + 1;
+            byte[] state = new byte[sampleCount];
+            Action<int> body = (k) => {
+                int i = k * step;
+                Vector3d n = new Vector3d(ps.GetVertexNormal(i));
+                double len2 = n.LengthSquared;
+                if (len2 < 1e-20) return;
+                n /= Math.Sqrt(len2);
+                Vector3d q = ps.GetVertex(i) - hole * (1.5 * pointSpacing[i]) * n;
+                if (!q.IsFinite) return;
+                if (pointTree.FastWindingNumber(q) > 0.5)
+                    state[k] = wrapTree.IsInside(q) ? (byte)1 : (byte)2;
+            };
+            if (parallel)
+                gParallel.ForRange(sampleCount, body);
+            else
+                for (int k = 0; k < sampleCount; ++k) body(k);
+            int insideWinding = 0, outsideWrap = 0;
+            for (int k = 0; k < sampleCount; ++k) {
+                if (state[k] != 0) insideWinding++;
+                if (state[k] == 2) outsideWrap++;
+            }
+            return insideWinding == 0 || outsideWrap <= HollowWrapThreshold * insideWinding;
+        }
 
         static double Smooth(double t)
         {

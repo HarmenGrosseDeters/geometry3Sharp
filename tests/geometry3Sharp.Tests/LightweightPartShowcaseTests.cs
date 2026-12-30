@@ -148,11 +148,11 @@ namespace geometry3Sharp.Tests
 
             AssertCleanClosedSolid(lod.LodMesh, "LodMesh");
             Assert.Equal("", lod.LodCleanReason);
-            // 772 (39.6%) before #3108 (Reducer.MinCollapseTriangleAreaRelative refuses one near-degenerate collapse).
-            Assert.Equal(774, lod.LodTriangles);
-            Assert.InRange(lod.ReductionRatioPct, 39.40, 39.50);
+            // 772 (39.6%) before #3108, 774 until #4644 changed the Reducer's order on flat faces
+            Assert.Equal(772, lod.LodTriangles);
+            Assert.InRange(lod.ReductionRatioPct, 39.55, 39.65);
             // Moved from 0.1889 with #2828 (canonical offset input order retriangulates the bracket).
-            Assert.InRange(lod.HausdorffUpper, 0.18726, 0.18736);     // (0.1872 before the exact triangle distances of #3898)
+            Assert.InRange(lod.HausdorffUpper, 0.18715, 0.18725);     // (0.18731 without the patch bound, the default before #4527)
             Assert.True(lod.HausdorffUpper <= lod.MaxDeviationSetting);
             Assert.Equal(EnvelopeStatus.Ready, lod.EnvelopeStatus);
             Assert.Equal(0, lod.EnvelopeOutsideTriangles);
@@ -746,11 +746,11 @@ namespace geometry3Sharp.Tests
         {
             var lod = fixture.Lod;
             Assert.Equal("", lod.LodCleanReason);
-            // 772 (39.6%) before #3108 (Reducer.MinCollapseTriangleAreaRelative refuses one near-degenerate collapse).
-            Assert.Equal(774, lod.LodTriangles);
-            Assert.InRange(lod.ReductionRatioPct, 39.40, 39.50);
+            // 772 (39.6%) before #3108, 774 until #4644 changed the Reducer's order on flat faces
+            Assert.Equal(772, lod.LodTriangles);
+            Assert.InRange(lod.ReductionRatioPct, 39.55, 39.65);
             // Moved from 0.1889 with #2828 (canonical offset input order retriangulates the bracket).
-            Assert.InRange(lod.HausdorffUpper, 0.18726, 0.18736);     // (0.1872 before the exact triangle distances of #3898)
+            Assert.InRange(lod.HausdorffUpper, 0.18715, 0.18725);     // (0.18731 without the patch bound, the default before #4527)
             Assert.True(lod.HausdorffUpper <= lod.MaxDeviationSetting);
             Assert.Equal(EnvelopeStatus.Ready, lod.EnvelopeStatus);
             Assert.Equal(0, lod.EnvelopeOutsideTriangles);

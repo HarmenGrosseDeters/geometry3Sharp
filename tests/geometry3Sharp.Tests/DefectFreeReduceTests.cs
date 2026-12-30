@@ -31,7 +31,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = ThinSlab();
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(input));
             DMesh3 plain = new DMesh3(input);
-            new Reducer(plain) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(120);
+            new Reducer(plain) { MinCollapseTriangleAreaRelative = 0, CheckSelfIntersections = false }.ReduceToTriangleCount(120);
             Assert.True(MeshRepairMetrics.SelfIntersections(plain) > 0, "test does not exercise the check");
 
             DMesh3 safe = new DMesh3(input);
@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = FlatRingWithIslands();
             Assert.Equal(0, IntersectingPairs(input));
             DMesh3 plain = new DMesh3(input);
-            new Reducer(plain).ReduceToTriangleCount(40);
+            new Reducer(plain) { CheckSelfIntersections = false }.ReduceToTriangleCount(40);
             Assert.True(IntersectingPairs(plain) > 0, "test does not exercise the check");
 
             DMesh3 safe = new DMesh3(input);
@@ -276,7 +276,7 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(b, new Vector3d(20, 0, 0));
             new MeshEditor(a).AppendMesh(b);
             Assert.Equal(1944, a.TriangleCount);
-            new Reducer(a) { PreventSelfIntersections = true }.ReduceToTriangleCount(194);
+            new Reducer(a) { PreventSelfIntersections = true, StepBackError = 0 }.ReduceToTriangleCount(194);
             Assert.Equal(540, a.TriangleCount);
             Assert.True(a.CheckValidity(false, FailMode.ReturnOnly));
         }
@@ -333,7 +333,7 @@ namespace geometry3Sharp.Tests
             r.ReduceToTriangleCount(target);
             Assert.Equal("", Invariance.Difference(perTriangle, union));
             // the check refuses collapses here: without it the reduction differs
-            new Reducer(unchecked_).ReduceToTriangleCount(target);
+            new Reducer(unchecked_) { CheckSelfIntersections = false }.ReduceToTriangleCount(target);
             Assert.NotEqual("", Invariance.Difference(unchecked_, union));
         }
 
@@ -350,7 +350,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(perTriangle, union));
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(union));
             // (the check refuses collapses here, so the comparison is not an empty one)
-            new Reducer(unchecked_).ReduceToTriangleCount(60);
+            new Reducer(unchecked_) { CheckSelfIntersections = false }.ReduceToTriangleCount(60);
             Assert.True(MeshRepairMetrics.SelfIntersections(unchecked_) > 0, "test does not exercise the check");
         }
     }

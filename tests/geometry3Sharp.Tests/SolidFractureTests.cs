@@ -456,9 +456,11 @@ namespace geometry3Sharp.Tests
         // joined cells that touch a cavity's tip: the seeds are moved, and moved seeds keep their cells as computed. Only
         // where that fails too are the moved cells joined
         [Theory]
-        [InlineData(9, -1, 2, 1, true, false)]
-        [InlineData(15, 3, 3, 4, true, true)]
+        [InlineData(15, -5, -3, 5, true, true)]
+        [InlineData(16, -2, 3, 4, true, true)]
         // (the last step of the partition's rounding makes these clean with the seeds as given; they were moved before, #3982)
+        [InlineData(9, -1, 2, 1, false, true)]
+        [InlineData(15, 3, 3, 4, false, true)]
         [InlineData(11, -2, 4, 5, false, true)]
         // (a cut tried first at a crossing would leave that crossing)
         [InlineData(11, -1, -3, 5, false, true)]

@@ -154,6 +154,125 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static DMeshAABBTree3 AskedWithin(DMesh3 m, double beta)
+        {
+            var tree = new DMeshAABBTree3(m, true) { FWNBeta = beta };
+            tree.EnsureFastWindingBoundCache();
+            for (int i = 0; i < 64; ++i)
+                tree.FastWindingWithin(m.CachedBounds.Center, out _);
+            return tree;
+        }
+
+        // against the winding number itself, not against the fast one: the error of the boxes taken as a whole counts too
+        [Theory]
+        [InlineData("damaged", 2.0)]
+        [InlineData("damaged", 3.0)]
+        [InlineData("many", 2.0)]
+        [InlineData("many turned", 3.0)]
+        public void Within_TheBoundHoldsAgainstTheFullSum_InEveryFrame(string shape, double beta)
+        {
+            if (FastWindingLeafKernel.Available == false)
+                return;
+            DMesh3 m = Shape(shape);
+            List<Vector3d> points = Points(m, 270, 3);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 moved = Invariance.Transformed(m, s);
+                DMeshAABBTree3 tree = AskedWithin(moved, beta);
+                int computed = 0, off = 0, whole = 0, i = 0;
+                double largest = 0;
+                foreach (Vector3d x in points) {
+                    Vector3d p = s.Apply(x);
+                    double f = tree.FastWindingWithin(p, out double error);
+                    if (i++ % 9 >= 5) {
+                        ++off;
+                        if (error < double.PositiveInfinity) ++computed;
+                    }
+                    if (error == double.PositiveInfinity)
+                        continue;
+                    double full = 0;
+                    foreach (int t in moved.TriangleIndices())
+                        full += MathUtil.TriSolidAngle(moved.GetTriVertex(t, 0), moved.GetTriVertex(t, 1), moved.GetTriVertex(t, 2), ref p);
+                    full /= MathUtil.FourPI;
+                    Assert.True(Math.Abs(full - f) <= error, shape + " " + s + " " + x + ": " + full + " and " + f + ", bound " + error);
+                    // (the bound of FastWindingNumberWithBound, which takes the same boxes, and next to nothing more)
+                    double w = tree.FastWindingNumberWithBound(p, 1e9, out _, out double bound);
+                    Assert.True(Math.Abs(w - f) <= 1e-9 && error >= bound && error <= bound + 1e-9 * (1 + bound), s + " " + x + ": " + error + " and " + bound);
+                    largest = Math.Max(largest, Math.Abs(full - f));
+                    if (bound > 1e-6) ++whole;
+                }
+                Assert.True(computed > 0.98 * off, s + ": " + computed + " of " + off);
+                // (else no box was taken as a whole, and the test shows nothing)
+                Assert.True(whole > 50 && largest > 1e-6, s + ": " + whole + ", " + largest);
+            }
+        }
+
+        // Many tiny triangles on each other, far from the origin: there the rounding of their centroids is more than the rest of the bound
+        [Theory]
+        [InlineData(1e3, 1e-3, 1500)]
+        [InlineData(1e9, 1e-3, 12000)]
+        [InlineData(1e11, 1e-3, 1500)]
+        [InlineData(1e11, 1e-2, 1500)]
+        // (copies of a few triangles: the errors of all of them add up, which shows a term that is too small)
+        [InlineData(1e10, 1e-3, 1500, 1, 88)]
+        public void TheBoundHolds_ForAStackFarFromTheOrigin(double far, double radius, int triangles, int different = int.MaxValue, int seed = 3)
+        {
+            var random = new Random(seed);
+            Func<double, Vector3d> any = r => r * new Vector3d(2 * random.NextDouble() - 1, 2 * random.NextDouble() - 1, 2 * random.NextDouble() - 1);
+            Vector3d center = far * new Vector3d(0.7, -0.9, 0.4);
+            var m = new DMesh3();
+            for (int k = 0; k < triangles; ++k) {
+                if (k >= different) {
+                    Index3i of = m.GetTriangle(k - different);
+                    m.AppendTriangle(m.AppendVertex(m.GetVertex(of.a)), m.AppendVertex(m.GetVertex(of.b)), m.AppendVertex(m.GetVertex(of.c)));
+                    continue;
+                }
+                Vector3d a = center + any(radius), b = center + any(radius), c = center + any(radius);
+                // (all of them turned the same way, so that their errors add up)
+                if ((b - a).Cross(c - a).z < 0)
+                    (b, c) = (c, b);
+                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+            }
+            foreach (double beta in new[] { 2.0, 3.0 }) {
+                DMeshAABBTree3 tree = AskedWithin(m, beta);
+                int computed = 0;
+                double largest = 0;
+                for (int k = 0; k < 60; ++k) {
+                    // (far from the stack the rest of the bound falls faster than this error)
+                    Vector3d p = center + 3 * Math.Pow(300, random.NextDouble()) * radius * any(1).Normalized;
+                    double full = tree.GetExactWindingCache().Evaluate(p), w = tree.FastWindingNumberWithBound(p, 1e9, out _, out double bound);
+                    Assert.True(Math.Abs(full - w) <= bound, beta + " " + (p - center) + ": " + full + " and " + w + ", bound " + bound);
+                    double f = tree.FastWindingWithin(p, out double error);
+                    Assert.True(Math.Abs(full - f) <= error, beta + " " + (p - center) + ": " + full + " and " + f + ", within " + error);
+                    computed += MathUtil.IsFinite(bound) ? 1 : 0;
+                    largest = Math.Max(largest, Math.Abs(full - w));
+                }
+                Assert.True(computed > 30 && largest > 1e-9, computed + ", " + largest);
+            }
+        }
+
+        [Fact]
+        public void Within_NoBound_WhereThereIsNoProof()
+        {
+            DMesh3 m = Shape("damaged");
+            Vector3d p = new Vector3d(0.1, 0.2, 0.3);
+            Func<DMeshAABBTree3, double> bound = tree => {
+                for (int i = 0; i < 64; ++i)
+                    tree.FastWindingFor(p, 0.5);
+                tree.FastWindingWithin(p, out double error);
+                return error;
+            };
+            Assert.Equal(double.PositiveInfinity, bound(Asked(m, 2)));                 // the sums of the bound are not there
+            Assert.Equal(double.PositiveInfinity, bound(AskedWithin(m, 1.6)));         // boxes with a margin
+            DMeshAABBTree3 later = AskedWithin(m, 2);
+            Assert.Equal(FastWindingLeafKernel.Available, bound(later) < 1);
+            later.FWNBeta = 1.9;
+            Assert.Equal(double.PositiveInfinity, bound(later));
+            // a corner of the mesh
+            DMeshAABBTree3 tree2 = AskedWithin(m, 2);
+            tree2.FastWindingWithin(m.GetVertex(0), out double onIt);
+            Assert.Equal(double.PositiveInfinity, onIt);
+        }
+
         // numbers so small that a product or its imaginary part would vanish or overflow when it is scaled
         [Fact]
         public void NextToAPlaneOrAnEdge_ByTheSmallestNumbers()

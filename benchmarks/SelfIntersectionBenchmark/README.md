@@ -459,3 +459,9 @@ closed-triangle test skip the points that cannot be inside the ear; the ears cho
 The growth is still about 5x per doubling above 32k triangles (the polygons are still tested against every point by a cheap box test): 64k is
 under the 20 s rule, 128k would not be. A test that is sublinear per ear needs a spatial index over the polygon or the reflex-point test,
 which is not identical to the plain test for convex points on the diagonal (a spike touching it from outside); see #2257.
+
+## Whole-mesh search of the rounding and of the metrics (`rounding`, #4018)
+
+`rounding runs=5 only=none`: `MeshRoundingRepair` without a repair (`MaxPasses = 0`) and `MeshRepairMetrics.SelfIntersections` on the same mesh, with the
+number of crossing pairs of both; `file=<mesh>` takes a mesh from a file. The numbers before and after both use one search are in
+`docs/internal/design/SELF_JOIN_STARS.md`, section 11.

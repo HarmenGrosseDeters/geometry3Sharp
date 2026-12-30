@@ -927,7 +927,8 @@ static RefBasinsResult compute_ref_basins(const TinMesh& M) {
         double depth = nd.spill_level - nd.min_height;
         if (!(depth > 0.0)) continue;
         long double h_spill = static_cast<long double>(nd.spill_level);
-        long double h_half = 0.5L * (static_cast<long double>(nd.min_height) + h_spill);
+        // (the level that the library is asked for, rounded as there: level ground can lie at exactly this height)
+        long double h_half = static_cast<long double>(0.5 * (nd.min_height + nd.spill_level));
         long double cap = 0.0L, asp = 0.0L, vh = 0.0L, ah = 0.0L;
         for (int g = nd.dfs_in; g < nd.dfs_out; ++g) {
             for (const auto& ti : tris_by_dfs[g]) {
@@ -1081,14 +1082,17 @@ struct OrderedSurfaceResult {
     double oracle_mean_z_err = 0.0;
     double oracle_l1_vol_diff = 0.0;
     double oracle_wrong_side_vol = 0.0;
+    double oracle_undecided_vol = 0.0;    // of the hollows and rises that a neck or ridge too narrow for the grid joins or parts
+    double oracle_undecided_z = 0.0;      // the largest height among them
     int oracle_active_cells = 0;
 };
 
-static OrderedSurfaceResult evaluate_ordered_surface(
+static OrderedSurfaceResult ordered_surface_on_grid(
     const TriBvh2D& terr_bvh,
     const Box2& terr_box,
     const SlopeOrder& order,
-    const TriBvh2D* comp_bvh
+    const TriBvh2D* comp_bvh,
+    double finer
 ) {
     OrderedSurfaceResult res;
     double W = terr_box.x1 - terr_box.x0;
@@ -1096,7 +1100,7 @@ static OrderedSurfaceResult evaluate_ordered_surface(
     if (!(W > 0.0) || !(H > 0.0)) return res;
 
     // Fine regular cell-center grid (0.25 m on 80x80 m patches -> 320x320 = 102,400 cells)
-    double h = std::min(0.25, std::min(W, H) / 160.0);
+    double h = std::min(0.25, std::min(W, H) / 160.0) / finer;
     int nx = std::max(8, static_cast<int>(std::llround(W / h)));
     int ny = std::max(8, static_cast<int>(std::llround(H / h)));
     double hx = W / nx;
@@ -1161,6 +1165,40 @@ static OrderedSurfaceResult evaluate_ordered_surface(
     std::vector<char> cut_cand(N, 0);
     std::vector<char> fill_cand(N, 0);
 
+    // Exact cone-envelope distance and S_cut / S_fill over all toe segments
+    auto cone = [&](double x, double y, double& best_d, double& best_cut, double& best_fill) {
+        best_d = 1e300;
+        best_cut = 1e300;
+        best_fill = -1e300;
+        for (const auto& sg : segs) {
+            double dx = x - sg.a.x, dy = y - sg.a.y;
+            double at = dx * sg.tx + dy * sg.ty;
+            double an = std::fabs(dx * sg.nx_l + dy * sg.ny_l);
+            double u_cl = std::max(0.0, std::min(sg.len, at));
+            double d_seg = std::hypot(at - u_cl, an);
+            if (d_seg < best_d) best_d = d_seg;
+
+            double g = sg.grade;
+            if (std::fabs(g) < s_slope) {
+                double denom = std::sqrt(std::max(0.0, s_slope * s_slope - g * g));
+                double shift = (denom > 0.0) ? ((g / denom) * an) : 0.0;
+                double uc = std::max(0.0, std::min(sg.len, at - shift));
+                double uf = std::max(0.0, std::min(sg.len, at + shift));
+                double zc_k = sg.a.z + g * uc + s_slope * std::hypot(at - uc, an);
+                double zf_k = sg.a.z + g * uf - s_slope * std::hypot(at - uf, an);
+                if (zc_k < best_cut) best_cut = zc_k;
+                if (zf_k > best_fill) best_fill = zf_k;
+            } else {
+                double z0 = sg.a.z + s_slope * std::hypot(dx, dy);
+                double z1 = sg.b.z + s_slope * std::hypot(x - sg.b.x, y - sg.b.y);
+                best_cut = std::min(best_cut, std::min(z0, z1));
+                double f0 = sg.a.z - s_slope * std::hypot(dx, dy);
+                double f1 = sg.b.z - s_slope * std::hypot(x - sg.b.x, y - sg.b.y);
+                best_fill = std::max(best_fill, std::max(f0, f1));
+            }
+        }
+    };
+
     for (int j = 0; j < ny; ++j) {
         double y = terr_box.y0 + (j + 0.5) * hy;
         for (int i = 0; i < nx; ++i) {
@@ -1201,37 +1239,8 @@ static OrderedSurfaceResult evaluate_ordered_surface(
             }
             on_side[idx] = in_side ? 1 : 0;
 
-            // Exact cone-envelope distance and S_cut / S_fill over all toe segments
-            double best_d = 1e300;
-            double best_cut = 1e300;
-            double best_fill = -1e300;
-            for (const auto& sg : segs) {
-                double dx = x - sg.a.x, dy = y - sg.a.y;
-                double at = dx * sg.tx + dy * sg.ty;
-                double an = std::fabs(dx * sg.nx_l + dy * sg.ny_l);
-                double u_cl = std::max(0.0, std::min(sg.len, at));
-                double d_seg = std::hypot(at - u_cl, an);
-                if (d_seg < best_d) best_d = d_seg;
-
-                double g = sg.grade;
-                if (std::fabs(g) < s_slope) {
-                    double denom = std::sqrt(std::max(0.0, s_slope * s_slope - g * g));
-                    double shift = (denom > 0.0) ? ((g / denom) * an) : 0.0;
-                    double uc = std::max(0.0, std::min(sg.len, at - shift));
-                    double uf = std::max(0.0, std::min(sg.len, at + shift));
-                    double zc_k = sg.a.z + g * uc + s_slope * std::hypot(at - uc, an);
-                    double zf_k = sg.a.z + g * uf - s_slope * std::hypot(at - uf, an);
-                    if (zc_k < best_cut) best_cut = zc_k;
-                    if (zf_k > best_fill) best_fill = zf_k;
-                } else {
-                    double z0 = sg.a.z + s_slope * std::hypot(dx, dy);
-                    double z1 = sg.b.z + s_slope * std::hypot(x - sg.b.x, y - sg.b.y);
-                    best_cut = std::min(best_cut, std::min(z0, z1));
-                    double f0 = sg.a.z - s_slope * std::hypot(dx, dy);
-                    double f1 = sg.b.z - s_slope * std::hypot(x - sg.b.x, y - sg.b.y);
-                    best_fill = std::max(best_fill, std::max(f0, f1));
-                }
-            }
+            double best_d, best_cut, best_fill;
+            cone(x, y, best_d, best_cut, best_fill);
             d_toe[idx] = best_d;
             z_cut[idx] = best_cut;
             z_fill[idx] = best_fill;
@@ -1243,8 +1252,25 @@ static OrderedSurfaceResult evaluate_ordered_surface(
         }
     }
 
+    // Is the slope beyond the terrain all the way between two neighbouring cell centers? 15 points between them, only where one of the two is
+    // shallow: between two deep cells a ridge would have to rise 4:1 against the slope
+    auto open_between = [&](int i0, int j0, int i1, int j1, bool cut) {
+        double xa = terr_box.x0 + (i0 + 0.5) * hx, ya = terr_box.y0 + (j0 + 0.5) * hy;
+        double xb = terr_box.x0 + (i1 + 0.5) * hx, yb = terr_box.y0 + (j1 + 0.5) * hy;
+        size_t a = static_cast<size_t>(j0) * nx + i0, b = static_cast<size_t>(j1) * nx + i1;
+        double da = cut ? z_terr[a] - z_cut[a] : z_fill[a] - z_terr[a], db = cut ? z_terr[b] - z_cut[b] : z_fill[b] - z_terr[b];
+        if (std::min(da, db) > 4.0 * std::hypot(xb - xa, yb - ya)) return true;
+        for (int k = 1; k < 16; ++k) {
+            double u = k / 16.0, x = xa + u * (xb - xa), y = ya + u * (yb - ya), zt = 0.0, d, zc, zf;
+            if (!terr_bvh.eval_z(x, y, zt)) continue;
+            cone(x, y, d, zc, zf);
+            if (cut ? !(zc < zt) : !(zf > zt)) return false;
+        }
+        return true;
+    };
+
     // Flood-fill (8-connected BFS) from active cells adjacent to the toe
-    auto bfs_from_toe = [&](const std::vector<char>& cand, std::vector<char>& reached) {
+    auto bfs_from_toe = [&](const std::vector<char>& cand, std::vector<char>& reached, bool cut, bool strict) {
         reached.assign(N, 0);
         std::vector<int> q;
         q.reserve(1024);
@@ -1264,14 +1290,14 @@ static OrderedSurfaceResult evaluate_ordered_surface(
             int cur = q[head];
             int ci = cur % nx;
             int cj = cur / nx;
-            if (ci == 0 || ci == nx - 1 || cj == 0 || cj == ny - 1) {
+            if (strict && (ci == 0 || ci == nx - 1 || cj == 0 || cj == ny - 1)) {
                 res.oracle_reaches_boundary = true;
             }
             for (int d = 0; d < 8; ++d) {
                 int ni = ci + DI[d], nj = cj + DJ[d];
                 if (ni < 0 || ni >= nx || nj < 0 || nj >= ny) continue;
                 size_t nidx = static_cast<size_t>(nj) * nx + ni;
-                if (cand[nidx] && !reached[nidx]) {
+                if (cand[nidx] && !reached[nidx] && (!strict || open_between(ci, cj, ni, nj, cut))) {
                     reached[nidx] = 1;
                     q.push_back(static_cast<int>(nidx));
                 }
@@ -1279,9 +1305,13 @@ static OrderedSurfaceResult evaluate_ordered_surface(
         }
     };
 
-    std::vector<char> in_cut, in_fill;
-    bfs_from_toe(cut_cand, in_cut);
-    bfs_from_toe(fill_cand, in_fill);
+    // Twice: over steps that are open all the way, and over all steps between neighbours. The second also joins what a ridge narrower than a
+    // cell parts, the first also parts what a neck narrower than a cell joins. Where the two differ, both heights are right
+    std::vector<char> in_cut, in_fill, maybe_cut, maybe_fill;
+    bfs_from_toe(cut_cand, in_cut, true, true);
+    bfs_from_toe(fill_cand, in_fill, false, true);
+    bfs_from_toe(cut_cand, maybe_cut, true, false);
+    bfs_from_toe(fill_cand, maybe_fill, false, false);
 
     long double o_cut = 0.0L, o_fill = 0.0L, l1_diff = 0.0L, ws_vol = 0.0L;
     std::vector<double> active_errs;
@@ -1303,10 +1333,15 @@ static OrderedSurfaceResult evaluate_ordered_surface(
                 z_exp = z_fill[idx];
                 o_fill += static_cast<long double>(z_exp - zt) * cell_area;
             }
+            double z_other = z_exp;
+            if (maybe_cut[idx] && !in_cut[idx]) z_other = z_cut[idx];
+            if (maybe_fill[idx] && !in_fill[idx]) z_other = z_fill[idx];
+            res.oracle_undecided_vol += std::fabs(z_other - z_exp) * cell_area;
+            res.oracle_undecided_z = std::max(res.oracle_undecided_z, std::fabs(z_other - z_exp));
             if (comp_bvh) {
                 double zc = zt;
                 if (comp_bvh->eval_z(x, y, zc)) {
-                    double err_z = std::fabs(zc - z_exp);
+                    double err_z = std::min(std::fabs(zc - z_exp), std::fabs(zc - z_other));
                     l1_diff += static_cast<long double>(err_z) * cell_area;
                     if (!on_side[idx]) {
                         ws_vol += static_cast<long double>(std::fabs(zc - zt)) * cell_area;
@@ -1334,6 +1369,23 @@ static OrderedSurfaceResult evaluate_ordered_surface(
         std::sort(active_errs.begin(), active_errs.end());
         size_t p99_idx = static_cast<size_t>(0.99 * static_cast<double>(active_errs.size() - 1));
         res.oracle_p99_z_err = active_errs[p99_idx];
+    }
+    return res;
+}
+
+// Whether a narrow ridge parts a hollow from the slope, or a narrow neck joins it, needs a finer grid: taken where a height difference above
+// Tolerance depends on it, and to confirm that a slope reaches the boundary
+static OrderedSurfaceResult evaluate_ordered_surface(
+    const TriBvh2D& terr_bvh,
+    const Box2& terr_box,
+    const SlopeOrder& order,
+    const TriBvh2D* comp_bvh
+) {
+    OrderedSurfaceResult res = ordered_surface_on_grid(terr_bvh, terr_box, order, comp_bvh, 1.0);
+    if (comp_bvh) {
+        if (std::max(res.oracle_max_z_err, res.oracle_undecided_z) > order.tolerance) res = ordered_surface_on_grid(terr_bvh, terr_box, order, comp_bvh, 5.0);
+    } else if (res.oracle_reaches_boundary) {
+        res = ordered_surface_on_grid(terr_bvh, terr_box, order, comp_bvh, 2.5);
     }
     return res;
 }
@@ -1871,6 +1923,7 @@ static int run_slope_judge(const std::string& tin_path,
     print_double_json("oracle_p99_z_err", osr.oracle_p99_z_err, true);
     print_double_json("oracle_mean_z_err", osr.oracle_mean_z_err, true);
     print_double_json("oracle_l1_vol_diff", osr.oracle_l1_vol_diff, true);
+    print_double_json("oracle_undecided_vol", osr.oracle_undecided_vol, true);
     print_double_json("oracle_wrong_side_vol", osr.oracle_wrong_side_vol, false);
     std::printf("}\n");
     return 0;

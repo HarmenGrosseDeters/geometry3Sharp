@@ -35,7 +35,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Run(SolidBooleanRepairMemory memory, DMesh3 a, DMesh3 b, Ops op, bool remember = true)
         {
-            var p = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true, RepairMemory = memory, RepairOnRefusalRemember = remember };
+            var p = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairMemory = memory, RepairOnRefusalRemember = remember };
             Assert.True(p.Compute(), p.Error);
             return p;
         }
@@ -83,7 +83,7 @@ namespace geometry3Sharp.Tests
             Run(memory, a, b, Ops.Union, false);
             Assert.Null(memory.Of(b));
             // a cache of the caller stands in for the memory
-            var p = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true, RepairMemory = memory, RepairOnRefusalCache = new SolidBooleanRepairCache() };
+            var p = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairMemory = memory, RepairOnRefusalCache = new SolidBooleanRepairCache() };
             Assert.True(p.Compute(), p.Error);
             Assert.Null(memory.Of(b));
             Assert.NotNull(p.RepairOnRefusalCache.Find(b));
@@ -91,7 +91,7 @@ namespace geometry3Sharp.Tests
             Run(memory, a, Box(1, 1, 2, 3, 3, 6), Ops.Union);
             Assert.Null(memory.Of(a));
             // a repair that a test has changed
-            p = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true, RepairMemory = memory, RobustRepairSetupForTests = r => { } };
+            p = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairMemory = memory, RobustRepairSetupForTests = r => { } };
             Assert.True(p.Compute(), p.Error);
             Assert.Null(memory.Of(b));
         }
@@ -167,7 +167,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 a = Box(0, 0, 0, 4, 4, 4), b = BothSides(Tool());
             Run(memory, a, b, Ops.Union);
-            Assert.True(memory.Of(b).FindReading(b, true, true, out DMesh3 copy, out _, out _));
+            Assert.True(memory.Of(b).FindReading(b, false, true, out DMesh3 copy, out _, out _));
             DMesh3 repaired = memory.Of(copy).Find(copy).Repaired;
             Assert.NotNull(repaired);
             return new[] { new WeakReference(b), new WeakReference(copy), new WeakReference(repaired) };

@@ -147,12 +147,18 @@ namespace g3
         // changes there. A component that small is not refused: its volume is zero within the rounding of its own size.
         internal static bool negative_volume(DMesh3 mesh, List<int> component)
         {
+            return negative_scaled_volume(mesh, component, 1);
+        }
+
+        // the same, scale: a power of two for the coordinates (exact), where the volume of the component could leave the range of a double
+        static bool negative_scaled_volume(DMesh3 mesh, List<int> component, double scale)
+        {
             Vector3d o = mesh.GetVertex(mesh.GetTriangle(component[0]).a);
             double v6 = 0, norms = 0, under = 0;
             foreach (int t in component) {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                 mesh.GetTriVertices(t, ref a, ref b, ref c);
-                Vector3d x = a - o, y = b - o, z = c - o;
+                Vector3d x = (a - o) * scale, y = (b - o) * scale, z = (c - o) * scale;
                 v6 += x.Dot(y.Cross(z));
                 norms += x.Length * y.Length * z.Length;
                 under += Math.Abs(x.x) + Math.Abs(x.y) + Math.Abs(x.z) + 1;
@@ -303,7 +309,7 @@ namespace g3
                 if (begun)
                     return;
                 begun = true;
-                one = new ExactMeshBoolean(new List<DMesh3> { mesh }, Operations.Union) { ReadOneSide = false,
+                one = new ExactMeshBoolean(new List<DMesh3> { mesh }, Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                     Seed = owner.Seed, DisableFilters = owner.DisableFilters, CandidateBatchSize = owner.CandidateBatchSize,
                     FixedWidthPoints = owner.FixedWidthPoints, LocalTriangulationFilters = owner.LocalTriangulationFilters,
                     ArrangementHashSalt = owner.ArrangementHashSalt, ArrangementSingleShard = owner.ArrangementSingleShard,
@@ -312,6 +318,7 @@ namespace g3
                     ArrangementParallelProxySelfJoin = owner.ArrangementParallelProxySelfJoin, Cancellation = owner.Cancellation };
                 ExactMeshArrangement a = one.new_arrangement(one.Meshes);
                 a.TriangulateMeshes = new[] { false };
+                a.ReleaseTouchAfterTriangulation = true;
                 a.Compute();
                 if (a.Stopped == ExactMeshArrangement.StopReason.Cancelled) {
                     Stopped = true;
@@ -355,7 +362,13 @@ namespace g3
             ExactMeshArrangement.InputTriangle u = arr.Triangles[ti];
             Index3i c = u.Corners;
             var ot = new ExactMeshArrangement.OutputTriangle() { Mesh = m, Source = ti, A = c.a, B = c.b, C = c.c };
-            ExactPoint3 p = centroid_point(ot, true);
+            return front_of_triangle(m, ti, centroid_point(ot, true));
+        }
+
+        // the same at another point p in the interior of the triangle
+        int front_of_triangle(int m, int ti, ExactPoint3 p)
+        {
+            ExactMeshArrangement.InputTriangle u = arr.Triangles[ti];
             var center = new Center(p);
             center.Input = arr.ToInputVector(p);
             var rng = new FarRng(unchecked(Seed + 1000003 * u.Tid + 7919 * m + 1));
@@ -391,7 +404,9 @@ namespace g3
                 for (int c = 0; c + 1 < p.ComponentStart.Length; ++c) {
                     if (Cancellation.IsCancellationRequested)
                         return count;
-                    int chosen = inside_out_triangle(p, c, triangleOf, seen);
+                    int chosen = inside_out_triangle(p, c, triangleOf, seen, true);
+                    if (chosen < 0)
+                        chosen = inside_out_triangle(p, c, triangleOf, seen, false);
                     if (chosen < 0)
                         continue;
                     int chi;
@@ -527,11 +542,24 @@ namespace g3
             return g;
         }
 
+        // A height below a tenth of the longest edge: a triangle without area that closes a T-junction gets a width by rounding where the solid is turned, a thousandth of its length and more where its
+        // coordinates come from a file, and its front can then be on either side, so it says nothing about the solid. A wide bound costs nothing: where all are thin, all are asked. In doubles: this
+        // only chooses the triangle that is asked, the answer is exact. The smallest corner comes first, so that the order of the corners doesn't matter
+        const double ThinTriangleHeight = 0.1;
+        bool thin_triangle(int ti)
+        {
+            Index3i c = arr.Triangles[ti].Corners;
+            int first = arr.ComparePoints(c.b, c.a) < 0 ? (arr.ComparePoints(c.c, c.b) < 0 ? 2 : 1) : (arr.ComparePoints(c.c, c.a) < 0 ? 2 : 0);
+            Vector3d o = arr.PointToVector(c[first]), u = arr.PointToVector(c[(first + 1) % 3]) - o, v = arr.PointToVector(c[(first + 2) % 3]) - o;
+            double bound = u.Cross(v).Length / ThinTriangleHeight;
+            return bound < u.LengthSquared || bound < v.LengthSquared || bound < (u - v).LengthSquared;
+        }
+
         // the triangle of component c of a prepared input that count_inside_out reads (an index into arr.Triangles), or -1 if
-        // every triangle of the component is degenerate: first the smallest corner of its triangles with an area (each point
+        // every triangle of the component is degenerate (wide: or thin): first the smallest corner of its triangles with an area (each point
         // compared once: seen), then, of the triangles at that point, the one whose corners after it, in their order, are smallest
         [MethodImpl(JitHints.Optimize)]
-        int inside_out_triangle(PreparedInput p, int c, int[] triangleOf, bool[] seen)
+        int inside_out_triangle(PreparedInput p, int c, int[] triangleOf, bool[] seen, bool wide)
         {
             int least = -1;
             for (int k = p.ComponentStart[c]; k < p.ComponentStart[c + 1]; ++k) {
@@ -542,9 +570,13 @@ namespace g3
                     int q = arr.Canonical(u.Corners[j]);
                     if (seen[q])
                         continue;
-                    seen[q] = true;
-                    if (least < 0 || arr.ComparePoints(q, least) < 0)
+                    if (least < 0 || arr.ComparePoints(q, least) < 0) {
+                        // (only asked here: few triangles have a corner smaller than all before)
+                        if (wide && thin_triangle(triangleOf[p.ComponentTriangles[k]]))
+                            break;
                         least = q;
+                    }
+                    seen[q] = true;
                 }
             }
             int chosen = -1, second = -1, third = -1;
@@ -561,6 +593,8 @@ namespace g3
                 else if (b == least) { s = d; t = a; }
                 else if (d == least) { s = a; t = b; }
                 else continue;
+                if (wide && thin_triangle(ti))
+                    continue;
                 int cmp = chosen < 0 ? -1 : arr.ComparePoints(s, second);
                 if (cmp == 0)
                     cmp = arr.ComparePoints(t, third);
@@ -736,7 +770,7 @@ namespace g3
         // (a repair of one mesh: an inconsistently oriented one is oriented by area, as before #1210)
         static ExactMeshBoolean resolve_operation(DMesh3 mesh, bool safeRounding)
         {
-            return new ExactMeshBoolean(mesh, new DMesh3(), Operations.Union) { ReadOneSide = false, SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            return new ExactMeshBoolean(mesh, DMesh3.WithoutNormals(), Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false, SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
         }
 
         /// <summary> as Resolve(mesh), with SafeRounding of the result if safeRounding </summary>

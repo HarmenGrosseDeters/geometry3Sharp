@@ -62,7 +62,7 @@ static class Program
         return 0;
     }
 
-    // every mesh of the file in one (StandardMeshReader.ReadMesh returns only the first: of a glb with 41 parts that is one part)
+    // every mesh of the file in one (StandardMeshReader.ReadMesh refuses 3MF, glTF, GLB and multi-mesh files)
     static DMesh3 ReadAll(string file, out int meshes)
     {
         var builder = new DMesh3Builder();

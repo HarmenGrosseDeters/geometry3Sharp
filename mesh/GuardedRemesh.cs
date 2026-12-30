@@ -7,17 +7,17 @@ namespace g3
     /// <summary> How GuardedRemesh.Run ended. </summary>
     public enum GuardedRemeshStatus
     {
-        /// <summary> the run without the guard left no self-intersection: its result is kept (no extra cost but one check) </summary>
+        /// <summary> the run without the guard left no self-intersection and no closed part moved into or out of another one (or the input intersects itself, and only the latter): its result is kept (no extra cost but the check) </summary>
         Unguarded,
-        /// <summary> the run without the guard left a self-intersection that the input did not have: the input was remeshed again with PreventSelfIntersections, that result is kept </summary>
+        /// <summary> the run without the guard left a self-intersection that the input did not have, or moved a closed part into or out of another one: the input was remeshed again with PreventSelfIntersections, that result is kept </summary>
         GuardedRerun,
-        /// <summary> the run without the guard left a self-intersection, but the result has more triangles than MaxRerunTriangles: the unguarded result is kept (it has self-intersections) </summary>
+        /// <summary> the run without the guard left a self-intersection, or moved a part, but the result has more triangles than MaxRerunTriangles: the unguarded result is kept, with that fault </summary>
         TooLargeForRerun,
         /// <summary> the input already had self-intersections: a guard cannot remove them, so the unguarded result is kept </summary>
         InputIntersecting,
-        /// <summary> the unguarded result has a crossing, the guarded rerun used more than maxRerunWork exact pair tests (Remesher.GuardWork) and was stopped, and the region reruns found no result without crossings: the unguarded result is kept (it has self-intersections) </summary>
+        /// <summary> the unguarded result has a crossing, the guarded rerun used more than maxRerunWork exact pair tests (Remesher.GuardWork) and was stopped, and the region reruns found no result without crossings (they do not run for a moved part alone): the unguarded result is kept, with its crossings or its moved part </summary>
         RerunBudgetExceeded,
-        /// <summary> the guarded rerun exceeded the budget, a rerun with the guard only near the crossings of the unguarded result gave a result without self-intersections: that result is kept </summary>
+        /// <summary> the guarded rerun exceeded the budget, a rerun with the guard only near the crossings of the unguarded result gave a result without self-intersections: that result is kept. If the unguarded result had a closed part moved into or out of another one and no region rerun cured that, the kept result can have it too </summary>
         GuardedRegionRerun
     }
 
@@ -51,7 +51,8 @@ namespace g3
     /// <summary>
     /// Remeshing with the self-intersection guard only where it is needed ("option C"): run the remesher without
     /// PreventSelfIntersections, test the result exactly (MeshRepairMetrics.SelfIntersections, about 6 % of the time of the run
-    /// on Thingi10K), and only if it has a crossing that the input did not have, remesh the input again with the guard.
+    /// on Thingi10K), and only if it has a crossing that the input did not have, or a closed part
+    /// moved into or out of another one (which leaves no crossing), remesh the input again with the guard.
     /// The first result is free of crossings on 57 % of the Thingi10K models (default recipe, creases 30 degrees, projection) and on 99 % of the ABC models.
     /// The guard on everywhere costs about 5 to 8 times the time of the run without it, and less than one operation in a thousand needs it. The rerun
     /// therefore tests the whole mesh after each pass and repeats a pass that made crossings with the guard near them (Remesher.CheckedPasses): no pass
@@ -215,10 +216,12 @@ namespace g3
             int maxRerunTriangles, long maxRerunWork, out long rerunWork, ref Remesher kept)
         {
             rerunWork = 0;
-            if (!MeshRepairMetrics.HasSelfIntersections(mesh))
+            bool crossing = MeshRepairMetrics.HasSelfIntersections(mesh);
+            if (!crossing && !parts_changed_places(original, mesh))
                 return GuardedRemeshStatus.Unguarded;
             if (MeshRepairMetrics.HasSelfIntersections(original))
-                return GuardedRemeshStatus.InputIntersecting;
+                // (with crossings in the input, which part lies inside which is not defined)
+                return crossing ? GuardedRemeshStatus.InputIntersecting : GuardedRemeshStatus.Unguarded;
             if (maxRerunTriangles > 0 && mesh.TriangleCount > maxRerunTriangles)
                 return GuardedRemeshStatus.TooLargeForRerun;
             DMesh3 again = new DMesh3(original);
@@ -240,6 +243,14 @@ namespace g3
             return GuardedRemeshStatus.GuardedRerun;
         }
 
+        // a closed part passed completely through another one, which leaves no crossing: as many closed parts as before, but not as many of them
+        // inside each other. (A part that is gone is RemeshLoss's to report.)
+        static bool parts_changed_places(DMesh3 original, DMesh3 mesh)
+        {
+            ShellNesting after = ShellNesting.Of(mesh), before = ShellNesting.Of(original);
+            return after.PartCount == before.PartCount && !after.SameCountsAs(before);
+        }
+
         // next may replace the result "replaced" only if it has no defect outside allowed (every defect, not only the first: on an
         // open input a second one would hide behind "not closed") and lies at most one edge length farther from the input, both ways
         static bool no_worse(DMesh3 next, DMesh3 replaced, DMesh3 original, MeshRobustRepair.Defects allowed, double maxEdge)
@@ -253,7 +264,7 @@ namespace g3
 
         static double distance(DMesh3 a, DMesh3 b, double maxEdge)
         {
-            var hausdorff = new MeshHausdorffDistance(a, b) { Tolerance = 0.25 * maxEdge };
+            var hausdorff = new MeshHausdorffDistance(a, b) { Tolerance = 0.25 * maxEdge, PatchBound = false };
             hausdorff.Compute();
             return hausdorff.UpperBound;
         }
@@ -269,20 +280,27 @@ namespace g3
             }
         }
 
-        // mesh: the unguarded result (with crossings), replaced only by a result without any
+        // mesh: the unguarded result (with crossings), replaced only by a result without any. A result in which a part changed places is
+        // followed by a round that also guards the small closed parts; it is kept only if the unguarded result has such a part too
         internal static bool RegionRerun(DMesh3 mesh, DMesh3 original, Func<DMesh3, Remesher> make, Action<Remesher> run, long maxWork, double maxEdge, ref Remesher kept)
         {
             var boxes = new List<AxisAlignedBox3d>();
-            DMesh3 crossing = mesh;
+            DMesh3 crossing = mesh, moved = null;
+            Remesher movedBy = null;
             long used = 0;
             for (int round = 0; round < MaxRegionRounds; ++round) {
-                List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(crossing, MaxRegionPairs - boxes.Count);
-                if (pairs.Count == 0 || boxes.Count + pairs.Count > MaxRegionPairs)
-                    break;
+                // (null: the last round left no crossing, the region grows by the boxes of the small parts instead)
+                List<Index2i> pairs = null;
+                if (crossing != null) {
+                    pairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(crossing, MaxRegionPairs - boxes.Count);
+                    if (pairs.Count == 0 || boxes.Count + pairs.Count > MaxRegionPairs)
+                        break;
+                }
                 DMesh3 next = new DMesh3(original);
                 Remesher r = make(next);
                 r.PreventSelfIntersections = true;
-                AddCrossingBoxes(boxes, crossing, pairs, maxEdge);
+                if (crossing != null)
+                    AddCrossingBoxes(boxes, crossing, pairs, maxEdge);
                 r.GuardBoxes = boxes;
                 r.Progress = new ProgressCancel(() => used + r.GuardWork > maxWork);
                 run(r);
@@ -293,13 +311,46 @@ namespace g3
                     // free of crossings is not enough: a part can have shrunk away
                     if (!no_worse(next, mesh, original, MeshRobustRepair.FindDefects(original, false), maxEdge))
                         break;
-                    mesh.Copy(next);
-                    kept = r;
-                    return true;
+                    if (!parts_changed_places(original, next)) {
+                        mesh.Copy(next);
+                        kept = r;
+                        return true;
+                    }
+                    bool again = moved == null;
+                    moved = next;
+                    movedBy = r;
+                    if (!again)
+                        break;
+                    add_small_part_boxes(boxes, original, maxEdge);
+                    crossing = null;
+                    continue;
                 }
                 crossing = next;
             }
+            // (without crossings and with a moved part is better than with both)
+            if (moved != null && parts_changed_places(original, mesh)) {
+                mesh.Copy(moved);
+                kept = movedBy;
+                return true;
+            }
             return false;
+        }
+
+        // one box per closed part of at most two edge lengths: its bounds, widened by one. Those are the parts that fit through a gap the
+        // remesher does not resolve
+        static void add_small_part_boxes(List<AxisAlignedBox3d> boxes, DMesh3 mesh, double maxEdge)
+        {
+            var find = new MeshConnectedComponents(mesh);
+            find.FindConnectedT();
+            foreach (MeshConnectedComponents.Component c in find.Components) {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int t in c.Indices)
+                    box.Contain(mesh.GetTriBounds(t));
+                if (box.MaxDim <= 2 * maxEdge && ShellNesting.is_closed(mesh, c.Indices)) {
+                    box.Expand(maxEdge);
+                    boxes.Add(box);
+                }
+            }
         }
     }
 }

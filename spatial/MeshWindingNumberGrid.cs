@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -271,11 +271,14 @@ namespace gs
                     }, 32);
                 }
             } else {
-                gParallel.ForEach(gIndices.Grid3IndicesYZ(nj, nk), (jk) => {
+                int totalRows = nj * nk;
+                gParallel.ForIndex(totalRows, (rowIdx) => {
                     if (CancelF())
                         return;
+                    int j = rowIdx % nj;
+                    int k = rowIdx / nj;
                     for (int i = 0; i < ni; ++i) {
-                        Vector3i ijk = new Vector3i(i, jk.y, jk.z);
+                        Vector3i ijk = new Vector3i(i, j, k);
                         float dist = distances[ijk];
                         // this could be tighter? but I don't think it matters...
                         if (dist < CellSize) {
@@ -291,207 +294,10 @@ namespace gs
             if (DebugPrint) System.Console.WriteLine("done narrow-band");
 
             // Now propagate outwards from computed voxels.
-            // Current procedure is to check 26-neighbours around each 'front' voxel,
-            // and if there are any MWN sign changes, that neighbour is added to front.
-            // Front is initialized w/ all voxels we computed above
-
-            AxisAlignedBox3i bounds = winding.Bounds;
-            bounds.Max -= Vector3i.One;
-
-            // since we will be computing new MWN values as necessary, we cannot use
-            // winding grid to track whether a voxel is 'new' or not. 
-            // So, using 3D bitmap intead - is updated at end of each pass.
-            Bitmap3 bits = new Bitmap3(new Vector3i(ni, nj, nk));
-            List<Vector3i> cur_front = new List<Vector3i>();
-            foreach (Vector3i ijk in winding.Indices()) {
-                if (winding[ijk] != float.MaxValue) {
-                    cur_front.Add(ijk);
-                    bits[ijk] = true;
-                }
-            }
-            if (CancelF())
+            bool done = (rowCache != null) ? propagate_rows(rowCache, origin, dx, ni, nj, nk, winding)
+                : NarrowBandFront.Propagate(winding, origin, dx, WindingIsoValue, winding_number, CancelF, DebugPrint);
+            if (!done)
                 return;
-
-            // Two nodes both exactly at the iso value are followed (a plateau of exact values), except for an integer iso
-            // value: the winding number of a closed mesh is exactly 0 outside and 1 inside over whole regions, and following
-            // those would compute the whole grid (a fractional value is exact only on surfaces: it is harmonic away from the
-            // mesh, so constant over a volume only if constant everywhere).
-            bool follow_plateaus = WindingIsoValue != Math.Floor(WindingIsoValue);
-
-            if (rowCache != null) {
-                // Row-batched BFS: group newly discovered 26-neighbors by (j, k) row so each touched row
-                // runs a single +x BVH line traversal and a single (y, z) boundary-row preparation.
-                int totalRows = nj * nk;
-                Bitmap3 scheduled = new Bitmap3(new Vector3i(ni, nj, nk));
-                for (int f = 0; f < cur_front.Count; ++f)
-                    scheduled[cur_front[f]] = true;
-
-                int[] rowHead = new int[totalRows];
-                for (int r = 0; r < totalRows; ++r)
-                    rowHead[r] = -1;
-                var activeRows = new List<int>(Math.Min(totalRows, 1024));
-                var pendingX = new List<int>(cur_front.Count * 2);
-                var pendingNext = new List<int>(cur_front.Count * 2);
-                var next_front = new List<Vector3i>();
-
-                while (cur_front.Count > 0) {
-                    if (CancelF())
-                        return;
-
-                    activeRows.Clear();
-                    pendingX.Clear();
-                    pendingNext.Clear();
-                    for (int f = 0; f < cur_front.Count; ++f) {
-                        if ((f & 1023) == 0 && CancelF())
-                            return;
-                        Vector3i ijk = cur_front[f];
-                        for (int n = 0; n < 26; ++n) {
-                            Vector3i nijk = ijk + gIndices.GridOffsets26[n];
-                            if (nijk.x < 0 || nijk.x >= ni || nijk.y < 0 || nijk.y >= nj || nijk.z < 0 || nijk.z >= nk)
-                                continue;
-                            if (!scheduled[nijk]) {
-                                scheduled[nijk] = true;
-                                int rowIdx = nijk.y + nj * nijk.z;
-                                int head = rowHead[rowIdx];
-                                if (head < 0)
-                                    activeRows.Add(rowIdx);
-                                int node = pendingX.Count;
-                                pendingX.Add(nijk.x);
-                                pendingNext.Add(head);
-                                rowHead[rowIdx] = node;
-                            }
-                        }
-                    }
-
-                    int nActiveRows = activeRows.Count;
-                    if (nActiveRows > 0) {
-                        gParallel.BlockStartEnd(0, nActiveRows - 1, (start, end) => {
-                            var hits = new List<ExactWindingCache.LineHit>(16);
-                            var rowLeaves = new List<int>(16);
-                            var xBuf = new int[ni];
-                            var valBuf = new float[ni];
-                            int localCount = 0;
-                            for (int r = start; r <= end; ++r) {
-                                if (CancelF())
-                                    break;
-                                int rowIdx = activeRows[r];
-                                int xCount = 0;
-                                for (int node = rowHead[rowIdx]; node >= 0; node = pendingNext[node])
-                                    xBuf[xCount++] = pendingX[node];
-                                int j = rowIdx % nj;
-                                int k = rowIdx / nj;
-                                double y = (double)j * dx + oy;
-                                double z = (double)k * dx + oz;
-                                rowCache.EvaluateSparseRowX(ox, dx, xBuf, xCount, y, z, hits, rowLeaves, valBuf);
-                                for (int m = 0; m < xCount; ++m)
-                                    winding[xBuf[m], j, k] = valBuf[m];
-                                localCount += xCount;
-                            }
-                            if (localCount > 0)
-                                Interlocked.Add(ref winding_evaluations, localCount);
-                        }, 16);
-                        for (int r = 0; r < nActiveRows; ++r)
-                            rowHead[activeRows[r]] = -1;
-                        if (CancelF())
-                            return;
-                    }
-
-                    next_front.Clear();
-                    for (int f = 0; f < cur_front.Count; ++f) {
-                        if ((f & 1023) == 0 && CancelF())
-                            return;
-                        Vector3i ijk = cur_front[f];
-                        float val = winding[ijk];
-                        for (int n = 0; n < 26; ++n) {
-                            Vector3i nijk = ijk + gIndices.GridOffsets26[n];
-                            if (nijk.x < 0 || nijk.x >= ni || nijk.y < 0 || nijk.y >= nj || nijk.z < 0 || nijk.z >= nk)
-                                continue;
-                            if (!bits[nijk]) {
-                                float val2 = winding[nijk];
-                                bool crossing = (val <= WindingIsoValue && val2 >= WindingIsoValue) ||
-                                                (val >= WindingIsoValue && val2 <= WindingIsoValue);
-                                if (crossing && !follow_plateaus && val == val2)
-                                    crossing = false;
-                                if (crossing) {
-                                    bits[nijk] = true;
-                                    next_front.Add(nijk);
-                                }
-                            }
-                        }
-                    }
-                    if (DebugPrint) System.Console.WriteLine("front has {0} voxels", next_front.Count);
-                    if (next_front.Count == 0)
-                        break;
-
-                    List<Vector3i> swap = cur_front;
-                    cur_front = next_front;
-                    next_front = swap;
-                }
-            } else {
-                // Unique set of 'new' voxels to compute in next iteration.
-                HashSet<Vector3i> queue = new HashSet<Vector3i>();
-                SpinLock queue_lock = new SpinLock();
-
-                while (true) {
-                    if (CancelF())
-                        return;
-
-                    // can process front voxels in parallel
-                    bool abort = false;  int iter_count = 0;
-                    gParallel.ForEach(cur_front, (ijk) => {
-                        Interlocked.Increment(ref iter_count);
-                        if (iter_count % 100 == 0)
-                            abort = CancelF();
-                        if (abort)
-                            return;
-
-                        float val = winding[ijk];
-
-                        // check 26-neighbours to see if we have a crossing in any direction
-                        for (int k = 0; k < 26; ++k) {
-                            Vector3i nijk = ijk + gIndices.GridOffsets26[k];
-                            if (bounds.Contains(nijk) == false)
-                                continue;
-                            float val2 = winding[nijk];
-                            if (val2 == float.MaxValue) {
-                                Vector3d gx = new Vector3d((double)nijk.x * dx + origin[0], (double)nijk.y * dx + origin[1], (double)nijk.z * dx + origin[2]);
-                                val2 = (float)winding_number(gx);
-                                winding[nijk] = val2;
-                            }
-                            if (bits[nijk] == false) {
-                                // this is a 'new' voxel this round.
-                                // If we have a MWN-iso-crossing, add it to the front next round. A crossing is every pair that is
-                                // not strictly on one side of the iso value: a node exactly at the iso value is a crossing with a
-                                // neighbour on either side and, unless the iso value is an integer (follow_plateaus), with another
-                                // node exactly at it, so a plateau of exact values (the plane of a hole in a symmetric mesh) is
-                                // followed to its end. (Upstream tested strictly: the front stopped at such a node although the
-                                // contour went on, and fill_spans filled the rows beyond it with values on the wrong side.)
-                                // A NaN is no crossing.
-                                bool crossing = (val <= WindingIsoValue && val2 >= WindingIsoValue) ||
-                                                (val >= WindingIsoValue && val2 <= WindingIsoValue);
-                                if (crossing && !follow_plateaus && val == val2)
-                                    crossing = false;
-                                if (crossing) {
-                                    bool taken = false;
-                                    queue_lock.Enter(ref taken);
-                                    queue.Add(nijk);
-                                    queue_lock.Exit();
-                                }
-                            }
-                        }
-                    });
-                    if (DebugPrint) System.Console.WriteLine("front has {0} voxels", queue.Count);
-                    if (queue.Count == 0)
-                        break;
-
-                    // update known-voxels list and create front for next iteration
-                    foreach (Vector3i idx in queue)
-                        bits[idx] = true;
-                    cur_front.Clear();
-                    cur_front.AddRange(queue);
-                    queue.Clear();
-                }
-            }
             if (DebugPrint) System.Console.WriteLine("done front-prop");
 
             if (DebugPrint) {
@@ -514,6 +320,131 @@ namespace gs
 
 
         }
+
+        // NarrowBandFront.Propagate with whole rows of new voxels evaluated at once: the same nodes, bit for bit. Returns false if cancelled.
+        bool propagate_rows(ExactWindingCache rowCache, Vector3d origin, float dx, int ni, int nj, int nk, DenseGrid3f winding)
+        {
+            double ox = (double)origin[0], oy = (double)origin[1], oz = (double)origin[2];
+            bool follow_plateaus = NarrowBandFront.FollowPlateaus(WindingIsoValue);
+
+            // Front is initialized w/ all voxels computed so far
+            Bitmap3 bits = new Bitmap3(new Vector3i(ni, nj, nk));
+            List<Vector3i> cur_front = new List<Vector3i>();
+            foreach (Vector3i ijk in winding.Indices()) {
+                if (winding[ijk] != float.MaxValue) {
+                    cur_front.Add(ijk);
+                    bits[ijk] = true;
+                }
+            }
+            if (CancelF())
+                return false;
+
+            // Row-batched BFS: group newly discovered 26-neighbors by (j, k) row so each touched row
+            // runs a single +x BVH line traversal and a single (y, z) boundary-row preparation.
+            int totalRows = nj * nk;
+            Bitmap3 scheduled = new Bitmap3(new Vector3i(ni, nj, nk));
+            for (int f = 0; f < cur_front.Count; ++f)
+                scheduled[cur_front[f]] = true;
+
+            int[] rowHead = new int[totalRows];
+            for (int r = 0; r < totalRows; ++r)
+                rowHead[r] = -1;
+            var activeRows = new List<int>(Math.Min(totalRows, 1024));
+            var pendingX = new List<int>(cur_front.Count * 2);
+            var pendingNext = new List<int>(cur_front.Count * 2);
+            var next_front = new List<Vector3i>();
+
+            while (cur_front.Count > 0) {
+                if (CancelF())
+                    return false;
+
+                activeRows.Clear();
+                pendingX.Clear();
+                pendingNext.Clear();
+                for (int f = 0; f < cur_front.Count; ++f) {
+                    if ((f & 1023) == 0 && CancelF())
+                        return false;
+                    Vector3i ijk = cur_front[f];
+                    for (int n = 0; n < 26; ++n) {
+                        Vector3i nijk = ijk + gIndices.GridOffsets26[n];
+                        if (nijk.x < 0 || nijk.x >= ni || nijk.y < 0 || nijk.y >= nj || nijk.z < 0 || nijk.z >= nk)
+                            continue;
+                        if (!scheduled[nijk]) {
+                            scheduled[nijk] = true;
+                            int rowIdx = nijk.y + nj * nijk.z;
+                            int head = rowHead[rowIdx];
+                            if (head < 0)
+                                activeRows.Add(rowIdx);
+                            int node = pendingX.Count;
+                            pendingX.Add(nijk.x);
+                            pendingNext.Add(head);
+                            rowHead[rowIdx] = node;
+                        }
+                    }
+                }
+
+                int nActiveRows = activeRows.Count;
+                if (nActiveRows > 0) {
+                    gParallel.BlockStartEnd(0, nActiveRows - 1, (start, end) => {
+                        var hits = new List<ExactWindingCache.LineHit>(16);
+                        var rowLeaves = new List<int>(16);
+                        var xBuf = new int[ni];
+                        var valBuf = new float[ni];
+                        int localCount = 0;
+                        for (int r = start; r <= end; ++r) {
+                            if (CancelF())
+                                break;
+                            int rowIdx = activeRows[r];
+                            int xCount = 0;
+                            for (int node = rowHead[rowIdx]; node >= 0; node = pendingNext[node])
+                                xBuf[xCount++] = pendingX[node];
+                            int j = rowIdx % nj;
+                            int k = rowIdx / nj;
+                            double y = (double)j * dx + oy;
+                            double z = (double)k * dx + oz;
+                            rowCache.EvaluateSparseRowX(ox, dx, xBuf, xCount, y, z, hits, rowLeaves, valBuf);
+                            for (int m = 0; m < xCount; ++m)
+                                winding[xBuf[m], j, k] = valBuf[m];
+                            localCount += xCount;
+                        }
+                        if (localCount > 0)
+                            Interlocked.Add(ref winding_evaluations, localCount);
+                    }, 16);
+                    for (int r = 0; r < nActiveRows; ++r)
+                        rowHead[activeRows[r]] = -1;
+                    if (CancelF())
+                        return false;
+                }
+
+                next_front.Clear();
+                for (int f = 0; f < cur_front.Count; ++f) {
+                    if ((f & 1023) == 0 && CancelF())
+                        return false;
+                    Vector3i ijk = cur_front[f];
+                    float val = winding[ijk];
+                    for (int n = 0; n < 26; ++n) {
+                        Vector3i nijk = ijk + gIndices.GridOffsets26[n];
+                        if (nijk.x < 0 || nijk.x >= ni || nijk.y < 0 || nijk.y >= nj || nijk.z < 0 || nijk.z >= nk)
+                            continue;
+                        if (!bits[nijk]) {
+                            if (NarrowBandFront.IsCrossing(val, winding[nijk], WindingIsoValue, follow_plateaus)) {
+                                bits[nijk] = true;
+                                next_front.Add(nijk);
+                            }
+                        }
+                    }
+                }
+                if (DebugPrint) System.Console.WriteLine("front has {0} voxels", next_front.Count);
+                if (next_front.Count == 0)
+                    break;
+
+                List<Vector3i> swap = cur_front;
+                cur_front = next_front;
+                next_front = swap;
+            }
+            return true;
+        }
+
 
         // Row-ray reuse is available whenever exact WindingNumber is selected on a plain DMeshAABBTree3
         // (subclasses that override WindingNumber keep going through the virtual call).
@@ -561,16 +492,21 @@ namespace gs
             }
 
             winding_number(Vector3d.Zero);
-            bool abort = false; int count = 0;
-            gParallel.ForEach(winding.Indices(), (ijk) => {
-                Interlocked.Increment(ref count);
-                if (count % 100 == 0)
-                    abort = CancelF();
-                if (abort)
+            int abort = 0; int count = 0;
+            int nij = ni * nj;
+            int total = nij * nk;
+            gParallel.ForIndex(total, (idx) => {
+                if ((Interlocked.Increment(ref count) % 100) == 0 && CancelF())
+                    Volatile.Write(ref abort, 1);
+                if (Volatile.Read(ref abort) != 0)
                     return;
 
-                Vector3d gx = new Vector3d((double)ijk.x * dx + origin[0], (double)ijk.y * dx + origin[1], (double)ijk.z * dx + origin[2]);
-                winding[ijk] = (float)winding_number(gx);
+                int k = idx / nij;
+                int rem = idx - k * nij;
+                int j = rem / ni;
+                int i = rem - j * ni;
+                Vector3d gx = new Vector3d((double)i * dx + origin[0], (double)j * dx + origin[1], (double)k * dx + origin[2]);
+                winding[i, j, k] = (float)winding_number(gx);
             });
 
         }   // end make_level_set_3
@@ -580,14 +516,17 @@ namespace gs
 
 
         // A row starts outside the bounds of the mesh. There the winding number of a closed mesh is 0, but that of an
-        // open mesh need not be below the iso value (in front of a large opening), so it is evaluated.
+        // open mesh need not be below the iso value (in front of a large opening), so it is evaluated. So is that of a
+        // closed mesh with some triangles that run the other way.
         void fill_spans(Vector3d origin, float dx, int ni, int nj, int nk, DenseGrid3f winding)
         {
-            bool closed = Mesh.IsClosed();
-            gParallel.ForEach(gIndices.Grid3IndicesYZ(nj, nk), (idx) => {
+            bool closed = Mesh.IsClosed() && ExactMeshBoolean.IsWindingClosed(Mesh);
+            int totalRows = nj * nk;
+            gParallel.ForIndex(totalRows, (rowIdx) => {
                 if (CancelF())
                     return;
-                int j = idx.y, k = idx.z;
+                int j = rowIdx % nj;
+                int k = rowIdx / nj;
                 if (!closed && winding[0, j, k] == float.MaxValue) {
                     Vector3d gx = new Vector3d(origin[0], (double)j * dx + origin[1], (double)k * dx + origin[2]);
                     float start = (float)winding_number(gx);

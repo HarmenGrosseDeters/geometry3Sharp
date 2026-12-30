@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -152,6 +152,7 @@ namespace g3
             winding_cache_timestamp = -1;               // (a rebuild renumbers the boxes: the caches per box are stale)
             fast_winding_cache_timestamp = -1;
             fast_winding_bound_cache_timestamp = -1;
+            drop_flat_nearest();
             box_eps = ComputeBoxPadding(mesh.TriangleCount == 0 ? Vector3d.Zero : box_centers[root_index],
                                         mesh.TriangleCount == 0 ? Vector3d.Zero : box_extents[root_index]);
         }
@@ -530,6 +531,13 @@ namespace g3
             triangles_end = tris.iIndicesCur;
             int iIndexShift = triangles_end;
             int iBoxShift = tris.iBoxCur;
+
+            int totalBoxes = iBoxShift + nodes.iBoxCur;
+            int totalIndices = iIndexShift + nodes.iIndicesCur;
+            box_to_index.Reserve(totalBoxes);
+            box_centers.Reserve(totalBoxes);
+            box_extents.Reserve(totalBoxes);
+            index_list.Reserve(totalIndices);
 
             // ok now append internal node boxes & index ptrs
             for ( i = 0; i < nodes.iBoxCur; ++i ) {

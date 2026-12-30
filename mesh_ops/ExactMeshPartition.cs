@@ -215,6 +215,14 @@ namespace g3
         /// <summary>Certified outward-rounded exact unrounded material volume enclosures (recomputed if thin cells are absorbed).</summary>
         public Dictionary<int, MaterialVolumeInterval> ExactMaterialVolumes { get; private set; } = new Dictionary<int, MaterialVolumeInterval>();
 
+        /// <summary>
+        /// The exact volume of the regions that an input goes round the wrong way (winding number below 0), by the index of the input; empty if there are none. Such
+        /// a region counts as outside of that input under every rule but <see cref="PartitionMaterialRule.Custom"/>: a part that is inside out is not in the
+        /// result, nor is a hollow where it sticks out of its solid. Where it overlaps a part of the same input that is the right way round, the two
+        /// cancel out and the overlap does not count. <see cref="Status"/> is Success all the same.
+        /// </summary>
+        public Dictionary<int, MaterialVolumeInterval> InsideOutVolumes { get; private set; } = new Dictionary<int, MaterialVolumeInterval>();
+
         /// <summary>Populated when <see cref="Rule"/> is <see cref="PartitionMaterialRule.ExactOccupancyMask"/>: boolean occupancy mask for each material ID.</summary>
         public Dictionary<int, bool[]> OccupancyMaskOfMaterial { get; private set; } = new Dictionary<int, bool[]>();
 
@@ -228,11 +236,14 @@ namespace g3
         internal bool ArrangementSingleShard { get; set; } = false;
         /// <summary>Test hook (#2203): the rounding pass after an absorption of a touching cavity is taken as not clean, to test the fallback.</summary>
         internal bool ForceNotCleanAfterTouchingAbsorptionForTest { get; set; } = false;
+
+        /// <summary> for tests: the round after the absorption of cells that the last step could not keep counts as not clean, with other defects than before </summary>
+        internal bool ForceNotCleanAfterLostAbsorptionForTest { get; set; } = false;
         internal bool ForceViolationAfterTouchingAbsorptionForTest { get; set; } = false;
 
         // #2203: the clean result before an absorption of a touching cavity, returned if the pass after it is not clean (decision (b):
         // a touching cavity never costs a clean result)
-        sealed class TouchingAbsorptionSnapshot
+        sealed class RoundSnapshot
         {
             public List<Index2i> SheetKeys;
             public Vector3d[] Pos;
@@ -246,6 +257,13 @@ namespace g3
             public bool[] Flip;
             public long TouchingCavities;
             public bool FloorViolated;
+            // the defects left, of a result that is not clean
+            public List<SharedThreeHit> SharedThree;
+            public List<int> InvertedMaterials;
+            public List<AxisAlignedBox3d> InvertedShellBoxes, PinchBoxes;
+            public string Stage1Failure;
+            // the last step that a clean result may still get (TinySpots.OnlySides)
+            public TinySpots Spots;
         }
 
         // Per-iteration rounding audit diagnostics (cleared in reset_state and at the start of run_rounding_pipeline).
@@ -261,6 +279,12 @@ namespace g3
         // #3219: the area floor of Policy R2's degeneracy test per component, set for its retry only (null: the component's diagonal);
         // the displacement bounds always use the component's own
         double[] r2FloorDiag;
+        // the crossings that the last audit_global of this Compute found (null after it)
+        internal CrossingMemory crossingMemory;
+        // the repairs of the sheets in its last rounding (null after it)
+        internal SheetRepairs sheetRepairs;
+        /// <summary> for tests: how many sheets of the last Compute took the repair from its rounding before </summary>
+        internal int SheetsTakenAgain { get; private set; }
         List<AxisAlignedBox3d> lastInvertedShellBoxes;
         // #2203: cavities that touch their encloser at a vertex of the complex (valid output, #2205), offered to thin-cell absorption only
         List<int> lastTouchingCandidateMaterials;
@@ -304,7 +328,7 @@ namespace g3
             public ExactInterval Dot(ExactInterval3 b) => X * b.X + Y * b.Y + Z * b.Z;
         }
 
-        struct TriTripleEntry : IComparable<TriTripleEntry>
+        internal struct TriTripleEntry : IComparable<TriTripleEntry>
         {
             public int A, B, C;
             public int TriIdx;
@@ -473,6 +497,7 @@ namespace g3
 
         bool fail(PartitionStatus status, string message)
         {
+            forget_roundings();
             Status = status;
             Error = message;
             RoundingClean = false;
@@ -481,6 +506,7 @@ namespace g3
             ResultProvenance = null;
             MaterialIds = new int[0];
             ExactMaterialVolumes = new Dictionary<int, MaterialVolumeInterval>();
+            InsideOutVolumes = new Dictionary<int, MaterialVolumeInterval>();
             OccupancyMaskOfMaterial = new Dictionary<int, bool[]>();
             return false;
         }
@@ -490,11 +516,22 @@ namespace g3
             return fail(PartitionStatus.Cancelled, "operation was cancelled");
         }
 
+        // at every end of Compute: what the roundings of one Compute remember has no use after it
+        void forget_roundings()
+        {
+            if (sheetRepairs != null) SheetsTakenAgain = sheetRepairs.Reused;
+            crossingMemory = null;
+            sheetRepairs = null;
+        }
+
         void reset_state()
         {
             Status = PartitionStatus.NotComputed;
             Error = null;
             RoundingClean = false;
+            crossingMemory = new CrossingMemory();
+            sheetRepairs = new SheetRepairs();
+            SheetsTakenAgain = 0;
             MaterialIds = new int[0];
             AbsorbedCells = new int[0];
             SharedThreeWitnesses = new SharedThreeWitness[0];
@@ -504,6 +541,7 @@ namespace g3
             InterfaceMaterials = null;
             ResultProvenance = null;
             ExactMaterialVolumes = new Dictionary<int, MaterialVolumeInterval>();
+            InsideOutVolumes = new Dictionary<int, MaterialVolumeInterval>();
             OccupancyMaskOfMaterial = new Dictionary<int, bool[]>();
             Arrangement = null;
             UnroundedPieceBackMat = null;
@@ -522,13 +560,32 @@ namespace g3
             lastSpots = null;
             CellVolumeIntervalDecided = 0;
             CellVolumeExactFallback = 0;
+            LastStepCancellationReads = 0;
         }
 
         /// <summary> for tests: leave out the last step (TinySpots) </summary>
         internal bool WithoutTinySpotsForTest = false;
 
-        /// <summary> for tests: act as if the result of the last step (TinySpots) could not be built </summary>
+        /// <summary> for tests: where the last step begins with the steps that draw places together, only these (a clean result with a contact along a side still gets all) </summary>
+        internal bool WithoutMoreStepsForTest = false;
+
+        /// <summary> for tests: repair every sheet in every rounding </summary>
+        internal bool WithoutSheetReuseForTest = false;
+
+        /// <summary> for tests: act as if the result of the last step (TinySpots) could not be built; one that its first steps left can be </summary>
         internal bool ForceTinySpotsBuildFailureForTest = false;
+
+        /// <summary> for tests: act as if the token fired just before this read of it by the last step (TinySpots), counted from 1; 0: never </summary>
+        internal int CancelLastStepAtForTest = 0;
+
+        /// <summary> for tests: how often the last step read the token in the last Compute() </summary>
+        internal int LastStepCancellationReads { get; private set; }
+
+        bool last_step_cancelled()
+        {
+            ++LastStepCancellationReads;
+            return (CancelLastStepAtForTest > 0 && LastStepCancellationReads >= CancelLastStepAtForTest) || Cancellation.IsCancellationRequested;
+        }
 
         /// <summary> for tests: bypass the ExactInterval fast-path in compute_cell_exact_volume_and_area and force exact balanced ExactRational.Sum </summary>
         internal bool ForceExactCellVolume = false;
@@ -603,7 +660,7 @@ namespace g3
             // 2. Input preparation, exact arrangement, and 4A-1 cell-graph classification via ExactMeshBoolean.
             var ebInputs = new List<DMesh3>(nm);
             for (int m = 0; m < nm; ++m) ebInputs.Add(Inputs[m]);
-            var eb = new ExactMeshBoolean(ebInputs, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var eb = new ExactMeshBoolean(ebInputs, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                 Orientation = Orientation,
                 AllowOpenMeshes = false,
                 MaxPieces = MaxPieces,
@@ -656,6 +713,7 @@ namespace g3
             // 3. Evaluate front/back winding vectors and material IDs for every representative piece (§3.2 step 3).
             var repFrontMat = new int[nPieces];
             var repBackMat = new int[nPieces];
+            var insideOut = new List<KeptPiece>[nm];
             for (int i = 0; i < nPieces; ++i) {
                 repFrontMat[i] = -1;
                 repBackMat[i] = -1;
@@ -674,6 +732,7 @@ namespace g3
                     int[] wf = frontW[i];
                     if (wf == null) continue;
                     compute_back_winding(arr, output[i], wf, stacks[i], wBack);
+                    add_inside_out(insideOut, output[i], wf, wBack);
                     bool[] mf = winding_to_mask(wf);
                     bool[] mb = winding_to_mask(wBack);
                     repFrontMasks[i] = mf;
@@ -700,6 +759,7 @@ namespace g3
                     int[] wf = frontW[i];
                     if (wf == null) continue;
                     compute_back_winding(arr, output[i], wf, stacks[i], wBack);
+                    add_inside_out(insideOut, output[i], wf, wBack);
                     int mf = eval_material_direct(wf);
                     int mb = eval_material_direct(wBack);
                     if (mf < 0 || mb < 0)
@@ -711,6 +771,9 @@ namespace g3
 
             if (Cancellation.IsCancellationRequested)
                 return cancelled();
+
+            for (int m = 0; m < nm; ++m)
+                if (insideOut[m] != null) InsideOutVolumes[m] = compute_exact_material_volumes(arr, insideOut[m])[1];
 
             // Record initial unrounded piece classification and extract kept interface pieces (BackMat > FrontMat >= 0).
             var unroundedBack = new int[nPieces];
@@ -768,7 +831,10 @@ namespace g3
             List<KeptPiece> currentKept = keptPieces;
 
             int maxAbsorbIter = Math.Max(1, keptPieces.Count);
-            TouchingAbsorptionSnapshot touchSnap = null;
+            RoundSnapshot touchSnap = null;
+            // whether cells that the last step could not keep were taken: once only, each more round costs as much as all before
+            bool lostTaken = false;
+            RoundSnapshot beforeLost = null;
             for (int absorbIter = 0; ; ++absorbIter) {
                 if (Cancellation.IsCancellationRequested)
                     return cancelled();
@@ -798,40 +864,107 @@ namespace g3
                     return false; // Cancelled
 
                 MaxRoundingBound = maxBound;
+                if (lostTaken && ForceNotCleanAfterLostAbsorptionForTest) {
+                    clean = false; lastSpots = null; lastEscSnap = null;
+                    MaxRoundingBound = double.PositiveInfinity;
+                    sharedThreeHits = new List<SharedThreeHit> { default(SharedThreeHit), default(SharedThreeHit), default(SharedThreeHit) };
+                    lastInvertedMaterials = new List<int>();
+                    lastInvertedShellBoxes = new List<AxisAlignedBox3d> { default(AxisAlignedBox3d) };
+                    lastPinchBoxes = new List<AxisAlignedBox3d> { default(AxisAlignedBox3d) };
+                    lastStage1FailureReason = "for a test";
+                }
 
                 if (touchSnap != null && ForceViolationAfterTouchingAbsorptionForTest)
                     floorViolated = true;
                 if (touchSnap != null && (!clean || (floorViolated && !touchSnap.FloorViolated) || ForceNotCleanAfterTouchingAbsorptionForTest)) {
                     // the absorption of a touching cavity did not give a clean result: return the clean one from before it
-                    sheetKeys = touchSnap.SheetKeys;
-                    finalPos = touchSnap.Pos;
-                    finalTris = touchSnap.Tris;
-                    finalSheets = touchSnap.Sheets;
-                    finalProv = touchSnap.Prov;
-                    MaxRoundingBound = touchSnap.MaxBound;
-                    floorViolated = touchSnap.FloorViolated;
-                    while (absorbedList.Count > touchSnap.AbsorbedCount)
-                        absorbedList.RemoveAt(absorbedList.Count - 1);
-                    ExactMaterialVolumes = touchSnap.Volumes;
-                    for (int i = 0; i < nPieces; ++i) {
-                        unroundedBack[i] = touchSnap.Back[i];
-                        unroundedFront[i] = touchSnap.Front[i];
-                        unroundedFlip[i] = touchSnap.Flip[i];
-                    }
+                    go_back(touchSnap);
                     Counts["partition_touching_cavities"] = touchSnap.TouchingCavities;
                     Counts["partition_touching_absorption_fallbacks"] = 1;
                     return succeed_clean();
                 }
 
+                // the result of this round, before an absorption is taken over
+                RoundSnapshot snapshot(int absorbedCount)
+                {
+                    var snap = new RoundSnapshot {
+                        SheetKeys = sheetKeys, Pos = finalPos, Tris = finalTris, Sheets = finalSheets, Prov = finalProv, MaxBound = maxBound,
+                        AbsorbedCount = absorbedCount, Volumes = ExactMaterialVolumes,
+                        Back = new int[nPieces], Front = new int[nPieces], Flip = new bool[nPieces],
+                        TouchingCavities = Counts.TryGetValue("partition_touching_cavities", out long tc) ? tc : 0,
+                        FloorViolated = floorViolated, SharedThree = sharedThreeHits, InvertedMaterials = lastInvertedMaterials,
+                        InvertedShellBoxes = lastInvertedShellBoxes, PinchBoxes = lastPinchBoxes, Stage1Failure = lastStage1FailureReason, Spots = lastSpots
+                    };
+                    for (int i = 0; i < nPieces; ++i) {
+                        snap.Back[i] = unroundedBack[i];
+                        snap.Front[i] = unroundedFront[i];
+                        snap.Flip[i] = unroundedFlip[i];
+                    }
+                    return snap;
+                }
+
+                // the absorptions since the snapshot did not help: its result is the result
+                void go_back(RoundSnapshot snap)
+                {
+                    sheetKeys = snap.SheetKeys;
+                    finalPos = snap.Pos;
+                    finalTris = snap.Tris;
+                    finalSheets = snap.Sheets;
+                    finalProv = snap.Prov;
+                    MaxRoundingBound = snap.MaxBound;
+                    floorViolated = snap.FloorViolated;
+                    while (absorbedList.Count > snap.AbsorbedCount)
+                        absorbedList.RemoveAt(absorbedList.Count - 1);
+                    ExactMaterialVolumes = snap.Volumes;
+                    for (int i = 0; i < nPieces; ++i) {
+                        unroundedBack[i] = snap.Back[i];
+                        unroundedFront[i] = snap.Front[i];
+                        unroundedFlip[i] = snap.Flip[i];
+                    }
+                    sharedThreeHits = snap.SharedThree;
+                    lastInvertedMaterials = snap.InvertedMaterials;
+                    lastInvertedShellBoxes = snap.InvertedShellBoxes;
+                    lastPinchBoxes = snap.PinchBoxes;
+                    lastStage1FailureReason = snap.Stage1Failure;
+                    lastSpots = snap.Spots;
+                }
+
                 bool succeed_clean()
                 {
+                    TinySpots sides = lastSpots;
+                    lastSpots = null;
+                    // (if it does not end clean, the result is still the one of the rounding)
+                    if (sides != null) {
+                        if (draw_spots(sides)) return true;
+                        if (last_step_cancelled()) return cancelled();
+                    }
                     if (!build_complex_output(sheetKeys, finalPos, finalTris, finalSheets, finalProv))
                         return false;
                     return finish_clean(sheetKeys.Count, !floorViolated);
                 }
 
+                // the last step (TinySpots); its result is taken only if it is clean
+                bool draw_spots(TinySpots spots)
+                {
+                    if (WithoutTinySpotsForTest) return false;
+                    var spotClock = new PhaseClock(lapMs, lapBytes);
+                    bool drawn = spots.TryClean();
+                    spotClock.Lap("tiny_spots");
+                    add_phase_ms("tiny_spots", lapMs["tiny_spots"]);
+                    if (last_step_cancelled() || !drawn) return false;
+                    if (!build_complex_output(spots.SheetKeys, spots.Pos, spots.Tris, spots.Sheets, spots.Prov,
+                            setFailureState: false, forceFailForTest: ForceTinySpotsBuildFailureForTest)
+                        && !(spots.BackToFirst() && build_complex_output(spots.SheetKeys, spots.Pos, spots.Tris, spots.Sheets, spots.Prov, setFailureState: false)))
+                        return false;
+                    Counts["partition_spot_steps"] = spots.Steps;
+                    Counts["partition_filled_pieces"] = spots.FilledPieces;
+                    Counts["partition_touching_cavities"] = spots.TouchingCavities;
+                    return finish_clean(spots.SheetKeys.Count, true);
+                }
+
                 bool finish_clean(int sheetCount, bool roundingClean)
                 {
+                    forget_roundings();
                     AbsorbedCells = absorbedList.ToArray();
                     SharedThreeWitnesses = new SharedThreeWitness[0];
                     RoundingClean = roundingClean;
@@ -841,6 +974,26 @@ namespace g3
                     Counts["partition_absorbed_cells"] = absorbedList.Count;
                     Status = PartitionStatus.Success;
                     return true;
+                }
+
+                // the partition after an absorption, for the next round
+                void take_over(List<KeptPiece> kept)
+                {
+                    currentKept = kept;
+                    // Synchronize ExactMaterialVolumes on the updated unrounded partition (§3.2 step 4, §3.3 req 5).
+                    ExactMaterialVolumes = compute_exact_material_volumes(arr, currentKept);
+                    // Also refresh unrounded piece tracking to stay synchronized with absorbed cells.
+                    for (int i = 0; i < nPieces; ++i) {
+                        unroundedBack[i] = -1;
+                        unroundedFront[i] = -1;
+                        unroundedFlip[i] = false;
+                    }
+                    for (int k = 0; k < currentKept.Count; ++k) {
+                        var kp = currentKept[k];
+                        unroundedBack[kp.OrigPieceIdx] = kp.BackMat;
+                        unroundedFront[kp.OrigPieceIdx] = kp.FrontMat;
+                        unroundedFlip[kp.OrigPieceIdx] = kp.Flipped;
+                    }
                 }
 
                 // #2203: a cavity that touches its encloser at a vertex is valid output (#2205). With AbsorbThinCells a thin one is
@@ -887,35 +1040,8 @@ namespace g3
                             absorbedList, out nextKept);
 
                     if (absorbedAny) {
-                        if (absorbTouching) {
-                            touchSnap = new TouchingAbsorptionSnapshot {
-                                SheetKeys = sheetKeys, Pos = finalPos, Tris = finalTris, Sheets = finalSheets, Prov = finalProv, MaxBound = maxBound,
-                                AbsorbedCount = absorbedBefore, Volumes = ExactMaterialVolumes,
-                                Back = new int[nPieces], Front = new int[nPieces], Flip = new bool[nPieces],
-                                TouchingCavities = Counts.TryGetValue("partition_touching_cavities", out long tc) ? tc : 0,
-                                FloorViolated = floorViolated
-                            };
-                            for (int i = 0; i < nPieces; ++i) {
-                                touchSnap.Back[i] = unroundedBack[i];
-                                touchSnap.Front[i] = unroundedFront[i];
-                                touchSnap.Flip[i] = unroundedFlip[i];
-                            }
-                        }
-                        currentKept = nextKept;
-                        // Synchronize ExactMaterialVolumes on the updated unrounded partition (§3.2 step 4, §3.3 req 5).
-                        ExactMaterialVolumes = compute_exact_material_volumes(arr, currentKept);
-                        // Also refresh unrounded piece tracking to stay synchronized with absorbed cells.
-                        for (int i = 0; i < nPieces; ++i) {
-                            unroundedBack[i] = -1;
-                            unroundedFront[i] = -1;
-                            unroundedFlip[i] = false;
-                        }
-                        for (int k = 0; k < currentKept.Count; ++k) {
-                            var kp = currentKept[k];
-                            unroundedBack[kp.OrigPieceIdx] = kp.BackMat;
-                            unroundedFront[kp.OrigPieceIdx] = kp.FrontMat;
-                            unroundedFlip[kp.OrigPieceIdx] = kp.Flipped;
-                        }
+                        if (absorbTouching) touchSnap = snapshot(absorbedBefore);
+                        take_over(nextKept);
                         absorbClock.Lap("absorption");
                         add_phase_ms("absorption", lapMs["absorption"]);
                         continue;
@@ -993,19 +1119,31 @@ namespace g3
                 TinySpots spots = lastSpots;
                 lastSpots = null;
                 if (spots != null && !WithoutTinySpotsForTest) {
-                    var spotClock = new PhaseClock(lapMs, lapBytes);
-                    bool drawn = spots.TryClean();
-                    spotClock.Lap("tiny_spots");
-                    add_phase_ms("tiny_spots", lapMs["tiny_spots"]);
-                    if (Cancellation.IsCancellationRequested)
+                    if (draw_spots(spots)) return true;
+                    if (last_step_cancelled())
                         return cancelled();
-                    if (drawn && build_complex_output(spots.SheetKeys, spots.Pos, spots.Tris, spots.Sheets, spots.Prov,
-                            setFailureState: false, forceFailForTest: ForceTinySpotsBuildFailureForTest)) {
-                        Counts["partition_spot_steps"] = spots.Steps;
-                        Counts["partition_filled_pieces"] = spots.FilledPieces;
-                        Counts["partition_touching_cavities"] = spots.TouchingCavities;
-                        return finish_clean(spots.SheetKeys.Count, true);
+                    var spotClock = new PhaseClock(lapMs, lapBytes);
+                    // Cells that would go with what is left. The certified absorption above takes the thin ones (and lists them), and the rounding runs once
+                    // more without them. If that does not give a clean result, the one of this round is returned
+                    if (AbsorbThinCells && !lostTaken && spots.Lost.Boxes.Count > 0 && unroundedCells != null && absorbIter < maxAbsorbIter) {
+                        int absorbedBefore = absorbedList.Count;
+                        bool taken = try_absorb_thin_defect_cells(
+                            arr, keptPieces, unroundedCells, unroundedCellMat, finalPos,
+                            new List<SharedThreeHit>(), spots.Lost.Materials, spots.Lost.Boxes, new List<DefectSheetBox>(),
+                            absorbedList, out List<KeptPiece> keptNow);
+                        if (taken) {
+                            beforeLost = snapshot(absorbedBefore);
+                            take_over(keptNow);
+                        }
+                        spotClock.Lap("absorption");
+                        add_phase_ms("absorption", lapMs["absorption"]);
+                        if (taken) { lostTaken = true; continue; }
                     }
+                }
+
+                if (beforeLost != null) {
+                    go_back(beforeLost);
+                    hasInverted = lastInvertedMaterials != null && lastInvertedMaterials.Count > 0;
                 }
 
                 // Unresolvable defects remain: build self-contained 3D SharedThreeWitnesses deterministically.
@@ -1038,6 +1176,7 @@ namespace g3
 
                 if (!build_complex_output(sheetKeys, finalPos, finalTris, finalSheets, finalProv))
                     return false;
+                forget_roundings();
                 RoundingClean = false;
                 AbsorbedCells = absorbedList.ToArray();
                 SharedThreeWitnesses = witnesses;
@@ -1053,6 +1192,7 @@ namespace g3
 
         bool succeed_empty()
         {
+            forget_roundings();
             var empty = new NTMesh3();
             empty.EnableTriangleGroups(0);
             Complex = empty;

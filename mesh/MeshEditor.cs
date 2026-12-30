@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -766,12 +766,12 @@ namespace g3
         /// </summary>
         public int DisconnectAllBowties(int nMaxIters = 10)
         {
-            List<int> bowties = new List<int>(MeshIterators.BowtieVertices(Mesh));
+            List<int> bowties = MeshIterators.bowtie_vertices(Mesh);
             int iter = 0;
             while (bowties.Count > 0 && iter++ < nMaxIters) {
                 foreach (int vid in bowties) 
                     DisconnectBowtie(vid);
-                bowties = new List<int>(MeshIterators.BowtieVertices(Mesh));
+                bowties = MeshIterators.bowtie_vertices(Mesh);
             }
 			return bowties.Count;
         }
@@ -886,7 +886,7 @@ namespace g3
 
 
                 int new_tid = Mesh.AppendTriangle(new_t, gid);
-                Debug.Assert(new_tid != DMesh3.InvalidID && new_tid != DMesh3.NonManifoldID);
+                // (a triangle that does not fit, eg its edge already has two, is a normal false: the caller restores)
                 if ( ! Mesh.IsTriangle(new_tid) )
                     bAllOK = false;
 
@@ -916,6 +916,12 @@ namespace g3
         /// <summary> as AppendMesh(appendMesh, appendGID); mapV maps appendMesh vertex ids to new ids in Mesh </summary>
         public bool AppendMesh(IMesh appendMesh, out int[] mapV, int appendGID = -1)
         {
+            long totalV = (long)Mesh.VertexCount + appendMesh.VertexCount;
+            long totalT = (long)Mesh.TriangleCount + appendMesh.TriangleCount;
+            if (totalV <= int.MaxValue && totalT <= int.MaxValue) {
+                bool exact = Mesh.VertexCount == 0 && Mesh.TriangleCount == 0;
+                Mesh.ReserveCapacity((int)totalV, (int)totalT, exact: exact);
+            }
             mapV = new int[appendMesh.MaxVertexID];
             foreach (int vid in appendMesh.VertexIndices() ) {
                 
@@ -938,13 +944,35 @@ namespace g3
             return true;
         }
         /// <summary> new mesh containing all the given meshes (not welded), the i-th as triangle group i.
-        /// Vertex colors and UVs are not kept. </summary>
+        /// Vertex colors and UVs are not kept. The result has vertex normals if any mesh has them; those of the other meshes
+        /// are then computed from their triangles. </summary>
         public static DMesh3 Combine(params IMesh[] appendMeshes )
         {
             DMesh3 m = new DMesh3(bWantTriGroups: true);
+            long totalV = 0, totalT = 0;
+            foreach (var mesh in appendMeshes) {
+                totalV += mesh.VertexCount;
+                totalT += mesh.TriangleCount;
+            }
+            if (totalV <= int.MaxValue && totalT <= int.MaxValue)
+                m.ReserveCapacity((int)totalV, (int)totalT);
             MeshEditor editor = new MeshEditor(m);
+            var lacking = new List<Interval1i>();      // vertex ids of the meshes without normals
             foreach ( var mesh in appendMeshes ) {
+                int first = m.MaxVertexID;
                 editor.AppendMesh(mesh, m.AllocateTriangleGroup());
+                if (!mesh.HasVertexNormals && m.MaxVertexID > first)
+                    lacking.Add(new Interval1i(first, m.MaxVertexID - 1));
+            }
+            // (none has normals: none are claimed, else none is the (0,1,0) a new vertex gets by default, #4360)
+            if (Array.TrueForAll(appendMeshes, (part) => !part.HasVertexNormals)) {
+                m.DiscardVertexNormals();
+            } else if (lacking.Count > 0) {
+                var computed = new MeshNormals(m);
+                computed.Compute();
+                foreach (Interval1i part in lacking)
+                    for (int vid = part.a; vid <= part.b; ++vid)
+                        m.SetVertexNormal(vid, (Vector3f)computed.Normals[vid]);
             }
             return m;
         }
@@ -954,6 +982,27 @@ namespace g3
         {
             MeshEditor editor = new MeshEditor(appendTo);
             editor.AppendMesh(append, appendTo.AllocateTriangleGroup());
+        }
+
+
+        // as Append, for a result put together from parts: it has vertex normals if any part has them, and those of the
+        // other parts are then computed, so that none is the (0,1,0) a new vertex gets by default (#4360). An empty appendTo takes
+        // over whether the first part has normals
+        internal static void AppendKeepingNormals(DMesh3 appendTo, DMesh3 append)
+        {
+            if (appendTo.VertexCount == 0) {
+                if (append.HasVertexNormals) appendTo.EnableVertexNormals(Vector3f.AxisY);
+                else {
+                    appendTo.DiscardVertexNormals();
+                    appendTo.NormalsLeftOut = append.NormalsLeftOut;
+                }
+            } else if (append.HasVertexNormals && !appendTo.HasVertexNormals) {
+                MeshNormals.QuickCompute(appendTo);
+            } else if (!append.HasVertexNormals && appendTo.HasVertexNormals) {
+                append = new DMesh3(append);
+                MeshNormals.QuickCompute(append);
+            }
+            Append(appendTo, append);
         }
 
 

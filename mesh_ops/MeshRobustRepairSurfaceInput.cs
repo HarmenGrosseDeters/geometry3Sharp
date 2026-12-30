@@ -46,6 +46,8 @@ namespace gs
         public const double SurfaceInputMaxSolidShare = 0.5;
         // alpha and offset of the wrap, shares of the diagonal. (fields and not constants for the tests only: a coarser wrap of the same shape takes a tenth of the time)
         internal double SurfaceWrapAlpha = 1.0 / 300, SurfaceWrapOffset = 1.0 / 3000;
+        // the alpha of the quick try before a wrap in place of a grid result, in alphas of the wrap (coarse_wrap_empties); 0: no try
+        internal double SurfaceWrapTry = 3;
         /// <summary>
         /// WrapInput: the share (0 to 1) of the input's visible surface that bounds a solid: by the winding number (without its sign) at least 3/4 on one side and at most 1/4 on the other. An open sheet has about
         /// 1/2 on both sides. NaN if not measured (WrapInput and RefuseOpenSurfaces off, or the input is closed)
@@ -53,7 +55,7 @@ namespace gs
         public double SurfaceInputSolidShare { get; private set; } = double.NaN;
         /// <summary>
         /// Refuse a file of surfaces without thickness instead of making a solid of it, for callers that need the solid of a real body (cracks and missing
-        /// patches are fine). An input that is not closed and whose SurfaceInputSolidShare is below MinSolidShare is refused before any repair: Apply() false,
+        /// patches are fine). An input that is not closed and whose SurfaceInputSolidShare is below 0.5 is refused before any repair: Apply() false,
         /// ResultReason OpenSurfaceInput, ResultPath None, the mesh not repaired. A result that lacks open surfaces of the file or holds them as thin plates
         /// (OpenSurface or ThickenedSurface in ResultLosses, more than LostSurfaceMarkShare of the area; MarkLostSurface is taken as on), or has a part
         /// without thickness (at most a millionth of the diagonal: a sheet closed into a sliver), is refused too:
@@ -62,7 +64,7 @@ namespace gs
         /// </summary>
         public bool RefuseOpenSurfaces = false;
         /// <summary> RefuseOpenSurfaces: an input that is not closed is refused below this SurfaceInputSolidShare; above 0 and at most 1. A higher value refuses more, eg a box without its lid </summary>
-        public double MinSolidShare = SurfaceInputMaxSolidShare;
+        internal double MinSolidShare = SurfaceInputMaxSolidShare;
         /// <summary> ResultReason (RefuseOpenSurfaces): the file is mostly surfaces without thickness, and was not repaired </summary>
         public const string OpenSurfaceInput = "the file is mostly surfaces without thickness";
         /// <summary> ResultReason (RefuseOpenSurfaces): the result lacks open surfaces of the file, or holds them as thin plates </summary>
@@ -106,7 +108,8 @@ namespace gs
         /// <summary> WrapInput: how far the result lies outside the surfaces of the input, in its units (the offset of the wrap; around a single sheet up to 1.5 times as far at some spots, and where surfaces meet or lie close, and the wrap bridges the corner or the gap, up to about 4 times); 0 if the result is no such wrap </summary>
         public double UsedSurfaceThickness { get; private set; }
 
-        bool inputWrapFailed;
+        // (wrapOfFileFailed: any wrap of the file as given, for NextStep only)
+        bool inputWrapFailed, wrapOfFileFailed;
 
         // WrapInput, in the working frame, before any repair: true with the wrap in Mesh. false: not such a file, no clean wrap, or cancelled
         bool wrap_surface_input()
@@ -150,6 +153,10 @@ namespace gs
             if (!(filledShare > FilledSpaceLimit))
                 return false;
             resultTree = null;          // (the wrap needs the memory)
+            DMesh3 reading = welded_reading(given, CancelF, false, out _) ?? given, oriented = OrientedReference(given) ?? given;
+            List<DMesh3> parts = large_parts(reading);
+            if (CancelF() || coarse_wrap_empties(given, oriented, parts))
+                return false;
             MeshRobustRepair wrap = wrap_as_given(given);
             if (wrap == null)
                 return false;
@@ -157,9 +164,7 @@ namespace gs
             if (!(wrapShare <= FilledSpaceLimit) || CancelF())
                 return false;
             // (a wrap goes in through a crack and empties the body behind it. The space under an open roof is no lost solid: it is closed in on one side)
-            DMesh3 reading = welded_reading(given, CancelF, false, out _) ?? given;
-            double emptied = MeshRobustRepairWrapVolume.MissingShare(given, OrientedReference(given) ?? given, wrap.Mesh, winding: MeshRobustRepairWrapVolume.SureWinding, parts: large_parts(reading));
-            if (emptied > MaxSolidLostByWrap || CancelF())
+            if (emptied_by(wrap.Mesh, given, oriented, parts) > MaxSolidLostByWrap || CancelF())
                 return false;
             // (what the wrap cannot reach is solid in it: the hollow space of another body, which the grid keeps. It lies in the solid, so no mark for lost surface sees it)
             if (MeshRobustRepairHollows.HasInnerShell(reading)) {
@@ -173,6 +178,25 @@ namespace gs
             take_input_wrap(wrap, given, InputWrapFilledSpace);
             filledShare = wrapShare;
             return true;
+        }
+        // the share of the input's solid that a wrap leaves out, asked only where the input is closed in on nearly all sides
+        static double emptied_by(DMesh3 wrap, DMesh3 given, DMesh3 oriented, List<DMesh3> parts)
+        {
+            return MeshRobustRepairWrapVolume.MissingShare(given, oriented, wrap, winding: MeshRobustRepairWrapVolume.SureWinding, parts: parts);
+        }
+        // A quick try before the wrap: one with SurfaceWrapTry times its alpha goes in through fewer openings and takes about a fifth of its time. If even that empties a body (twice the limit, for the noise
+        // of the samples), the wrap would be refused for it, and is not made. false says nothing
+        bool coarse_wrap_empties(DMesh3 given, DMesh3 oriented, List<DMesh3> parts)
+        {
+            double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
+            if (!(SurfaceWrapTry > 1) || wrap_fits(given, diagonal) == false)
+                return false;
+            phase_timer.Restart();
+            MeshAlphaWrap coarse = wrap_of(given, diagonal, SurfaceWrapTry);
+            bool empties = CancelF() == false && coarse.Status == MeshAlphaWrap.WrapStatus.Success && coarse.Result != null && coarse.Result.TriangleCount > 0
+                && emptied_by(coarse.Result, given, oriented, parts) > 2 * MaxSolidLostByWrap;
+            end_phase("surface.try");
+            return empties;
         }
         // the connected parts of a mesh with at least 1 % of its area each (at most 100)
         static List<DMesh3> large_parts(DMesh3 m)
@@ -205,15 +229,18 @@ namespace gs
         // the wrap of a mesh as it is, simplified and checked, in an instance of its own. null: too coarse for its parts, not clean, or cancelled
         MeshRobustRepair wrap_as_given(DMesh3 given)
         {
+            MeshRobustRepair wrap = clean_wrap_of(given);
+            wrapOfFileFailed |= wrap == null;
+            return wrap;
+        }
+        MeshRobustRepair clean_wrap_of(DMesh3 given)
+        {
             // (the timer still runs from the last phase of this instance: the repair before may have run in copies, whose time is not the wrap's)
             phase_timer.Restart();
             double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
-            // (small parts far apart: alpha and the thickness, shares of the whole scene, would bury them)
-            if (!((SurfaceWrapAlpha + SurfaceWrapOffset) * diagonal <= WrapMaxResolutionShare * MeshRepairMetrics.LargestPartDiagonal(given)))
+            if (wrap_fits(given, diagonal) == false)
                 return null;
-            var wrap = new MeshAlphaWrap(given) { Alpha = SurfaceWrapAlpha * diagonal, Offset = SurfaceWrapOffset * diagonal, CancelF = CancelF, MaxThreads = WrapMaxThreads,
-                MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget };
-            wrap.Compute();
+            MeshAlphaWrap wrap = wrap_of(given, diagonal, 1);
             end_phase("surface.wrap");
             if (CancelF() || wrap.Status != MeshAlphaWrap.WrapStatus.Success || wrap.Result == null || wrap.Result.TriangleCount == 0)
                 return null;
@@ -233,12 +260,26 @@ namespace gs
             return c;
         }
 
+        // (small parts far apart: alpha and the thickness, shares of the whole scene, would bury them)
+        bool wrap_fits(DMesh3 given, double diagonal)
+        {
+            return (SurfaceWrapAlpha + SurfaceWrapOffset) * diagonal <= WrapMaxResolutionShare * MeshRepairMetrics.LargestPartDiagonal(given);
+        }
+        MeshAlphaWrap wrap_of(DMesh3 given, double diagonal, double coarser)
+        {
+            var wrap = new MeshAlphaWrap(given) { Alpha = coarser * SurfaceWrapAlpha * diagonal, Offset = SurfaceWrapOffset * diagonal, CancelF = CancelF, MaxThreads = WrapMaxThreads,
+                MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget };
+            wrap.Compute();
+            return wrap;
+        }
+
         void take_input_wrap(MeshRobustRepair wrap, DMesh3 given, string reason)
         {
             take_attempt(wrap);
             // (what describes the replaced repair and is not in take_attempt)
             AcceptedAsGiven = ResolvedOpenInput = HollowSpacesPutBack = TopologyChanged = false;
-            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = 0;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsUnderAHole = 0;
+            UnclearShellPoints = OtherFilledShellPoints = null;
             ThinComponentsRemoved = 0;
             ThinComponentsArea = 0;
             GenusBefore = GenusAfter = double.NaN;
@@ -315,7 +356,7 @@ namespace gs
         // One that is stored twice counts once: a copy that is turned (a face to be seen from both sides) would cancel the winding number of the solid that it bounds
         internal static DMesh3 weld(DMesh3 given)
         {
-            var m = new DMesh3();
+            var m = DMesh3.WithoutNormals();
             var at = new Dictionary<Vector3d, int>();
             var known = new HashSet<Index3i>();
             Func<Vector3d, int> vertex = (p) => {

@@ -231,6 +231,7 @@ namespace g3
             errStatus = SweepStatus.Success;
             errMsg = null;
 
+#pragma warning disable G3EXP005
             double tx = MeshMiteredOffset.ExactOriginAxis(vertsOrig, 0, toolBox.Min.x, toolBox.Max.x);
             double ty = MeshMiteredOffset.ExactOriginAxis(vertsOrig, 1, toolBox.Min.y, toolBox.Max.y);
             double tz = MeshMiteredOffset.ExactOriginAxis(vertsOrig, 2, toolBox.Min.z, toolBox.Max.z);
@@ -238,6 +239,7 @@ namespace g3
             double px = MeshMiteredOffset.ExactOriginAxis(dedupWaypoints, 0, pathBox.Min.x, pathBox.Max.x);
             double py = MeshMiteredOffset.ExactOriginAxis(dedupWaypoints, 1, pathBox.Min.y, pathBox.Max.y);
             double pz = MeshMiteredOffset.ExactOriginAxis(dedupWaypoints, 2, pathBox.Min.z, pathBox.Max.z);
+#pragma warning restore G3EXP005
 
             double otx, oty, otz, opx, opy, opz;
             double owx = resolve_exact_origin_sum(tx, px, out otx, out opx);
@@ -307,7 +309,7 @@ namespace g3
                 return false;
             }
 
-            var pre = track_boolean(new ExactMeshBoolean(workToolMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var pre = track_boolean(new ExactMeshBoolean(workToolMesh, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                 SafeRounding = false,
                 AllowOpenMeshes = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse,
@@ -335,7 +337,7 @@ namespace g3
 
             bool outside01 = pre.WindingOutsideZeroOneOfInput != null && pre.WindingOutsideZeroOneOfInput[0];
             if (outside01) {
-                var resolve = track_boolean(new ExactMeshBoolean(workToolMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+                var resolve = track_boolean(new ExactMeshBoolean(workToolMesh, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     SimplifyFlatRegions = SimplifyFlatRegions,
@@ -391,6 +393,12 @@ namespace g3
         bool compute_internal()
         {
             reset_outputs();
+            StageProgressReporter rep = StageProgressReporter.Create(Progress);
+            if (rep != null) {
+                rep.BeginStage("validate", 2);
+                if (is_cancelled())
+                    return fail(SweepStatus.Cancelled, "cancelled");
+            }
 
             List<Vector3d> vertsOrig;
             List<Index3i> trisOrig;
@@ -412,12 +420,24 @@ namespace g3
                 out originTool, out originPath, out originWorld, out scaleExp, out workVerts, out workPath, out valStatus, out valErr))
                 return fail(valStatus, valErr);
 
+            if (rep != null) {
+                rep.ReportUnits("validate", 1, 2);
+                if (is_cancelled())
+                    return fail(SweepStatus.Cancelled, "cancelled");
+            }
+
             bool toolWasResolved;
             SweepStatus prepStatus;
             string prepErr;
             if (!prepare_work_tool(ref workVerts, ref trisOrig, out toolWasResolved, out prepStatus, out prepErr))
                 return fail(prepStatus, prepErr);
             untwist_poses(ref workVerts, trisOrig, ref workPath);
+
+            if (rep != null) {
+                rep.CompleteStage("validate", 2);
+                if (is_cancelled())
+                    return fail(SweepStatus.Cancelled, "cancelled");
+            }
 
             DMesh3 res;
             bool booleanRoundingClean;
@@ -426,49 +446,95 @@ namespace g3
             if (SegmentCount == 0) {
                 if (MaxCycleEntries > 0 && trisOrig.Count > MaxCycleEntries)
                     return fail(SweepStatus.BudgetExceeded, "sweep 2-cycle exceeded MaxCycleEntries (" + MaxCycleEntries + ")");
+                if (rep != null) {
+                    rep.BeginStage("boolean_union", 1);
+                    if (is_cancelled())
+                        return fail(SweepStatus.Cancelled, "cancelled");
+                }
                 DMesh3 placed = build_unwelded_mesh_shifted(workVerts, trisOrig, workPath[0], TrackSegmentGroups ? 0 : -1);
-                ExactMeshBoolean op = run_union_boolean(placed, new DMesh3(), TrackSegmentGroups);
+                ExactMeshBoolean op = run_union_boolean(placed, DMesh3.WithoutNormals(), TrackSegmentGroups);
                 if (op == null)
                     return false;
                 res = op.Result;
                 booleanRoundingClean = op.RoundingClean;
+                if (rep != null) {
+                    rep.CompleteStage("boolean_union", 1);
+                    if (is_cancelled())
+                        return fail(SweepStatus.Cancelled, "cancelled");
+                }
             } else if (BatchSegments == 0 || SegmentCount <= BatchSegments) {
                 UsedBatchedTree = false;
-                DMesh3 cycle = build_segment_range_cycle(workVerts, trisOrig, workPath, 0, SegmentCount, out int cancelledPairs);
+                DMesh3 cycle = build_segment_range_cycle(workVerts, trisOrig, workPath, 0, SegmentCount, out int cancelledPairs, rep, "build_cycle");
                 if (cycle == null)
                     return false;
                 totalCancelled = cancelledPairs;
-                ExactMeshBoolean op = run_union_boolean(cycle, new DMesh3(), TrackSegmentGroups);
+                if (rep != null) {
+                    rep.BeginStage("boolean_union", 1);
+                    if (is_cancelled())
+                        return fail(SweepStatus.Cancelled, "cancelled");
+                }
+                ExactMeshBoolean op = run_union_boolean(cycle, DMesh3.WithoutNormals(), TrackSegmentGroups);
                 if (op == null)
                     return false;
                 res = op.Result;
                 booleanRoundingClean = op.RoundingClean;
+                if (rep != null) {
+                    rep.CompleteStage("boolean_union", 1);
+                    if (is_cancelled())
+                        return fail(SweepStatus.Cancelled, "cancelled");
+                }
             } else {
                 UsedBatchedTree = true;
                 int estChunks = 1 + (SegmentCount - 1) / BatchSegments;
                 var chunkSolids = new List<DMesh3>(estChunks);
                 var chunkClean = new List<bool>(estChunks);
+                if (rep != null) {
+                    rep.BeginStage("sweep_chunks", estChunks);
+                    if (is_cancelled())
+                        return fail(SweepStatus.Cancelled, "cancelled");
+                }
+                int chunkIdx = 0;
                 for (int s0 = 0; s0 < SegmentCount; s0 += BatchSegments) {
                     if (is_cancelled())
                         return fail(SweepStatus.Cancelled, "cancelled");
                     int s1 = Math.Min(s0 + BatchSegments, SegmentCount);
-                    DMesh3 chunkCycle = build_segment_range_cycle(workVerts, trisOrig, workPath, s0, s1, out int cancelledPairs);
+                    DMesh3 chunkCycle = build_segment_range_cycle(workVerts, trisOrig, workPath, s0, s1, out int cancelledPairs, null, null);
                     if (chunkCycle == null)
                         return false;
                     totalCancelled += cancelledPairs;
-                    ExactMeshBoolean chunkOp = run_union_boolean(chunkCycle, new DMesh3(), TrackSegmentGroups);
+                    ExactMeshBoolean chunkOp = run_union_boolean(chunkCycle, DMesh3.WithoutNormals(), TrackSegmentGroups);
                     if (chunkOp == null)
                         return false;
                     if (chunkOp.Result == null || chunkOp.Result.TriangleCount == 0)
                         return fail(SweepStatus.Failed, "chunk exact boolean returned an empty mesh");
                     chunkSolids.Add(chunkOp.Result);
                     chunkClean.Add(chunkOp.RoundingClean);
+                    chunkIdx++;
+                    if (rep != null) {
+                        rep.ReportUnits("sweep_chunks", chunkIdx, estChunks);
+                        if (is_cancelled())
+                            return fail(SweepStatus.Cancelled, "cancelled");
+                    }
                 }
+                if (rep != null)
+                    rep.CompleteStage("sweep_chunks", estChunks);
 
+                int totalMerges = Math.Max(0, chunkSolids.Count - 1);
+                int mergesDone = 0;
+                if (rep != null && totalMerges > 0) {
+                    rep.BeginStage("merge_chunks", totalMerges);
+                    if (is_cancelled())
+                        return fail(SweepStatus.Cancelled, "cancelled");
+                }
                 bool mergedClean;
-                res = merge_chunk_range(chunkSolids, chunkClean, 0, chunkSolids.Count - 1, out mergedClean);
+                res = merge_chunk_range(chunkSolids, chunkClean, 0, chunkSolids.Count - 1, out mergedClean, rep, ref mergesDone, totalMerges);
                 if (res == null)
                     return false;
+                if (rep != null && totalMerges > 0) {
+                    rep.CompleteStage("merge_chunks", totalMerges);
+                    if (is_cancelled())
+                        return fail(SweepStatus.Cancelled, "cancelled");
+                }
                 booleanRoundingClean = mergedClean;
             }
 
@@ -477,11 +543,19 @@ namespace g3
             if (res == null || res.TriangleCount == 0)
                 return fail(SweepStatus.Failed, "exact boolean returned an empty mesh");
 
+            if (rep != null) {
+                rep.BeginStage("finalize", 1);
+                if (is_cancelled())
+                    return fail(SweepStatus.Cancelled, "cancelled");
+            }
+
             // Verify cleanliness and unscale back to world coordinates (matching MeshMiteredOffset).
             if (originWorld == Vector3d.Zero) {
                 if (SafeRounding) {
                     string reason = MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
+#pragma warning disable G3EXP005
                     bool pureContacts = MeshMiteredOffset.is_pure_contacts_only(res, reason);
+#pragma warning restore G3EXP005
                     if (reason != "" && !pureContacts)
                         return fail(SweepStatus.Failed, "output failed cleanliness verification: " + reason);
                     Contacts = count_contacts(res);
@@ -507,7 +581,9 @@ namespace g3
 
                     bool hasNewFalseContact = has_new_false_contact(res, prePointIds);
                     string reason = MeshRobustRepair.NotCleanReason(checkMesh, checkSelfIntersections: true);
+#pragma warning disable G3EXP005
                     bool pureContacts = !hasNewFalseContact && MeshMiteredOffset.is_pure_contacts_only(checkMesh, reason);
+#pragma warning restore G3EXP005
                     bool worldRepairOk = true;
                     bool didWorldRepair = false;
 
@@ -531,7 +607,9 @@ namespace g3
                         if (is_cancelled())
                             return fail(SweepStatus.Cancelled, "cancelled during world-coordinate rounding repair");
                         reason = checkMesh.TriangleCount > 0 ? MeshRobustRepair.NotCleanReason(checkMesh, checkSelfIntersections: true) : "";
+#pragma warning disable G3EXP005
                         pureContacts = MeshMiteredOffset.is_pure_contacts_only(checkMesh, reason);
+#pragma warning restore G3EXP005
                     }
 
                     if (didWorldRepair && checkShift != 0) {
@@ -555,6 +633,12 @@ namespace g3
                 }
             }
 
+            if (rep != null) {
+                rep.CompleteStage("finalize", 1);
+                if (is_cancelled())
+                    return fail(SweepStatus.Cancelled, "cancelled");
+            }
+
             Result = res;
             Status = SweepStatus.Success;
             Error = null;
@@ -563,6 +647,16 @@ namespace g3
 
         DMesh3 build_exact_sweep_cycle_internal(out SweepStatus status, out string error)
         {
+            StageProgressReporter rep = StageProgressReporter.Create(Progress);
+            if (rep != null) {
+                rep.BeginStage("validate", 2);
+                if (is_cancelled()) {
+                    status = SweepStatus.Cancelled;
+                    error = "cancelled";
+                    return null;
+                }
+            }
+
             List<Vector3d> vertsOrig;
             List<Index3i> trisOrig;
             AxisAlignedBox3d toolBox;
@@ -582,9 +676,27 @@ namespace g3
                 out originTool, out originPath, out originWorld, out scaleExp, out workVerts, out workPath, out status, out error))
                 return null;
 
+            if (rep != null) {
+                rep.ReportUnits("validate", 1, 2);
+                if (is_cancelled()) {
+                    status = SweepStatus.Cancelled;
+                    error = "cancelled";
+                    return null;
+                }
+            }
+
             bool toolWasResolved;
             if (!prepare_work_tool(ref workVerts, ref trisOrig, out toolWasResolved, out status, out error))
                 return null;
+
+            if (rep != null) {
+                rep.CompleteStage("validate", 2);
+                if (is_cancelled()) {
+                    status = SweepStatus.Cancelled;
+                    error = "cancelled";
+                    return null;
+                }
+            }
 
             Vector3d[] worldVerts;
             if (toolWasResolved) {
@@ -629,7 +741,7 @@ namespace g3
                 cycle = build_unwelded_mesh_shifted(worldVerts, trisOrig, pathArr[0], TrackSegmentGroups ? 0 : -1);
             } else {
                 int unusedCancelled;
-                cycle = build_segment_range_cycle_no_fail_state(worldVerts, trisOrig, pathArr, 0, segCount, out unusedCancelled, out status, out error);
+                cycle = build_segment_range_cycle_no_fail_state(worldVerts, trisOrig, pathArr, 0, segCount, out unusedCancelled, out status, out error, rep, "build_cycle");
                 if (cycle == null)
                     return null;
             }
@@ -662,7 +774,7 @@ namespace g3
                 fail(SweepStatus.Cancelled, "cancelled");
                 return null;
             }
-            var op = track_boolean(new ExactMeshBoolean(meshA, meshB, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var op = track_boolean(new ExactMeshBoolean(meshA, meshB, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                 AddedVertices = meshA == netCycle ? netAdded : null,
                 TriangleWeights = meshA == netCycle ? netWeights : null,
                 SafeRounding = SafeRounding,
@@ -686,7 +798,9 @@ namespace g3
             return op;
         }
 
-        DMesh3 merge_chunk_range(List<DMesh3> chunks, List<bool> chunkClean, int lo, int hi, out bool roundingClean)
+        DMesh3 merge_chunk_range(
+            List<DMesh3> chunks, List<bool> chunkClean, int lo, int hi, out bool roundingClean,
+            StageProgressReporter rep, ref int mergesDone, int totalMerges)
         {
             if (lo == hi) {
                 roundingClean = chunkClean[lo];
@@ -699,12 +813,12 @@ namespace g3
             }
             int mid = lo + (hi - lo) / 2;
             bool cleanLeft, cleanRight;
-            DMesh3 left = merge_chunk_range(chunks, chunkClean, lo, mid, out cleanLeft);
+            DMesh3 left = merge_chunk_range(chunks, chunkClean, lo, mid, out cleanLeft, rep, ref mergesDone, totalMerges);
             if (left == null) {
                 roundingClean = false;
                 return null;
             }
-            DMesh3 right = merge_chunk_range(chunks, chunkClean, mid + 1, hi, out cleanRight);
+            DMesh3 right = merge_chunk_range(chunks, chunkClean, mid + 1, hi, out cleanRight, rep, ref mergesDone, totalMerges);
             if (right == null) {
                 roundingClean = false;
                 return null;
@@ -714,6 +828,15 @@ namespace g3
             if (mergeOp == null) {
                 roundingClean = false;
                 return null;
+            }
+            mergesDone++;
+            if (rep != null && totalMerges > 0) {
+                rep.ReportUnits("merge_chunks", mergesDone, totalMerges);
+                if (is_cancelled()) {
+                    roundingClean = false;
+                    fail(SweepStatus.Cancelled, "cancelled");
+                    return null;
+                }
             }
             roundingClean = mergeOp.RoundingClean && cleanLeft && cleanRight;
             return mergeOp.Result;
@@ -725,11 +848,13 @@ namespace g3
             Vector3d[] path,
             int segStart,
             int segEnd,
-            out int cancelledPairs)
+            out int cancelledPairs,
+            StageProgressReporter rep,
+            string progressStage)
         {
             SweepStatus status;
             string error;
-            DMesh3 cycle = build_segment_range_cycle_no_fail_state(verts, tris, path, segStart, segEnd, out cancelledPairs, out status, out error);
+            DMesh3 cycle = build_segment_range_cycle_no_fail_state(verts, tris, path, segStart, segEnd, out cancelledPairs, out status, out error, rep, progressStage);
             if (cycle == null) {
                 fail(status, error);
                 return null;
@@ -757,7 +882,9 @@ namespace g3
             int segEnd,
             out int cancelledPairs,
             out SweepStatus status,
-            out string error)
+            out string error,
+            StageProgressReporter rep = null,
+            string progressStage = null)
         {
             cancelledPairs = 0;
             status = SweepStatus.Success;
@@ -771,6 +898,14 @@ namespace g3
                 status = SweepStatus.BudgetExceeded;
                 error = "sweep 2-cycle exceeded MaxCycleEntries (" + maxEntries + ")";
                 return null;
+            }
+            if (rep != null && progressStage != null) {
+                rep.BeginStage(progressStage, steps);
+                if (is_cancelled()) {
+                    status = SweepStatus.Cancelled;
+                    error = "cancelled";
+                    return null;
+                }
             }
             bool trackGroups = TrackSegmentGroups;
             long capHint = maxEntries > 0 ? Math.Min(maxEntries, 1000000L) : 1000000L;
@@ -894,6 +1029,14 @@ namespace g3
                     if (OverBudget(out status, out error))
                         return null;
                 }
+                if (rep != null && progressStage != null) {
+                    rep.ReportUnits(progressStage, r + 1, steps);
+                    if (is_cancelled()) {
+                        status = SweepStatus.Cancelled;
+                        error = "cancelled";
+                        return null;
+                    }
+                }
                 Vector3d[] swap = p0;
                 p0 = p1;
                 p1 = p2;
@@ -904,7 +1047,7 @@ namespace g3
             if (OverBudget(out status, out error))
                 return null;
 
-            var outMesh = new DMesh3();
+            var outMesh = DMesh3.WithoutNormals();
             if (trackGroups)
                 outMesh.EnableTriangleGroups();
             int kept = 0;
@@ -1110,7 +1253,7 @@ namespace g3
 
         static DMesh3 build_unwelded_mesh(Vector3d[] verts, List<Index3i> tris)
         {
-            var mesh = new DMesh3();
+            var mesh = DMesh3.WithoutNormals();
             for (int i = 0; i < tris.Count; ++i) {
                 Index3i t = tris[i];
                 int ia = mesh.AppendVertex(verts[t.a]);
@@ -1123,7 +1266,7 @@ namespace g3
 
         static DMesh3 build_unwelded_mesh_shifted(Vector3d[] verts, List<Index3i> tris, Vector3d shift, int groupId = -1)
         {
-            var mesh = new DMesh3();
+            var mesh = DMesh3.WithoutNormals();
             if (groupId >= 0)
                 mesh.EnableTriangleGroups();
             for (int i = 0; i < tris.Count; ++i) {

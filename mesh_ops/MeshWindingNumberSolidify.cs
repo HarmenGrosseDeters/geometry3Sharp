@@ -90,7 +90,7 @@ namespace gs
         public const string SelfIntersectingResult = "result self-intersects: walls thinner than the cell size";
 
         /// <summary>
-        /// "" or NestingAmbiguous, EmptyResult or SelfIntersectingResult after the last Compute(): the reason of a refusal because of the nesting of the input, of an empty result of an input with volume, or of a result that self-intersects at the cell and at half of it; the other failures (see Compute()) leave it empty
+        /// "", NestingAmbiguous, EmptyResult, SelfIntersectingResult or "cancelled" (CancelF ended Compute() or FinishPostProcess()) after the last Compute(): the reason of a refusal because of the nesting of the input, of an empty result of an input with volume, or of a result that self-intersects at the cell and at half of it; the other failures (see Compute()) leave it empty
         /// </summary>
         public string ResultReason { get; private set; } = "";
 
@@ -163,6 +163,8 @@ namespace gs
         /// the cell (8 times the nodes, within the grid limits) once, and if that one self-intersects too, or does not fit, Compute() returns
         /// false with ResultReason SelfIntersectingResult and no Result. If the grid was padded in front of an opening and the one at
         /// half the cell would have more than 64 million nodes (several GB), there is no second run. False: the contour is not checked (the earlier behaviour, bit for bit).
+        /// With coordinates beyond a million cells, corners of crossing triangles are first moved by at most 1/1000 of the cell, up to
+        /// three times, before a result is refused; if that leaves no crossing, the result is returned.
         /// Not with StopIfSelfIntersecting, whose caller handles the intersections.
         /// </summary>
         public bool RetryOnSelfIntersections = true;
@@ -295,10 +297,18 @@ namespace gs
         /// <returns>
         /// false if the input is empty, CellSize is NaN or infinite, the cell size is not positive, the grid (or
         /// octree depth) would be too large for the cell size, the nesting of the input is ambiguous (MinVolumeIoU, ResultReason
-        /// NestingAmbiguous), the result self-intersects at the cell and at half of it (SelfIntersectingResult), or the computation was cancelled, with Result null
+        /// NestingAmbiguous), the result self-intersects at the cell and at half of it, also after the small move far from the origin (see RetryOnSelfIntersections; SelfIntersectingResult), or the computation was cancelled, with Result null
         /// (also after an earlier success); true otherwise.
         /// </returns>
         public bool Compute()
+        {
+            bool ok = compute_framed();
+            if (ok == false && cancelSeen)
+                ResultReason = "cancelled";
+            return ok;
+        }
+
+        bool compute_framed()
         {
             // always on a copy scaled by a power of two to an extent in [1, 2) (exact; an extent that is already in [1, 2) is used as it
             // is): the grid takes a float cell size (infinite above 3e38, 0 below 1e-45), the squares of lengths overflow, and the
@@ -497,6 +507,7 @@ namespace gs
             // an empty result. Result is set after this last poll, so a CancelF that throws there leaves no result either
             if (Cancelled())
                 return false;
+            bool parted = false;
             if (RetryOnSelfIntersections && StopIfSelfIntersecting == false && (knownFree == false || CleanupResult)) {      // (a contour that is free can get intersections from the cleanup: 38498, #2665)
                 bool intersects = processed != null && (SelfIntersectionVerdictForTests != null ? SelfIntersectionVerdictForTests(processed, retryDepth) : MeshRepairMetrics.HasSelfIntersections(processed));
                 end_phase("selfint");
@@ -504,18 +515,23 @@ namespace gs
                     // (8 times the nodes: a padded grid can be too large for it; not found to help there either)
                     long retryLimit = PaddedRetryNodeLimitForTests > 0 ? PaddedRetryNodeLimitForTests : MaxPaddedRetryNodes;
                     if (retryDepth > 0 || 8 * paddedNodes > retryLimit) {
-                        ResultReason = SelfIntersectingResult;
-                        return false;
+                        // the last chance before a refusal
+                        parted = part_touching_sheets(processed, cellSize);
+                        if (parted == false) {
+                            ResultReason = SelfIntersectingResult;
+                            return false;
+                        }
+                    } else {
+                        // once more at half the cell; the nested call refuses if that one self-intersects too or does not fit
+                        retryDepth = 1; retryCell = baseCell / 2;
+                        bool again;
+                        try { again = compute_unit(); }
+                        finally { retryDepth = 0; retryCell = 0; }
+                        RetriedOnSelfIntersections = true;
+                        if (!again && Cancelled() == false && ResultReason == "")
+                            ResultReason = SelfIntersectingResult;
+                        return again;
                     }
-                    // once more at half the cell; the nested call refuses if that one self-intersects too or does not fit
-                    retryDepth = 1; retryCell = baseCell / 2;
-                    bool again;
-                    try { again = compute_unit(); }
-                    finally { retryDepth = 0; retryCell = 0; }
-                    RetriedOnSelfIntersections = true;
-                    if (!again && Cancelled() == false && ResultReason == "")
-                        ResultReason = SelfIntersectingResult;
-                    return again;
                 }
             }
             // an input with volume that gives nothing is thinner than the cells (#1831): not a success
@@ -525,11 +541,56 @@ namespace gs
             }
             Result = processed;
             // the result is the certified contour only without the cleanup and the reduction
-            bool postProcessed = CleanupResult || ReduceTolerance > 0;
+            bool postProcessed = CleanupResult || ReduceTolerance > 0 || parted;
             TopologyCertified = ContourTopologyCertified && !postProcessed;
             if (ContourTopologyCertified && postProcessed)
                 TopologyCertificateStatus = ContouringCertificateStatus.PostProcessing;
             return true;
+        }
+
+        /// <summary>
+        /// Two sheets of the contour can touch or nearly touch. Far from the origin, rounding then makes them cross, and a shape
+        /// was refused only for where it stands. Only there (coordinates beyond a million cells): moves the corners of the crossing
+        /// triangles a little (at most 1/1000 of the cell, three times at most) towards their neighbours, which lie on their own
+        /// sheet. Returns true, with the mesh changed, if that leaves no self-intersection.
+        /// </summary>
+        internal static bool part_touching_sheets(DMesh3 mesh, double cellSize)
+        {
+            const int MaxPairs = 1000;          // more than this is not a matter of rounding
+            AxisAlignedBox3d box = mesh.CachedBounds;
+            if (Math.Max(box.Min.Abs.MaxAbs, box.Max.Abs.MaxAbs) <= 1e6 * cellSize)
+                return false;                   // near the origin a crossing is in the shape, not in the rounding
+            for (int round = 0; round <= 3; ++round) {
+                List<Index2i> crossing = MeshRepairMetrics.self_intersection_pairs(mesh, MaxPairs);
+                if (crossing.Count == 0)
+                    return round > 0;
+                if (round == 3 || crossing.Count >= MaxPairs)
+                    return false;
+                var corners = new HashSet<int>();
+                foreach (Index2i pair in crossing) {
+                    foreach (int t in new[] { pair.a, pair.b }) {
+                        Index3i tri = mesh.GetTriangle(t);
+                        corners.Add(tri.a);
+                        corners.Add(tri.b);
+                        corners.Add(tri.c);
+                    }
+                }
+                var moved = new List<(int v, Vector3d p)>();
+                foreach (int v in corners) {
+                    Vector3d p = mesh.GetVertex(v), sum = Vector3d.Zero;
+                    int n = 0;
+                    foreach (int w in mesh.VtxVerticesItr(v)) {
+                        sum += mesh.GetVertex(w) - p;
+                        ++n;
+                    }
+                    double length = n > 0 ? sum.Length / n : 0;
+                    if (length > 0)
+                        moved.Add((v, p + (sum / n) * Math.Min(1, 1e-3 * cellSize / length)));
+                }
+                foreach (var (v, p) in moved)       // (after all targets are known: the order does not matter)
+                    mesh.SetVertex(v, p);
+            }
+            return false;
         }
 
         /// <summary>
@@ -554,7 +615,7 @@ namespace gs
             bool empty = cancelled == false && (finished == null || finished.TriangleCount == 0) && has_volume(Mesh, MeshRepairMetrics.TriangleBounds(Mesh));
             if (cancelled || empty) {
                 Result = null;
-                if (empty) ResultReason = EmptyResult;
+                ResultReason = cancelled ? "cancelled" : EmptyResult;
                 StoppedOnSelfIntersections = false;
                 return;
             }
@@ -620,10 +681,11 @@ namespace gs
             // bulges further out and was cut off there: where a node on the border of the grid is still inside, pad the
             // grid (by unreferenced vertices, whole cells below the first one so the nodes stay where they are) and redo.
             // A bulge reaches about the size of the opening: at most twice the longest side of the mesh is added on each
-            // side. How far it reaches is first looked up on a grid of 4 times the cell. No padding for a closed mesh, which
-            // has no opening (only rough winding numbers at a tiny iso value reach its grid border), nor for an iso value of 0
+            // side. How far it reaches is first looked up on a grid of 4 times the cell. No padding for a closed mesh, whose winding
+            // number is 0 outside (unless some of its triangles run the other way: then the surface bulges there as in front of an opening;
+            // only rough winding numbers at a tiny iso value reach its grid border), nor for an iso value of 0
             // or less, where the outside is inside.
-            double cap = WindingIso > 0 && !Mesh.IsClosed() ? Math.Max(8, Math.Ceiling(2 * (high - low).MaxAbs / cellSize)) : 0;
+            double cap = WindingIso > 0 && !(Mesh.IsClosed() && ExactMeshBoolean.IsWindingClosed(Mesh)) ? Math.Max(8, Math.Ceiling(2 * (high - low).MaxAbs / cellSize)) : 0;
             MeshWindingNumberGrid mwn;
             int evaluations = 0, nextPadding = 0;
             for (int padding = 0; ; padding = nextPadding) {

@@ -36,6 +36,62 @@ namespace g3
             return tNearID;
         }
 
+        /// <summary> FindNearestHitTriangle(ray) != DMesh3.InvalidID, but the search ends at the first triangle that the ray hits </summary>
+        internal bool HitsAnyTriangle(Ray3d ray)
+        {
+            int hit = DMesh3.InvalidID;
+            return HitsAnyTriangle(ray, ref hit);
+        }
+
+        /// <summary> HitsAnyTriangle(ray), with the triangle found in hit. The one that hit has before is asked first: rays beside each other are mostly stopped by the same one </summary>
+        internal bool HitsAnyTriangle(Ray3d ray, ref int hit)
+        {
+            if (mesh_timestamp != mesh.ShapeTimestamp)
+                throw new Exception("DMeshAABBTree3.HitsAnyTriangle: mesh has been modified since tree construction");
+            if (ray.Direction.IsNormalized == false)
+                throw new Exception("DMeshAABBTree3.HitsAnyTriangle: ray direction is not normalized");
+            Vector3d d = ExactRayTriangle.LineDirection(ray.Origin, ray.Direction);
+            return (hit != DMesh3.InvalidID && hits_triangle(hit, ref ray, ref d)) || hits_any_triangle(root_index, ref ray, ref d, ref hit);
+        }
+
+        bool hits_triangle(int tid, ref Ray3d ray, ref Vector3d lineDirection)
+        {
+            if (TriangleFilterF != null && TriangleFilterF(tid) == false)
+                return false;
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            mesh.GetTriVertices(tid, ref a, ref b, ref c);
+            // (a parameter of double.MaxValue or more is no hit for FindNearestHitTriangle either)
+            return IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref a, ref b, ref c, out double t) && t < double.MaxValue;
+        }
+
+        bool hits_any_triangle(int iBox, ref Ray3d ray, ref Vector3d lineDirection, ref int hit)
+        {
+            int idx = box_to_index[iBox];
+            if (idx < triangles_end) {
+                int num_tris = index_list[idx];
+                for (int i = 1; i <= num_tris; ++i)
+                    if (hits_triangle(index_list[idx + i], ref ray, ref lineDirection)) {
+                        hit = index_list[idx + i];
+                        return true;
+                    }
+                return false;
+            }
+            int first = index_list[idx];
+            if (first < 0) {
+                first = -first - 1;
+                return box_ray_intersect_t(first, ray) <= double.MaxValue && hits_any_triangle(first, ref ray, ref lineDirection, ref hit);
+            }
+            first -= 1;
+            int second = index_list[idx + 1] - 1;
+            double t1 = box_ray_intersect_t(first, ray), t2 = box_ray_intersect_t(second, ray);
+            if (t2 < t1) {
+                (first, second) = (second, first);
+                (t1, t2) = (t2, t1);
+            }
+            return t1 <= double.MaxValue && hits_any_triangle(first, ref ray, ref lineDirection, ref hit)
+                || t2 <= double.MaxValue && hits_any_triangle(second, ref ray, ref lineDirection, ref hit);
+        }
+
         protected void find_hit_triangle(int iBox, ref Ray3d ray, ref double fNearestT, ref int tID)
         {
             Vector3d d = ExactRayTriangle.LineDirection(ray.Origin, ray.Direction);

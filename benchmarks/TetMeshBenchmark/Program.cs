@@ -49,21 +49,21 @@ static class Program
             foreach (var kv in args.Length > 3 && args[3] == "hard" ? Stuffing.HardInputs() : Procedural()) Wrap(kv.Key, kv.Value, ra, ro);
         } else if (mode == "file") {
             double ra = args.Length > 2 ? double.Parse(args[2], Inv) : 20, ro = args.Length > 3 ? double.Parse(args[3], Inv) : 600;
-            var mesh = StandardMeshReader.ReadMesh(args[1]);
+            var mesh = StandardMeshReader.ReadMergedMesh(args[1]);
             Header();
             Wrap(System.IO.Path.GetFileName(args[1]), mesh, ra, ro);
         } else if (mode == "export") {          // export <mesh> <out.mesh|out.msh> [relativeAlpha] [relativeOffset]: the wrap's inside cells as a tet file
             double ra = args.Length > 3 ? double.Parse(args[3], Inv) : 20, ro = args.Length > 4 ? double.Parse(args[4], Inv) : 600;
-            var w = new MeshAlphaWrap(StandardMeshReader.ReadMesh(args[1])) { RelativeAlpha = ra, RelativeOffset = ro, CenterInput = false };
+            var w = new MeshAlphaWrap(StandardMeshReader.ReadMergedMesh(args[1])) { RelativeAlpha = ra, RelativeOffset = ro, CenterInput = false };
             if (!w.Compute()) { Console.Error.WriteLine("wrap failed: " + w.Status); return 2; }
             TetFiles.Write(w.ExtractTetMesh(), args[2]);
         } else if (mode == "eval") {            // eval <tet file .mesh|.msh> <input mesh> [name] [time_s] [threads]: a tet mesh of another mesher
             Console.WriteLine(TetFiles.Header);
             Console.WriteLine(TetFiles.Evaluate(args.Length > 3 ? args[3] : System.IO.Path.GetFileName(args[1]), TetFiles.Read(args[1]),
-                StandardMeshReader.ReadMesh(args[2]), args.Length > 4 ? args[4] : "", args.Length > 5 ? args[5] : ""));
+                StandardMeshReader.ReadMergedMesh(args[2]), args.Length > 4 ? args[4] : "", args.Length > 5 ? args[5] : ""));
         } else if (mode == "ours") {            // ours <mesh> [relativeAlpha] [relativeOffset]: the stage-0 path (wrap + inside cells), timed, same row as eval
             double ra = args.Length > 2 ? double.Parse(args[2], Inv) : 20, ro = args.Length > 3 ? double.Parse(args[3], Inv) : 600;
-            DMesh3 input = StandardMeshReader.ReadMesh(args[1]);
+            DMesh3 input = StandardMeshReader.ReadMergedMesh(args[1]);
             string name = System.IO.Path.GetFileName(args[1]);
             var sw = Stopwatch.StartNew();
             var w = new MeshAlphaWrap(input) { RelativeAlpha = ra, RelativeOffset = ro, CenterInput = false };
@@ -85,7 +85,7 @@ static class Program
             string src = args.Length > 1 ? args[1] : "proc";
             double ra = args.Length > 2 ? double.Parse(args[2], Inv) : 20, ro = args.Length > 3 ? double.Parse(args[3], Inv) : 600;
             var inputs = src == "proc" ? Procedural().ToList()
-                : new List<KeyValuePair<string, DMesh3>> { new KeyValuePair<string, DMesh3>(System.IO.Path.GetFileName(src), StandardMeshReader.ReadMesh(src)) };
+                : new List<KeyValuePair<string, DMesh3>> { new KeyValuePair<string, DMesh3>(System.IO.Path.GetFileName(src), StandardMeshReader.ReadMergedMesh(src)) };
             Console.WriteLine(TetFiles.Header + ",status,wrap_s,refine_s,us_per_tet,counts");
             foreach (var kv in inputs) {
                 var sw = Stopwatch.StartNew();

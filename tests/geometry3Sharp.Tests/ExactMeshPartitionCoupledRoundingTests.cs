@@ -894,7 +894,8 @@ namespace geometry3Sharp.Tests
                 StrictRounding = strictRounding,
                 TrackFaceProvenance = true,
                 EnableCoupledEscalation = true,
-                ForceEscalationBuildFailureForTest = true
+                ForceEscalationBuildFailureForTest = true,
+                WithoutTinySpotsForTest = true      // (it makes the scene clean)
             };
             bool okFail = buildFail.Compute();
             Assert.Equal(okBase, okFail);

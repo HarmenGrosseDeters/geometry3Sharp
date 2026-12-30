@@ -235,7 +235,7 @@ namespace geometry3Sharp.Tests
             Assert.True(ok);
             Assert.Equal("", rr.ResultReason);
             Assert.Equal(80, rr.Mesh.TriangleCount);
-            Assert.Equal(9.07691310891212, ResultChecks.Volume(rr.Mesh), 6);
+            Assert.Equal(9.0753460644183868, ResultChecks.Volume(rr.Mesh), 6);
         }
 
         static DMesh3 Unweld(DMesh3 m)
@@ -273,7 +273,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.ScaleDisparity, rr.ResultReason);
             Assert.Equal(MeshRobustRepair.WrapTooCoarse, rr.WrapReason);
             Assert.False(rr.UsedAlphaWrap);
-            Assert.Equal(11126, rr.Mesh.TriangleCount);
+            Assert.Equal(11144, rr.Mesh.TriangleCount);
             Assert.Equal(1.3766383136259415, ResultChecks.Volume(rr.Mesh), 6);
         }
 

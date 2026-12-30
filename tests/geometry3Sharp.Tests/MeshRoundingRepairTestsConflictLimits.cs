@@ -216,9 +216,12 @@ namespace geometry3Sharp.Tests
             try { return f(); } finally { MeshRoundingRepair.NoConflictSearchOnThisThread = false; }
         }
 
+        // (the cure of the rounding leftovers, on by default (#4491), answers this input too)
+        static readonly Action<ExactMeshBoolean> NoLeftoverCure = b => b.RoundingLeftoverCure = false;
+
         static SolidBooleanPipeline Pipeline(SolidBooleanPipeline.AutomaticStepModes? steps = null, Action<ExactMeshBoolean> configure = null)
         {
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Input() }, ExactMeshBoolean.Operations.Union) { ConfigureBoolean = configure };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Input() }, ExactMeshBoolean.Operations.Union) { RepairOnRefusal = false, ConfigureBoolean = configure };
             if (steps != null)
                 p.AutomaticSteps = steps.Value;
             p.Compute();
@@ -239,7 +242,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Pipeline_WithoutTheGrid_IsAnsweredByTheStage_AfterTheFailure()
         {
-            SolidBooleanPipeline off = Without(() => Pipeline(SolidBooleanPipeline.AutomaticStepModes.None)), on = Pipeline(SolidBooleanPipeline.AutomaticStepModes.None);
+            SolidBooleanPipeline off = Without(() => Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, NoLeftoverCure)), on = Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, NoLeftoverCure);
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, off.Status);
             Assert.True(on.Status == SolidBooleanPipeline.PipelineStatus.Success, on.Error);
             Assert.Equal("", on.Error ?? "");
@@ -264,7 +267,7 @@ namespace geometry3Sharp.Tests
         {
             // the second run stops at a budget of one piece: its status, error and report are not those of the call
             int booleans = 0;
-            SolidBooleanPipeline p = Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, b => { if (++booleans > 1) b.MaxPieces = 1; });
+            SolidBooleanPipeline p = Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, b => { NoLeftoverCure(b); if (++booleans > 1) b.MaxPieces = 1; });
             Assert.Equal(2, booleans);
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, p.Status);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
@@ -274,7 +277,7 @@ namespace geometry3Sharp.Tests
             SolidBooleanRouteStep step = p.Report.Route.Single(s => s.Name == "ConflictSearch");
             Assert.Contains("failed too", step.Change);
             Assert.Contains("BudgetExceeded", step.Change);
-            SolidBooleanPipeline off = Without(() => Pipeline(SolidBooleanPipeline.AutomaticStepModes.None));
+            SolidBooleanPipeline off = Without(() => Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, NoLeftoverCure));
             Assert.Equal(off.Error, p.Error);
             // (the report is the one of the first run: every field but the times)
             foreach (System.Reflection.FieldInfo f in typeof(SolidBooleanReport).GetFields().Where(f => f.FieldType.IsValueType && f.Name.EndsWith("Milliseconds") == false))
@@ -297,7 +300,7 @@ namespace geometry3Sharp.Tests
             DMesh3 tool = new TrivialBox3Generator { Box = new Box3d(b.Center, new Vector3d(h, h, h)) }.Generate().MakeDMesh();
             tool.RemoveTriangle(0);
             var p = new SolidBooleanPipeline(input, tool, ExactMeshBoolean.Operations.Difference) {
-                AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair
+                RepairOnRefusal = false, AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair
             };
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(new[] { "SheetRole", "Fallback", "InputRepair", "ConflictSearch", "InputRepair" }, p.Report.Route.Select(s => s.Name));
@@ -319,7 +322,7 @@ namespace geometry3Sharp.Tests
             sheet.AppendTriangle(0, 2, 3);
             var skipped = new List<bool>();
             var p = new SolidBooleanPipeline(input, sheet, ExactMeshBoolean.Operations.Union) {
-                AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, InputRepair = SolidBooleanPipeline.InputRepairModes.ThickenOpenSheet, OpenSheetHalfThickness = h / 4,
+                RepairOnRefusal = false, AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, InputRepair = SolidBooleanPipeline.InputRepairModes.ThickenOpenSheet, OpenSheetHalfThickness = h / 4,
                 SheetOffsetSetupForTests = m => skipped.Add(m.SkipConflictRun)
             };
             Assert.True(p.Compute(), p.Error);
@@ -343,6 +346,7 @@ namespace geometry3Sharp.Tests
                 { "MeshRobustRepairHollows.cs", 1 },        // an unclean cut is dropped, and the repair goes on with the result before it
                 { "SolidBooleanPipeline.Batch.cs", 2 },     // set after ConfigureBoolean
                 { "TetMeshFidelity.cs", 2 },                // only its volume is used; an unclean intersection gives NaN, and the wrap runs. The other is ExactMeshBoolean.Resolve with a cancel, a direct call too
+                { "TetMeshFidelity.Solid.cs", 1 },          // only its parts and holes are counted and distances to it measured; an unclean union is the answer "not known"
             };
             var found = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var off = new List<string>();
@@ -362,7 +366,7 @@ namespace geometry3Sharp.Tests
             }
             Assert.Equal(byDefault, found);
             off.Sort(StringComparer.Ordinal);
-            Assert.Equal(new[] { "ExactMeshMinkowskiSum.PatchSweep.cs", "MeshConvexDecomposition.Merge.cs", "MeshRobustRepair.cs", "MeshRobustRepairCompletion.cs", "MeshSheetExtension.cs" }, off);
+            Assert.Equal(new[] { "ExactMeshMinkowskiSum.PatchSweep.cs", "MeshConvexDecomposition.Merge.cs", "MeshRobustRepairCompletion.cs", "MeshRobustRepairExactResolve.cs", "MeshSheetExtension.cs" }, off);
         }
 #endif
 
@@ -372,7 +376,7 @@ namespace geometry3Sharp.Tests
             // on the last run a closed box that holds the whole input is subtracted: a clean result without a triangle
             int booleans = 0;
             DMesh3 big = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(1e8, 1e8, 1e8)) }.Generate().MakeDMesh();
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Input(), new DMesh3() }, ExactMeshBoolean.Operations.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Input(), new DMesh3() }, ExactMeshBoolean.Operations.Difference) { RepairOnRefusal = false, AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
             p.ConfigureBoolean = b => { if (++booleans == 2) b.Meshes[1] = big; };
             Assert.False(p.Compute());
             Assert.Equal(2, booleans);

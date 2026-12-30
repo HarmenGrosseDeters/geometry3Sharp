@@ -560,7 +560,7 @@ namespace geometry3Sharp.Tests
             Assert.True(forced.Compute(), forced.Error);
             AssertSolid(forced);
             Assert.True(forced.Result.HasTriangleGroups);
-            Assert.Contains(forced.Report.Route, r => r.Name == "BatchUnion" && r.Change.Contains("Morton-ordered batches"));
+            Assert.Contains(forced.Report.Route, r => r.Name == "BatchUnion" && r.Change.Contains("Batches in input order"));
 
             Dictionary<int, double> areasOff = GroupAreaMap(off.Result);
             Dictionary<int, double> areasForced = GroupAreaMap(forced.Result);
@@ -617,14 +617,14 @@ namespace geometry3Sharp.Tests
             meshes[flipIndex].ReverseOrientation();
 
             var refused = new SolidBooleanPipeline(meshes, U) {
-                BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched
+                RepairOnRefusal = false, BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched
             };
             Assert.False(refused.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, refused.Status);
             Assert.True(refused.Report.InsideOutCells > 0);
 
             var allowed = new SolidBooleanPipeline(meshes, U) {
-                BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched,
+                RepairOnRefusal = false, BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched,
                 AllowInsideOutInputs = true
             };
             Assert.True(allowed.Compute(), allowed.Error);
@@ -1217,7 +1217,7 @@ namespace geometry3Sharp.Tests
             flipA.ReverseOrientation();
             DMesh3 goodB = Box(new Vector3d(5, 0, 0), 1.0, 1);
             var opSlot0Bad = new ExactMeshBoolean(new List<DMesh3> { flipA, goodB }, U) {
-                CountInsideOutCells = true,
+                CountInsideOutCells = true, RefuseInsideOutInputs = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse
             };
             Assert.True(opSlot0Bad.Compute(), opSlot0Bad.Error);
@@ -1231,7 +1231,7 @@ namespace geometry3Sharp.Tests
 
             // Conversely, when raw input 2 on slot 1 IS inside-out, startIndex = 1 still reports "input 2"
             var opSlot1Bad = new ExactMeshBoolean(new List<DMesh3> { goodB, flipA }, U) {
-                CountInsideOutCells = true,
+                CountInsideOutCells = true, RefuseInsideOutInputs = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse
             };
             Assert.True(opSlot1Bad.Compute(), opSlot1Bad.Error);

@@ -122,12 +122,16 @@ namespace gs
             readonly double scale;
             public AxisAlignedBox3d Box = AxisAlignedBox3d.Infinite;
             public bool LimitToBox;
-            public SeededReducer(DMesh3 m, QuadricError[] seed, Vector3d origin, double scale) : base(m) { this.seed = seed; this.origin = origin; this.scale = scale; }
+            // (the vertices held here are the cuts, not the caller's, and every collapse checks the error of its real point: ranking by that point
+            // brings nothing, on 42 reductions of 5 real models neither fewer triangles nor a smaller distance, and would change every result, #4663)
+            public SeededReducer(DMesh3 m, QuadricError[] seed, Vector3d origin, double scale) : base(m)
+            { this.seed = seed; this.origin = origin; this.scale = scale; CostConstrainedPoint = false; ErrorSamples = 0; }
 
             protected override void InitializeVertexQuadrics()
             {
                 quadricOrigin = origin;
                 quadricScale = scale;
+                set_reach_box();
                 vertQuadrics = new QuadricError[mesh.MaxVertexID];
                 Array.Copy(seed, vertQuadrics, Math.Min(seed.Length, vertQuadrics.Length));
             }
@@ -194,7 +198,7 @@ namespace gs
         static bool config_prevents_si(Action<Reducer> cfg)
         {
             if (cfg == null) return false;
-            var p = new Reducer(new DMesh3());
+            var p = new Reducer(DMesh3.WithoutNormals());
             cfg(p);
             return p.PreventSelfIntersections;
         }
@@ -211,7 +215,7 @@ namespace gs
             bool localizedReplay = false, Func<bool> cancelF = null, Reducer.LocalizedReplayStats[] slabStats = null)
         {
             int NT = m.MaxTriangleID;
-            var sub = new DMesh3();
+            var sub = DMesh3.WithoutNormals();
             var g2s = new Dictionary<int, int>();
             var s2g = new List<int>();
             var frozenSub = new HashSet<int>();
@@ -286,7 +290,7 @@ namespace gs
             HashSet<int> nextFrozenTris = null, List<int> nextS2G = null)
         {
             int NT = m.MaxTriangleID, K = boxes.Length;
-            var res = new DMesh3();
+            var res = DMesh3.WithoutNormals();
             var gmap = new Dictionary<int, int>();
             var resQ = new List<QuadricError>();
             var resN = new List<Vector3d>();
@@ -516,7 +520,7 @@ namespace gs
             // the deviations of the rounds would add up (issue #747). One tree, built on first use, only read
             // (a copy only if Configure sets a MaxDeviation: probed on an empty Reducer. A Configure that sets MaxDeviation for some
             // Reducers only gets no shared reference: each of those measures from its own start mesh, as before)
-            var probe = new Reducer(new DMesh3());
+            var probe = new Reducer(DMesh3.WithoutNormals());
             Configure?.Invoke(probe);
             DMesh3 reference = (probe.MaxDeviation > 0 && probe.HasDeviationReference == false) ? new DMesh3(m) : null;
             var referenceTree = new Lazy<DMeshAABBTree3>(() => new DMeshAABBTree3(reference, true), System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
@@ -600,7 +604,7 @@ namespace gs
             DMesh3 m = snap.Input;
             int NT = m.MaxTriangleID;
             AxisAlignedBox3d outerBox = snap.Boxes[k];
-            var sub = new DMesh3();
+            var sub = DMesh3.WithoutNormals();
             var g2s = new Dictionary<int, int>();
             var s2gList = new List<int>();
             var outerFrozen = new HashSet<int>();

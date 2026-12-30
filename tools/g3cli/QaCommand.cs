@@ -40,6 +40,7 @@ namespace g3cli
             c.Params.Add(new Param("exact_resolve", ParamType.Boolean, "robust: resolve self-intersections exactly before solidify") { Default = true });
             c.Params.Add(new Param("safe_rounding", ParamType.Boolean, "robust: repair rounding self-intersections and slivers after exact resolve") { Default = true });
             c.Params.Add(new Param("alpha_wrap", ParamType.Boolean, "robust: last-resort alpha wrap fallback if solidify fails or is not clean") { Default = true });
+            c.Params.Add(new Param("wrap_input", ParamType.String, "robust: which files get the alpha wrap of the file as it is in place of a repair (MeshRobustRepair.WrapInput): none, filled_spaces (the grid step filled a large open space, eg an attic), surface_files (these, and files that are mostly surfaces without thickness), surface_files_and_failures (these, and files whose repair is refused or loses surface). The wrap is an outer shape around the surfaces, not a repair") { Default = "filled_spaces", Enum = WrapInputs });
             c.Params.Add(new Param("deviation_sign", ParamType.String, "sign method for MeshDeviation against the input") {
                 Default = "winding_number", Enum = new[] { "winding_number", "exact_winding_number", "pseudo_normal", "unsigned" }
             });
@@ -149,6 +150,7 @@ namespace g3cli
                     ExactResolve = args.Bool("exact_resolve"),
                     SafeRounding = args.Bool("safe_rounding"),
                     AlphaWrapFallback = args.Bool("alpha_wrap"),
+                    WrapInput = WrapInputOf(args.String("wrap_input")),
                     MeasureResultVolumeIoU = true,
                     CancelF = () => args.Cancellation.IsCancellationRequested,
                 };
@@ -210,6 +212,7 @@ namespace g3cli
                     if (lost != "") warnings.Add(lost);
                     if (repair.InputWrapReason != "") warnings.Add(WrapWarning(repair));
                 }
+                if (repair.NextStep != "") warnings.Add(NextStepText(repair));
                 repairActions["result_reason"] = resultReason;
                 repairActions["result_code"] = ReasonCode(repair.ResultReason);
                 repairActions["exact_resolve_rounding"] = RoundingInfo(repair.ExactResolveRounding);
@@ -568,6 +571,7 @@ namespace g3cli
         internal static MeshAutoRepair CreateQaAutoRepair(DMesh3 working, CancellationToken cancel)
         {
             return new MeshAutoRepair(working) {
+                CheckSelfIntersections = false,   // qa checks the result itself
                 Progress = new ProgressCancel(() => cancel.IsCancellationRequested),
             };
         }

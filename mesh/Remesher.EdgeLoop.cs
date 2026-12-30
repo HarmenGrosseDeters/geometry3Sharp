@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -43,6 +43,11 @@ namespace g3 {
             int new_eid = (cur_eid + nPrime) % nMaxEdgeID;
             bDone = (new_eid == 0);
             return new_eid;
+        }
+
+        internal virtual int progress_edge_count()
+        {
+            return nMaxEdgeID;
         }
 
 
@@ -130,17 +135,60 @@ namespace g3 {
                     iKeep = a; iCollapse = b;
                     vNewPos = vA;
                 } else if (KeepNarrowGaps) {
-                    vNewPos = vB;
-                    // a vertex on a knife edge stays: the one beside it goes instead. (Most collapses fail in both directions, which costs less to see than the edge)
-                    nearTested = collapse_stays_near(a, b, ref vB, maxEdgeLen);
-                    if (nearTested == false && collapse_stays_near(b, a, ref vA, maxEdgeLen) == false)
+                    // either end may go. Where both collapses are allowed, the end stays whose edges come out shorter. (With one fixed end to stay, a short edge
+                    // would be left wherever that collapse is refused, although the other one is allowed.) By a clear margin: in an even mesh both are often equal,
+                    // and the last digits would choose
+                    bool aCanGo = collapse_stays_near(a, b, ref vB, maxEdgeLen), bCanGo = collapse_stays_near(b, a, ref vA, maxEdgeLen);
+                    if (aCanGo == false && bCanGo == false)
                         goto abort_collapse;
-                    if (GapRulesAtBends && on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
-                        iKeep = a; iCollapse = b;
-                        vNewPos = vA; nearTested = false;
+                    bool keepA = false;
+                    if (GapRulesAtBends) {
+                        keepA = aCanGo == false || (bCanGo && longest_edge_after(b, a, ref vA) < 0.999999 * longest_edge_after(a, b, ref vB));
+                        // a corner stays before a crease, a crease before the faces beside it. (The turn of
+                        // the triangles does not see it all: a tall triangle turns little when its short side moves off the crease)
+                        int creasesA = creases_at(mesh, a), creasesB = creases_at(mesh, b);
+                        if (creasesA != creasesB)
+                            keepA = creasesA > creasesB;
+                        // (among equals the short edges of a small step or of the rim of a thin plate would go one by one, and take its corners with them.
+                        // Not where edges bend both ways: on a noisy surface those are wrinkles, which would stay and keep their crossings)
+                        if ((keepA ? creasesB : creasesA) > 0 && bends_one_way(mesh, keepA ? b : a)
+                                && cut_squared(keepA ? b : a, keepA ? a : b, false) > MaxCut * MaxCut * minEdgeLen * minEdgeLen)
+                            goto abort_collapse;
                     }
+                    if (keepA) {
+                        iKeep = a; iCollapse = b;
+                    }
+                    vNewPos = keepA ? vA : vB;
+                    nearTested = keepA ? bCanGo : aCanGo;
                 } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
+
+                // a vertex on an open border stays before one inside, and a corner of the border before the rest of it
+                if (KeepOpenBorders && MeshIsClosed == false) {
+                    int borderA = border_rank(a), borderB = border_rank(b);
+                    if (collapse_to == a || collapse_to == b) {
+                        // (a constraint chose the end: it must not take the border away)
+                        if ((iCollapse == a ? borderA : borderB) > (mesh.IsBoundaryVertex(iKeep) ? 1 : 0))
+                            goto abort_collapse;
+                    } else if (borderA > borderB) {
+                        if (iKeep != a)
+                            nearTested = false;
+                        iKeep = a; iCollapse = b;
+                        vNewPos = vA;
+                    } else if (borderB > 0 && (borderB > borderA || KeepNarrowGaps == false)) {
+                        if (iKeep != b)
+                            nearTested = false;
+                        iKeep = b; iCollapse = a;
+                        vNewPos = vB;
+                    }
+                    // (now that either end may go, a bend of the border would go wherever one of the two collapses is allowed)
+                    if (KeepNarrowGaps && bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0
+                            && cut_squared(iCollapse, iKeep, true) > MaxCut * MaxCut * minEdgeLen * minEdgeLen)
+                        goto abort_collapse;
+                    // (the border may be cut short across a corner, but not through another piece of border there)
+                    if (bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0 && border_would_cross(iCollapse, iKeep))
+                        goto abort_collapse;
+                }
 
                 if (nearTested == false && collapse_stays_near(iCollapse, iKeep, ref vNewPos, maxEdgeLen) == false)
                     goto abort_collapse;
@@ -169,6 +217,9 @@ namespace g3 {
                 if (MinTriangleQuality > 0 && collapse_creates_feature_fold(a, b, iKeep, vNewPos, t0, t1))
                     goto abort_collapse;
 
+                if (KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && collapse_folds_over_neighbours(iCollapse, iKeep, ref vNewPos))
+                    goto abort_collapse;
+
                 if (PreventSelfIntersections && collapse_creates_intersection(a, b, iKeep, vNewPos)) {
                     SelfIntersectionsRejected++;
                     goto abort_collapse;
@@ -194,6 +245,7 @@ namespace g3 {
 				MeshResult result = mesh.CollapseEdge(iKeep, iCollapse, out collapseInfo);
 				if ( result == MeshResult.Ok ) {
 					mesh.SetVertex(iKeep, vNewPos);
+                    forget_folds_back(iKeep);
                     if (guardRemovedVertices != null && iCollapse < guardRemovedVertices.Length)
                         guardRemovedVertices[iCollapse] = true;
                     if (checkedRemovedVertices != null && iCollapse < checkedRemovedVertices.Length)
@@ -225,26 +277,8 @@ namespace g3 {
 			bool bTriedFlip = false;
 			if ( EnableFlips && (sweepOperations & Operations.Flip) != 0 && constraint.CanFlip && bIsBoundaryEdge == false ) {
 
-                // can we do this more efficiently somehow?
-                bool a_is_boundary_vtx = (MeshIsClosed) ? false : (bIsBoundaryEdge || mesh.IsBoundaryVertex(a));
-				bool b_is_boundary_vtx = (MeshIsClosed) ? false : (bIsBoundaryEdge || mesh.IsBoundaryVertex(b));
-				bool c_is_boundary_vtx = (MeshIsClosed) ? false : mesh.IsBoundaryVertex(c);
-				bool d_is_boundary_vtx = (MeshIsClosed) ? false :  mesh.IsBoundaryVertex(d);
-				int valence_a = mesh.GetVtxEdgeCount(a), valence_b = mesh.GetVtxEdgeCount(b);
-				int valence_c = mesh.GetVtxEdgeCount(c), valence_d = mesh.GetVtxEdgeCount(d);
-				int valence_a_target = (a_is_boundary_vtx) ? valence_a : 6;
-				int valence_b_target = (b_is_boundary_vtx) ? valence_b : 6;
-				int valence_c_target = (c_is_boundary_vtx) ? valence_c : 6;
-				int valence_d_target = (d_is_boundary_vtx) ? valence_d : 6;
-
-
-				// if total valence error improves by flip, we want to do it
-				int curr_err = Math.Abs(valence_a-valence_a_target) + Math.Abs(valence_b-valence_b_target)
-				                   + Math.Abs(valence_c-valence_c_target) + Math.Abs(valence_d-valence_d_target);
-				int flip_err = Math.Abs((valence_a-1)-valence_a_target) + Math.Abs((valence_b-1)-valence_b_target)
-				                   + Math.Abs((valence_c+1)-valence_c_target) + Math.Abs((valence_d+1)-valence_d_target);
-
-                bool bTryFlip = flip_err < curr_err;
+                // if total valence error improves by flip, we want to do it
+                bool bTryFlip = flip_improves_valence(a, b, c, d);
                 if (bTryFlip && (PreventNormalFlips || MinTriangleQuality > 0) && flip_inverts_normals(a, b, c, d, t0))
                     bTryFlip = false;
                 // ... or if a new triangle turns away from the surface around the edge (issue #1441). The flips below, for a
@@ -270,6 +304,9 @@ namespace g3 {
                 if (bTryFlip && KeepNarrowGaps && GapRulesAtBends && flip_turns_triangle(a, b, c, d))
                     bTryFlip = false;
 
+                if (bTryFlip && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && flip_folds_over_neighbours(a, b, c, d, t0, t1))
+                    bTryFlip = false;
+
                 if (bTryFlip && MinCollapseTriangleArea > 0 && flip_area_rejects(ref vA, ref vB, c, d))
                     bTryFlip = false;
 
@@ -293,6 +330,7 @@ namespace g3 {
                     COUNT_FLIPS++;
 					MeshResult result = mesh.FlipEdge(edgeID, out flipInfo);
 					if ( result == MeshResult.Ok ) {
+                        forget_folds_back(a); forget_folds_back(b); forget_folds_back(c); forget_folds_back(d);
                         if (PreventSelfIntersections)
                             update_triangle_grid(t0, t1);
                         DoDebugChecks();
@@ -322,12 +360,15 @@ namespace g3 {
 				if ( result == MeshResult.Ok ) {
                     if (PartOfVertex != null)
                         set_part_of_split(splitInfo.vNew, a, b, c);
+                    forget_folds_back(splitInfo.vNew);
                     Vector3d vMid = mesh.GetVertex(splitInfo.vNew);
                     update_after_split(edgeID, a, b, ref splitInfo);
                     if (PreventSelfIntersections)
                         check_split_vertex(splitInfo.vNew, vMid);
                     if (MaxDeviation > 0)
                         check_split_vertex_band(splitInfo.vNew, vMid);
+                    if (bIsBoundaryEdge)
+                        add_border_vertex(splitInfo.vNew);
                     OnEdgeSplit(edgeID, a, b, splitInfo);
                     DoDebugChecks();
 					return ProcessResult.Ok_Split;
@@ -349,21 +390,45 @@ namespace g3 {
         // (SeparateSweeps) triangle t of edge ab has an edge that is longer than ab and may not be split (eg a coarse fixed border), and the midpoint of ab
         // is so close to it that the triangle over it is poor (MinTriangleQuality). The edges beside such an edge stay too long however often they are split,
         // and each split halves the distance to it, until the triangles over it are flat
-        internal bool split_flattens_at_fixed_edge(int a, int b, int t)
+        internal bool split_flattens_at_fixed_edge(int a, int b, int t, int depth = 0)
         {
             if (constraints == null || t == DMesh3.InvalidID)
                 return false;
             Vector3d vA = mesh.GetVertex(a), vB = mesh.GetVertex(b), mid = 0.5 * (vA + vB);
             Index3i edges = mesh.GetTriEdges(t);
             for (int k = 0; k < 3; ++k) {
-                if (constraints.GetEdgeConstraint(edges[k]).CanSplit)
+                bool canSplit = constraints.GetEdgeConstraint(edges[k]).CanSplit;
+                if (canSplit && !(GradeFromFixedEdges && depth < GradeDepth))
                     continue;       // (ab itself, too)
                 Index2i ev = mesh.GetEdgeV(edges[k]);
                 Vector3d p = mesh.GetVertex(ev.a), q = mesh.GetVertex(ev.b);
-                if (p.DistanceSquared(q) > vA.DistanceSquared(vB) && TriangleQuality(ref p, ref q, ref mid) < MinTriangleQuality)
-                    return true;
+                if (!(p.DistanceSquared(q) > vA.DistanceSquared(vB) && TriangleQuality(ref p, ref q, ref mid) < MinTriangleQuality))
+                    continue;       // (ab itself, too)
+                if (canSplit) {
+                    Index2i et = mesh.GetEdgeT(edges[k]);
+                    if (split_flattens_at_fixed_edge(ev.a, ev.b, et.a == t ? et.b : et.a, depth + 1) == false)
+                        continue;
+                }
+                return true;
             }
             return false;
+        }
+
+        // An edge whose split is refused beside a fixed edge stays long too, and splits in the triangle on its other side only flatten that one, pass
+        // after pass. With this it counts as a fixed edge there, and so on for the next edges: the edges get longer towards the fixed one, and its
+        // neighbourhood keeps good triangles. The edges compared grow from step to step; GradeDepth bounds the steps
+        internal bool GradeFromFixedEdges = false;
+        const int GradeDepth = 32;
+
+        // the longest edge that v's neighbours have after the collapse of v onto its neighbour other, at p (squared)
+        double longest_edge_after(int v, int other, ref Vector3d p)
+        {
+            double longest = 0;
+            foreach (int nbr in mesh.VtxVerticesFast(v)) {
+                if (nbr != other)
+                    longest = Math.Max(longest, mesh.GetVertex(nbr).DistanceSquared(p));
+            }
+            return longest;
         }
 
         // (SeparateSweeps) an edge of the vertex that a collapse of ab leaves at vNewPos would be longer than maxEdgeLen
@@ -390,7 +455,7 @@ namespace g3 {
         /// and the split leaves a zero-length interior edge and two triangles of zero area that no later pass removes. The refused
         /// edge is tried again in the next pass, after flips and collapses. TerrainSafetyLines sets it.
         /// </summary>
-        public bool PreventCoincidentSplits = false;
+        internal bool PreventCoincidentSplits = false;
 
         // (#1921) the midpoint of the edge, in doubles (as DMesh3.SplitEdge), is the position of a vertex that the split would put an edge to:
         // an end of the edge or an opposite vertex. Near a cap (the opposite vertex c within rounding of the midpoint, eg 1e-3 long edges at

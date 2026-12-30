@@ -200,6 +200,29 @@ namespace g3
         // (contact: the corners are the vertices of a contact the rounding made, which a move of one of its points removes: as many other defects may stay)
         bool sample_defect(List<int> corners, Dictionary<int, List<int>> crossed, HashSet<int> bad, int from, int to, bool contact = false)
         {
+            if (sampleRemembers == false)
+                return sample_defect_core(corners, crossed, bad, from, to, contact);
+            string at = from + (contact ? "c " : " ") + string.Join(" ", corners);
+            if (sample_failed_before(at)) {
+                if (check)
+                    sample_check_failure(corners, crossed, bad, from, to, contact);
+                return false;
+            }
+            sampleRefusedFar = false;
+            sampleReach = AxisAlignedBox3d.Empty;
+            if (sample_defect_core(corners, crossed, bad, from, to, contact))
+                return true;
+            if (sampleRefusedFar == false && pairTests < samplePairTestsEnd) {
+                AxisAlignedBox3d region = sample_region(corners);
+                if (check && sampleReach.Min.x <= sampleReach.Max.x && region.Contains(sampleReach) == false)
+                    throw new InvalidOperationException("MeshRoundingRepair: a proposal reached out of the region of its defect");
+                sampleFailed[at] = new SampleFailure() { Region = region, Changes = sampleChanges.Count };
+            }
+            return false;
+        }
+
+        bool sample_defect_core(List<int> corners, Dictionary<int, List<int>> crossed, HashSet<int> bad, int from, int to, bool contact)
+        {
             sampleState = (ulong)from + 1;
             var starts = new List<int>();
             var ring = new List<int>();
@@ -212,6 +235,9 @@ namespace g3
                 sample_copies(v, sampleCopies);
                 v = sampleCopies[0];
                 if (seen.Add(v) == false || sampleCopies.TrueForAll(sample_movable) == false)
+                    return;
+                // (only the cure for open surfaces moves a point at an open edge)
+                if (samplePoints && moves_open_edges() == false && sampleCopies.Exists(Mesh.IsBoundaryVertex))
                     return;
                 double r;
                 if (samplePoints) {
@@ -242,7 +268,7 @@ namespace g3
                         add(n, false);
             }
             ring.Sort(conflict_order);
-            int most = Math.Min(JointSampleVertices, ring.Count);
+            int most = Math.Min(JointSampleVertices, ring.Count), smaller = sample_small_first() ? levels_to_ulp(ring, room) : 0;
             for (int i = from; i < to && (samplePoints || JointSampleProposals < JointSampleBudget) && pairTests < samplePairTestsEnd; ++i) {
                 int k = most < 2 ? 1 : 2 + i % (most - 1);
                 sample_clear();
@@ -254,7 +280,9 @@ namespace g3
                         chosen.Add(v);
                 }
                 foreach (int v in chosen) {
-                    double s = room[v] / (1 << sample_next(SearchSizes)) / (1 << 20);
+                    // (small moves first: from the last place up to the sizes of the other samples)
+                    int level = sample_next(SearchSizes) + (int)((long)smaller * (to - 1 - i) / (to - from));
+                    double s = room[v] / (1L << level) / (1 << 20);
                     int x = sample_next(1 << 20), y = sample_next(1 << 20), z = sample_next(1 << 20);
                     Vector3d p = Mesh.GetVertex(v) + s * new Vector3d(x - (1 << 19), y - (1 << 19), z - (1 << 19));
                     if (samplePoints)
@@ -269,6 +297,8 @@ namespace g3
                     }
                 }
                 JointSampleProposals++;
+                if (check && sampleRemembers)
+                    sample_note_reach();
                 if (samplePoints)
                     ExactPairTests += 1 + sampleTris.Count / OpenEdgeTrianglesPerTest;
                 // (the defects of the moved triangles now: the proposal must leave fewer)
@@ -291,8 +321,10 @@ namespace g3
                 if (mostCross < 0 || sample_crossings(mostCross) == false)
                     continue;
                 // (not over a separate part, and none to the wrong side of the surface: all moves as one step, #3463)
-                if (moves_to_wrong_side(sampleAt, sampleTris))
+                if (moves_to_wrong_side(sampleAt, sampleTris)) {
+                    sampleRefusedFar = true;
                     continue;
+                }
                 sample_commit();
                 JointSampleLastTry = i;
                 return true;
@@ -305,6 +337,14 @@ namespace g3
         // references: it holds before and after all moves (sample_valid), so it holds after each of them
         void sample_commit()
         {
+            if (sampleRemembers) {
+                sampleReach = AxisAlignedBox3d.Empty;
+                if (check)
+                    sample_note_reach();
+                sample_note_change();
+                if (check && sampleChanges[sampleChanges.Count - 1].Contains(sampleReach) == false)
+                    throw new InvalidOperationException("MeshRoundingRepair: a repair changed more than it noted");
+            }
             foreach (int v in sampleOrder) {
                 Vector3d p = sampleAt[v];
                 if (p == Mesh.GetVertex(v))
@@ -339,9 +379,13 @@ namespace g3
         void joint_sample_stage(ref List<Index2i> pairs, ref List<int> bad)
         {
             // (a budget of its own, as the measured stage: the steps before may have used up the repair's)
-            samplePairTestsEnd = pairTests + (samplePoints ? OpenEdgeMaxPairTests - OpenEdgePairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
-            int[] rounds = samplePoints ? OpenEdgeRounds : new[] { Math.Min(JointSampleFirstTries, JointSampleTries), JointSampleTries };
+            samplePairTestsEnd = pairTests + (samplePoints ? (moves_open_edges() ? OpenEdgeMaxPairTests : CrossedContactMaxPairTests) - OpenEdgePairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
+            int[] rounds = sample_small_first() ? CrossedContactRounds : samplePoints ? OpenEdgeRounds : new[] { Math.Min(JointSampleFirstTries, JointSampleTries), JointSampleTries };
             var insideOut = new Dictionary<int, bool>();
+            sampleOpenParts = null;
+            sampleFailed.Clear();
+            sampleChanges.Clear();
+            sampleRemembers = openEdgesTried && NoSampleMemoryOnThisThread == false;
             bool any = true;
             while (any) {
                 any = false;
@@ -376,7 +420,7 @@ namespace g3
                             if (any == false)
                                 any = sample_defect(sample_corners(e.Tris), crossed, badSet, from, to);
                 }
-                if (samplePoints && any == false && walk_stage(pairs, bad, crossedEdges))
+                if (samplePoints && any == false && (sample_small_first() == false || CrossedContactWalk) && walk_stage(pairs, bad, crossedEdges))
                     any = true;
                 if (any) {
                     pairs = intersecting_pairs();

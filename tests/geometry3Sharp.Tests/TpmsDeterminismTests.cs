@@ -341,7 +341,8 @@ namespace geometry3Sharp.Tests
         [InlineData(TpmsType.SchwarzD, "12C313F076B9CDAE")]
         [InlineData(TpmsType.Neovius, "08C8D681C2DECF9D")]
         [InlineData(TpmsType.IWP, "E0A81B927D1B7F03")]
-        [InlineData(TpmsType.Lidinoid, "C907FE9AA8FAD0A6")]
+        // Updated for #4513 fallback rule: only Lidinoid breaks on the default unit box at Divisions = 16, VF = 0.3.
+        [InlineData(TpmsType.Lidinoid, "4C73D6206D759EAF")]
         public void DefaultLattice_MeshHash_IsPinned(TpmsType type, string expected)
         {
             // the default lattice of each type (unit box, CellSize 1, Divisions 16, Sheet, VolumeFraction 0.3): the field is the same bits on every
@@ -361,7 +362,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TpmsStatus.Ok, h.Status);
             Assert.Equal(TpmsStatus.Ok, g.Status);
             Assert.Equal("AE82CC85598BB708", MeshHash(h.Mesh));
-            Assert.Equal("F654A21511AE0B67", MeshHash(g.Mesh));
+            // Updated for #4513 fallback rule: graded sheet local wall < 2 cubes fails MC check and switches to TwoLevelMarchingTetrahedra.
+            Assert.Equal("4D647A43FE0B4B9F", MeshHash(g.Mesh));
         }
     }
 }

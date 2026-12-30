@@ -26,6 +26,12 @@ namespace g3
 
         Dictionary<string, int> warningCount = new Dictionary<string, int>();
 
+        // Number properties of the faces that the caller wants too, and their values per face in the order of the names. FaceValuesFound says which names
+        // each face element of the file has, not counting empty ones (the value is NaN where one lacks it). Both are null for a file without a face element.
+        internal string[] FaceValueNames;
+        internal List<double[]> FaceValues;
+        internal bool[] FaceValuesFound;
+
 
         enum PlyFormat { Ascii, BinaryLittleEndian, BinaryBigEndian }
 
@@ -64,8 +70,15 @@ namespace g3
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)
         {
             readOptions = options;
+            limits = options != null ? options.Limits : null;
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
             List<string> header = new List<string>();
+            int lineNum = 0;
             while (true) {
+                if (limits != null && (lineNum++ & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 string line = reader.ReadLine();
                 if (line == null)
                     return new IOReadResult(IOCode.FileParsingError, "PLY header has no end_header line");
@@ -94,9 +107,28 @@ namespace g3
         public IOReadResult Read(BinaryReader reader, ReadOptions options, IMeshBuilder builder)
         {
             readOptions = options;
+            limits = options != null ? options.Limits : null;
+            if (limits != null)
+                limits.BeginRead();
+            try {
+                return read_impl(reader, builder);
+            } finally {
+                if (limits != null)
+                    limits.EndRead();
+            }
+        }
+
+        IOReadResult read_impl(BinaryReader reader, IMeshBuilder builder)
+        {
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
             List<string> header = new List<string>();
             StringBuilder line = new StringBuilder();
+            int byteCount = 0;
             while (true) {
+                if (limits != null && (byteCount++ & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 int b = reader.BaseStream.ReadByte();
                 if (b < 0)
                     return new IOReadResult(IOCode.FileParsingError, "PLY header has no end_header line");
@@ -153,7 +185,10 @@ namespace g3
 
             bool bHaveFormat = false;
             PlyElement cur = null;
+            long declaredVerts = 0, declaredFaces = 0;
             for (int li = 1; li < lines.Count; ++li) {
+                if (limits != null && (li & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 string[] tokens = lines[li].Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                 if (tokens.Length == 0)
                     continue;
@@ -174,8 +209,26 @@ namespace g3
 
                     case "element":
                         int count;
-                        if (tokens.Length < 3 || int.TryParse(tokens[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out count) == false || count < 0)
-                            return new IOReadResult(IOCode.FileParsingError, "invalid PLY element line: " + lines[li]);
+                        if (limits != null) {
+                            long lCount;
+                            if (tokens.Length < 3 || long.TryParse(tokens[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out lCount) == false || lCount < 0)
+                                return new IOReadResult(IOCode.FileParsingError, "invalid PLY element line: " + lines[li]);
+                            if (tokens[1] == "vertex") {
+                                if (limits.HasVerticesLimit && lCount > limits.EffectiveVerticesCap - declaredVerts)
+                                    return limits.Exceed("PLY vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
+                                declaredVerts += lCount;
+                            } else if (tokens[1] == "face") {
+                                if (limits.HasTrianglesLimit && lCount > limits.EffectiveTrianglesCap - declaredFaces)
+                                    return limits.Exceed("PLY face count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                                declaredFaces += lCount;
+                            }
+                            if (lCount > int.MaxValue)
+                                return new IOReadResult(IOCode.FileParsingError, "invalid PLY element line: " + lines[li]);
+                            count = (int)lCount;
+                        } else {
+                            if (tokens.Length < 3 || int.TryParse(tokens[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out count) == false || count < 0)
+                                return new IOReadResult(IOCode.FileParsingError, "invalid PLY element line: " + lines[li]);
+                        }
                         cur = new PlyElement() { Name = tokens[1], Count = count };
                         elements.Add(cur);
                         break;
@@ -211,6 +264,14 @@ namespace g3
             }
             if (bHaveFormat == false)
                 return new IOReadResult(IOCode.FileParsingError, "PLY header has no format line");
+            if (limits != null) {
+                if (limits.HasVerticesLimit && declaredVerts > limits.EffectiveVerticesCap)
+                    return limits.Exceed("PLY vertex count ({0}) exceeds MaxVertices ({1})", declaredVerts, limits.EffectiveVerticesCap);
+                if (limits.HasTrianglesLimit && declaredFaces > limits.EffectiveTrianglesCap)
+                    return limits.Exceed("PLY face count ({0}) exceeds MaxTriangles ({1})", declaredFaces, limits.EffectiveTrianglesCap);
+                if (limits.MaxElements > 0 && declaredFaces > limits.MaxElements - declaredVerts)
+                    return limits.Exceed("PLY element count exceeds MaxElements ({0})", limits.MaxElements);
+            }
             return IOReadResult.Ok;
         }
 
@@ -234,18 +295,28 @@ namespace g3
 
         // readValue reads the next value of the given type (ascii files ignore the type)
         ReadOptions readOptions;
+        MeshReadLimits limits;
 
         IOReadResult read_body(List<PlyElement> elements, Func<PlyType, double> readValue, IMeshBuilder builder)
         {
             try {
                 return read_elements(elements, readValue, builder);
             } catch (Exception e) {
+                if (limits != null) {
+                    if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    if (limits.LimitExceeded)
+                        return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                }
                 return new IOReadResult(IOCode.FileParsingError, "error reading PLY data: " + e.Message);
             }
         }
 
         IOReadResult read_elements(List<PlyElement> elements, Func<PlyType, double> readValue, IMeshBuilder builder)
         {
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
             PlyElement vertexElem = elements.Find((e) => e.Name == "vertex");
             if (vertexElem == null)
                 return new IOReadResult(IOCode.FileParsingError, "PLY file has no vertex element");
@@ -274,6 +345,9 @@ namespace g3
             List<KeyValuePair<int[], int>> faces = new List<KeyValuePair<int[], int>>();
             double[] values = new double[vertexElem.Properties.Count];
             List<int> polygon = new List<int>();
+            long totalTris = 0;
+            bool isPolyBuilder = builder is IPolygonMeshBuilder;
+            long maxVertsForElements = vertexElem.Count;
 
             foreach (PlyElement elem in elements) {
                 if (elem == vertexElem) {
@@ -282,6 +356,8 @@ namespace g3
                             return new IOReadResult(IOCode.FormatNotSupportedError, "list properties in PLY vertex element are not supported");
                     }
                     for (int vi = 0; vi < elem.Count; ++vi) {
+                        if (limits != null && (vi & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                            return limits.CancelRead();
                         for (int pi = 0; pi < elem.Properties.Count; ++pi)
                             values[pi] = readValue(elem.Properties[pi].Type);
 
@@ -306,28 +382,57 @@ namespace g3
                         }
                         vertexInfos.Add(info);
                     }
+                    if (vertexInfos.Count > maxVertsForElements)
+                        maxVertsForElements = vertexInfos.Count;
 
                 } else if (elem.Name == "face") {
                     int iIndices = elem.Properties.FindIndex((p) => p.IsList && (p.Name == "vertex_indices" || p.Name == "vertex_index"));
                     if (iIndices < 0)
                         return new IOReadResult(IOCode.FileParsingError, "PLY face element has no vertex_indices list");
                     int iGroup = elem.Properties.FindIndex((p) => p.IsList == false && p.Name == "face_group");
+                    int[] iValues = FaceValueNames == null ? new int[0] : Array.ConvertAll(FaceValueNames, (name) => elem.Properties.FindIndex((p) => p.IsList == false && p.Name == name));
+                    if (iValues.Length > 0 && FaceValues == null)
+                        FaceValues = new List<double[]>();
+                    if (iValues.Length > 0 && FaceValues.Count == 0)
+                        FaceValuesFound = Array.ConvertAll(iValues, (i) => i >= 0);
+                    else if (elem.Count > 0) {
+                        for (int k = 0; k < iValues.Length; ++k)
+                            FaceValuesFound[k] &= iValues[k] >= 0;
+                    }
                     for (int fi = 0; fi < elem.Count; ++fi) {
+                        if (limits != null && (fi & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                            return limits.CancelRead();
                         int group = 0;
+                        double[] faceValues = iValues.Length > 0 ? new double[iValues.Length] : null;
+                        for (int k = 0; k < iValues.Length; ++k)
+                            faceValues[k] = double.NaN;
                         for (int pi = 0; pi < elem.Properties.Count; ++pi) {
                             PlyProperty p = elem.Properties[pi];
                             if (p.IsList == false) {
                                 double scalar = readValue(p.Type);
                                 if (pi == iGroup && scalar == Math.Floor(scalar) && scalar >= int.MinValue && scalar <= int.MaxValue)
                                     group = (int)scalar;
+                                int wanted = Array.IndexOf(iValues, pi);
+                                if (wanted >= 0)
+                                    faceValues[wanted] = scalar;
                                 continue;
                             }
                             int n = list_length(readValue(p.CountType));
                             if (n < 0)
                                 return new IOReadResult(IOCode.FileParsingError, "invalid PLY list length");
-                            if (pi == iIndices)
+                            if (pi == iIndices) {
+                                if (limits != null && !isPolyBuilder && n >= 3) {
+                                    long faceTris = (long)n - 2L;
+                                    if (limits.HasTrianglesLimit && faceTris > limits.EffectiveTrianglesCap - totalTris)
+                                        return limits.Exceed("PLY triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                                    if (limits.MaxElements > 0 && (maxVertsForElements > limits.MaxElements - totalTris || faceTris > limits.MaxElements - maxVertsForElements - totalTris))
+                                        return limits.Exceed("PLY element count exceeds MaxElements ({0})", limits.MaxElements);
+                                }
                                 polygon.Clear();
+                            }
                             for (int k = 0; k < n; ++k) {
+                                if (limits != null && (k & 255) == 0 && limits.Cancel.IsCancellationRequested)
+                                    return limits.CancelRead();
                                 double value = readValue(p.Type);
                                 if (pi == iIndices)
                                     polygon.Add(index_value(value));
@@ -337,7 +442,17 @@ namespace g3
                         // (the indices are checked against the vertices after the whole file: the face element may come first)
                         if (polygon.Count < 3)
                             return new IOReadResult(IOCode.FileParsingError, string.Format("PLY face {0} has {1} vertices, a face needs at least 3", fi, polygon.Count));
+                        if (limits != null && !isPolyBuilder) {
+                            long faceTris = polygon.Count - 2;
+                            if (limits.HasTrianglesLimit && faceTris > limits.EffectiveTrianglesCap - totalTris)
+                                return limits.Exceed("PLY triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                            if (limits.MaxElements > 0 && (maxVertsForElements > limits.MaxElements - totalTris || faceTris > limits.MaxElements - maxVertsForElements - totalTris))
+                                return limits.Exceed("PLY element count exceeds MaxElements ({0})", limits.MaxElements);
+                            totalTris += faceTris;
+                        }
                         faces.Add(new KeyValuePair<int[], int>(polygon.ToArray(), group));
+                        if (faceValues != null)
+                            FaceValues.Add(faceValues);
                     }
 
                 } else {
@@ -347,13 +462,18 @@ namespace g3
                     if (elem.Properties.Count == 0)
                         continue;
                     for (int i = 0; i < elem.Count; ++i) {
+                        if (limits != null && (i & 255) == 0 && limits.Cancel.IsCancellationRequested)
+                            return limits.CancelRead();
                         foreach (PlyProperty p in elem.Properties) {
                             if (p.IsList) {
                                 int n = list_length(readValue(p.CountType));
                                 if (n < 0)
                                     return new IOReadResult(IOCode.FileParsingError, "invalid PLY list length");
-                                for (int k = 0; k < n; ++k)
+                                for (int k = 0; k < n; ++k) {
+                                    if (limits != null && (k & 255) == 0 && limits.Cancel.IsCancellationRequested)
+                                        return limits.CancelRead();
                                     readValue(p.Type);
+                                }
                             } else
                                 readValue(p.Type);
                         }
@@ -363,23 +483,35 @@ namespace g3
 
             // a face that uses a vertex the file does not have (or a non-integer index, read as -1) is an error, as above
             for (int fi = 0; fi < faces.Count; ++fi) {
+                if (limits != null && (fi & 255) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 foreach (int idx in faces[fi].Key) {
                     if (idx < 0 || idx >= vertexInfos.Count)
                         return new IOReadResult(IOCode.FileParsingError, string.Format(
                             "PLY face {0} uses vertex {1}, the file has {2} vertices", fi, idx, vertexInfos.Count));
                 }
             }
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
             builder.AppendNewMesh(bNormals, bColors, bUVs, false);
+            if (builder is DMesh3Builder dmb)
+                dmb.ReserveActiveMesh(vertexInfos.Count, faces.Count);
             List<int> vertexMap = new List<int>(vertexInfos.Count);
-            foreach (NewVertexInfo info in vertexInfos)
-                vertexMap.Add(builder.AppendVertex(info));
+            for (int vi = 0; vi < vertexInfos.Count; ++vi) {
+                if (limits != null && (vi & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
+                vertexMap.Add(builder.AppendVertex(vertexInfos[vi]));
+            }
             List<int> face = new List<int>();
             var notFlat = new PolygonTriangles.NotFlatFaces();
-            foreach (KeyValuePair<int[], int> f in faces) {
+            for (int fi = 0; fi < faces.Count; ++fi) {
+                if (limits != null && (fi & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
+                KeyValuePair<int[], int> f = faces[fi];
                 face.Clear();
                 face.AddRange(f.Key);
                 List<Index3i> ears = null;
-                if (face.Count > 3 && builder is IPolygonMeshBuilder == false) {
+                if (face.Count > 3 && !isPolyBuilder) {
                     var corners = new Vector3d[face.Count];
                     for (int k = 0; k < corners.Length; ++k)
                         corners[k] = vertexInfos[face[k]].v;

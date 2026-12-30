@@ -198,6 +198,38 @@ namespace g3cli.Tests
             Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("max_steiner_points"));
         }
 
+        // which of the two ways gave the tets, and why
+        [Fact]
+        public void Method_SaysHowTheTetsWereMade()
+        {
+            var (exit, r) = Run("tetmesh", m.Cube, m.Path_("m_auto.mesh"), "--compact");
+            Assert.Equal((0, "without_wrap"), (exit, S(r["method"]))); Assert.Null(r["wrap_status"]); Assert.Equal(0, D(r["used_alpha"])); Assert.Null(r["without_wrap_refusal"]); Assert.True(B(r["small_parts_kept"])); Assert.True(B(r["valid"])); Assert.Equal(1, I(r["steps"]["envelope"]));
+            Assert.InRange(Math.Abs(D(r["fidelity"]["volume_drift"])), 0, 0.01);
+            foreach (string[] asked in new[] { new[] { "--method", "wrap", "--max-volume-error", "0" }, new[] { "--relative-alpha", "10", "--relative-offset", "200" } }) {
+                (exit, r) = Run(new[] { "tetmesh", m.Cube, m.Path_("m_wrap.mesh"), "--compact" }.Concat(asked).ToArray());
+                Assert.Equal((0, "wrap", "success"), (exit, S(r["method"]), S(r["wrap_status"]))); Assert.True(D(r["used_alpha"]) > 0); Assert.Null(r["without_wrap_refusal"]); Assert.Null(r["small_parts_kept"]);
+            }
+        }
+
+        // an open input is refused without a wrap, a tiny box beside a large one gets lost: the result says both
+        [Fact]
+        public void Method_ItsRefusal_AndLostSmallParts_AreSaid()
+        {
+            DMesh3 box(double x, double size) { var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, 0, 0), 0.5 * size * Vector3d.One) }; g.Generate(); return g.MakeDMesh(); }
+            (int, JsonObject) run(string name, params DMesh3[] parts)
+            {
+                string file = m.Path_(name + ".obj"); Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(file, parts.Select(p => new WriteMesh(p)).ToList(), WriteOptions.Defaults).code);
+                return Run("tetmesh", file, m.Path_(name + ".mesh"), "--compact");
+            }
+            var loose = new DMesh3(); loose.AppendTriangle(loose.AppendVertex(new Vector3d(-1, -1, 0)), loose.AppendVertex(new Vector3d(1, -1, 0)), loose.AppendVertex(new Vector3d(0, 1, 0)));
+            var (exit, r) = run("m_open", box(0, 10), loose);
+            Assert.Equal((0, "wrap"), (exit, S(r["method"]))); Assert.Contains("open", S(r["without_wrap_refusal"])); Assert.Null(r["small_parts_kept"]);
+            (exit, r) = run("m_tiny", box(0, 10), box(5.1, 1e-4));
+            Assert.Equal((0, "without_wrap"), (exit, S(r["method"]))); Assert.False(B(r["small_parts_kept"])); Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("1 % of the"));
+            (exit, r) = run("m_large", box(0, 10));
+            Assert.True(B(r["small_parts_kept"])); Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("1 % of the"));
+        }
+
         /// <summary> an input the wrap refuses (coordinates outside the supported range, not invalid parameters) fails with operation_failed
         /// and both statuses, and writes nothing </summary>
         [Fact]
@@ -322,6 +354,44 @@ namespace g3cli.Tests
             Assert.Contains("tetmesh", Run("help").result["commands"].AsArray().Select(c => S(c["name"])));
         }
 
+        // a plate with a narrow slot through it, and a bar that crosses the plate: the wrap fills the slot (#2964)
+        [Fact]
+        public void ShapeOfAnInputWhoseFacesCross_IsReported()
+        {
+            DMesh3 box(double x0, double y0, double z0, double x1, double y1, double z1) { var g = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(x0, y0, z0, x1, y1, z1)) }; g.Generate(); return g.MakeDMesh(); }
+            var plate = new ExactMeshBoolean(box(0, 0, 0, 40, 40, 10), box(10, 10, -1, 11, 11, 11), ExactMeshBoolean.Operations.Difference); Assert.True(plate.Compute());
+            DMesh3 both = plate.Result; MeshEditor.Append(both, box(25, 25, -5, 32, 32, 15)); string file = m.Path_("crossing.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(file, new System.Collections.Generic.List<WriteMesh> { new WriteMesh(both) }, WriteOptions.Defaults).code);
+            // by default the best try is written, with a status and a warning; without limits it is a success, and the warning stays
+            foreach (string[] more in new[] { new string[0], new[] { "--max-volume-error", "0" } }) {
+                var (exit, r) = Run(new[] { "tetmesh", file, m.Path_("crossing.msh"), "--compact", "--no-improve", "--relative-alpha", "15", "--relative-offset", "300" }.Concat(more).ToArray());
+                Assert.Equal(0, exit); Assert.Equal(more.Length == 0 ? "input_not_followed" : "success", S(r["tet_status"])); Assert.Equal("not_comparable", S(r["fidelity"]["topology"]));
+                Assert.Equal("different", S(r["fidelity"]["solid_topology"])); Assert.Equal("0 through holes instead of 1", S(r["fidelity"]["shape_note"]));
+                Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("0 through holes instead of 1"));
+                Assert.True(r["fidelity"]["whole_surface_distance"].GetValue<double>() > 0);
+            }
+        }
+
+        // a block with a groove 5.4 % of the diagonal deep, which the first wrap fills
+        [Fact]
+        public void MaxSurfaceDistance_IsTheLimitOfTheDistance()
+        {
+            DMesh3 box(double x0, double y0, double z0, double x1, double y1, double z1) => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(x0, y0, z0, x1, y1, z1)) }.Generate().MakeDMesh();
+            var block = new ExactMeshBoolean(box(0, 0, 0, 40, 38, 10), box(-1, 19, 7, 41, 21, 11), ExactMeshBoolean.Operations.Difference); Assert.True(block.Compute()); string file = m.Path_("groove.obj"), output = m.Path_("groove.msh");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(file, new System.Collections.Generic.List<WriteMesh> { new WriteMesh(block.Result) }, WriteOptions.Defaults).code);
+            (int, JsonObject) run(string limit) => Run("tetmesh", file, output, "--compact", "--no-improve", "--relative-alpha", "15", "--relative-offset", "900", "--max-surface-distance", limit);
+            var (exit, r) = run("0.08"); Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.Null(r["steps"]["fidelity_retries"]); Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("of the diagonal apart"));
+            (exit, r) = run("0.02"); Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.True(I(r["steps"]["fidelity_retries"]) > 0); Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("of the diagonal apart"));
+            File.Delete(output); (exit, r) = run("0.0001"); AssertError(exit, r, ResultCodes.OperationFailed); Assert.False(File.Exists(output));
+            (exit, r) = run("-1"); AssertError(exit, r, ResultCodes.InvalidArguments);
+            // 0 asks for less, not for more: a result that misses the volume is still written, as without the option
+            var slab = m.Path_("slab.obj"); Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(slab, new System.Collections.Generic.List<WriteMesh> { new WriteMesh(box(0, 0, 0, 100, 100, 2)) }, WriteOptions.Defaults).code);
+            foreach (string[] more in new[] { new string[0], new[] { "--max-surface-distance", "0" } }) {
+                (exit, r) = Run(new[] { "tetmesh", slab, output, "--compact", "--no-improve", "--target-tet-count", "300" }.Concat(more).ToArray());
+                Assert.Equal(0, exit); Assert.Equal("input_not_followed", S(r["tet_status"])); Assert.True(File.Exists(output)); File.Delete(output);
+            }
+        }
+
         [Fact]
         public void VolumeError_IsAWarning_AndALimitRepairsOrFails()
         {
@@ -337,7 +407,7 @@ namespace g3cli.Tests
             // the third try makes the offset as fine as needed, at most 20 times
             (exit, r) = Run("tetmesh", plate, output, "--compact", "--relative-alpha", "5", "--relative-offset", "20");
             Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.Equal(3, I(r["steps"]["fidelity_retries"]));
-            (exit, r) = Run("tetmesh", plate, output, "--compact");
+            (exit, r) = Run("tetmesh", plate, output, "--compact", "--method", "wrap");
             Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.True(D(r["fidelity"]["volume_drift"]) <= 0.05);
             Assert.Equal(1, I(r["steps"]["fidelity_retries"])); Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("do not follow"));
             File.Delete(output);

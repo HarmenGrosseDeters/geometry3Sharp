@@ -473,6 +473,42 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // The local step runs the vertices in parallel: the result has the bits of the serial loop, in any order of the items.
+        [Fact]
+        public void LocalStep_ParallelEqualsSerial()
+        {
+            var mesh = IrregularSurface(70, 60, 5);
+            var handles = new Dictionary<int, Vector3d>();
+            for (int v = 0; v < 70; ++v) {
+                handles[v] = mesh.GetVertex(v);
+                handles[mesh.VertexCount - 1 - v] = mesh.GetVertex(mesh.VertexCount - 1 - v) + new Vector3d(3, 2, 8);
+            }
+            ArapMeshDeformer.ResultInfo Solve()
+            {
+                var deformer = new ArapMeshDeformer(mesh);
+                deformer.Options.MaxIterations = 20;
+                return deformer.Compute(handles);
+            }
+            void AssertSame(ArapMeshDeformer.ResultInfo expected, ArapMeshDeformer.ResultInfo actual)
+            {
+                Assert.Equal(expected.Status, actual.Status);
+                Assert.Equal(expected.Iterations, actual.Iterations);
+                Assert.Equal(expected.Energy, actual.Energy);
+                Assert.Equal(expected.Residual, actual.Residual);
+                foreach (int v in mesh.VertexIndices())
+                    Assert.Equal(expected.Mesh.GetVertex(v), actual.Mesh.GetVertex(v));
+            }
+            ArapMeshDeformer.ResultInfo serial;
+            gParallel.SerialOnThisThread = true;
+            try {
+                serial = Solve();
+                gParallel.SerialOrderOnThisThread = 17;
+                AssertSame(serial, Solve());
+            } finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
+            Assert.NotNull(serial.Mesh);
+            for (int repeat = 0; repeat < 3; ++repeat) AssertSame(serial, Solve());
+        }
+
         static Func<Vector3d, Vector3d> Place(Matrix3d rotation, Vector3d translation) { return p => rotation * p + translation; }
 
         static DMesh3 Moved(DMesh3 mesh, Func<Vector3d, Vector3d> map)
