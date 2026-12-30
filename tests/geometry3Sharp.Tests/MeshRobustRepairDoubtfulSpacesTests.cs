@@ -104,6 +104,82 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the limit is a thousandth of the input's surface, as for the other marks (cube of 10: 0.6)
+        [Theory]
+        [InlineData(0.2, 0)]
+        [InlineData(0.5, 1)]
+        public void ASmallSolidInAShellWithTurnedTriangles_CountsFromAThousandth(double size, int doubtful)
+        {
+            DMesh3 shell = Box(Vector3d.Zero, 10 * Vector3d.One, false, 2);
+            foreach (int t in shell.TriangleIndices().Take(10).ToArray()) shell.ReverseTriOrientation(t);
+            var r = new MeshRobustRepair(Join(shell, Box(5 * Vector3d.One, (5 + size) * Vector3d.One, false, 2)));
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(doubtful, r.DoubtfulHollowSpaces);
+        }
+        [Theory]
+        [InlineData(0.4, 0)]
+        [InlineData(1, 1)]
+        public void ASmallOpenTub_CountsFromAThousandth(double width, int doubtful)
+        {
+            double h = 0.5 * width;
+            DMesh3 body = Without(Box(Vector3d.Zero, 10 * Vector3d.One, false, 51), p => p.z > 9.99 && Math.Abs(p.x - 5) < h && Math.Abs(p.y - 5) < h),
+                tub = Without(Box(new Vector3d(4.9 - h, 4.9 - h, 9), new Vector3d(5.1 + h, 5.1 + h, 9.95), true), p => p.z > 9.94);
+            var r = new MeshRobustRepair(Join(body, tub));
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(doubtful, r.DoubtfulHollowSpaces);
+        }
+
+        // the shell that counts is the smallest one around the solid: not the block whose hollow space it lies in, nor a body beside it
+        [Fact]
+        public void OtherBodiesDontHideATurnedShell()
+        {
+            DMesh3 shell = Box(-5 * Vector3d.One, 5 * Vector3d.One, false, 2);
+            foreach (int t in shell.TriangleIndices().Take(10).ToArray()) shell.ReverseTriOrientation(t);
+            var r = new MeshRobustRepair(Join(shell, Box(-2 * Vector3d.One, 2 * Vector3d.One, false, 2), Box(-10 * Vector3d.One, 10 * Vector3d.One), Box(-7 * Vector3d.One, 7 * Vector3d.One, true),
+                Box(new Vector3d(20, 0, 0), new Vector3d(25, 5, 5))));
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal((1, Unclear), (r.DoubtfulHollowSpaces, r.ResultLosses));
+        }
+
+        // a hollow block stored inside out as a whole says clearly what it is, also beside a right one and in the hollow space of a right one
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AWholeBlockInsideOut_HasAClearSpace(bool inAnother)
+        {
+            DMesh3 m = Join(Box(-5 * Vector3d.One, 5 * Vector3d.One, true, 2), Box(-2 * Vector3d.One, 2 * Vector3d.One, false, 2));
+            m = inAnother ? Join(m, Box(-10 * Vector3d.One, 10 * Vector3d.One), Box(-7 * Vector3d.One, 7 * Vector3d.One, true)) : Join(m, Box(new Vector3d(20, 0, 0), new Vector3d(25, 5, 5)));
+            var r = new MeshRobustRepair(m);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(inAnother ? 8000 - 2744 + 936 : 936 + 125, Invariance.Volume(r.Mesh), 6);
+            Assert.Equal(0, r.DoubtfulHollowSpaces);
+        }
+
+        // (a lid on a solid is no hollow space)
+        [Fact]
+        public void TwoOpenBoxes_HaveNone()
+        {
+            var r = new MeshRobustRepair(Join(Without(Box(Vector3d.Zero, 5 * Vector3d.One), p => p.z > 4.99), Without(Box(new Vector3d(20, 0, 0), new Vector3d(25, 5, 5)), p => p.z > 4.99)));
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(0, r.DoubtfulHollowSpaces);
+        }
+
+        // a hollow block with a hole of 1 x 1 in both walls: near to each other one can look in, far apart hardly (a small opening is no reason to doubt the space)
+        [Theory]
+        [InlineData(8, 1)]
+        [InlineData(3.5, 0)]
+        public void OnlyAWideWayIn_MakesASpaceDoubtful(double top, int doubtful)
+        {
+            bool hole(Vector3d p) => Math.Abs(p.x - 5) < 0.5 && Math.Abs(p.y - 5) < 0.5;
+            var r = new MeshRobustRepair(Join(Without(Box(Vector3d.Zero, 10 * Vector3d.One, false, 21), p => p.z > 9.99 && hole(p)),
+                Without(Box(2 * Vector3d.One, new Vector3d(8, 8, top), true, 13), p => p.z > top - 0.01 && hole(p))));
+            Assert.True(r.Apply(), r.ResultReason);
+            var parts = new MeshConnectedComponents(r.Mesh);
+            parts.FindConnectedT();
+            Assert.Equal(2, parts.Count);
+            Assert.Equal(doubtful, r.DoubtfulHollowSpaces);
+        }
+
         [Fact]
         public void ThroughHolesOfADiskWithoutFaces_AreDoubtful()
         {

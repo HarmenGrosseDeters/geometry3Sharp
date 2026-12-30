@@ -10,7 +10,7 @@ namespace gs
         /// <summary>
         /// MarkLostSurface: the hollow spaces of the result that the input does not clearly have; with one or more, ResultLosses has UnclearHollowSpace. Either the space could be looked into from outside
         /// and the repair closed the opening, eg an open cockpit, or a through-hole that got a lid on each rim (counted if the lid is at least SmallLossMarkShare of the input's surface). Or its wall runs outward
-        /// like that of a solid, and it is hollow only because most of the shell around it runs inward, though not all: which of the two is turned wrong is not known
+        /// in the input like that of a solid, and it is hollow only because most of the shell around it runs inward, though not all: which of the two is turned wrong is not known
         /// </summary>
         public int DoubtfulHollowSpaces { get; private set; }
 
@@ -31,7 +31,7 @@ namespace gs
         internal const double Made = 1e-4;
         /// <summary> open: at least this share of the rays from the lid outward leaves without meeting the input. A space with a crack or a small hole in both walls has less </summary>
         internal const double OpenShare = 0.01;
-        /// <summary> a shell whose triangles run against each other: at least this share of its area runs against the rest </summary>
+        /// <summary> a wall runs against the input as a whole if less than this share of its area does not </summary>
         internal const double MixedShare = 0.1;
         const int Points = 64, Rays = 128;
 
@@ -50,6 +50,7 @@ namespace gs
             var against = new double[parts.Count];      // (of the shells: the share of the area that runs against the input, once asked for)
             for (int k = 0; k < against.Length; ++k)
                 against[k] = -1;
+            AxisAlignedBox3d[] box = null;
             int count = 0;
             for (int k = 0; k < parts.Count; ++k) {
                 if (cancelF != null && cancelF())
@@ -66,12 +67,13 @@ namespace gs
                 }
                 if (turned < 1 - MixedShare)
                     continue;
-                int around = shell_around(result, parts, volume, k);
+                box = box ?? Array.ConvertAll(parts.Components.ToArray(), c => box_of(result, c.Indices));
+                int around = shell_around(box, volume, k);
                 if (around < 0)
                     continue;
                 if (against[around] < 0)
                     against[around] = against_input(tree, result, parts[around].Indices, near, null);
-                if (against[around] > 0.5 && against[around] < 1 - MixedShare)
+                if (against[around] < 1 - MixedShare)
                     ++count;
             }
             return count;
@@ -95,12 +97,11 @@ namespace gs
         }
 
         // the smallest solid part around the hollow space k, or -1
-        static int shell_around(DMesh3 result, MeshConnectedComponents parts, double[] volume, int k)
+        static int shell_around(AxisAlignedBox3d[] box, double[] volume, int k)
         {
             int best = -1;
-            AxisAlignedBox3d inner = box_of(result, parts[k].Indices);
-            for (int j = 0; j < parts.Count; ++j)
-                if (volume[j] > -volume[k] && (best < 0 || volume[j] < volume[best]) && box_of(result, parts[j].Indices).Contains(inner))
+            for (int j = 0; j < box.Length; ++j)
+                if (volume[j] > 0 && (best < 0 || volume[j] < volume[best]) && box[j].Contains(box[k]))
                     best = j;
             return best;
         }
