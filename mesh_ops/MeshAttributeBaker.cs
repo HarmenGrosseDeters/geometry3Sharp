@@ -523,6 +523,13 @@ namespace g3
             double effectiveMaxMatchDistWorld = MeshTangents.ScalePow2(maxRayDistLocal, -scaleExp);
             double effectiveCertainMatchDistWorld = MeshTangents.ScalePow2(certainMatchDistLocal, -scaleExp);
             double geomRayDistWorld = MeshTangents.ScalePow2(geomRayDistLocal, -scaleExp);
+            double layerDistLocal = 0.0;
+#pragma warning disable G3EXP007
+            if (usePbrClosest && sourceMats != null && !HasOnlyUniformSingleMaterial(sourceMats)) {
+                double baseLayerDist = LayerSearchScaleFactor * matchScale;
+                layerDistLocal = MaxRayDistance > 0.0 ? Math.Min(maxRayDistLocal, baseLayerDist) : baseLayerDist;
+            }
+#pragma warning restore G3EXP007
             int conflictingMatTris = (wantPbr && compactHighTriMats != null && sourceMats!.Count > 1)
                 ? CountConflictingMaterialTriangles(highWork, compactHighTriMats)
                 : 0;
@@ -852,6 +859,8 @@ namespace g3
                 int uncertainCount = 0;
                 int hits = 0;
                 int misses = 0;
+                List<LayerHit>? tileLayerHits = layerDistLocal > 0.0 ? new List<LayerHit>(8) : null;
+                List<double>? tileBackHits = layerDistLocal > 0.0 ? new List<double>(4) : null;
 
                 for (int y = y0; y < y1; ++y) {
                     if (CheckCancelled(cancel, cancelGate, ref cancelled))
@@ -912,15 +921,31 @@ namespace g3
                                     highWork, highTree, highFaceNormals, pLow, matchNormal, maxRayDistLocal, matchScale,
                                     out double hitDistLocal, out bool wrongSideWithSameFacingAlt);
                                 if (pbrHitTid != DMesh3.InvalidID) {
-                                    if (hitDistLocal > certainMatchDistLocal || wrongSideWithSameFacingAlt)
+                                    bool hasCustomBary = false;
+                                    Vector3d customBary = Vector3d.Zero;
+                                    bool layerUncertain = false;
+                                    if (tileLayerHits != null) {
+                                        ResolveOverlappingSourceLayers(
+                                            highWork, highTree, highFaceNormals, compactHighCornerUvs, compactHighTriMats, sourceMats!,
+                                            wantBaseColor, wantMr, wantEmissive,
+                                            pLow, matchNormal, layerDistLocal, matchScale,
+                                            tileLayerHits, tileBackHits!,
+                                            ref pbrHitTid, ref hitDistLocal,
+                                            out hasCustomBary, out customBary, out layerUncertain);
+                                    }
+                                    if (hitDistLocal > certainMatchDistLocal || wrongSideWithSameFacingAlt || layerUncertain)
                                         texelUncertain = true;
-                                    DistPoint3Triangle3 q = MeshQueries.TriangleDistance(highWork, pbrHitTid, pLow);
-                                    Vector3d pbrHit = q.TriangleClosest;
-                                    if (MeshTangents.IsFinite(q.TriangleBaryCoords)) {
-                                        pbrHw = q.TriangleBaryCoords;
+                                    if (hasCustomBary) {
+                                        pbrHw = customBary;
                                     } else {
-                                        Index3i ph = highWork.GetTriangle(pbrHitTid);
-                                        pbrHw = MeshAttributeTransfer.LocalBarycentric(pbrHit, highWork.GetVertex(ph.a), highWork.GetVertex(ph.b), highWork.GetVertex(ph.c), clamp: true);
+                                        DistPoint3Triangle3 q = MeshQueries.TriangleDistance(highWork, pbrHitTid, pLow);
+                                        Vector3d pbrHit = q.TriangleClosest;
+                                        if (MeshTangents.IsFinite(q.TriangleBaryCoords)) {
+                                            pbrHw = q.TriangleBaryCoords;
+                                        } else {
+                                            Index3i ph = highWork.GetTriangle(pbrHitTid);
+                                            pbrHw = MeshAttributeTransfer.LocalBarycentric(pbrHit, highWork.GetVertex(ph.a), highWork.GetVertex(ph.b), highWork.GetVertex(ph.c), clamp: true);
+                                        }
                                     }
                                 }
                             }

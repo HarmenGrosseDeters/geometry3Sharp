@@ -170,6 +170,14 @@ namespace g3
             return CoreMath.Exp(exp * CoreMath.Log(x));
         }
 
+        internal static double LinearToSrgbUnit(double l)
+        {
+            if (double.IsNaN(l) || l <= 0.0) return 0.0;
+            if (l >= 1.0) return 1.0;
+            double s = l <= 0.0031308 ? l * 12.92 : 1.055 * PowDeterministic(l, 1.0 / 2.4) - 0.055;
+            return double.IsNaN(s) ? 0.0 : MathUtil.Clamp(s, 0.0, 1.0);
+        }
+
         internal static byte LinearToSrgbByte(double l)
         {
             if (double.IsNaN(l) || l <= 0.0) return 0;
@@ -872,5 +880,299 @@ namespace g3
             hitDistLocal = dMin;
             return bestId;
         }
+
+        const double LayerSearchScaleFactor = 0.015;
+        const double LayerCoplanarScaleFactor = 1e-5;
+        const double LayerColorTolerance = 2.0 / 255.0;
+
+        struct LayerHit
+        {
+            public int Tid;
+            public double S;
+            public Vector3d Bary;
+            public Vector4d BaseColor;
+            public double Roughness;
+            public double Metallic;
+            public Vector3d Emissive;
+            public PbrAlphaMode AlphaMode;
+            public float AlphaCutoff;
+        }
+
+        struct NormalLineLayerVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public DMesh3 HighWork;
+            public Vector3d[] HighFaceNormals;
+            public Vector3d PLow;
+            public Vector3d NLow;
+            public Vector3d RayOrigin;
+            public Vector3d LineDir;
+            public double MaxDist;
+            public double MaxRayT;
+            public double BoxPad;
+            public List<LayerHit> SameHits;
+            public List<double> BackHits;
+
+            static bool SlabAxis(double o, double d, double minB, double maxB, ref double t0, ref double t1)
+            {
+                if (Math.Abs(d) < 1e-15)
+                    return o >= minB && o <= maxB;
+                double inv = 1.0 / d;
+                double ta = (minB - o) * inv;
+                double tb = (maxB - o) * inv;
+                if (ta > tb) (ta, tb) = (tb, ta);
+                if (ta > t0) t0 = ta;
+                if (tb < t1) t1 = tb;
+                return t0 <= t1;
+            }
+
+            public bool NextBox(ref AxisAlignedBox3d box, int depth)
+            {
+                double t0 = 0.0;
+                double t1 = MaxRayT;
+                return SlabAxis(RayOrigin.x, NLow.x, box.Min.x - BoxPad, box.Max.x + BoxPad, ref t0, ref t1)
+                    && SlabAxis(RayOrigin.y, NLow.y, box.Min.y - BoxPad, box.Max.y + BoxPad, ref t0, ref t1)
+                    && SlabAxis(RayOrigin.z, NLow.z, box.Min.z - BoxPad, box.Max.z + BoxPad, ref t0, ref t1);
+            }
+
+            public void NextTriangle(int tid)
+            {
+                double dot = HighFaceNormals[tid].Dot(NLow);
+                bool same = dot >= 0.25;
+                bool back = dot <= -0.25;
+                if (!same && !back)
+                    return;
+                Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+                HighWork.GetTriVertices(tid, ref v0, ref v1, ref v2);
+                if (ExactRayTriangle.RayHitPerturbedDirection(RayOrigin, LineDir, v0, v1, v2) == ExactRayTriangle.Miss)
+                    return;
+                Vector3d triN = (v1 - v0).Cross(v2 - v0);
+                double denom = triN.Dot(NLow);
+                if (Math.Abs(denom) <= 0.0 || !MathUtil.IsFinite(denom))
+                    return;
+                double s = triN.Dot(v0 - PLow) / denom;
+                if (!MathUtil.IsFinite(s) || s < -MaxDist || s > MaxDist)
+                    return;
+                if (same)
+                    SameHits.Add(new LayerHit { Tid = tid, S = s });
+                else
+                    BackHits.Add(s);
+            }
+        }
+
+#pragma warning disable G3EXP007
+        static bool HasOnlyUniformSingleMaterial(IReadOnlyList<BakeMaterial> mats)
+        {
+            return mats.Count == 1
+                && mats[0].BaseColorTexture == null
+                && mats[0].MetallicRoughnessTexture == null
+                && mats[0].EmissiveTexture == null;
+        }
+
+        static bool PbrValuesDiffer(in LayerHit a, in LayerHit b, bool wantBaseColor, bool wantMr, bool wantEmissive)
+        {
+            if (wantBaseColor) {
+                if (Math.Abs(BakeTexture.LinearToSrgbUnit(a.BaseColor.x) - BakeTexture.LinearToSrgbUnit(b.BaseColor.x)) > LayerColorTolerance
+                    || Math.Abs(BakeTexture.LinearToSrgbUnit(a.BaseColor.y) - BakeTexture.LinearToSrgbUnit(b.BaseColor.y)) > LayerColorTolerance
+                    || Math.Abs(BakeTexture.LinearToSrgbUnit(a.BaseColor.z) - BakeTexture.LinearToSrgbUnit(b.BaseColor.z)) > LayerColorTolerance
+                    || Math.Abs(a.BaseColor.w - b.BaseColor.w) > LayerColorTolerance)
+                    return true;
+            }
+            if (wantMr) {
+                if (Math.Abs(a.Roughness - b.Roughness) > LayerColorTolerance
+                    || Math.Abs(a.Metallic - b.Metallic) > LayerColorTolerance)
+                    return true;
+            }
+            if (wantEmissive) {
+                if (Math.Abs(BakeTexture.LinearToSrgbUnit(a.Emissive.x) - BakeTexture.LinearToSrgbUnit(b.Emissive.x)) > LayerColorTolerance
+                    || Math.Abs(BakeTexture.LinearToSrgbUnit(a.Emissive.y) - BakeTexture.LinearToSrgbUnit(b.Emissive.y)) > LayerColorTolerance
+                    || Math.Abs(BakeTexture.LinearToSrgbUnit(a.Emissive.z) - BakeTexture.LinearToSrgbUnit(b.Emissive.z)) > LayerColorTolerance)
+                    return true;
+            }
+            return false;
+        }
+
+        static void ResolveOverlappingSourceLayers(
+            DMesh3 highWork,
+            DMeshAABBTree3 highTree,
+            Vector3d[] highFaceNormals,
+            Vector2d[]? compactHighCornerUvs,
+            int[]? compactHighTriMats,
+            IReadOnlyList<BakeMaterial> sourceMats,
+            bool wantBaseColor,
+            bool wantMr,
+            bool wantEmissive,
+            Vector3d pLow,
+            Vector3d matchNormal,
+            double layerDistLocal,
+            double matchScale,
+            List<LayerHit> sameHits,
+            List<double> backHits,
+            ref int pbrHitTid,
+            ref double hitDistLocal,
+            out bool hasCustomBary,
+            out Vector3d customBary,
+            out bool layerUncertain)
+        {
+            hasCustomBary = false;
+            customBary = Vector3d.Zero;
+            layerUncertain = false;
+
+            if (layerDistLocal <= 0.0 || highFaceNormals[pbrHitTid].Dot(matchNormal) < 0.25)
+                return;
+
+            sameHits.Clear();
+            backHits.Clear();
+            double rayOffset = 1.01 * layerDistLocal;
+            Vector3d rayOrigin = pLow - rayOffset * matchNormal;
+            Vector3d lineDir = ExactRayTriangle.LineDirection(rayOrigin, matchNormal);
+            var visitor = new NormalLineLayerVisitor {
+                HighWork = highWork,
+                HighFaceNormals = highFaceNormals,
+                PLow = pLow,
+                NLow = matchNormal,
+                RayOrigin = rayOrigin,
+                LineDir = lineDir,
+                MaxDist = layerDistLocal,
+                MaxRayT = 2.02 * layerDistLocal,
+                BoxPad = 1e-7 * matchScale,
+                SameHits = sameHits,
+                BackHits = backHits
+            };
+            highTree.DoTraversal(ref visitor);
+            if (sameHits.Count < 2)
+                return;
+
+            double sAnchor = 0.0;
+            bool foundAnchor = false;
+            for (int i = 0; i < sameHits.Count; ++i) {
+                if (sameHits[i].Tid == pbrHitTid) {
+                    sAnchor = sameHits[i].S;
+                    foundAnchor = true;
+                    break;
+                }
+            }
+            if (!foundAnchor) {
+                double bestAbs = double.MaxValue;
+                int bestTid = int.MaxValue;
+                for (int i = 0; i < sameHits.Count; ++i) {
+                    double absS = Math.Abs(sameHits[i].S);
+                    if (absS < bestAbs || (absS == bestAbs && sameHits[i].Tid < bestTid)) {
+                        bestAbs = absS;
+                        bestTid = sameHits[i].Tid;
+                        sAnchor = sameHits[i].S;
+                    }
+                }
+            }
+
+            double coplanarEps = LayerCoplanarScaleFactor * matchScale;
+            if (backHits.Count > 0) {
+                int w = 0;
+                for (int i = 0; i < sameHits.Count; ++i) {
+                    LayerHit h = sameHits[i];
+                    bool blocked = false;
+                    if (h.S > sAnchor + coplanarEps) {
+                        double loS = sAnchor + coplanarEps;
+                        double hiS = h.S - coplanarEps;
+                        for (int bi = 0; bi < backHits.Count; ++bi) {
+                            double sBack = backHits[bi];
+                            if (sBack > loS && sBack < hiS) {
+                                blocked = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!blocked)
+                        sameHits[w++] = h;
+                }
+                if (w < sameHits.Count)
+                    sameHits.RemoveRange(w, sameHits.Count - w);
+                if (sameHits.Count < 2)
+                    return;
+            }
+
+            // Sort descending by S (outermost along +matchNormal first), tie-break ascending Tid.
+            for (int i = 1; i < sameHits.Count; ++i) {
+                LayerHit key = sameHits[i];
+                int j = i - 1;
+                while (j >= 0 && (sameHits[j].S < key.S || (sameHits[j].S == key.S && sameHits[j].Tid > key.Tid))) {
+                    sameHits[j + 1] = sameHits[j];
+                    j--;
+                }
+                sameHits[j + 1] = key;
+            }
+
+            int visCount = 0;
+            for (int i = 0; i < sameHits.Count; ++i) {
+                LayerHit h = sameHits[i];
+                Index3i htv = highWork.GetTriangle(h.Tid);
+                Vector3d pHit = pLow + h.S * matchNormal;
+                Vector3d bary = MeshAttributeTransfer.LocalBarycentric(
+                    pHit, highWork.GetVertex(htv.a), highWork.GetVertex(htv.b), highWork.GetVertex(htv.c), clamp: true);
+                Vector2d suv;
+                if (compactHighCornerUvs != null) {
+                    int sb = 3 * h.Tid;
+                    suv = bary.x * compactHighCornerUvs[sb]
+                        + bary.y * compactHighCornerUvs[sb + 1]
+                        + bary.z * compactHighCornerUvs[sb + 2];
+                } else if (highWork.HasVertexUVs) {
+                    suv = bary.x * (Vector2d)highWork.GetVertexUV(htv.a)
+                        + bary.y * (Vector2d)highWork.GetVertexUV(htv.b)
+                        + bary.z * (Vector2d)highWork.GetVertexUV(htv.c);
+                } else {
+                    suv = Vector2d.Zero;
+                }
+                int matIdx = compactHighTriMats != null ? compactHighTriMats[h.Tid] : 0;
+                BakeMaterial mat = sourceMats[matIdx];
+                EvaluateSourceMaterial(
+                    mat, suv, wantBaseColor, wantMr, wantEmissive,
+                    out Vector4d bc, out double rough, out double metal, out Vector3d em);
+                if (wantBaseColor) {
+                    if ((mat.AlphaMode == PbrAlphaMode.Mask && bc.w < mat.AlphaCutoff)
+                        || (mat.AlphaMode == PbrAlphaMode.Blend && bc.w <= 0.01))
+                        continue;
+                }
+                h.Bary = bary;
+                h.BaseColor = bc;
+                h.Roughness = rough;
+                h.Metallic = metal;
+                h.Emissive = em;
+                h.AlphaMode = mat.AlphaMode;
+                h.AlphaCutoff = mat.AlphaCutoff;
+                sameHits[visCount++] = h;
+            }
+            if (visCount < 2)
+                return;
+
+            LayerHit outer = sameHits[0];
+            int diffIdx = -1;
+            for (int i = 1; i < visCount; ++i) {
+                if (PbrValuesDiffer(in outer, sameHits[i], wantBaseColor, wantMr, wantEmissive)) {
+                    diffIdx = i;
+                    break;
+                }
+            }
+            if (diffIdx < 0)
+                return;
+
+            LayerHit other = sameHits[diffIdx];
+            bool semiTransparentOuter = wantBaseColor && outer.AlphaMode == PbrAlphaMode.Blend && outer.BaseColor.w < 0.99;
+            bool coplanarConflict = (outer.S - other.S) <= coplanarEps;
+            if (semiTransparentOuter || coplanarConflict) {
+                layerUncertain = true;
+                if (!coplanarConflict && outer.S > sAnchor + coplanarEps) {
+                    pbrHitTid = outer.Tid;
+                    hasCustomBary = true;
+                    customBary = outer.Bary;
+                    hitDistLocal = Math.Abs(outer.S);
+                }
+                return;
+            }
+
+            pbrHitTid = outer.Tid;
+            hasCustomBary = true;
+            customBary = outer.Bary;
+            hitDistLocal = Math.Abs(outer.S);
+        }
+#pragma warning restore G3EXP007
     }
 }
