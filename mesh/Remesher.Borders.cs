@@ -49,8 +49,12 @@ namespace g3
                     continue;
                 Index2i ev = mesh.GetEdgeV(eid);
                 int w = ev.a == gone ? ev.b : ev.a;
-                if (w != keep)
-                    cut = Math.Max(cut, new Segment3d(mesh.GetVertex(w), end).DistanceSquared(p));
+                if (w == keep)
+                    continue;
+                // (Segment3d normalizes with a fixed limit, so not at every scale)
+                Vector3d start = mesh.GetVertex(w), along = end - start;
+                double length2 = along.LengthSquared, share = length2 > 0 ? MathUtil.Clamp((p - start).Dot(along) / length2, 0, 1) : 0;
+                cut = Math.Max(cut, (start + share * along).DistanceSquared(p));
             }
             return cut;
         }

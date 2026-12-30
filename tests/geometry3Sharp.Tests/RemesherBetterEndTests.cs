@@ -41,12 +41,12 @@ namespace geometry3Sharp.Tests
 
         static double Length(DMesh3 m, int eid) { Index2i ev = m.GetEdgeV(eid); return m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); }
 
-        static DMesh3 Remeshed(DMesh3 input, double edge)
+        static DMesh3 Remeshed(DMesh3 input, double edge, int passes = 4)
         {
             var m = new DMesh3(input);
             var r = new Remesher(m);
             r.SetTargetEdgeLength(edge);
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < passes; ++k)
                 r.BasicRemeshPass();
             Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
             return m;
@@ -78,6 +78,96 @@ namespace geometry3Sharp.Tests
             foreach (double x in new[] { 0.0, 12 }) foreach (double y in new[] { 0.0, 12 }) foreach (double z in new[] { 0, height })
                 Assert.Contains(new Vector3d(x, y, z), m.Vertices());
             Assert.True(m.TriangleCount < 0.6 * input.TriangleCount, $"{m.TriangleCount} of {input.TriangleCount} triangles");
+        }
+
+        static double ShortShare(DMesh3 m, double edge) => m.EdgeIndices().Count(e => Length(m, e) < 0.6 * edge) / (double)m.EdgeCount;
+
+        // two squares that meet at a right angle, open
+        static DMesh3 Bent()
+        {
+            const int n = 24;
+            var m = new DMesh3();
+            for (int i = 0; i <= n; ++i) for (int j = 0; j <= n; ++j)
+                m.AppendVertex(i <= n / 2 ? new Vector3d(i, j, 0) : new Vector3d(n / 2, j, i - n / 2));
+            for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
+                int a = i * (n + 1) + j, b = a + n + 1;
+                if ((i + j) % 2 == 0) { m.AppendTriangle(a, b, b + 1); m.AppendTriangle(a, b + 1, a + 1); }
+                else { m.AppendTriangle(a, b, a + 1); m.AppendTriangle(b, b + 1, a + 1); }
+            }
+            return m;
+        }
+
+        // the limit for creases holds what a collapse cuts off, not what lies at the end that stays (then 9 % short edges on the box), and only creases (17 % on the sheet if every edge counts)
+        [Fact]
+        public void TheLimitForCreasesLeavesFewShortEdges()
+        {
+            DMesh3 box = new GridBox3Generator { Box = Box3d.UnitZeroCentered, EdgeVertices = 16, NoSharedVertices = false }.Generate().MakeDMesh(), sheet = Bent();
+            foreach ((DMesh3 m, double most) in new[] { (box, 0.065), (sheet, 0.10) }) {
+                double edge = 4 * m.EdgeIndices().Average(e => Length(m, e)), share = ShortShare(Remeshed(m, edge, 6), edge);
+                Assert.True(share < most, $"{share:P1} short edges, {m.TriangleCount} triangles");
+            }
+        }
+
+        // a length that TargetEdgeLengthF asks for, far below the general one, is the same as that length for the whole mesh
+        [Theory]
+        [InlineData(0.6, false)]
+        [InlineData(1, false)]
+        [InlineData(0, true)]
+        public void ALocalLengthGivesTheSameAsTheLengthOfAll(double height, bool open)
+        {
+            DMesh3 input = open ? Zigzag() : Plate(height), all = Remeshed(input, 3.5), local = new DMesh3(input);
+            var r = new Remesher(local);
+            r.SetTargetEdgeLength(4 * 3.5);
+            r.TargetEdgeLengthF = p => 3.5;
+            for (int k = 0; k < 4; ++k)
+                r.BasicRemeshPass();
+            Assert.Equal(all.Triangles(), local.Triangles());
+            Assert.Equal(all.Vertices(), local.Vertices());
+        }
+
+        // a flat sheet, one border goes up and down
+        static DMesh3 Zigzag()
+        {
+            const int nx = 40, ny = 20;
+            var m = new DMesh3();
+            for (int i = 0; i <= nx; ++i) for (int j = 0; j <= ny; ++j)
+                m.AppendVertex(new Vector3d(i, j + (j == ny ? (i % 2) * 0.8 : 0), 0));
+            for (int i = 0; i < nx; ++i) for (int j = 0; j < ny; ++j) {
+                int a = i * (ny + 1) + j, b = a + ny + 1;
+                m.AppendTriangle(a, b, b + 1); m.AppendTriangle(a, b + 1, a + 1);
+            }
+            return m;
+        }
+
+        // the limits compare lengths without a fixed smallest one
+        [Fact]
+        public void TinyMeshesGiveTheSameBits()
+        {
+            foreach (DMesh3 input in new[] { Plate(0.6), Bent(), Zigzag() }) {
+                DMesh3 one = Remeshed(input, 3.5), tiny = new DMesh3(input);
+                double scale = 1.0 / (1L << 60);
+                MeshTransforms.Scale(tiny, scale);
+                tiny = Remeshed(tiny, 3.5 * scale);
+                Assert.Equal(one.Triangles(), tiny.Triangles());
+                Assert.Equal(one.Vertices().Select(v => v * scale), tiny.Vertices());
+            }
+        }
+
+        // wrinkles are no creases to be held: with the limit there too, noisy spheres that cross themselves kept 60 % more crossings than with the rule of 1.0.324, without it they have fewer
+        [Fact]
+        public void WrinklesOfANoisySurfaceGo()
+        {
+            int before = 0, after = 0;
+            for (int seed = 0; seed < 8; ++seed) {
+                DMesh3 m = Leaning(24, 0, 0, 1, 0);
+                var random = new Random(seed);
+                double mean = m.EdgeIndices().Average(e => Length(m, e));
+                foreach (int v in m.VertexIndices().ToArray())
+                    m.SetVertex(v, m.GetVertex(v) + 0.4 * mean * new Vector3d(random.NextDouble() * 2 - 1, random.NextDouble() * 2 - 1, random.NextDouble() * 2 - 1));
+                before += MeshRepairMetrics.SelfIntersections(m);
+                after += MeshRepairMetrics.SelfIntersections(Remeshed(m, 2.5 * m.EdgeIndices().Average(e => Length(m, e)), 6));
+            }
+            Assert.True(before > 500 && after < 0.12 * before, $"{before} crossings before, {after} after");
         }
 
         // 12 x 12 x height, in cells of 1 x 1 x height

@@ -155,14 +155,26 @@ namespace g3
 
         static int creases_at(DMesh3 mesh, int vid, out bool folded)
         {
-            int convex = 0, concave = 0;
+            bends_at(mesh, vid, out int convex, out int concave, out folded);
+            return Math.Max(convex, concave);
+        }
+
+        // no two edges of vid bend by more than 45 degrees in opposite directions
+        static bool bends_one_way(DMesh3 mesh, int vid)
+        {
+            bends_at(mesh, vid, out int convex, out int concave, out _);
+            return convex == 0 || concave == 0;
+        }
+
+        static void bends_at(DMesh3 mesh, int vid, out int convex, out int concave, out bool folded)
+        {
+            convex = concave = 0;
             folded = false;
             foreach (int eid in mesh.VtxEdgesFast(vid)) {
                 int bend = bent_edge_side(mesh, eid, CosCrease, out bool isFolded);
                 folded |= isFolded;
                 if (bend > 0) convex++; else if (bend < 0) concave++;
             }
-            return Math.Max(convex, concave);
         }
 
         // the collapse of v onto its neighbour other, at p, would push a triangle of v through one that shares a vertex with it: at detail much smaller than the
