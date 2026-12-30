@@ -131,9 +131,10 @@ Cases where the library reports success and the result can be wrong:
   rounding made, and the result still says `RoundingClean`. About 50 of 28,000 generated scenes had one, none of 335 real
   scenes. Where this matters, move one solid slightly so that no faces share a plane
   ([#4397](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4397)).
-- `Reducer` at plain defaults can report success with a result more than 2 % of the diagonal away from the input (6 of 592
-  results on 200 fresh web models, none above 5 %). `LargestErrorEstimate` estimates the distance, and `SolidOps.Simplify`
-  warns ([#4622](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4622), [#4686](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4686)).
+- `Reducer` at plain defaults can report success with a result far from the input. On 200 fresh web models 31 of 592
+  results were more than 5 % of the diagonal away, 28 of them at counts that can't be reached (run before #4703, which
+  changed such results). With the count reached, 6 were more than 2 % away without a sign in `LargestErrorEstimate`.
+  `SolidOps.Simplify` warns where it finds more than 2 % ([#4622](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4622), [#4686](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4686)).
 - `TerrainSlopeDesign`: a wall that a toe reaches only at its start stays by design. `TerrainLeftAtToe` and `Message` name
   such places within `Tolerance` of the toe; the status is `Success`.
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
@@ -144,13 +145,17 @@ Cases where the library reports success and the result can be wrong:
 - `MeshRobustRepair` can remove thin walls of web and game models (up to 10 % of the surface) and still report success.
   `ResultLosses` says so from 0.1 % of the input's surface on (`SmallLossMarkShare`); smaller losses have no mark.
 - `MeshRobustRepair` can fill a hollow space or cover grooves without a mark: a bug search on small web files found 2 such
-  results among 646 repaired ([#4098](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4098#issuecomment-8199907861), measured on `1f75be1b`).
-- `MeshAutoRepair` and `MeshRobustRepair` can turn tiny, far apart or flat parts inside out, collapse them, or fill the
-  space between close walls, without a mark ([#4675](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4675) to [#4678](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4678), [#4680](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4680); fix proposed in
+  results among 646 repaired ([#4098](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4098#issuecomment-8199907861), round 2 with the fixes of
   [PR 4707](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/4707)).
-- Reported by the same search and not yet judged: repair closes open recesses or through-holes as inner cavities
-  ([#4679](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4679)), the wrap inflates a very thin plate ([#4681](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4681)), and an outer shell with many turned triangles around a second
-  shell gives a hollow result in repair and tetrahedral meshing ([#4695](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4695), [#4698](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4698), [#4699](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4699)).
+- `MeshAutoRepair` can turn tiny, far apart or flat parts inside out or collapse them, without a mark ([#4675](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4675) to
+  [#4678](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4678)). `MeshRobustRepair` fills the space between close walls without a mark ([#4680](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4680)). Fixes for both are proposed
+  in [PR 4707](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/4707).
+- Repair can seal an open recess or through-hole into an inner cavity (1 to 3 of 20 looked-at web files, [#4679](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4679)).
+- Also reported by the same search and being worked on: the wrap inflates a very thin plate ([#4681](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4681)), and an outer shell
+  with many turned triangles around a second shell gives a hollow result in repair and tetrahedral meshing ([#4695](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4695) on a
+  made shape, [#4698](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4698), [#4699](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4699)).
+- `ExactMeshBoolean` can bend or drop features below about 2e-6 of the diagonal while `RoundingClean` stays true
+  (booleans options page; [#4682](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4682), [#4688](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4688)).
 
 A check of the less used classes is still running and finds wrong results in some of them
 ([#3930](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3930)).
