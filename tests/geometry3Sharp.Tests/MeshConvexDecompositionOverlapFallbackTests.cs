@@ -80,6 +80,23 @@ namespace geometry3Sharp.Tests
             AssertSameHulls(strict.Hulls, d.Hulls, h => h, "L bracket");
         }
 
+        // A chain the strict run cannot do within five hulls: the second run must drop the rule everywhere (split, resolve, merge),
+        // so that its result is that of a run that never had it.
+        [Fact]
+        public void SecondRun_IsTheRunWithoutTheRule()
+        {
+            DMesh3 m = MeshConvexDecompositionLinkedPartsTests.HingeChain(3, 6);
+            MeshConvexDecomposition Run() => new MeshConvexDecomposition(m) { MaxHulls = 5, MctsIterations = 0, SamplePointCount = 256 };
+            var allowed = Run();
+            allowed.PreventHullOverlap = false;
+            Assert.True(allowed.Compute(), allowed.Error);
+            var d = Run();
+            Assert.True(d.Compute(), d.Error);
+            Assert.True(d.UsedOverlapFallback);
+            Assert.False(allowed.UsedOverlapFallback);
+            AssertSameHulls(allowed.Hulls, d.Hulls, h => h, "hinge chain");
+        }
+
         // With one hull allowed the second run fails too: the strict run's status, message and pieces stay.
         [Fact]
         public void WhereTheFallbackFailsToo_TheStrictResultStays()

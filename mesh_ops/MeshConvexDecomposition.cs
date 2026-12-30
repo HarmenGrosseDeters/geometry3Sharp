@@ -173,7 +173,7 @@ namespace gs
         /// <summary>
         /// When <c>true</c> (default) and <see cref="PreventHullOverlap"/> fails because the hulls could not be kept apart, run once more
         /// with overlap allowed. If that run succeeds, its result is returned and <see cref="UsedOverlapFallback"/> is <c>true</c>; if not,
-        /// the result of the first run stays. Set to <c>false</c> if the hulls must never overlap. The second run costs about as much as the first.
+        /// the result of the first run stays. Set to <c>false</c> if the hulls must never overlap. The second run can cost more than the first: together two to four times the time of the first were measured.
         /// </summary>
         public bool AllowOverlapFallback { get; set; } = true;
 
