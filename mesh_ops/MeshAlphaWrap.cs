@@ -534,7 +534,7 @@ namespace gs
                 : System.Threading.Thread.CurrentThread.IsThreadPoolThread ? 1 : Environment.ProcessorCount;
             UsedThreads = threads;
             team = threads > 1 ? new WorkerTeam(threads) : null;
-            ResultDistanceBound = double.NaN;
+            ResultDistanceBound = LostSurfaceShare = double.NaN;
             // (CenterInput: the wrap runs on the input moved by the lattice multiple nearest to its bounding box centre, and its Result is moved back)
             DMesh3 meshWorld = Mesh; List<Vector3d> pointsWorld = Points; Func<Vector3d, double> fieldWorld = AlphaField;
             Vector3d shift = CenterInput ? plan_centering() : Vector3d.Zero;
@@ -574,6 +574,7 @@ namespace gs
                 }
                 if (Status == WrapStatus.Cancelled)
                     Error = "cancelled";
+                measure_lost_surface();
                 return ok;
             } finally {
                 Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;

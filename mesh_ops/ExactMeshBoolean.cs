@@ -1846,7 +1846,7 @@ namespace g3
                 bool cure = RoundingConflictSearch != false && repeats_a_point(pointId);
                 // (the leftover cure goes on where this repair ends. Only what one of these can answer it leaves to them, and comes after them, in a repair of its own: a result
                 // that is clean without it stays the same)
-                DMesh3 beforeRepair = RoundingRetryOrders > 0 || last || cure || leftover_cure_on ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
+                DMesh3 beforeRepair = RoundingRetryOrders > 0 || last || cure ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
                     RemoveMisplacedParts = true,
@@ -1871,9 +1871,13 @@ namespace g3
                     Rounding.MaxPasses = FirstRepairMaxPassesForTests;
                 if (FirstRepairMaxDisplacementForTests >= 0)
                     Rounding.MaxDisplacement = FirstRepairMaxDisplacementForTests;
+                // (for the leftover cure alone only where the rounding left a defect: most results have none)
+                if (leftover_cure_on && beforeRepair == null)
+                    Rounding.BeforeEdits = () => beforeRepair = new DMesh3(Result, false, MeshComponents.VertexNormals);
                 Rounding.Apply();
+                Rounding.BeforeEdits = null;
                 MeshRoundingRepair first = Rounding;
-                if (leftover_cure_on && first.OpenEdgesLeftAnotherKind && Cancellation.IsCancellationRequested == false)
+                if (leftover_cure_on && beforeRepair != null && first.OpenEdgesLeftAnotherKind && Cancellation.IsCancellationRequested == false)
                     without_leftover_cure(beforeRepair);
                 // (the orders run without the conflict search first, #2978: a call that one of them answers keeps its result. Only if all of them fail, those that left a crossing
                 // or a contact, the only runs that the search can change, run once more with it)
@@ -1913,7 +1917,7 @@ namespace g3
                     crossed_orders(beforeRepair);
                 if (leftover_cure_on) {
                     Counts["rounding_leftover_pair_tests"] = first.OpenEdgePairTests;
-                    if (first.OpenEdgesLeftToOthers && defects_left(Rounding) > 0 && Cancellation.IsCancellationRequested == false)
+                    if (beforeRepair != null && first.OpenEdgesLeftToOthers && defects_left(Rounding) > 0 && Cancellation.IsCancellationRequested == false)
                         leftover_cure(beforeRepair);
                 }
                 if (ResultExactVertices != null)
