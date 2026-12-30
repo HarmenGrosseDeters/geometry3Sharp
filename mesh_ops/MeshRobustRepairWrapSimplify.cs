@@ -248,6 +248,9 @@ namespace gs
             };
         }
 
+        /// <summary> (tests) when true on this thread, ReduceToTarget returns null as if its result were not certified </summary>
+        [ThreadStatic] internal static bool ForceReduceToTargetNullOnThisThread;
+
         /// <summary>
         /// simplified (a certified reduction of wrap) reduced further until it has at most target triangles or no allowed collapse is
         /// left: one serial Reducer from simplified with MaxDeviation (RetryDeviationFraction of maxDistance, a certified bound on every
@@ -257,6 +260,8 @@ namespace gs
         /// </summary>
         internal static DMesh3 ReduceToTarget(DMesh3 simplified, DMesh3 wrap, int target, double maxDistance, bool checkSelfIntersections, Func<bool> cancelF, DMesh3 keepClearOf)
         {
+            if (ForceReduceToTargetNullOnThisThread)
+                return null;
             DMesh3 m = new DMesh3(simplified);
             var reducer = new Reducer(m);
             wrap_reducer(keepClearOf != null ? new DMeshAABBTree3(keepClearOf, true) : null, cancelF, WrapSimplifyMinQuality, true)(reducer);
