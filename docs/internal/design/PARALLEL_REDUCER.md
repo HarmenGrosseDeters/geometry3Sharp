@@ -70,7 +70,7 @@ stays on one core where a collapse asks a projection target: that is the caller'
 
 ## Measured on large models (2026-12-30)
 
-40 real models of 500,000 to 1,500,000 triangles, three copies each, GitHub runners with 4 cores (#2229). Medians of 39 models; one, known before, is counted apart.
+40 real models of 500,000 to 1,500,000 triangles, three copies each, GitHub runners with 4 cores (#2229). Medians of 39 models; one, known before, is counted apart. Without `CheckSelfIntersections`; with all defaults 0.89x, 1.10x and 1.39x at 25 % on 1, 2 and 4 cores.
 
 | Kept | 1 core | 2 cores | 4 cores | Mean distance against one core |
 |---|---|---|---|---|
@@ -83,4 +83,4 @@ The same bits on 1, 2 and 4 cores, no new crossings and no new defects. No model
 count is missed. With 12 more copies one was chance (0.99) and the other stays at 1.24: one core stopped 76 % above the count, the patches reached it in 11 of 12 copies.
 
 At 50 % the gain is smallest, because setting up, cutting, copying the patches and writing them back take as long however little is removed. The limit of point 9 costs time too:
-with 1/16 4 cores were faster at 25 and 10 % (about a tenth), but more models came out worse. More than 4 cores are not measured.
+with 1/16 4 cores were faster at 25 and 10 % (about a tenth), but more models came out worse at 10 and 2 %. More than 4 cores are not measured.
