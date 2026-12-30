@@ -114,10 +114,10 @@ jobs:
   measure:
     needs: plan
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 345
+    timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 8   # (one run must not take the whole runner pool)
+      max-parallel: 12   # (one run must not take the whole runner pool)
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
@@ -142,7 +142,6 @@ jobs:
           if [ "$WHAT" = repair ]; then
             dotnet build benchmarks/MeshAutoRepairThingi -c Release
             g++ -O3 -std=c++17 -pthread -Wall -Wextra -Werror -o benchmarks/MeshAutoRepairThingi/bin/Release/judge_autorepair benchmarks/MeshAutoRepairThingi/judge_autorepair.cpp
-            g++ -O3 -std=c++17 -pthread -Wall -Wextra -Wno-unused-function -o benchmarks/MeshAutoRepairThingi/bin/Release/double_layers benchmarks/MeshAutoRepairThingi/double_layers.cpp      # (this branch only: #4680)
           else
             dotnet build benchmarks/FileWritersAnd3mfImport -c Release
             python3 -m venv "$RUNNER_TEMP/venv"
@@ -160,9 +159,9 @@ jobs:
           if [ "$WHAT" = repair ]; then (cd benchmarks/MeshAutoRepairThingi && python3 -m unittest test_random_rates); else (cd $F && "$PY" -m unittest test_read_formats); fi
           case "$WHAT" in
             repair)
-              S=benchmarks/MeshAutoRepairThingi/judge_run.py      # (this branch only: #3248)
-              python3 $S plan "$C" "$FIRST" "$COUNT" "$SHARD" "$SHARDS"
-              python3 $S run "$C" "$R" "$D" ;;
+              # (this branch only: #3248, wide_two.py; both versions of the repair on places FIRST to FIRST + COUNT of wide_web.csv)
+              B=benchmarks/MeshAutoRepairThingi
+              python3 $B/wide_two.py run $B/wide_web.csv "$R" --data "$D" --judge $B/bin/Release/judge_autorepair --shard "$SHARD" --shards "$SHARDS" --first "$FIRST" --files "$COUNT" ;;
             read)
               "$PY" $F/read_formats.py plan "$C" --kind "$LIST" --first "$FIRST" --count "$COUNT" --shard "$SHARD" --shards "$SHARDS"
               "$PY" $F/read_formats.py run "$C" "$R" --data "$D" ;;
@@ -215,7 +214,7 @@ jobs:
           fi
           PY="$RUNNER_TEMP/venv/bin/python"
           case "$WHAT" in
-            repair) python3 benchmarks/MeshAutoRepairThingi/judge_run.py summary "$COUNT" "$SHARDS" art/rows-*.jsonl ;;
+            repair) python3 benchmarks/MeshAutoRepairThingi/wide_two.py summary art/rows-*.jsonl --planned "$COUNT" --shards "$SHARDS" ;;
             read) "$PY" $F/read_formats.py summary art/rows-*.jsonl --planned "$COUNT" --shards "$SHARDS" ;;
             write) "$PY" $F/read_formats.py complete --shards "$SHARDS" --cases art/cases-*.jsonl --rows art/rows-*.jsonl || bad=3
                    "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split main; if grep -q '"split": "stress"' art/cases-*.jsonl; then "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split stress; fi; exit ${bad:-0} ;;

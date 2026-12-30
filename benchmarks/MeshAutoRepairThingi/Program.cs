@@ -10,6 +10,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using g3;
@@ -43,6 +44,8 @@ static class Program
                     return RunLoad(args);
                 case "repair":
                     return RunRepair(args);
+                case "damage":
+                    return RunDamage(args);
                 default:
                     Console.Error.WriteLine("unknown command: " + args[0]);
                     return 2;
@@ -53,6 +56,133 @@ static class Program
             }));
             return 1;
         }
+    }
+
+    // the damage of a file before any repair (#4098), on corners taken as one where their positions are equal, so that a file without shared corners does not read as open everywhere
+    static int RunDamage(string[] args)
+    {
+        if (args.Length != 2) {
+            Console.Error.WriteLine("usage: damage <in.g3ar>");
+            return 2;
+        }
+        DMesh3 mesh = ReadG3ar(args[1], out int _);
+        var ids = new Dictionary<Vector3d, int>();
+        var tris = new List<Index3i>();
+        var at = new List<Vector3d>();
+        double area = 0;
+        int degenerate = 0, copies = 0;
+        var known = new HashSet<(int, int, int)>();
+        foreach (int tid in mesh.TriangleIndices()) {
+            Index3i t = mesh.GetTriangle(tid);
+            var w = new Index3i();
+            for (int j = 0; j < 3; ++j) {
+                Vector3d p = mesh.GetVertex(t[j]) + Vector3d.Zero;       // (-0 is 0)
+                if (ids.TryGetValue(p, out int id) == false) {
+                    ids[p] = id = at.Count;
+                    at.Add(p);
+                }
+                w[j] = id;
+            }
+            double a = 0.5 * (at[w.b] - at[w.a]).Cross(at[w.c] - at[w.a]).Length;
+            if (w.a == w.b || w.b == w.c || w.c == w.a || !(a > 0)) {
+                degenerate++;
+                if (w.a == w.b || w.b == w.c || w.c == w.a)
+                    continue;
+            }
+            int lo = Math.Min(w.a, Math.Min(w.b, w.c)), hi = Math.Max(w.a, Math.Max(w.b, w.c));
+            if (known.Add((lo, w.a + w.b + w.c - lo - hi, hi)) == false) {
+                copies++;
+                continue;
+            }
+            area += a;
+            tris.Add(w);
+        }
+        // (count, and count of one direction less the other)
+        var edges = new Dictionary<(int, int), (int n, int turn)>();
+        int[] part = Enumerable.Range(0, at.Count).ToArray(), rim = Enumerable.Range(0, at.Count).ToArray();
+        int root(int[] of, int v) { while (of[v] != v) v = of[v] = of[of[v]]; return v; }
+        foreach (Index3i t in tris)
+            for (int j = 0; j < 3; ++j) {
+                int a = t[j], b = t[(j + 1) % 3];
+                var key = a < b ? (a, b) : (b, a);
+                edges.TryGetValue(key, out var e);
+                edges[key] = (e.n + 1, e.turn + (a < b ? 1 : -1));
+                part[root(part, a)] = root(part, b);
+            }
+        int open = 0, many = 0, turned = 0;
+        double openLength = 0;
+        foreach (var kv in edges) {
+            if (kv.Value.n == 1) {
+                open++;
+                openLength += at[kv.Key.Item1].Distance(at[kv.Key.Item2]);
+                rim[root(rim, kv.Key.Item1)] = root(rim, kv.Key.Item2);
+            } else if (kv.Value.n > 2)
+                many++;
+            else if (kv.Value.turn != 0)
+                turned++;
+        }
+        // (the flat lid over each connected set of open edges: half the sum of the cross products along it. 0 for a slit, and a loose sheet counts with its own size)
+        var lids = new Dictionary<int, Vector3d>();
+        foreach (var kv in edges)
+            if (kv.Value.n == 1) {
+                int r = root(rim, kv.Key.Item1);
+                Vector3d a = at[kv.Key.Item1] - at[r], b = at[kv.Key.Item2] - at[r];
+                lids.TryGetValue(r, out Vector3d sum);
+                lids[r] = sum + 0.5 * kv.Value.turn * a.Cross(b);
+            }
+        // (run branch: the size of the largest hole by the diagonal as well. Width: of a round hole with the area of the lid. Rim: the box around the open edges, which shows a long slit too)
+        AxisAlignedBox3d whole = AxisAlignedBox3d.Empty;
+        foreach (Index3i t in tris)
+            for (int j = 0; j < 3; ++j)
+                whole.Contain(at[t[j]]);
+        var rims = new Dictionary<int, AxisAlignedBox3d>();
+        foreach (var kv in edges)
+            if (kv.Value.n == 1) {
+                int r = root(rim, kv.Key.Item1);
+                if (!rims.TryGetValue(r, out AxisAlignedBox3d b))
+                    b = AxisAlignedBox3d.Empty;
+                b.Contain(at[kv.Key.Item1]);
+                b.Contain(at[kv.Key.Item2]);
+                rims[r] = b;
+            }
+        double longestRim = rims.Count == 0 ? 0 : rims.Values.Max(b => b.DiagonalLength);
+        double lid = lids.Values.Sum(v => v.Length), largest = lids.Count == 0 ? 0 : lids.Values.Max(v => v.Length);
+        int parts = tris.Select(t => root(part, t.a)).Distinct().Count();
+        // (run branch: parts that enclose a negative volume, and parts thinner than 1 % of the diagonal: twice the volume by the area. Closed parts only)
+        var solid = new Dictionary<int, (double volume, double area, bool open)>();
+        foreach (Index3i t in tris) {
+            int r = root(part, t.a);
+            solid.TryGetValue(r, out var sum);
+            Vector3d a = at[t.a] - at[r], b = at[t.b] - at[r], c = at[t.c] - at[r];
+            bool rimHere = false;
+            for (int j = 0; j < 3; ++j)
+                rimHere |= edges[t[j] < t[(j + 1) % 3] ? (t[j], t[(j + 1) % 3]) : (t[(j + 1) % 3], t[j])].n == 1;
+            solid[r] = (sum.volume + a.Dot(b.Cross(c)) / 6, sum.area + 0.5 * (b - a).Cross(c - a).Length, sum.open || rimHere);
+        }
+        int inward = solid.Values.Count(v => !v.open && v.volume < -1e-6 * v.area * whole.DiagonalLength);
+        int thin = solid.Values.Count(v => !v.open && 2 * Math.Abs(v.volume) < 0.01 * v.area * whole.DiagonalLength);
+        // (crossings: the number of triangle pairs that meet beyond their common corners, up to a limit)
+        const int Limit = 200000;
+        object pairs = typeof(MeshRepairMetrics).GetMethod("SelfIntersectionsByPosition", BindingFlags.Static | BindingFlags.NonPublic)?.Invoke(null, new object[] { mesh, Limit, System.Threading.CancellationToken.None });
+        string share(double k, double n) => FmtDouble(n > 0 ? k / n : 0);
+        Console.WriteLine(JsonObj(new (string, string)[] {
+            ("dmg_open_edges", share(open, edges.Count)),
+            ("dmg_open_length", share(openLength, Math.Sqrt(area))),
+            ("dmg_rims", lids.Count.ToString(CultureInfo.InvariantCulture)),
+            ("dmg_lid_area", share(lid, area)),
+            ("dmg_largest_lid", share(largest, area)),
+            ("dmg_hole_width", share(2 * Math.Sqrt(largest / Math.PI), whole.DiagonalLength)),
+            ("dmg_longest_rim", share(longestRim, whole.DiagonalLength)),
+            ("dmg_many_edges", share(many, edges.Count)),
+            ("dmg_turned_edges", share(turned, edges.Count)),
+            ("dmg_copies", share(copies, mesh.TriangleCount)),
+            ("dmg_no_area", share(degenerate, mesh.TriangleCount)),
+            ("dmg_parts", parts.ToString(CultureInfo.InvariantCulture)),
+            ("dmg_inward", inward.ToString(CultureInfo.InvariantCulture)),
+            ("dmg_thin", thin.ToString(CultureInfo.InvariantCulture)),
+            ("dmg_crossing_pairs", pairs == null ? "null" : Convert.ToString(pairs, CultureInfo.InvariantCulture)),
+            ("dmg_crossings", pairs == null ? "null" : share(Convert.ToDouble(pairs), mesh.TriangleCount)) }));
+        return 0;
     }
 
     static int RunLoad(string[] args)
@@ -133,6 +263,9 @@ static class Program
         bool applyOk = false;
         string exceptionStr = null;
         string path = null, marks = null, reason = null;   // (robust only)
+        bool twoAnswers = false, keptExact = false;       // (read back from the instance that ran, so that a row shows which version it was)
+        double emptied = double.NaN;
+        string phases = null;
         double effRepairTol = 0.0;
         double effMinEdge = 0.0;
         bool outIsClosed = false;
@@ -146,6 +279,10 @@ static class Program
                 path = robust.ResultPath.ToString();
                 marks = robust.ResultLosses.ToString();
                 reason = Sanitize(robust.ResultReason);
+                twoAnswers = robust.TwoAnswers;
+                keptExact = robust.ExactKeptOnLoss;
+                emptied = robust.SecondAnswerEmptied;
+                phases = string.Join(" ", robust.PhaseMilliseconds.Select(k => k.Key));
                 Console.Error.WriteLine("phases|" + string.Join(" ", robust.PhaseMilliseconds.Select(k => k.Key + "=" + k.Value)) + "|kept=" + robust.ExactKeptOnLoss + "|emptied=" + robust.SecondAnswerEmptied + "|wrapreason=" + robust.InputWrapReason);
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();
@@ -188,6 +325,11 @@ static class Program
             ("out_is_closed", outIsClosed ? "true" : "false"),
             ("eff_repair_tol", FmtDouble(effRepairTol)),
             ("eff_min_edge", FmtDouble(effMinEdge)),
+            ("peak_mb", FmtDouble(Math.Round(Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0))),
+            ("two_answers", twoAnswers ? "true" : "false"),
+            ("kept_exact", keptExact ? "true" : "false"),
+            ("emptied", FmtDouble(emptied)),
+            ("phases", JsonStr(phases)),
             ("path", JsonStr(path)),
             ("marks", JsonStr(marks)),
             ("reason", JsonStr(reason)),
