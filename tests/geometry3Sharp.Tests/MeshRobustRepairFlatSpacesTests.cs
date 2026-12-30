@@ -301,6 +301,20 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the reading knows the copy by itself, also where nothing is open after the first weld (the repair leaves the copy out before it asks for the reading)
+        [Theory]
+        [InlineData(1e-6)]
+        [InlineData(0.02)]
+        public void TheReadingLeavesOutAWallThatIsStoredTwice(double apart)
+        {
+            DMesh3 m = Box(Vector3d.Zero, 10 * Vector3d.One, false);
+            MeshEditor.Append(m, Box(Vector3d.One, 9 * Vector3d.One, true));
+            MeshEditor.Append(m, Box((1 + apart) * Vector3d.One, (9 - apart) * Vector3d.One, true));
+            DMesh3 read = MeshRobustRepair.OrientedReference(LooseIf(true, m));
+            Assert.Equal(24, read.TriangleCount);
+            Assert.InRange(Invariance.Volume(read), 487.9, 488.1);
+        }
+
         // both walls doubled: with only the inner one left out the space lay in two bodies and one wall, and was filled
         [Theory]
         [InlineData(1e-6, true)]
