@@ -606,6 +606,7 @@ namespace geometry3Sharp.Tests
                 run = run ?? (r => r.ReduceToTriangleCount(count));
                 DMesh3 a = new DMesh3(m), b = new DMesh3(m);
                 Reducer off = make(a), on = make(b);
+                off.PatchMode = ReducerPatchMode.Off;
                 on.PatchMode = ReducerPatchMode.On; on.PatchTriangles = Patch;
                 set(off); set(on);
                 run(off); run(on);
@@ -639,12 +640,12 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OffIsTheDefaultAndAutomaticGoesByTheSizeOnly()
+        public void AutomaticIsTheDefaultAndGoesByTheSizeOnly()
         {
             DMesh3 m = Bumpy();
             var c = new DMesh3(m);
-            var r = new Reducer(c);
-            Assert.Equal(ReducerPatchMode.Off, r.PatchMode);
+            Assert.Equal(ReducerPatchMode.Automatic, new Reducer(c).PatchMode);
+            var r = new Reducer(c) { PatchMode = ReducerPatchMode.Off };
             r.ReduceToTriangleCount(m.TriangleCount / 2);
             Assert.Equal(ReducerPatchStatus.NotUsed, r.PatchStatus);
             var d = new DMesh3(m);
@@ -658,25 +659,73 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AutomaticUsesPatchesFromItsSizeOn()
         {
+            DMesh3 m = LargeSphere();
+            var r = new Reducer(m) { CheckSelfIntersections = false };
+            r.ReduceToTriangleCount(m.TriangleCount * 9 / 10);
+            Assert.Equal(ReducerPatchStatus.Used, r.PatchStatus);
+        }
+
+        static DMesh3 LargeSphere()
+        {
             int n = 1;
             while (12 * n * n < Reducer.AutoPatchTriangles) ++n;
             DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = n + 1 }.Generate().MakeDMesh();
             Assert.True(m.TriangleCount >= Reducer.AutoPatchTriangles);
-            var r = new Reducer(m) { PatchMode = ReducerPatchMode.Automatic, CheckSelfIntersections = false };
-            r.ReduceToTriangleCount(m.TriangleCount * 9 / 10);
-            Assert.Equal(ReducerPatchStatus.Used, r.PatchStatus);
+            return m;
         }
+
+        // a reduction inside another operation gives the same result as before patches were the default
+        [Fact]
+        public void PartitionedReducerReducesALargeMeshOnOneCore()
+        {
+            DMesh3 m = LargeSphere();
+            DMesh3 off = new DMesh3(m), byDefault = new DMesh3(m);
+            const double error = 1e-13;
+            new Reducer(off) { PatchMode = ReducerPatchMode.Off, CheckSelfIntersections = false }.ReduceToMaxQuadricError(error);
+            var r = new Reducer(byDefault) { CheckSelfIntersections = false };
+            r.ReduceToMaxQuadricError(error);
+            Assert.Equal(ReducerPatchStatus.Used, r.PatchStatus);
+            Assert.True(off.TriangleCount < m.TriangleCount);
+            var one = new gs.PartitionedReducer { MinTriangles = int.MaxValue }.Reduce(m, error);
+            string positions(DMesh3 x) => x.TriangleCount + ":" + x.VertexIndices().Aggregate(17L, (h, v) => unchecked(h * 31 + x.GetVertex(v).GetHashCode()));
+            Assert.Equal(positions(new DMesh3(off, true)), positions(one));
+            Assert.NotEqual(positions(off), positions(byDefault));
+        }
+
+#if !NETFRAMEWORK
+        // every Reducer that the library makes for a step of another operation says that it stays on one core, or has a setting that keeps it there. SolidOps.Simplify is the
+        // caller's own reduction, and an empty mesh only reads settings
+        [Fact]
+        public void ReducersInsideOtherOperationsStayOnOneCore()
+        {
+            string root = ExactCodeAnalyzerTests.RepoRoot();
+            var open = new List<string>();
+            int seen = 0;
+            foreach (string dir in new[] { "mesh", "mesh_ops" })
+                foreach (string file in System.IO.Directory.GetFiles(System.IO.Path.Combine(root, dir), "*.cs", System.IO.SearchOption.AllDirectories)) {
+                    string text = string.Join("\n", System.IO.File.ReadLines(file).Where(l => l.TrimStart().StartsWith("//") == false));
+                    const string make = "new Reducer(";
+                    for (int at = text.IndexOf(make, StringComparison.Ordinal); at >= 0; at = text.IndexOf(make, at + 1, StringComparison.Ordinal)) {
+                        ++seen;
+                        string made = text.Substring(at, text.IndexOf(';', at) - at);
+                        if (made.Contains("PatchMode = ReducerPatchMode.Off") || made.Contains("MaxDeviation = ") || made.Contains("WithoutNormals()") || System.IO.Path.GetFileName(file) == "SolidOps.cs")
+                            continue;
+                        open.Add(System.IO.Path.GetFileName(file) + ": " + made);
+                    }
+                }
+            Assert.True(seen >= 8, seen + " found");
+            Assert.True(open.Count == 0, string.Join("\n", open));
+        }
+#endif
 
         // a target may keep a state, so only On has it asked from several threads
         [Theory]
         [InlineData(true)] [InlineData(false)]
         public void AutomaticAsksATargetOnOneCore(bool ofAConstraint)
         {
-            int n = 1;
-            while (12 * n * n < Reducer.AutoPatchTriangles) ++n;
-            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = n + 1 }.Generate().MakeDMesh();
+            DMesh3 m = LargeSphere();
             var target = new NoTarget();
-            var r = new Reducer(m) { PatchMode = ReducerPatchMode.Automatic, CheckSelfIntersections = false };
+            var r = new Reducer(m) { CheckSelfIntersections = false };
             if (ofAConstraint) {
                 var constraints = new MeshConstraints();
                 constraints.SetOrUpdateVertexConstraint(5, new VertexConstraint(target));

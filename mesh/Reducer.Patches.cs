@@ -40,7 +40,7 @@ namespace g3
         // on the threads.
 
         /// <summary>
-        /// Off (default), Automatic or On: reduce in patches on all cores. For ReduceToTriangleCount and ReduceToMaxQuadricError. The collapses come in another order than
+        /// Automatic (default), Off or On: reduce in patches on all cores. For ReduceToTriangleCount and ReduceToMaxQuadricError. The collapses come in another order than
         /// on one core, so the result is another one, of the same quality in the mean; it is the same, bit for bit, on every machine and with
         /// any number of cores. The triangle count is met as on one core; vertex and triangle ids, attributes and constraints are kept as on one core. A
         /// projection target and constraint targets are asked from several threads at the same time (as in Remesher).
@@ -49,7 +49,7 @@ namespace g3
         /// projection target that a collapse asks.
         /// With PreventSelfIntersections the result is checked as a whole; if two patches crossed each other, the input is reduced again on one core.
         /// </summary>
-        public ReducerPatchMode PatchMode = ReducerPatchMode.Off;
+        public ReducerPatchMode PatchMode = ReducerPatchMode.Automatic;
 
         /// <summary> the smallest mesh that PatchMode Automatic reduces in patches, in triangles </summary>
         public const int AutoPatchTriangles = 500000;
@@ -149,6 +149,9 @@ namespace g3
 
         // the error limit is already in the frame of the quadrics
         bool limitInFrame;
+
+        // a Reducer for a step inside another operation: on one core, whatever the size. Those run several reductions at once themselves, and their results were judged with this one
+        internal static Reducer OnOneCore(DMesh3 mesh) { return new Reducer(mesh) { PatchMode = ReducerPatchMode.Off }; }
 
         // why the patches can't be used with these settings, or null
         string patches_not_supported()
