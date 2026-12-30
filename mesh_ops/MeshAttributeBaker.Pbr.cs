@@ -1193,6 +1193,7 @@ namespace g3
                 sameHits[j + 1] = key;
             }
 
+            bool anchorSkippedInvisible = false;
             int visCount = 0;
             for (int i = 0; i < sameHits.Count; ++i) {
                 LayerHit h = sameHits[i];
@@ -1220,8 +1221,11 @@ namespace g3
                     out Vector4d bc, out double rough, out double metal, out Vector3d em);
                 if (wantBaseColor) {
                     if ((mat.AlphaMode == PbrAlphaMode.Mask && bc.w < mat.AlphaCutoff)
-                        || (mat.AlphaMode == PbrAlphaMode.Blend && bc.w <= 0.01))
+                        || (mat.AlphaMode == PbrAlphaMode.Blend && bc.w <= 0.01)) {
+                        if (h.Tid == pbrHitTid)
+                            anchorSkippedInvisible = true;
                         continue;
+                    }
                 }
                 h.Bary = bary;
                 h.BaseColor = bc;
@@ -1232,6 +1236,8 @@ namespace g3
                 h.AlphaCutoff = mat.AlphaCutoff;
                 sameHits[visCount++] = h;
             }
+            if (anchorSkippedInvisible && visCount >= 1)
+                layerUncertain = true;
             if (visCount < 2)
                 return;
 
@@ -1258,6 +1264,18 @@ namespace g3
                     hitDistLocal = Math.Abs(outer.S);
                 }
                 return;
+            }
+
+            if (outer.Tid != pbrHitTid) {
+                bool diffFromClosest = true;
+                for (int i = 0; i < visCount; ++i) {
+                    if (sameHits[i].Tid == pbrHitTid) {
+                        diffFromClosest = PbrValuesDiffer(in outer, sameHits[i], wantBaseColor, wantMr, wantEmissive);
+                        break;
+                    }
+                }
+                if (diffFromClosest)
+                    layerUncertain = true;
             }
 
             pbrHitTid = outer.Tid;
