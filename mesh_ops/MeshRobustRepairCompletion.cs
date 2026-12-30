@@ -154,7 +154,7 @@ namespace gs
             if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
                 mark_changed_parts(given, named);
             if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
-                mark_closed_openings(given);
+                mark_doubtful_spaces(given);
             // (last: a mark for the reader, no step asks for it)
             if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
                 WallsAcrossBodies = 0;

@@ -6,8 +6,8 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> #4679: a space that was open to the outside in the input and is an inner space of the result, behind a lid that the repair made, was not reported </summary>
-    public class MeshRobustRepairClosedOpeningsTests
+    /// <summary> Hollow spaces of the result that the input does not clearly have were not reported. #4679: a space that was open to the outside in the input and is an inner space of the result, behind a lid that the repair made, was not reported </summary>
+    public class MeshRobustRepairDoubtfulSpacesTests
     {
         const MeshRobustRepair.Losses Unclear = MeshRobustRepair.Losses.UnclearHollowSpace;
 
@@ -63,12 +63,12 @@ namespace geometry3Sharp.Tests
                 var r = new MeshRobustRepair(Invariance.Transformed(Cockpit(true), sim));
                 Assert.True(r.Apply(), r.ResultReason);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
-                Assert.Equal(1, r.ClosedOpenings);
+                Assert.Equal(1, r.DoubtfulHollowSpaces);
                 Assert.Equal(Unclear, r.ResultLosses);
                 // (computed twice, the second time with nothing to report)
                 r.MarkLostSurface = false;
                 Assert.True(r.Apply());
-                Assert.Equal((0, MeshRobustRepair.Losses.None), (r.ClosedOpenings, r.ResultLosses));
+                Assert.Equal((0, MeshRobustRepair.Losses.None), (r.DoubtfulHollowSpaces, r.ResultLosses));
             }
         }
 
@@ -79,7 +79,29 @@ namespace geometry3Sharp.Tests
             var r = new MeshRobustRepair(Cockpit(false));
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal(1000 - 25 * 5.9, Invariance.Volume(r.Mesh), 6);
-            Assert.Equal((0, MeshRobustRepair.Losses.None), (r.ClosedOpenings, r.ResultLosses));
+            Assert.Equal((0, MeshRobustRepair.Losses.None), (r.DoubtfulHollowSpaces, r.ResultLosses));
+        }
+
+        // #4698, #4699: a solid inside a shell with 7 of 12 triangles turned: the shell counts as turned, the solid then as a hollow space
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(5, 0)]      // (most of the shell runs outward: two solids)
+        [InlineData(7, 1)]
+        [InlineData(10, 1)]
+        [InlineData(12, 0)]     // (all of it runs inward: the file is inside out)
+        public void ASolidInAShellWithTurnedTriangles_IsDoubtful(int turned, int doubtful)
+        {
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 shell = Box(Vector3d.Zero, 2 * Vector3d.One, false, 2);
+                foreach (int t in shell.TriangleIndices().Take(turned).ToArray()) shell.ReverseTriOrientation(t);
+                DMesh3 m = Invariance.Transformed(Join(shell, Box(0.5 * Vector3d.One, 1.5 * Vector3d.One, false, 2)), sim);
+                var robust = new MeshRobustRepair(new DMesh3(m));
+                Assert.True(robust.Apply(), robust.ResultReason);
+                Assert.Equal((doubtful, doubtful > 0 ? Unclear : MeshRobustRepair.Losses.None), (robust.DoubtfulHollowSpaces, robust.ResultLosses));
+                var auto = new MeshAutoRepair(new DMesh3(m));
+                Assert.True(auto.Apply());
+                Assert.Equal(doubtful, auto.DoubtfulHollowSpaces);
+            }
         }
 
         [Fact]
