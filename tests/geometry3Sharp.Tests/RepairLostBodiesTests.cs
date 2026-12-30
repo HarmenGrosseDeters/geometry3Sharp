@@ -469,5 +469,45 @@ namespace geometry3Sharp.Tests
             }
             return m;
         }
+
+        [Fact]
+        public void ACancelDuringPutBack_ReturnsNull()
+        {
+            DMesh3 m = OpenShell();
+            MeshEditor.Append(m, Hollow(new Vector3d(1.1, 0.7, 0.4), 0.8, 0.05));
+            DMesh3 lost = OpenShellSolid();
+            int polls = 0;
+            DMesh3 whole = MeshRobustRepairLostBodies.PutBack(m, lost, () => { ++polls; return false; }, out int backWhole, out int missingWhole);
+            Assert.NotNull(whole);
+            Assert.Equal((1, 0), (backWhole, missingWhole));
+            Assert.True(polls > 100, "expected fine-grained cancel polling inside PutBack, got " + polls);
+
+            int seen = 0;
+            for (int at = 1; at <= polls; at += Math.Max(1, polls / 15)) {
+                int n = 0;
+                DMesh3 res = MeshRobustRepairLostBodies.PutBack(m, lost, () => ++n >= at, out int back, out int missing);
+                if (n >= at) {
+                    Assert.Null(res);
+                    Assert.Equal((0, 0), (back, missing));
+                    ++seen;
+                }
+            }
+            // Also verify cancel late in PutBack (inside put_back/NotCleanReasonCancellable).
+            for (int backFromEnd = 0; backFromEnd <= 20; ++backFromEnd) {
+                int n = 0, at = Math.Max(1, polls - backFromEnd);
+                DMesh3 res = MeshRobustRepairLostBodies.PutBack(m, lost, () => ++n >= at, out int back, out int missing);
+                if (n >= at) {
+                    Assert.Null(res);
+                    Assert.Equal((0, 0), (back, missing));
+                    ++seen;
+                }
+            }
+            Assert.True(seen > 10, "expected multiple cancelled PutBack runs, got " + seen);
+            using (var cts = new System.Threading.CancellationTokenSource()) {
+                cts.Cancel();
+                Assert.Null(MeshRobustRepairLostBodies.PutBack(m, lost, () => false, cts.Token, out int back, out int missing));
+                Assert.Equal((0, 0), (back, missing));
+            }
+        }
     }
 }

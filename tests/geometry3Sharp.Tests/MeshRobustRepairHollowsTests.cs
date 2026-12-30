@@ -1367,5 +1367,80 @@ namespace geometry3Sharp.Tests
             Assert.False(MeshRobustRepairHollows.HasInnerShell(Joined(Box(0, 1, 2), Box(3, 1, 2))));
             Assert.True(MeshRobustRepairHollows.HasInnerShell(input));
         }
+
+        [Fact]
+        public void ACancelInsidePutWallsBackCutOut_ReturnsFalseAndCancelled()
+        {
+            Func<DMesh3> dentScene = () => {
+                DMesh3 dent = Box(0, 1, 2);
+                dent.ReverseOrientation();
+                MeshTransforms.Translate(dent, 0.3, 0.2, 4);
+                return Joined(Box(0, 5, 6), dent, Ball(-2.5, 1.5, false), Ball(-2.5, 0.5, true));
+            };
+            // Measure how many CancelF polls occur inside put_walls_back (which runs cut_out and clean).
+            int totalPolls = 0;
+            DMesh3 whole = MeshRobustRepairHollows.WithWalls(dentScene(), dentScene(), Box(0, 5, 2), true, () => {
+                System.Threading.Interlocked.Increment(ref totalPolls);
+                return false;
+            });
+            Assert.NotNull(whole);
+            AssertClean(whole);
+            Assert.True(totalPolls > 10, "expected cancel polls inside cut_out/clean/put_walls_back, got " + totalPolls);
+
+            // Cancel across put_walls_back (including inside cut_out, clean, and NotCleanReasonCancellable).
+            int seen = 0;
+            for (int at = 1; at <= totalPolls; at += Math.Max(1, totalPolls / 12)) {
+                int n = 0;
+                DMesh3 input = dentScene();
+                var r = new MeshRobustRepair(input) {
+                    RepairF = _ => Box(0, 5, 2),
+                    ExactResolve = false,
+                    RefuseFilledHollows = false,
+                    MarkLostSurface = false,
+                    WrapInput = MeshRobustRepair.InputWraps.None,
+                    CancelF = () => System.Threading.Interlocked.Increment(ref n) >= at
+                };
+                // Drive WithWalls directly for exact poll coverage inside put_walls_back/cut_out/clean.
+                int m = 0;
+                DMesh3 cancelled = MeshRobustRepairHollows.WithWalls(input, input, Box(0, 5, 2), true, () => System.Threading.Interlocked.Increment(ref m) >= at);
+                if (m >= at) {
+                    Assert.Null(cancelled);
+                    ++seen;
+                }
+                // Full Apply() with cancel at poll `at` must never report success when cancelled.
+                bool ok = r.Apply();
+                if (n >= at) {
+                    Assert.False(ok, "Apply() returned true after cancel at poll " + at);
+                    Assert.Equal("cancelled", r.ResultReason);
+                }
+            }
+            Assert.True(seen > 5, "expected multiple cancelled WithWalls runs, got " + seen);
+
+            // Cancelled token before WithWalls returns null immediately without reporting a result.
+            using (var cts = new System.Threading.CancellationTokenSource()) {
+                cts.Cancel();
+                Assert.Null(MeshRobustRepairHollows.WithWalls(dentScene(), dentScene(), Box(0, 5, 2), true, () => false, out _, cancellation: cts.Token));
+            }
+        }
+
+        [Fact]
+        public void NotCleanReasonCancellable_NeverReturnsEmptyWhenCancelled()
+        {
+            DMesh3 clean = Box(0, 1, 2);
+            Assert.Equal("", MeshRobustRepair.NotCleanReasonCancellable(clean, true, () => false));
+            Assert.Equal("cancelled", MeshRobustRepair.NotCleanReasonCancellable(clean, true, () => true));
+            for (int at = 1; at <= 6; ++at) {
+                int n = 0;
+                string reason = MeshRobustRepair.NotCleanReasonCancellable(clean, true, () => ++n >= at);
+                if (n >= at)
+                    Assert.Equal("cancelled", reason);
+                else
+                    Assert.Equal("", reason);
+            }
+            using (var cts = new System.Threading.CancellationTokenSource()) {
+                cts.Cancel();
+                Assert.Equal("cancelled", MeshRobustRepair.NotCleanReasonCancellable(clean, true, () => false, cts.Token));
+            }
+        }
     }
 }
