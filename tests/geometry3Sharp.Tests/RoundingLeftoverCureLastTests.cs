@@ -550,28 +550,32 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ARepair_GivesTheSearchNewPatience()
         {
-            Func<int, long, MeshRoundingRepair> run = GivingUp(NearlyEqualBodiesInARow(410, 10));
-            MeshRoundingRepair patient = run(1000, 1), some = run(0, 20000), little = run(0, 5000);
-            Assert.True(patient.ConflictMoves > 1 && patient.SearchesGivenUp == 0);
-            Assert.Equal(0, some.SearchesGivenUp);
-            Assert.Equal("", BooleanFuzzCheck.SameBits(patient.Mesh, some.Mesh, 1));
-            Assert.True(little.SearchesGivenUp > 0 && little.ConflictMoves == 0);
-            // (the search of several vertices together)
-            run = GivingUp(InARow("near", 3938, 6));
-            some = run(0, 75000);
+            Func<int, long, MeshRoundingRepair> run = GivingUp(InARow("near", 3938, 6));
+            MeshRoundingRepair some = run(0, 75000), little = run(0, 1000);
             Assert.True(some.IsClean, some.NotCleanReason);
             Assert.True(some.SearchesGivenUp == 0 && some.JointSampleRepairs > 1);
+            Assert.True(little.SearchesGivenUp == 1 && little.JointSampleRepairs < some.JointSampleRepairs);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(run(1000, 1).Mesh, some.Mesh, 1));
         }
 
-        /// <summary> a search that repairs nothing more ends early: the same number of defects for less than half of the work </summary>
+        /// <summary> a search that repairs nothing more ends early: the same number of defects for less than two thirds of the work </summary>
         [Fact]
         public void GivingUp_SavesWork()
         {
             Func<int, long, MeshRoundingRepair> run = GivingUp(NearlyEqualBodiesInARow(410, 20));
             long stretch = new MeshRoundingRepair(new DMesh3()).GiveUpPairTests;
             MeshRoundingRepair patient = run(1000, stretch), some = run(0, stretch);
-            Assert.True(some.SearchesGivenUp > 0 && some.ExactPairTests < patient.ExactPairTests / 2, some.ExactPairTests + " of " + patient.ExactPairTests);
+            Assert.True(some.SearchesGivenUp > 0 && 3 * some.ExactPairTests < 2 * patient.ExactPairTests, some.ExactPairTests + " of " + patient.ExactPairTests);
             Assert.Equal(DefectsLeft(patient), DefectsLeft(some));
+        }
+
+        /// <summary> the conflict stage does not give up: with a stretch of one pair test it makes the same moves </summary>
+        [Fact]
+        public void TheConflictStage_DoesNotGiveUp()
+        {
+            Func<int, long, MeshRoundingRepair> run = GivingUp(NearlyEqualBodiesInARow(410, 10));
+            MeshRoundingRepair patient = run(1000, 1), some = run(0, 1);
+            Assert.True(patient.ConflictMoves > 0 && some.ConflictMoves == patient.ConflictMoves && some.ConflictSearchProposals == patient.ConflictSearchProposals);
         }
 
         /// <summary> by default: more than 100 defects, which whole points alone leave as they are, and a clean result </summary>

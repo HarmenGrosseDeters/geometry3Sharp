@@ -598,8 +598,7 @@ namespace g3
         void conflict_stage(ref List<Index2i> pairs, ref List<int> bad)
         {
             long wasted = 0;
-            long most = pairBudget - (pairBudget >> 4);
-            jointPairTestsEnd = give_up_at(most);
+            jointPairTestsEnd = pairBudget - (pairBudget >> 4);
             var insideOut = new Dictionary<int, bool>();
             bool any = true;
             while (any && stopped == false) {
@@ -624,7 +623,6 @@ namespace g3
                     if (search_conflicts(corners, failed, false)) {
                         any = true;
                         failed.Clear();
-                        jointPairTestsEnd = give_up_at(most);
                     } else
                         wasted += ConflictSearchProposals - before;
                 }
@@ -642,7 +640,6 @@ namespace g3
                         if (search_conflicts(vertices, failed, true)) {
                             any = true;
                             failed.Clear();
-                            jointPairTestsEnd = give_up_at(most);
                         } else
                             wasted += ConflictSearchProposals - before;
                     }
@@ -652,8 +649,6 @@ namespace g3
                     bad = degenerate_triangles();
                 }
             }
-            if (jointPairTestsEnd < most && pairTests >= jointPairTestsEnd)
-                SearchesGivenUp++;
         }
 
         // can v be moved by the stage: no boundary vertex, no bowtie, not hard-fixed
