@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using gs;
 using g3;
 using Xunit;
@@ -292,6 +293,75 @@ namespace geometry3Sharp.Tests
             r.SetTargetEdgeLength(1e-3); r.EnableSplits = r.EnableSmoothing = false; r.SetProjectionTarget(null);
             Passes(r, 1);           // (does nothing)
             Assert.Equal((lost, volume), (r.PartsLost, r.WorstPartVolumeRatio));
+        }
+
+        // new normals, colors or groups between the passes move nothing: a part that loses a little in each pass is still counted
+        [Fact]
+        public void NewNormalsBetweenPasses_ChangeNothing()
+        {
+            DMesh3 a = Scene(), b = new DMesh3(a);
+            Remesher r = Setup(new Remesher(a), 0.2), q = Setup(new Remesher(b), 0.2);
+            for (int k = 0; k < 6; ++k) {
+                Passes(r, 1);
+                Passes(q, 1);
+                MeshNormals.QuickCompute(b);
+                b.SetTriangleGroup(b.TriangleIndices().First(), b.GetTriangleGroup(b.TriangleIndices().First()));
+                Assert.Equal((r.PartsLost, r.WorstPartVolumeRatio, r.WorstPartAreaRatio, r.PartsNotMeasured), (q.PartsLost, q.WorstPartVolumeRatio, q.WorstPartAreaRatio, q.PartsNotMeasured));
+            }
+            Assert.True(r.PartsLost > 0);
+        }
+
+        // a change of size by the caller is no loss, also where split passes or the projection at the end of RemesherPro come first; a part without a volume is counted once
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void ScaledByTheCaller_IsNoLoss(int first)
+        {
+            DMesh3 m = Box(Vector3d.Zero, Vector3d.One, 5), flat = Box(Vector3d.Zero, Vector3d.One, 4);
+            MeshTransforms.PerVertexTransform(flat, v => new Vector3d(v.x + 3, v.y, 0.3 * v.x + 0.7 * v.y));
+            new MeshEditor(m).AppendMesh(flat);
+            var r = new RemesherPro(m) { EnableSmoothing = false };
+            r.SetTargetEdgeLength(0.25);
+            r.RemeshIteration();
+            Assert.Equal((0, 1), (r.PartsLost, r.PartsNotMeasured));
+            for (int k = 0; k < 2; ++k) {
+                MeshTransforms.Scale(m, 0.5);
+                r.SetTargetEdgeLength(0.125 * Math.Pow(0.5, k));
+                r.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(m)));
+                if (first == 1) r.FastSplitIteration();
+                if (first == 2) r.SharpEdgeReprojectionRemesh(0, 1, false);
+                r.RemeshIteration();
+                Assert.Equal((0, 1), (r.PartsLost, r.PartsNotMeasured));
+                Assert.InRange(r.WorstPartVolumeRatio, 0.9, 1.1);
+            }
+        }
+
+        // the projection at the end of SharpEdgeReprojectionRemesh moves a mesh without a closed part too. This part grows: that is a change as well
+        [Fact]
+        public void OpenPartThatGrowsInTheLastProjection()
+        {
+            DMesh3 m = Sheet(Vector3d.Zero, 1, 13);
+            m.EnableTriangleGroups();
+            foreach (int t in m.TriangleIndices()) m.SetTriangleGroup(t, 0);
+            DMesh3 input = new DMesh3(m);
+            var r = new RemesherPro(m) { EnableSmoothing = false, KeepOpenBorders = false };
+            r.SetTargetEdgeLength(0.1);
+            r.SetProjectionTarget(new Scaled() { Factor = 1.2 });
+            r.ProjectionMode = Remesher.TargetProjectionMode.NoProjection;
+            r.SharpEdgeReprojectionRemesh(1, 3, false);
+            double ratio = Measure(m, 1)[0].VolumeArea.y / Measure(input, 1)[0].VolumeArea.y;
+            Assert.True(ratio > 1.25, ratio.ToString());
+            Assert.Equal(ratio, r.WorstPartAreaRatio, 9);
+            Assert.Equal(r.OpenAreaRatio, r.WorstPartAreaRatio, 9);
+            Assert.Equal(1, r.PartsLost);
+        }
+
+        sealed class Scaled : IOrientedProjectionTarget
+        {
+            public double Factor;
+            public Vector3d Project(Vector3d p, int id = -1) => Factor * p;
+            public Vector3d Project(Vector3d p, out Vector3d normal, int id = -1) { normal = Vector3d.AxisY; return Factor * p; }
         }
 
         // CheckedPasses repeats a pass from the state before it: what was lost before such a change is added once

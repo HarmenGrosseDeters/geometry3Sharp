@@ -67,8 +67,11 @@ namespace g3 {
 
         private protected void end_unguarded_volume(object before)
         {
-            if (before == null)
+            if (before == null) {
+                if (RejectInvertingPasses && partLoss != null)
+                    update_component_signs(true);       // (only open parts)
                 return;
+            }
             update_component_signs(true);
             count_volume((ComponentSigns)before, signsCached);
         }
@@ -80,7 +83,7 @@ namespace g3 {
                 return;
             if (parts) {
                 signsCached = compute_component_signs(mesh, null, null, out _, true, ref partLoss);
-                partLossTimestamp = mesh.Timestamp;
+                partLossTimestamp = mesh.ShapeTimestamp;
             } else
                 signsCached = compute_component_signs(mesh, null, null, out _);
             signsTimestamp = mesh.Timestamp;
@@ -167,7 +170,8 @@ namespace g3 {
             if (componentChanged == false && signs.Counts.a == snapshot.Signs.Counts.a && signs.Counts.b == snapshot.Signs.Counts.b) {
                 count_volume(snapshot.Signs, signs);
                 signsCached = signs;
-                signsTimestamp = heldTimestamp = partLossTimestamp = mesh.Timestamp;
+                signsTimestamp = heldTimestamp = mesh.Timestamp;
+                partLossTimestamp = mesh.ShapeTimestamp;
                 holdAttempts = 0;
                 return false;
             }
@@ -177,7 +181,8 @@ namespace g3 {
             mesh.Copy(snapshot.Mesh);
             signsCached = snapshot.Signs;
             partLoss = snapshot.Loss;
-            signsTimestamp = heldTimestamp = partLossTimestamp = mesh.Timestamp;
+            signsTimestamp = heldTimestamp = mesh.Timestamp;
+            partLossTimestamp = mesh.ShapeTimestamp;
             if (constraints != null)
                 constraints.CopyFrom(snapshot.Constraints);
             PartOfVertex = snapshot.Parts;

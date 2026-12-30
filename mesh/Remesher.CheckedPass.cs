@@ -60,7 +60,7 @@ namespace g3
                     constraints.CopyFrom(constraintsBefore);
                 PartOfVertex = (int[])partsBefore?.Clone();
                 partLoss = lossBefore?.Copy();
-                partLossTimestamp = lossValid ? mesh.Timestamp : -1;
+                partLossTimestamp = lossValid ? mesh.ShapeTimestamp : -1;
                 partLossBefore = lossSumBefore;
                 signsCached = signsBefore;
                 signsTimestamp = signsValid ? mesh.Timestamp : -1;

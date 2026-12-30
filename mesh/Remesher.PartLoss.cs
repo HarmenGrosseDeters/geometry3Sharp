@@ -116,26 +116,26 @@ namespace g3
         }
 
         PartLoss partLoss;              // null before the first pass
-        int partLossTimestamp;          // valid while the mesh is as the last pass left it
+        int partLossTimestamp;          // mesh.ShapeTimestamp after the last pass: a change of normals, colors or groups by the caller moves nothing
         // what was lost before the mesh was changed by the caller between two passes (or by a cancelled pass), after which the parts are taken anew
-        (int Lost, int NotMeasured, double Volume, double Area) partLossBefore = (0, 0, double.NaN, double.NaN);
+        (int Lost, double Volume, double Area) partLossBefore = (0, double.NaN, double.NaN);
 
-        private protected bool part_loss_is_current() => partLoss != null && partLossTimestamp == mesh.Timestamp;
+        private protected bool part_loss_is_current() => partLoss != null && partLossTimestamp == mesh.ShapeTimestamp;
 
         // operations outside of a guarded pass that ProcessEdge tracked (RemesherPro.FastSplitIteration): the parts stay valid
-        private protected void keep_part_loss() { partLossTimestamp = mesh.Timestamp; }
+        private protected void keep_part_loss() { partLossTimestamp = mesh.ShapeTimestamp; }
 
         void begin_part_loss()
         {
-            if (partLoss != null && partLossTimestamp != mesh.Timestamp) {
-                partLossBefore = (PartsLost, PartsNotMeasured, WorstPartVolumeRatio, WorstPartAreaRatio);
+            if (partLoss != null && partLossTimestamp != mesh.ShapeTimestamp) {
+                partLossBefore = part_loss_now();
                 partLoss = null;
             }
         }
 
         (int Lost, double Volume, double Area) part_loss_now()
         {
-            var (lost, _, volume, area) = partLossBefore;
+            var (lost, volume, area) = partLossBefore;
             partLoss?.Summary(ref lost, ref volume, ref area);
             return (lost, volume, area);
         }
@@ -146,13 +146,13 @@ namespace g3
         /// beside a large one hardly changes; this is counted for each part. WorstPartVolumeRatio and WorstPartAreaRatio say how much. To keep such parts use
         /// GuardedRemesh.Remesh, or a shorter edge length.
         /// Not every counted part is a fault: folds and noise that are smoothed away take area with them, and the volume of a part that crosses itself changes when the
-        /// crossing goes (GuardedRemesh tests for that, this does not). After a change of the mesh by the caller between two passes the parts are taken anew, and what
+        /// crossing goes (GuardedRemesh tests for that, this does not). After a change of positions or triangles by the caller between two passes the parts are taken anew, and what
         /// was lost before is added. 0 with RejectInvertingPasses off: nothing is measured then
         /// </summary>
         public int PartsLost { get { return part_loss_now().Lost; } }
 
-        /// <summary> status: the parts that PartsLost cannot compare: closed ones without a volume, or all vertices shared with other parts </summary>
-        public int PartsNotMeasured { get { return partLossBefore.NotMeasured + (partLoss?.NotMeasured ?? 0); } }
+        /// <summary> status: the parts that PartsLost cannot compare: closed ones without a volume, or all vertices shared with other parts. </summary>
+        public int PartsNotMeasured { get { return partLoss?.NotMeasured ?? 0; } }
 
         /// <summary> status: volume after the passes so far / volume before, for the closed part where it changed most (PartsLost); NaN: no pass yet or no such part </summary>
         public double WorstPartVolumeRatio { get { return part_loss_now().Volume; } }
