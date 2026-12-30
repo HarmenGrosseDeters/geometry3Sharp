@@ -1505,9 +1505,9 @@ namespace gs
         // WeldedOriented by this instance's reading; compares it with the other reading
         DMesh3 welded_reading(DMesh3 input, Func<bool> cancelF, bool repeats, out bool touching)
         {
-            DMesh3 m = WeldedOriented(input, cancelF, FullReading, repeats, out touching, null, KeepRepeatsForTests);
+            DMesh3 m = WeldedOriented(input, cancelF, FullReading, repeats, out touching, null, KeepCopiesForTests);
             if (touching && readings != null && readings.Differ == false) {
-                DMesh3 full = WeldedOriented(input, cancelF, true, repeats, out _, null, KeepRepeatsForTests);
+                DMesh3 full = WeldedOriented(input, cancelF, true, repeats, out _, null, KeepCopiesForTests);
                 readings.Differ = m == null || full == null ? m != full : same_mesh(m, full) == false;
             }
             return m;
@@ -1516,7 +1516,7 @@ namespace gs
         // the reading for the hollow spaces of an input whose walls touch along edges, or null: welded (see welded_reading) shows them all
         DMesh3 hollow_reading(DMesh3 input, DMesh3 welded)
         {
-            DMesh3 full = FullReading ? welded : WeldedOriented(input, CancelF, true, RepeatedTrianglesDropped > 0, out _, null, KeepRepeatsForTests);
+            DMesh3 full = FullReading ? welded : WeldedOriented(input, CancelF, true, RepeatedTrianglesDropped > 0, out _, null, KeepCopiesForTests);
             DMesh3 apart = full == null || welded == null ? null : MeshRobustRepairTouchingWalls.Separated(full, welded);
             return apart != null && MeshRobustRepairHollows.HasInnerShell(apart) ? apart : null;
         }
@@ -1607,6 +1607,9 @@ namespace gs
 
         /// <summary> (tests, benchmarks) the copies of repeated triangles stay for the readings, as before #3654 </summary>
         internal bool KeepRepeatsForTests;
+
+        /// <summary> (tests) the reading keeps the copies that find_copies would leave out </summary>
+        internal bool KeepCopiesForTests;
 
         bool apply_one_reading()
         {

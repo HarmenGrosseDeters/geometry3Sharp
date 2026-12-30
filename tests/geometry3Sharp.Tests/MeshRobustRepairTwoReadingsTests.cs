@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
             }
             Assert.InRange(Invariance.Volume(Repaired(input, true, true).Mesh), 40, 62);
             // (at the default resolution: a coarser solidify may be farther from the surface before that counts as lost)
-            var r = new MeshRobustRepair(new DMesh3(input)) { KeepRepeatsForTests = true };
+            var r = new MeshRobustRepair(new DMesh3(input)) { KeepRepeatsForTests = true, KeepCopiesForTests = true };
             r.Apply();
             Assert.True(r.UsedFullReading);
             AssertRight(r, 64);

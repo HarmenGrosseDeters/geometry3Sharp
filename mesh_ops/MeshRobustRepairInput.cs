@@ -37,7 +37,7 @@ namespace gs
         // the welded, per component consistently oriented mesh of OrientedReference (before the nesting and the global orientation), null for a welded,
         // consistently oriented input
         // touching: three or more triangles meet at an edge after the weld. repeats: triangles were stored twice; then open components that are inside out are turned too
-        // triangleIds (not with full): gets per triangle id of the result the id of the input's triangle. keepCopies: see KeepRepeatsForTests
+        // triangleIds (not with full): gets per triangle id of the result the id of the input's triangle. keepCopies: see KeepCopiesForTests
         static DMesh3 WeldedOriented(DMesh3 input, Func<bool> cancelF, bool full, bool repeats, out bool touching, List<int> triangleIds = null, bool keepCopies = false)
         {
             touching = false;

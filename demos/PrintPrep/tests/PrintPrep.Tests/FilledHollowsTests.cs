@@ -75,6 +75,7 @@ public class FilledHollowsTests
 
     [Theory]
     [InlineData(0.0005, 0.01, 1.5, true, false)]   // inside, a gap at rounding level: closed and told
+    [InlineData(0.6, 0.002, 0.7, false, true)]
     [InlineData(0.6, 0.05, 0.7, false, true)]      // a dent in the top, a triangle of its wall is missing: a print shows it, so it is not filled in silence
     public void APocketThatOpensToTheOutsideIsRefused_AlsoAfterThickening(double half, double flat, double depth, bool stays, bool open)
     {
@@ -90,16 +91,14 @@ public class FilledHollowsTests
         Assert.True(before.IsSameMesh(file, true));   // the repair works on a copy
     }
 
-    // A flatter dent with its whole wall, or without one of its narrow triangles (then a corner of it, 0.0024 mm deep, is closed). The repair filled it too, and the file was refused; since #4419 it keeps thin parts as the file has them, so nothing is filled and nothing is left to refuse
+    // The same dent with its whole wall. The repair filled it too, and the file was refused; since #4419 it keeps thin parts as the file has them, so nothing is filled and nothing is left to refuse
     [Theory]
-    [InlineData(0.6, 0.002, 0.7, false, 0.99)]
-    [InlineData(1.2, 0.002, 0.5, false, 0.99)]
-    [InlineData(0.2, 0.005, 0.9, false, 0.99)]
-    [InlineData(0.6, 0.002, 0.7, true, 0.85)]
-    public void ADentThatTheRepairKeepsIsNotRefused(double half, double flat, double depth, bool open, double kept)
+    [InlineData(0.6, 0.002, 0.7)]
+    [InlineData(1.2, 0.002, 0.5)]
+    [InlineData(0.2, 0.005, 0.9)]
+    public void ADentThatTheRepairKeepsIsNotRefused(double half, double flat, double depth)
     {
-        DMesh3 file = Pocket(half, flat, depth), whole = new(file);
-        if (open) file.RemoveTriangle(file.TriangleIndices().Last(), true, false);
+        DMesh3 file = Pocket(half, flat, depth);
         RepairResult r = RepairPipeline.RepairForPrint(file);
         Assert.Equal((true, "", 0, 0), (r.Applied, r.ResultReason, r.HollowSpacesFilled, r.Filled.Count));
         AssertKept(r.Mesh!);
@@ -110,10 +109,10 @@ public class FilledHollowsTests
         // the dent is empty: halfway between points of its two large faces (the last 12 triangles are its box), as far as they lie in the block
         void AssertKept(DMesh3 part)
         {
-            DMesh3 wall = Smallest(whole);
+            DMesh3 wall = Smallest(file);
             var rnd = new Random(1);
             var dent = new DMeshAABBTree3(wall, true);
-            var other = new DMesh3(whole);
+            var other = new DMesh3(file);
             foreach (int t in other.TriangleIndices().TakeLast(12).ToArray()) other.RemoveTriangle(t, true, false);
             var solid = new DMeshAABBTree3(other, true);
             var result = new DMeshAABBTree3(part, true);
@@ -125,7 +124,7 @@ public class FilledHollowsTests
                 inside++;
                 if (result.WindingNumber(p) < 0.5) empty++;
             }
-            Assert.True(inside > 1000 && empty > kept * inside, empty + " of " + inside);
+            Assert.True(inside > 1000 && empty > 0.99 * inside, empty + " of " + inside);
 
             Vector3d OnWall()
             {

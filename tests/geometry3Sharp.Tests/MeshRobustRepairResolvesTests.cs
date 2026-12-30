@@ -221,7 +221,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(26)]
         [InlineData(56)]
-        [InlineData(275)]
+        [InlineData(306)]
         public void WhatWasComputedOrRefusedBefore_IsNotComputedAgain(int seed)
         {
             MeshRobustRepair r = AssertTheSame(Scene(seed), "seed " + seed);
