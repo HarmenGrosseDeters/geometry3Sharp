@@ -174,7 +174,7 @@ The classes whose results are not reliable yet (and did not exist in upstream 1.
 - `G3EXP003` — skin weights (`MeshSkinWeights`)
 - `G3EXP004` — quad remeshing (`QuadRemesher`, `QuadRemeshStatus`, `QuadResultCheckMode`, `SizeAdaptationMode`, `PureQuadStatus`, `PositionField`, `PositionFieldStatus`, `IntegrableFrames`, `IntegrableFramesStatus`)
 - `G3EXP005` — mitered offset (`MeshMiteredOffset`, including its nested `OffsetModes` and `OffsetStatus`)
-- `G3EXP006` — tiled multi-LOD terrain (`TerrainTilePyramid`, `TerrainTile`, `TerrainTilePyramidStatus`)
+- `G3EXP006` — tiled multi-LOD terrain (`TerrainTilePyramid`, `TerrainTile`, `TerrainTilePyramidStatus`, `TerrainTileNormals`, `TerrainTile3DTilesWriter`, `TerrainTile3DTilesResult`, `GodotTerrainTileInterop`)
 - `G3EXP007` — PBR texture baking (`TextureWrapMode`, `BakeTexture`, `BakeMaterial`)
 
 To opt into an experimental area at a call site, wrap it in `#pragma warning disable G3EXPxxx` / `#pragma warning restore G3EXPxxx`, or add the ID to `<NoWarn>` in your project file (for example `<NoWarn>$(NoWarn);G3EXP004</NoWarn>`). Other classes labelled experimental in `docs/OPERATIONS.md` are marked in documentation only (no compile error), and upstream 1.0.324 classes are never marked `[Experimental]`.

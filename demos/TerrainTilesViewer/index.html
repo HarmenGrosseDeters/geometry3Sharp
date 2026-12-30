@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>geometry3Sharp 3D Tiles 1.1 Distance-LOD Viewer</title>
+<style>
+  body { margin: 0; overflow: hidden; font-family: system-ui, sans-serif; background: #141921; color: #e8eef5; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; top: 12px; left: 12px; background: rgba(20,25,33,0.85); padding: 10px 14px; border-radius: 6px; font-size: 13px; line-height: 1.5; }
+  #hud label { display: block; margin-top: 4px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <strong>3D Tiles 1.1 Terrain Viewer</strong> (drag to orbit, wheel to zoom)<br>
+  <label>Max SSE (px): <input id="sse" type="range" min="1" max="32" value="4"> <span id="sseVal">4</span></label>
+  <label><input id="colorLod" type="checkbox" checked> Tint by LOD level</label>
+  <div id="stats">Loading tileset.json...</div>
+</div>
+<script>
+// Minimal zero-dependency WebGL2 viewer for OGC 3D Tiles 1.1 local-z-up terrain pyramids written by TerrainTile3DTilesWriter.
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2');
+const statsEl = document.getElementById('stats');
+const sseInput = document.getElementById('sse');
+const sseVal = document.getElementById('sseVal');
+const colorLod = document.getElementById('colorLod');
+sseInput.oninput = () => sseVal.textContent = sseInput.value;
+
+if (!gl) { statsEl.textContent = 'WebGL2 not available.'; throw new Error('WebGL2 missing'); }
+
+const vs = `#version 300 es
+in vec3 aPos;
+in vec3 aNorm;
+uniform mat4 uMVP;
+out vec3 vNorm;
+void main() {
+  vNorm = aNorm;
+  gl_Position = uMVP * vec4(aPos, 1.0);
+}`;
+const fs = `#version 300 es
+precision mediump float;
+in vec3 vNorm;
+uniform vec3 uColor;
+out vec4 fragColor;
+void main() {
+  vec3 l = normalize(vec3(0.45, 0.8, 0.35));
+  float d = max(dot(normalize(vNorm), l), 0.15);
+  fragColor = vec4(uColor * d, 1.0);
+}`;
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, vs));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fs));
+gl.linkProgram(prog);
+const locPos = gl.getAttribLocation(prog, 'aPos');
+const locNorm = gl.getAttribLocation(prog, 'aNorm');
+const locMVP = gl.getUniformLocation(prog, 'uMVP');
+const locColor = gl.getUniformLocation(prog, 'uColor');
+
+const lodColors = [[0.45, 0.80, 0.55], [0.40, 0.65, 0.92], [0.95, 0.72, 0.35], [0.88, 0.42, 0.42]];
+
+function parseGLB(buf) {
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('Not a GLB file');
+  const jsonLen = dv.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen)));
+  const binOff = 20 + jsonLen + 8;
+  const prim = json.meshes[0].primitives[0];
+  const node = json.nodes[0];
+  const t = node.translation || [0, 0, 0];
+  function getView(accIdx) {
+    const acc = json.accessors[accIdx];
+    const bv = json.bufferViews[acc.bufferView];
+    const start = binOff + (bv.byteOffset || 0) + (acc.byteOffset || 0);
+    const comps = acc.type === 'VEC3' ? 3 : 1;
+    const count = acc.count * comps;
+    return acc.componentType === 5126
+      ? new Float32Array(buf, start, count)
+      : new Uint32Array(buf, start, count);
+  }
+  const pos = getView(prim.attributes.POSITION);
+  const norm = prim.attributes.NORMAL !== undefined ? getView(prim.attributes.NORMAL) : new Float32Array(pos.length);
+  const idx = getView(prim.indices);
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pb); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(locPos); gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, 0, 0);
+  const nb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, nb); gl.bufferData(gl.ARRAY_BUFFER, norm, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(locNorm); gl.vertexAttribPointer(locNorm, 3, gl.FLOAT, false, 0, 0);
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  return { vao, count: idx.length, tris: idx.length / 3, translation: t };
+}
+
+// Column-major 4x4 helpers (Y-up view space).
+function mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; ++c)
+    for (let r = 0; r < 4; ++r)
+      o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+  return o;
+}
+function persp(fovY, aspect, near, far) {
+  const f = 1 / Math.tan(fovY / 2), nf = 1 / (near - far);
+  return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+}
+function lookAt(eye, target) {
+  const sub = (a,b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+  const norm = v => { const l = Math.hypot(v[0],v[1],v[2]); return [v[0]/l,v[1]/l,v[2]/l]; };
+  const cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const z = norm(sub(eye, target)), x = norm(cross([0,1,0], z)), y = cross(z, x);
+  return new Float32Array([
+    x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0,
+    -(x[0]*eye[0]+x[1]*eye[1]+x[2]*eye[2]), -(y[0]*eye[0]+y[1]*eye[1]+y[2]*eye[2]), -(z[0]*eye[0]+z[1]*eye[1]+z[2]*eye[2]), 1
+  ]);
+}
+function translate(t) { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, t[0],t[1],t[2],1]); }
+
+let yaw = 0.7, pitch = 0.55, dist = 120, radius = 60, tileset = null;
+const cache = new Map();
+let dragging = false, lx = 0, ly = 0;
+canvas.onpointerdown = e => { dragging = true; lx = e.clientX; ly = e.clientY; };
+window.onpointerup = () => dragging = false;
+window.onpointermove = e => {
+  if (!dragging) return;
+  yaw -= (e.clientX - lx) * 0.006;
+  pitch = Math.max(0.08, Math.min(1.48, pitch + (e.clientY - ly) * 0.006));
+  lx = e.clientX; ly = e.clientY;
+};
+canvas.onwheel = e => { dist = Math.max(radius * 0.1, dist * (e.deltaY > 0 ? 1.12 : 0.89)); };
+
+function selectNodes(node, eye, h, fovY, maxSse, out, level) {
+  const b = node.boundingVolume.box; // local Z-up center (b[0], b[1], b[2]) -> Y-up (b[0], b[2], -b[1])
+  const cY = [b[0], b[2], -b[1]];
+  const d = Math.max(1e-3, Math.hypot(eye[0]-cY[0], eye[1]-cY[1], eye[2]-cY[2]));
+  const sse = node.geometricError * h / (2 * d * Math.tan(fovY / 2));
+  if (node.children && node.children.length > 0 && sse > maxSse) {
+    for (const ch of node.children) selectNodes(ch, eye, h, fovY, maxSse, out, level + 1);
+  } else if (node.content && node.content.uri) {
+    out.push({ uri: node.content.uri, level });
+  }
+}
+
+function ensureLoaded(uri) {
+  if (cache.has(uri)) return cache.get(uri);
+  cache.set(uri, null);
+  fetch(uri).then(r => r.arrayBuffer()).then(buf => cache.set(uri, parseGLB(buf))).catch(console.error);
+  return null;
+}
+
+function frame() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+  gl.clearColor(0.08, 0.10, 0.13, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (tileset) {
+    const fovY = Math.PI / 3;
+    const eye = [dist * Math.cos(pitch) * Math.sin(yaw), dist * Math.sin(pitch), dist * Math.cos(pitch) * Math.cos(yaw)];
+    const vp = mul(persp(fovY, w / h, Math.max(0.1, dist * 0.005), dist * 20), lookAt(eye, [0, 0, 0]));
+    const picked = [];
+    selectNodes(tileset.root, eye, h, fovY, Number(sseInput.value), picked, -1);
+    gl.useProgram(prog);
+    let drawnTris = 0;
+    for (const item of picked) {
+      const m = ensureLoaded(item.uri);
+      if (!m) continue;
+      gl.uniformMatrix4fv(locMVP, false, mul(vp, translate(m.translation)));
+      const match = /^L(\d+)_/.exec(item.uri);
+      const lvl = match ? Number(match[1]) : 0;
+      const col = colorLod.checked ? lodColors[lvl % lodColors.length] : [0.70, 0.72, 0.70];
+      gl.uniform3fv(locColor, col);
+      gl.bindVertexArray(m.vao);
+      gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0);
+      drawnTris += m.tris;
+    }
+    statsEl.textContent = `Tiles drawn: ${picked.length} | Triangles: ${drawnTris.toLocaleString()}`;
+  }
+  requestAnimationFrame(frame);
+}
+
+fetch('tileset.json').then(r => r.json()).then(ts => {
+  tileset = ts;
+  const b = ts.root.boundingVolume.box;
+  radius = Math.max(1, Math.hypot(b[3], b[7], b[11]));
+  dist = radius * 1.9;
+}).catch(err => statsEl.textContent = 'Failed to load tileset.json: ' + err);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

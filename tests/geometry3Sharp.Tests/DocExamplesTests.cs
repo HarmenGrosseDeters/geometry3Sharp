@@ -2781,6 +2781,15 @@ namespace geometry3Sharp.Tests
             Assert.True(t.SurfaceMesh.TriangleCount > 0);
             Assert.True(t.MeshWithWalls.TriangleCount > t.SurfaceMesh.TriangleCount);
             Assert.True(t.MeshWithWalls.CheckValidity(false, FailMode.ReturnOnly));
+            string dir = Path.Combine(Path.GetTempPath(), "g3_tiles_doc_" + Guid.NewGuid().ToString("N"));
+            try {
+                TerrainTile3DTilesResult export = TerrainTilePyramidExample.Export3DTiles(pyramid, dir);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, export.Status);
+                Assert.True(File.Exists(export.TilesetPath));
+                Assert.Equal(48, export.TileFileCount);
+            } finally {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
 #pragma warning restore G3EXP006
         }
     }

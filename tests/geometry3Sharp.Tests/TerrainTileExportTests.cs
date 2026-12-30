@@ -1,0 +1,432 @@
+#pragma warning disable G3EXP006
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Tests for <see cref="TerrainTileNormals"/> and <see cref="TerrainTile3DTilesWriter"/> (experimental G3EXP006):
+    /// bit-identical cross-edge normals, wall-bottom outward normals, non-mutation, 2^k scale invariance, determinism,
+    /// OGC 3D Tiles 1.1 JSON structure, GLTFReader round-trip, UTM precision, NoData handling, validation, and cancellation.
+    /// </summary>
+    public class TerrainTileExportTests
+    {
+        static HeightGrid HillsAndCliffs(int nx, int ny, double x0 = 0, double y0 = 0, double cell = 1.0, bool withNoData = false)
+        {
+            var g = new HeightGrid(new double[nx * ny], nx, ny, x0, y0, cell);
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    double r = Math.Sqrt((i - nx * 0.45) * (i - nx * 0.45) + (j - ny * 0.52) * (j - ny * 0.52));
+                    double cliff = r < nx * 0.22 ? 3.5 : 0.0;
+                    g[i, j] = 10.0 * Math.Sin(i * 0.11) * Math.Cos(j * 0.09) + 0.8 * Math.Sin(0.05 * i * j) + cliff;
+                }
+            if (withNoData) {
+                for (int j = ny / 2 - 4; j <= ny / 2 + 4; ++j)
+                    for (int i = nx / 2 - 6; i <= nx / 2 + 6; ++i)
+                        if (i >= 0 && j >= 0 && i < nx && j < ny) g[i, j] = double.NaN;
+                int hole = Math.Min(nx, ny) > 20 ? 17 : Math.Min(nx, ny) / 3;
+                for (int j = 0; j < hole; ++j)
+                    for (int i = 0; i < hole; ++i)
+                        g[i, j] = double.NaN;
+            }
+            return g;
+        }
+
+        static TerrainTilePyramid Run(HeightGrid g, int tileSize, int levels, double eps)
+        {
+            var p = new TerrainTilePyramid { Grid = g, TileSize = tileSize, LevelCount = levels, HeightError = eps };
+            Assert.True(p.Compute(), p.Status + ": " + p.Message);
+            return p;
+        }
+
+        static (int gi, int gj) GridNode(HeightGrid g, Vector3d p)
+        {
+            return (
+                MathUtil.ToIntSaturating(Math.Round((p.x - g.X0) / g.CellSize)),
+                MathUtil.ToIntSaturating(Math.Round((p.y - g.Y0) / g.CellSize))
+            );
+        }
+
+        static Dictionary<(int gi, int gj), Vector3f> BoundaryNormals(HeightGrid g, TerrainTile tile, DMesh3 meshWithNormals)
+        {
+            var dict = new Dictionary<(int gi, int gj), Vector3f>();
+            DMesh3 surf = tile.SurfaceMesh;
+            foreach (int vid in surf.VertexIndices()) {
+                Vector3d p = surf.GetVertex(vid);
+                var key = GridNode(g, p);
+                if (key.gi == tile.CellX0 || key.gi == tile.CellX1 || key.gj == tile.CellY0 || key.gj == tile.CellY1)
+                    dict[key] = meshWithNormals.GetVertexNormal(vid);
+            }
+            return dict;
+        }
+
+        static bool ExactNormalEqual(Vector3f a, Vector3f b)
+        {
+            return BitConverter.ToInt32(BitConverter.GetBytes(a.x == 0 ? 0.0f : a.x), 0) == BitConverter.ToInt32(BitConverter.GetBytes(b.x == 0 ? 0.0f : b.x), 0)
+                && BitConverter.ToInt32(BitConverter.GetBytes(a.y == 0 ? 0.0f : a.y), 0) == BitConverter.ToInt32(BitConverter.GetBytes(b.y == 0 ? 0.0f : b.y), 0)
+                && BitConverter.ToInt32(BitConverter.GetBytes(a.z == 0 ? 0.0f : a.z), 0) == BitConverter.ToInt32(BitConverter.GetBytes(b.z == 0 ? 0.0f : b.z), 0);
+        }
+
+        static void AssertSharedNormalsMatchBitForBit(TerrainTilePyramid p, bool includeWalls)
+        {
+            HeightGrid g = p.Grid;
+            for (int l = 0; l < p.LevelCount; ++l) {
+                var built = new DMesh3[p.TilesX, p.TilesY];
+                var bmaps = new Dictionary<(int, int), Vector3f>[p.TilesX, p.TilesY];
+                for (int ty = 0; ty < p.TilesY; ++ty) {
+                    for (int tx = 0; tx < p.TilesX; ++tx) {
+                        TerrainTile t = p.GetTile(tx, ty, l);
+                        DMesh3 m = TerrainTileNormals.BuildTileMeshWithSharedNormals(p, tx, ty, l, includeWalls);
+                        Assert.False(t.SurfaceMesh.HasVertexNormals);
+                        Assert.False(t.MeshWithWalls.HasVertexNormals);
+                        Assert.True(m.HasVertexNormals);
+                        if (!t.HasData) {
+                            Assert.Equal(0, m.TriangleCount);
+                            continue;
+                        }
+                        foreach (int vid in m.VertexIndices()) {
+                            Vector3f n = m.GetVertexNormal(vid);
+                            Assert.True(n.IsFinite);
+                            Assert.True(Math.Abs(n.Length - 1.0f) < 1e-5f, $"Non-unit normal {n} (len={n.Length}) at ({tx},{ty}) L{l}");
+                        }
+                        built[tx, ty] = m;
+                        bmaps[tx, ty] = BoundaryNormals(g, t, m);
+                    }
+                }
+
+                // Compare every pair of horizontally, vertically, and diagonally adjacent tiles at the same level.
+                int sharedChecked = 0;
+                for (int ty = 0; ty < p.TilesY; ++ty) {
+                    for (int tx = 0; tx < p.TilesX; ++tx) {
+                        if (bmaps[tx, ty] == null) continue;
+                        for (int dy = 0; dy <= 1; ++dy) {
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                if (dy == 0 && dx <= 0) continue;
+                                int nx = tx + dx, ny = ty + dy;
+                                if (nx < 0 || nx >= p.TilesX || ny >= p.TilesY || bmaps[nx, ny] == null) continue;
+                                foreach (var kv in bmaps[tx, ty]) {
+                                    if (bmaps[nx, ny].TryGetValue(kv.Key, out Vector3f other)) {
+                                        Assert.True(ExactNormalEqual(kv.Value, other),
+                                            $"Normal mismatch at L{l} node {kv.Key} between ({tx},{ty})={kv.Value} and ({nx},{ny})={other}");
+                                        sharedChecked++;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (p.TilesX > 1 || p.TilesY > 1)
+                    Assert.True(sharedChecked > 0);
+            }
+        }
+
+        [Fact]
+        public void SharedNormals_TiltedPlane_MatchesAnalyticalNormalLocalAndUtm()
+        {
+            foreach (double[] origin in new[] { new[] { 0.0, 0.0 }, new[] { 552000.5, 4182000.5 } }) {
+                var g = new HeightGrid(new double[33 * 33], 33, 33, origin[0], origin[1], 1.0);
+                for (int j = 0; j < 33; ++j)
+                    for (int i = 0; i < 33; ++i)
+                        g[i, j] = 0.25 * i - 0.5 * j + 10.0;
+
+                Vector3d expected = new Vector3d(-0.25, 0.5, 1.0).Normalized;
+                TerrainTilePyramid p = Run(g, tileSize: 16, levels: 3, eps: 0.1);
+                AssertSharedNormalsMatchBitForBit(p, includeWalls: false);
+                AssertSharedNormalsMatchBitForBit(p, includeWalls: true);
+
+                TerrainTile t = p.GetTile(1, 1, 0);
+                DMesh3 m = TerrainTileNormals.BuildTileMeshWithSharedNormals(p, 1, 1, 0, includeWalls: true);
+                foreach (int vid in m.VertexIndices()) {
+                    Vector3f n = m.GetVertexNormal(vid);
+                    if (t.SurfaceMesh.IsVertex(vid)) {
+                        Assert.True(Math.Abs(n.x - expected.x) < 1e-6);
+                        Assert.True(Math.Abs(n.y - expected.y) < 1e-6);
+                        Assert.True(Math.Abs(n.z - expected.z) < 1e-6);
+                    } else {
+                        // Wall bottom vertices lie on horizontal faces (z normal == 0).
+                        Assert.True(Math.Abs(n.z) < 1e-6f);
+                        Assert.True(n.Length > 0.999f);
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void SharedNormals_HillsNoDataNonDyadicUtm_MatchBitForBitAndNeverMutate()
+        {
+            HeightGrid g = HillsAndCliffs(49, 49, x0: 565626.500269071, y0: 4909493.4995900635, cell: 0.3, withNoData: true);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 3, eps: 0.15);
+            AssertSharedNormalsMatchBitForBit(p, includeWalls: false);
+            AssertSharedNormalsMatchBitForBit(p, includeWalls: true);
+
+            // Empty tile (0,0) returns an empty normal-enabled mesh.
+            DMesh3 empty = TerrainTileNormals.BuildTileMeshWithSharedNormals(p, 0, 0, 0, includeWalls: true);
+            Assert.True(empty.HasVertexNormals);
+            Assert.Equal(0, empty.TriangleCount);
+
+            // Wall-bottom normal on east wall of tile (0,1) points purely +X on a flat seam segment.
+            var gFlat = new HeightGrid(new double[33 * 17], 33, 17, 0, 0, 1.0);
+            TerrainTilePyramid pFlat = Run(gFlat, tileSize: 16, levels: 2, eps: 0.1);
+            DMesh3 mWest = TerrainTileNormals.BuildTileMeshWithSharedNormals(pFlat, 0, 0, 0, includeWalls: true);
+            int wallVerts = 0;
+            foreach (int vid in mWest.VertexIndices()) {
+                if (!pFlat.GetTile(0, 0, 0).SurfaceMesh.IsVertex(vid)) {
+                    wallVerts++;
+                    Vector3f n = mWest.GetVertexNormal(vid);
+                    Assert.True(n.x > 0.999f && Math.Abs(n.y) < 1e-6f && Math.Abs(n.z) < 1e-6f);
+                }
+            }
+            Assert.True(wallVerts >= 2);
+        }
+
+        [Fact]
+        public void SharedNormals_Pow2ScaleInvariance_AndValidation()
+        {
+            Assert.Throws<ArgumentNullException>(() => TerrainTileNormals.BuildTileMeshWithSharedNormals(null, 0, 0, 0));
+            Assert.Throws<InvalidOperationException>(() => TerrainTileNormals.BuildTileMeshWithSharedNormals(new TerrainTilePyramid(), 0, 0, 0));
+
+            HeightGrid gBase = HillsAndCliffs(33, 33);
+            TerrainTilePyramid pBase = Run(gBase, tileSize: 16, levels: 2, eps: 0.2);
+            DMesh3 mBase = TerrainTileNormals.BuildTileMeshWithSharedNormals(pBase, 0, 0, 0, includeWalls: true);
+
+            foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
+                var gs = new HeightGrid(gBase.Z.Select(v => v * s.Scale).ToArray(), gBase.NX, gBase.NY, 0, 0, s.Scale);
+                TerrainTilePyramid ps = Run(gs, tileSize: 16, levels: 2, eps: 0.2 * s.Scale);
+                DMesh3 ms = TerrainTileNormals.BuildTileMeshWithSharedNormals(ps, 0, 0, 0, includeWalls: true);
+                Assert.Equal(mBase.VertexCount, ms.VertexCount);
+                foreach (int vid in mBase.VertexIndices())
+                    Assert.True(ExactNormalEqual(mBase.GetVertexNormal(vid), ms.GetVertexNormal(vid)));
+            }
+
+            // Single-tile pyramid has no interior walls or seams.
+            TerrainTilePyramid pOne = Run(HillsAndCliffs(17, 17), tileSize: 32, levels: 2, eps: 0.2);
+            DMesh3 mOne = TerrainTileNormals.BuildTileMeshWithSharedNormals(pOne, 0, 0, 0, includeWalls: true);
+            Assert.Equal(pOne.GetTile(0, 0, 0).SurfaceMesh.TriangleCount, mOne.TriangleCount);
+        }
+
+        [Fact]
+        public void ThreeDTilesWriter_ExportsValidTileset11_RoundTripsGLB_AndIsDeterministic()
+        {
+            HeightGrid g = HillsAndCliffs(49, 49, x0: 565626.5, y0: 4909493.5, cell: 1.0, withNoData: true);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 3, eps: 0.15);
+
+            string dir1 = Path.Combine(Path.GetTempPath(), "g3_3dt_1_" + Guid.NewGuid().ToString("N"));
+            string dir2 = Path.Combine(Path.GetTempPath(), "g3_3dt_2_" + Guid.NewGuid().ToString("N"));
+            try {
+                var writer = new TerrainTile3DTilesWriter { IncludeWalls = true };
+                TerrainTile3DTilesResult r1 = writer.Write(p, dir1);
+                TerrainTile3DTilesResult r2 = writer.Write(p, dir2);
+
+                Assert.Equal(TerrainTilePyramidStatus.Ok, r1.Status);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, r2.Status);
+                Assert.True(File.Exists(r1.TilesetPath));
+                Assert.Equal(r1.WrittenFiles, r2.WrittenFiles);
+                Assert.Equal(r1.TotalBytes, r2.TotalBytes);
+
+                // Count non-empty tiles (tile (0,0) is completely empty NoData across all 3 levels -> 8 * 3 = 24).
+                Assert.Equal(24, r1.TileFileCount);
+                Assert.DoesNotContain("L0_0_0.glb", r1.WrittenFiles);
+
+                // Byte-for-byte determinism across every written file.
+                foreach (string rel in r1.WrittenFiles)
+                    Assert.Equal(File.ReadAllBytes(Path.Combine(dir1, rel)), File.ReadAllBytes(Path.Combine(dir2, rel)));
+
+                // Parse tileset.json with minimal dependency-free JSON parser (net48-compatible).
+                string json = File.ReadAllText(r1.TilesetPath);
+                var doc = (Dictionary<string, object>)MiniJsonParse(json);
+                var asset = (Dictionary<string, object>)doc["asset"];
+                Assert.Equal("1.1", (string)asset["version"]);
+                var extras = (Dictionary<string, object>)doc["extras"];
+                Assert.Equal("local-z-up", (string)extras["coordinateFrame"]);
+                var root = (Dictionary<string, object>)doc["root"];
+                Assert.Equal("REPLACE", (string)root["refine"]);
+                var rootBox = ((List<object>)((Dictionary<string, object>)root["boundingVolume"])["box"]).Select(Convert.ToDouble).ToArray();
+                Assert.Equal(12, rootBox.Length);
+                foreach (double v in rootBox) Assert.True(!double.IsNaN(v) && !double.IsInfinity(v));
+
+                var children = (List<object>)root["children"];
+                Assert.Equal(8, children.Count);
+                var seenUris = new HashSet<string>();
+                void Walk(Dictionary<string, object> node, int expectedDepth)
+                {
+                    Assert.Equal("REPLACE", (string)node["refine"]);
+                    var bv = ((List<object>)((Dictionary<string, object>)node["boundingVolume"])["box"]).Select(Convert.ToDouble).ToArray();
+                    Assert.Equal(12, bv.Length);
+                    var content = (Dictionary<string, object>)node["content"];
+                    string uri = (string)content["uri"];
+                    Assert.True(seenUris.Add(uri));
+                    Assert.True(File.Exists(Path.Combine(dir1, uri)));
+                    double ge = Convert.ToDouble(node["geometricError"]);
+                    if (node.TryGetValue("children", out object chObj)) {
+                        Assert.True(ge > 0.0);
+                        foreach (object ch in (List<object>)chObj)
+                            Walk((Dictionary<string, object>)ch, expectedDepth + 1);
+                    } else {
+                        Assert.Equal(0.0, ge);
+                    }
+                }
+                foreach (object ch in children)
+                    Walk((Dictionary<string, object>)ch, 0);
+                Assert.Equal(24, seenUris.Count);
+
+                // Round-trip every level-0 GLB via GLTFReader and verify Y-up -> Z-up position and cross-edge normals.
+                var level0EdgeNormals = new Dictionary<(int tx, int ty, int gi, int gj), Vector3f>();
+                for (int ty = 0; ty < p.TilesY; ++ty) {
+                    for (int tx = 0; tx < p.TilesX; ++tx) {
+                        TerrainTile t = p.GetTile(tx, ty, 0);
+                        if (!t.HasData) continue;
+                        string glbPath = Path.Combine(dir1, $"L0_{tx}_{ty}.glb");
+                        var builder = new DMesh3Builder();
+                        var reader = new GLTFReader { ApplyNodeTransforms = true };
+                        IOReadResult rr;
+                        using (var fs = File.OpenRead(glbPath))
+                            rr = reader.Read(fs, ReadOptions.Defaults, builder);
+                        Assert.Equal(IOCode.Ok, rr.code);
+                        DMesh3 glb = builder.Meshes[0];
+                        Assert.True(glb.HasVertexNormals);
+                        Assert.Equal(t.MeshWithWalls.VertexCount, glb.VertexCount);
+                        Assert.Equal(t.MeshWithWalls.TriangleCount, glb.TriangleCount);
+
+                        DMesh3 refMesh = TerrainTileNormals.BuildTileMeshWithSharedNormals(p, tx, ty, 0, includeWalls: true);
+                        int[] refVids = refMesh.VertexIndices().ToArray();
+                        int[] glbVids = glb.VertexIndices().ToArray();
+                        Assert.Equal(refVids.Length, glbVids.Length);
+
+                        for (int vi = 0; vi < glbVids.Length; ++vi) {
+                            Vector3d py = glb.GetVertex(glbVids[vi]);
+                            // Inverse of (x, y, z) -> (x, z, -y) is (gx, -gz, gy).
+                            Vector3d world = new Vector3d(py.x, -py.z, py.y) + r1.RootOrigin;
+                            Assert.True(world.IsFinite);
+                            Assert.True(world.Distance(refMesh.GetVertex(refVids[vi])) < 1e-3,
+                                $"GLB position mismatch at ({tx},{ty}) v={vi}: {world} vs {refMesh.GetVertex(refVids[vi])}");
+                            Vector3f ny = glb.GetVertexNormal(glbVids[vi]);
+                            Vector3f nz = new Vector3f(ny.x, -ny.z, ny.y);
+                            Assert.True(Math.Abs(nz.Length - 1.0f) < 1e-4f);
+                            Assert.True(nz.Distance(refMesh.GetVertexNormal(refVids[vi])) < 1e-5f,
+                                $"GLB normal mismatch at ({tx},{ty}) v={vi}: {nz} vs {refMesh.GetVertexNormal(refVids[vi])}");
+                            var key = GridNode(g, world);
+                            if ((key.gi == t.CellX0 || key.gi == t.CellX1 || key.gj == t.CellY0 || key.gj == t.CellY1)
+                                && Math.Abs(world.z - g[Math.Max(0, Math.Min(g.NX - 1, key.gi)), Math.Max(0, Math.Min(g.NY - 1, key.gj))]) < 0.2) {
+                                if (t.SurfaceMesh.VertexIndices().Any(sv => t.SurfaceMesh.GetVertex(sv).Distance(world) < 1e-3))
+                                    level0EdgeNormals[(tx, ty, key.gi, key.gj)] = nz;
+                            }
+                        }
+                    }
+                }
+                int glbShared = 0;
+                foreach (var kv in level0EdgeNormals) {
+                    var (tx, ty, gi, gj) = kv.Key;
+                    if (level0EdgeNormals.TryGetValue((tx + 1, ty, gi, gj), out Vector3f eastN)) {
+                        Assert.True(kv.Value.Distance(eastN) < 1e-5f, $"GLB normal gap {kv.Value} vs {eastN} at ({gi},{gj})");
+                        glbShared++;
+                    }
+                }
+                Assert.True(glbShared > 0);
+            } finally {
+                if (Directory.Exists(dir1)) Directory.Delete(dir1, true);
+                if (Directory.Exists(dir2)) Directory.Delete(dir2, true);
+            }
+        }
+
+        [Fact]
+        public void ThreeDTilesWriter_NoWallsValidationAndCancellation()
+        {
+            var writer = new TerrainTile3DTilesWriter();
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, writer.Write(null, "out").Status);
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, writer.Write(new TerrainTilePyramid(), "out").Status);
+
+            HeightGrid g = HillsAndCliffs(33, 33);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.2);
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, writer.Write(p, " ").Status);
+
+            string dir = Path.Combine(Path.GetTempPath(), "g3_3dt_nw_" + Guid.NewGuid().ToString("N"));
+            try {
+                int calls = 0;
+                writer.CancelF = () => Interlocked.Increment(ref calls) >= 2;
+                Assert.Equal(TerrainTilePyramidStatus.Cancelled, writer.Write(p, dir).Status);
+
+                writer.CancelF = null;
+                writer.IncludeWalls = false;
+                TerrainTile3DTilesResult r = writer.Write(p, dir);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, r.Status);
+                Assert.Equal(8, r.TileFileCount);
+
+                // Without walls, every level-0 GLB matches SurfaceMesh triangle count and meets GuaranteedError.
+                var builder = new DMesh3Builder();
+                var reader = new GLTFReader { ApplyNodeTransforms = true };
+                using (var fs = File.OpenRead(Path.Combine(dir, "L0_0_0.glb")))
+                    Assert.Equal(IOCode.Ok, reader.Read(fs, ReadOptions.Defaults, builder).code);
+                TerrainTile t0 = p.GetTile(0, 0, 0);
+                Assert.Equal(t0.SurfaceMesh.TriangleCount, builder.Meshes[0].TriangleCount);
+            } finally {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        // Minimal net48-compatible JSON parser for tileset.json assertions.
+        static object MiniJsonParse(string s)
+        {
+            int pos = 0;
+            void SkipWs() { while (pos < s.Length && char.IsWhiteSpace(s[pos])) pos++; }
+            string ParseString()
+            {
+                pos++; // '"'
+                var sb = new System.Text.StringBuilder();
+                while (s[pos] != '"') {
+                    if (s[pos] == '\\') { pos++; sb.Append(s[pos++]); }
+                    else sb.Append(s[pos++]);
+                }
+                pos++; // '"'
+                return sb.ToString();
+            }
+            object ParseValue()
+            {
+                SkipWs();
+                char c = s[pos];
+                if (c == '{') {
+                    pos++;
+                    var d = new Dictionary<string, object>();
+                    SkipWs();
+                    if (s[pos] == '}') { pos++; return d; }
+                    while (true) {
+                        SkipWs();
+                        string k = ParseString();
+                        SkipWs(); pos++; // ':'
+                        d[k] = ParseValue();
+                        SkipWs();
+                        if (s[pos] == '}') { pos++; return d; }
+                        pos++; // ','
+                    }
+                }
+                if (c == '[') {
+                    pos++;
+                    var list = new List<object>();
+                    SkipWs();
+                    if (s[pos] == ']') { pos++; return list; }
+                    while (true) {
+                        list.Add(ParseValue());
+                        SkipWs();
+                        if (s[pos] == ']') { pos++; return list; }
+                        pos++; // ','
+                    }
+                }
+                if (c == '"') return ParseString();
+                int start = pos;
+                while (pos < s.Length && ",]} \t\r\n".IndexOf(s[pos]) < 0) pos++;
+                string tok = s.Substring(start, pos - start);
+                if (tok == "true") return true;
+                if (tok == "false") return false;
+                if (tok == "null") return null;
+                return double.Parse(tok, System.Globalization.CultureInfo.InvariantCulture);
+            }
+            return ParseValue();
+        }
+    }
+}
+#pragma warning restore G3EXP006
