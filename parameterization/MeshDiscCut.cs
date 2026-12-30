@@ -80,7 +80,7 @@ namespace g3
             // consistently oriented fan of triangles (non-orientable surfaces and flipped patches become clean seams)
             bool[] inconsistent = new bool[Mesh.MaxEdgeID];
             foreach (int eid in Mesh.EdgeIndices()) {
-                if (HasInconsistentWinding(Mesh, eid) && !(Mesh.IsBoundaryVertex(Mesh.GetEdgeV(eid).a) && Mesh.IsBoundaryVertex(Mesh.GetEdgeV(eid).b))) {
+                if (HasInconsistentWinding(Mesh, eid)) {
                     inconsistent[eid] = true;
                     InconsistentWindingEdges++;
                 }
