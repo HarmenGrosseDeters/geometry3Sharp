@@ -125,7 +125,7 @@ namespace geometry3Sharp.Tests
                 Similarity sim = i == 0 ? Similarity.RotatedUtmMillimetre
                     : new Similarity("angle " + i, 1e-3, Matrix3d.AxisAngleD(new Vector3d(i % 3, 1, i % 2), 7 + 11 * i), new Vector3d(632117.25, 5712043.5, 113.75));
                 DMesh3 m = Invariance.Transformed(plate, sim);
-                var d = new MeshConvexDecomposition(m);
+                var d = new MeshConvexDecomposition(m) { AllowOverlapFallback = false };
                 if (!d.Compute()) {
                     Assert.Contains("overlap", d.Error);
                     refused++;
@@ -305,7 +305,7 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < angles; ++i) {
                 var sim = new Similarity("angle " + i, 1e-3, Matrix3d.AxisAngleD(new Vector3d(i % 3, 1, i % 2), 7 + 11 * i), new Vector3d(632117.25, 5712043.5, 113.75));
                 DMesh3 m = Invariance.Transformed(l, sim);
-                var d = new MeshConvexDecomposition(m) { ConcavityThreshold = 0.01, MctsIterations = 30 };
+                var d = new MeshConvexDecomposition(m) { ConcavityThreshold = 0.01, MctsIterations = 30, AllowOverlapFallback = false };
                 if (!d.Compute()) {
                     Assert.Contains("overlap", d.Error);
                     refused++;

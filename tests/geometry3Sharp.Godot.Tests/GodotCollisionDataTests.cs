@@ -254,6 +254,7 @@ namespace geometry3Sharp.Godot.Tests
                 ConcavityThreshold = 0.9,
                 MaxVerticesPerHull = 8,
                 PreventHullOverlap = true,
+                AllowOverlapFallback = false,
                 MergeHulls = false,
                 CertifyConcavity = false,
                 MaxThreads = 1

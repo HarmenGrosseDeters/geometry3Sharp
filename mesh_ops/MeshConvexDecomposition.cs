@@ -165,9 +165,20 @@ namespace gs
         /// When <c>true</c> (default), resolves sibling hull interior overlaps before merging, rejects greedy merges whose combined
         /// convex hull penetrates any third hull's interior, and re-verifies pairwise interior disjointness in the caller frame.
         /// If overlap remains (or is introduced by <see cref="MaxVerticesPerHull"/>), returns <see cref="ConvexDecompositionStatus.CutFailed"/>
-        /// (or <see cref="ConvexDecompositionStatus.BudgetExceeded"/> if budget caps stopped resolution) with best-effort <see cref="Pieces"/> still populated.
+        /// (or <see cref="ConvexDecompositionStatus.BudgetExceeded"/> if budget caps stopped resolution) with best-effort <see cref="Pieces"/> still populated,
+        /// unless <see cref="AllowOverlapFallback"/> is set and the run with overlapping hulls succeeds.
         /// </summary>
         public bool PreventHullOverlap { get; set; } = true;
+
+        /// <summary>
+        /// When <c>true</c> (default) and <see cref="PreventHullOverlap"/> fails because the hulls could not be kept apart, run once more
+        /// with overlap allowed. If that run succeeds, its result is returned and <see cref="UsedOverlapFallback"/> is <c>true</c>; if not,
+        /// the result of the first run stays. Set to <c>false</c> if the hulls must never overlap. The second run can cost more than the first: together two to four times the time of the first were measured.
+        /// </summary>
+        public bool AllowOverlapFallback { get; set; } = true;
+
+        /// <summary><c>true</c> when the last <see cref="Compute"/> returned hulls that may overlap although <see cref="PreventHullOverlap"/> is set (see <see cref="AllowOverlapFallback"/>).</summary>
+        public bool UsedOverlapFallback { get; private set; }
 
         /// <summary>When <c>true</c> (default), populate <see cref="ConvexDecompositionPiece.Part"/> and <see cref="Parts"/> with clean watertight solid cut parts.</summary>
         public bool EmitParts { get; set; } = true;
@@ -304,34 +315,68 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
+            UsedOverlapFallback = false;
+            overlapAllowed = false;
             StageProgressReporter prevProgress = activeProgress;
             activeProgress = StageProgressReporter.Create(Progress);
             progressStageSuffix = string.Empty;
             splitProgressCount = 0;
             try {
-                cutPastFilms = filmsCut = false;
-                if (Decompose())
+                if (DecomposeWithFilmRetry(string.Empty))
                     return true;
-                if (Status != ConvexDecompositionStatus.CutFailed || !filmsCut)
+                if (!PreventHullOverlap || !AllowOverlapFallback || !overlapBlamed
+                    || (Status != ConvexDecompositionStatus.CutFailed && Status != ConvexDecompositionStatus.BudgetExceeded))
                     return false;
-                // The cuts left films, whose rounded hulls may be what overlaps: once more with cuts past them. That can also cost hulls, so it is not the default.
-                var first = (MeshConvexDecomposition)MemberwiseClone();
-                cutPastFilms = true;
-                progressStageSuffix = "_retry";
-                splitProgressCount = 0;
-                bool ok = Decompose();
-                var times = new Dictionary<string, long>(PhaseMilliseconds);
-                foreach (var phase in first.PhaseMilliseconds)
-                    times[phase.Key] = phase.Value + (times.TryGetValue(phase.Key, out long ms) ? ms : 0);
-                if (!ok && Status != ConvexDecompositionStatus.Cancelled)
-                    CopyResult(first);
+                var strict = (MeshConvexDecomposition)MemberwiseClone();
+                overlapAllowed = true;
+                bool ok = DecomposeWithFilmRetry("_overlap");
+                var times = SumTimes(strict.PhaseMilliseconds, PhaseMilliseconds);
+                if (ok)
+                    UsedOverlapFallback = true;
+                else if (Status != ConvexDecompositionStatus.Cancelled)
+                    CopyResult(strict);
                 PhaseMilliseconds = times;
                 return ok;
             } finally {
                 activeProgress = prevProgress;
                 progressStageSuffix = string.Empty;
+                overlapAllowed = false;
             }
         }
+
+        bool DecomposeWithFilmRetry(string stageSuffix)
+        {
+            progressStageSuffix = stageSuffix;
+            splitProgressCount = 0;
+            cutPastFilms = filmsCut = false;
+            if (Decompose())
+                return true;
+            if (Status != ConvexDecompositionStatus.CutFailed || !filmsCut)
+                return false;
+            // The cuts left films, whose rounded hulls may be what overlaps: once more with cuts past them. That can also cost hulls, so it is not the default.
+            var first = (MeshConvexDecomposition)MemberwiseClone();
+            cutPastFilms = true;
+            progressStageSuffix = stageSuffix + "_retry";
+            splitProgressCount = 0;
+            bool ok = Decompose();
+            var times = SumTimes(first.PhaseMilliseconds, PhaseMilliseconds);
+            if (!ok && Status != ConvexDecompositionStatus.Cancelled)
+                CopyResult(first);
+            PhaseMilliseconds = times;
+            return ok;
+        }
+
+        static Dictionary<string, long> SumTimes(Dictionary<string, long> first, Dictionary<string, long> second)
+        {
+            var times = new Dictionary<string, long>(second);
+            foreach (var phase in first)
+                times[phase.Key] = phase.Value + (times.TryGetValue(phase.Key, out long ms) ? ms : 0);
+            return times;
+        }
+
+        // overlapAllowed: this run is the fallback of AllowOverlapFallback; overlapBlamed: the last run failed (also) because hulls could not be kept apart.
+        bool overlapAllowed, overlapBlamed;
+        bool KeepHullsApart => PreventHullOverlap && !overlapAllowed;
 
         // cutPastFilms: this run cuts past films (see TryCommitExactCutAnyCrossing); filmsCut: a cut of this run left a film.
         bool cutPastFilms;
@@ -353,11 +398,13 @@ namespace gs
             AllHullsConvexAndClean = from.AllHullsConvexAndClean;
             Counts = from.Counts;
             PhaseMilliseconds = from.PhaseMilliseconds;
+            overlapBlamed = from.overlapBlamed;
         }
 
         bool Decompose()
         {
             ResetState();
+            overlapBlamed = false;
             var swTotal = Stopwatch.StartNew();
 
             if (!ValidateOptions(out string optErr))
@@ -670,7 +717,7 @@ namespace gs
             bool vertexCapMissed = MaxVerticesPerHull >= 4 && maxHullVertsObserved > MaxVerticesPerHull;
             bool overlapFinal = false;
             double contactTol = 1e-8 * ReferenceScale;
-            if (PreventHullOverlap && outHullObjs.Length > 1) {
+            if (KeepHullsApart && outHullObjs.Length > 1) {
                 for (int i = 0; i < outHullObjs.Length && !overlapFinal; ++i) {
                     if (IsCancelled())
                         return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
@@ -693,7 +740,7 @@ namespace gs
                 if (larger == outHullObjs[i] || !IsHullConvexAndClean(larger.Result))
                     continue;
                 bool intoNeighbour = false;
-                if (PreventHullOverlap && !overlapFinal) {
+                if (KeepHullsApart && !overlapFinal) {
                     for (int j = 0; j < outHullObjs.Length && !intoNeighbour; ++j)
                         intoNeighbour = j != i && HullsOverlapInterior(j < i ? outHullObjs[j] : larger, j < i ? larger : outHullObjs[j],
                             contactTol, commonPointShortcut: false);
@@ -737,6 +784,8 @@ namespace gs
 
             if (!allHullsValid || !allPartsClean)
                 return Fail(ConvexDecompositionStatus.CutFailed, "output failed cleanliness or convexity verification in caller frame");
+
+            overlapBlamed = overlapFinal || overlapBudgetHit;
 
             if (overlapFinal) {
                 if (overlapBudgetHit || budgetHit) {
@@ -1052,7 +1101,7 @@ namespace gs
             }
 
             // Enforce PreventHullOverlap across sibling leaves produced during splitting (e.g., enclosing components).
-            if (PreventHullOverlap && !run.BudgetHit && leaves.Count > 1) {
+            if (KeepHullsApart && !run.BudgetHit && leaves.Count > 1) {
                 if (run.MayExtend)
                     ExtendLimit(run, new List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey, int Body)>());
                 var swOv = Stopwatch.StartNew();
