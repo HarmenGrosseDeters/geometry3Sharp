@@ -195,6 +195,31 @@ namespace geometry3Sharp.Tests
             return loose;
         }
 
+        // of walls that lie close behind each other every second one runs the same way: a wall that is open in the file (corners a little apart, or without one triangle) is still no copy of the next but one
+        [Theory]
+        [InlineData(1e-5, -1, false)]
+        [InlineData(0, 3, true)]        // (refused at every thickness of the walls: a hole in one of the outer two leaves the nesting open)
+        [InlineData(0, 51, true)]
+        [InlineData(0, 100, false)]
+        [InlineData(0, 150, false)]
+        public void AThinBoxInAThinBox_KeepsAllItsWalls(double noise, int missing, bool refused)
+        {
+            var walls = new DMesh3();
+            double volume = 0;
+            for (int i = 0; i < 4; ++i) {       // (48 triangles each)
+                double half = 5 - 0.005 * i;
+                var box = new DMesh3(new GridBox3Generator { Box = new Box3d(Vector3d.Zero, half * Vector3d.One), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh(), false, MeshComponents.None);
+                Assert.Equal(48, box.TriangleCount);
+                if (Invariance.Volume(box) < 0 != (i % 2 == 1)) box.ReverseOrientation();
+                MeshEditor.Append(walls, box);
+                volume += (i % 2 == 0 ? 8 : -8) * half * half * half;
+            }
+            var repair = new MeshRobustRepair(Loose(walls, noise, missing));
+            Assert.Equal(refused == false, repair.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            Assert.InRange(Invariance.Volume(repair.Mesh), volume - 0.05, volume + 0.05);
+        }
+
         // and the ids that the reading gives are still those of its triangles
         [Fact]
         public void TheReading_LeavesOutCopies_AndKnowsItsTriangles()

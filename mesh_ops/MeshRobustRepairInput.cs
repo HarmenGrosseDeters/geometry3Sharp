@@ -253,10 +253,11 @@ namespace gs
         }
 
         const double BothWays = 1e-4;       // (of the hundredth)
-        static bool same_corners(Vector3d a, Vector3d b, Vector3d c, Vector3d x, Vector3d y, Vector3d z, double near)
+        // how far the corners of two triangles that run the same way lie apart: the farthest pair, for the best of the three ways to pair them
+        static double corner_distance(Vector3d a, Vector3d b, Vector3d c, Vector3d x, Vector3d y, Vector3d z)
         {
-            return (a.Distance(x) <= near && b.Distance(y) <= near && c.Distance(z) <= near) || (a.Distance(y) <= near && b.Distance(z) <= near && c.Distance(x) <= near)
-                || (a.Distance(z) <= near && b.Distance(x) <= near && c.Distance(y) <= near);
+            return Math.Min(Math.Max(a.Distance(x), Math.Max(b.Distance(y), c.Distance(z))), Math.Min(Math.Max(a.Distance(y), Math.Max(b.Distance(z), c.Distance(x))),
+                Math.Max(a.Distance(z), Math.Max(b.Distance(x), c.Distance(y)))));
         }
 
         internal static int root(int[] joined, int i)
@@ -267,7 +268,8 @@ namespace gs
         }
 
         // copy: the triangles of open pieces that lie within limit and a hundredth of their shortest edge of a triangle of a closed or larger piece and run the same way. The walls of a hollow space or a thin solid, which are
-        // as near to each other, run against each other: such a triangle is a copy only within a millionth of its edge, where no wall is
+        // as near to each other, run against each other: such a triangle is a copy only within a millionth of its edge, where no wall is. Of several walls that close (a box in a box) every second one runs the same way again,
+        // so a copy also has none that runs against it nearer than the one it repeats
         static void find_copies(DMesh3 input, int[] rep, double limit, bool[] copy)
         {
             var piece = new int[copy.Length];
@@ -308,20 +310,27 @@ namespace gs
                     continue;
                 input.GetTriVertices(tid, ref a, ref b, ref c);
                 (long x, long y, long z) at = cell(input.GetTriCentroid(tid));
+                double same = double.PositiveInfinity, against = double.PositiveInfinity;
                 for (int k = 0; k < 27 && copy[tid] == false; ++k) {
                     if (cells.TryGetValue((at.x + k % 3 - 1, at.y + k / 3 % 3 - 1, at.z + k / 9 - 1), out List<int> list) == false)
                         continue;
                     foreach (int other in list) {
                         int o = piece[other];
-                        if (o == of || (open[o] && (size[o] < size[of] || (size[o] == size[of] && o > of))))
-                            continue;
+                        bool stays = o != of && (open[o] == false || size[o] > size[of] || (size[o] == size[of] && o < of));
                         input.GetTriVertices(other, ref x, ref y, ref z);
-                        if (same_corners(a, b, c, x, y, z, near[tid]) || same_corners(a, b, c, x, z, y, BothWays * near[tid])) {
-                            copy[tid] = true;
+                        double turned = corner_distance(a, b, c, x, z, y);
+                        if (stays)
+                            same = Math.Min(same, corner_distance(a, b, c, x, y, z));
+                        // (nothing is nearer than the same place)
+                        if (same == 0 || (stays && turned <= BothWays * near[tid])) {
+                            copy[tid] = near[tid] >= 0;
                             break;
                         }
+                        against = Math.Min(against, turned);
                     }
                 }
+                if (same <= near[tid] && same <= against)
+                    copy[tid] = true;
             }
         }
 
