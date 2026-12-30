@@ -161,7 +161,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> the number of connected parts of negative volume (exact): the hollows of a closed result, and what is inside out </summary>
-        static int NegativeParts(DMesh3 mesh) => MeshConnectedComponents.Separate(mesh).Count(part => BooleanOracle.ExactSixVolume(part).Sign < 0);
+        internal static int NegativeParts(DMesh3 mesh) => MeshConnectedComponents.Separate(mesh).Count(part => BooleanOracle.ExactSixVolume(part).Sign < 0);
 
         /// <summary> the check of the census itself: a hollow turned around outside of its solid is clean for CleanReason, NegativeParts sees it </summary>
         [Fact]

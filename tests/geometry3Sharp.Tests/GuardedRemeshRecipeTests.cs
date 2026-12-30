@@ -128,7 +128,7 @@ namespace geometry3Sharp.Tests
 
         static double Area(DMesh3 m) { double a = 0; foreach (int t in m.TriangleIndices()) a += m.GetTriArea(t); return a; }
 
-        /// <summary> a small open disc beside a large sheet can end as one triangle within an edge length of all its points: its area tells </summary>
+        /// <summary> a small open disc beside a large sheet can end as one triangle within an edge length of all its points: its area tells (0.45 of the disc at best) </summary>
         [Theory]
         [InlineData(0.1, true)]
         [InlineData(0.3, true)]
@@ -144,7 +144,7 @@ namespace geometry3Sharp.Tests
             GuardedRemesh.Remesh(result, Edge, out GuardedRemeshReport report);
             double ratio = (Area(result) - sheet) / (Area(input) - sheet);      // (the sheet keeps its area)
             Assert.Equal(ratio, report.Loss.WorstPartAreaRatio, 6);
-            Assert.True(ratio < 0.1 == lost && report.Loss.SurfaceLost == lost && report.Loss.PartsLost == (lost ? 1 : 0) && report.Loss.PartsNotMeasured == 0, $"{ratio}");
+            Assert.True(ratio < 0.5 == lost && report.Loss.SurfaceLost == lost && report.Loss.PartsLost == (lost ? 1 : 0) && report.Loss.PartsNotMeasured == 0, $"{ratio}");
             Assert.True(!lost || report.Loss.InputDistanceFound < Edge);        // (so the distance does not mark it)
             Assert.True(double.IsNaN(report.Loss.VolumeRatio) && double.IsNaN(report.Loss.WorstPartVolumeRatio));
         }
