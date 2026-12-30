@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
+using gs;
 using Xunit;
 using Ops = g3.ExactMeshBoolean.Operations;
 
@@ -84,6 +86,64 @@ namespace geometry3Sharp.Tests
             ExactMeshBoolean on = Scene(null);
             SameAsWithoutTheCure(Scene(false), on);
             Assert.False(on.Counts.ContainsKey("rounding_leftover_cure"));
+        }
+
+        // solids of a made scene, stretched and turned about z, then x (cosines and sines as numbers: the same bits with every math library)
+        static List<DMesh3> Scene(string family, int seed, Vector3d stretch, double cosZ = 1, double sinZ = 0, double cosX = 1, double sinX = 0)
+        {
+            return BooleanManySolidsCases.Make(family, seed, out _).Select(s => {
+                var m = new DMesh3(s);
+                foreach (int v in m.VertexIndices()) {
+                    Vector3d p = stretch * m.GetVertex(v), q = new Vector3d(cosZ * p.x - sinZ * p.y, sinZ * p.x + cosZ * p.y, p.z);
+                    m.SetVertex(v, new Vector3d(q.x, cosX * q.y - sinX * q.z, sinX * q.y + cosX * q.z));
+                }
+                return m;
+            }).ToList();
+        }
+
+        static ExactMeshBoolean Union(List<DMesh3> solids, bool? cure, bool? search = null)
+        {
+            return Computed(new ExactMeshBoolean(solids, w => w.Any(x => x > 0)) { RoundingLeftoverCure = cure, RoundingConflictSearch = search });
+        }
+
+        /// <summary> one kept part is enough </summary>
+        [Fact]
+        public void ASingleKeptPart_IsLeftAlone()
+        {
+            List<DMesh3> solids = Scene("near", 3699, new Vector3d(1, Math.Pow(2, -17), 1));
+            ExactMeshBoolean off = Union(solids, false), on = Union(solids, null);
+            Assert.Equal(1, on.Rounding.KeptWhenEmptied);
+            Assert.Equal(1, on.Rounding.RemainingFalseContacts);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(off.Result, on.Result, 1));
+            Assert.Equal(off.Rounding.NotCleanReason, on.Rounding.NotCleanReason);
+        }
+
+        /// <summary> its last steps, for sheets crossed in an edge, don't run there either, also where no other step has them (RoundingConflictSearch = false) </summary>
+        [Fact]
+        public void CrossedSheetsOfATooThinPart_AreLeftAlone()
+        {
+            List<DMesh3> solids = Scene("touch", 4179, new Vector3d(Math.Pow(2, -19), 1, 1), 0.975429731414021, 0.22031077838719287, -0.8778838513036703, 0.4788736196745811);
+            ExactMeshBoolean off = Union(solids, false, false), on = Union(solids, true, false);
+            Assert.True(on.Rounding.KeptWhenEmptied > 0);
+            Assert.Equal(3, on.Rounding.crossed_left());
+            Assert.Equal("", BooleanFuzzCheck.SameBits(off.Result, on.Result, 1));
+        }
+
+        /// <summary>
+        /// SolidBooleanPipeline accepts a result with too thin parts only if no other defect is left. The cure took the last one out, so this call succeeded with a volume 77
+        /// times the exact one; it is refused, as without the cure
+        /// </summary>
+        [Fact]
+        public void ThePipeline_RefusesATooThinResultWithADefect()
+        {
+            List<DMesh3> solids = Scene("near", 3837, new Vector3d(Math.Pow(2, -42), 1, 1), -0.8374889468367924, 0.5464542651733998, 0.9641870782480182, 0.26522307241179066);
+            foreach (bool? cure in new bool?[] { null, false }) {
+                var pipeline = new SolidBooleanPipeline(solids[0], solids[1], Ops.Difference) { ConfigureBoolean = b => b.RoundingLeftoverCure = cure };
+                Assert.False(pipeline.Compute());
+                Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, pipeline.Status);
+                Assert.Contains("RoundingNotClean", pipeline.Error);
+                Assert.Equal(0, pipeline.Report.ThinComponentsKept);
+            }
         }
     }
 }
