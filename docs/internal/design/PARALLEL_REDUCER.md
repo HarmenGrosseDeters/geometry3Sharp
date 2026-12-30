@@ -25,12 +25,14 @@ making them on one core keeps the result bit for bit, but was only 1.04 to 1.27 
 7. No round, and no patch of it, goes below 4 triangles for each held vertex, and a round ends when the limit rises 4,096 times for less than 2 % of the triangles. One queue does
    the rest.
 8. A mesh that has become small, and the last few collapses, go to the common queue.
-9. A patch takes no collapse with an error (to the planes) above 1/6400 of the diagonal: 1/64 of the error that a run which misses its count goes back to
-   (`Reducer.StepBack.cs`). The common queue does those. It matters where few triangles are left for a large part, or where the count can't be reached: patches spend them inside while
-   cheap collapses wait at their borders. Ten web and Thingi10K models of 130,000 to 960,000 triangles, 3 or 4 moved copies each, mean distance against one core: 1.07 times at 5 % and 1.04 at
-   25 % with 1/16, 1.01 and 1.00 with 1/64, at the same speed at 5 % and 7 % less at 25 %. 1/256 is no closer and 16 % slower. The model that showed it (593,347 triangles, 2 %, count
-   missed): 1.27 times with 1/16, 1.14 with 1/64. On 100 made scenes of parts of mixed sizes that miss their count the ground is over 1.5 times as far off as on one core in 10 (65 without
-   the limit) and nearer in 36.
+9. A patch takes no collapse with an error (to the planes) above 1/1600 of the diagonal: a sixteenth of the error that a run which misses its count goes back to
+   (`Reducer.StepBack.cs`). The common queue does those. It matters where many small parts keep most of the triangles and few are left for a large one: a ground of 540,800 triangles
+   under 40,000 tetrahedra, reduced to 1 % above the fewest triangles possible, was 0.065 % of the diagonal off on average with patches, 0.022 % on one core, and is 0.024 % off now, in the same
+   time. On 100 made scenes with parts of mixed sizes that miss their count the ground was over 1.5 times as far off as on one core in 65, now in 6 (nearer in 52). A web model of
+   699,930 triangles and 88,089 parts at 25 %: 1.4 times as far off on average before, 1.07 now. On 12 real models at 10 and 2 % of the triangles, 18 of 24 results are the same bit for bit and the other 6 equally good.
+   Known weakness (#4714): at small counts some models are still farther off than on one core, on average 1.27 times on one of 593,347 triangles at 2 % (count missed) and 1.37 times on
+   one of 195,994 at 25 %; the mean over ten models at 25, 5 and 2 % is 1.04 to 1.07 times. A limit of 1/64 brings the mean to 1.00 to 1.01, but makes others worse: what a patch refuses counts as
+   not done, so the limit of the step rises and the patches do dearer collapses instead.
 
 With `PreventSelfIntersections` each patch checks itself, and the whole result is checked at the end. If two patches crossed, the input is reduced again on one core.
 
