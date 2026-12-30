@@ -109,6 +109,26 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the seat of a chair, simplified: two corners of the sheet are cut off by a short piece of border at 45 degrees. Its two ends may each go onto the other, and with
+        // either end allowed one always went: the border then lay 1.5 beside its old place.
+        // (Each collapse is measured from the border as it is then, so several can add up: at 11 to 1.6)
+        [Theory]
+        [InlineData(5)]
+        [InlineData(8)]
+        public void AShortPieceOfBorderAtABendStays(double edge)
+        {
+            DMesh3 input = Sheet(0);
+            foreach (int t in new List<int>(input.TriangleIndices())) {
+                Vector3d c = input.GetTriCentroid(t);
+                if (Math.Abs(c.x - c.y) > 21)
+                    MeshEditor.RemoveTriangles(input, new[] { t });
+            }
+            input = new DMesh3(input, true);
+            DMesh3 m = Remeshed(input, edge);
+            var tree = new DMeshAABBTree3(m, true);
+            Assert.InRange(input.Vertices().Max(p => MeshQueries.NearestPointDistance(m, tree, p)), 0, 0.2 * 0.66 * edge);
+        }
+
         // the classes that start without KeepNarrowGaps shrank faster: RemesherPro left 2 % of the area at 4 times the edge length
         [Theory]
         [InlineData(1.7)]
