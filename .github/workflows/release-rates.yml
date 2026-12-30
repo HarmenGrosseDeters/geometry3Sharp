@@ -147,7 +147,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 12   # (one run must not take the whole runner pool)
+      max-parallel: 9   # (one run must not take the whole runner pool)
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
