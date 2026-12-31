@@ -50,6 +50,45 @@ namespace geometry3Sharp.Tests
             Assert.True(fb.PhaseMilliseconds.ContainsKey("fallback"));
         }
 
+        // a block and a plate a little thicker than twice the distance, thinner still at one corner
+        static DMesh3 BlockAndPlate(double thickness, double corner)
+        {
+            DMesh3 m = DegenerateFamilies.Box(new Vector3d(-3, -3, -9), new Vector3d(3, 3, -3)), plate = DegenerateFamilies.Box(new Vector3d(-4, -4, 0), new Vector3d(4, 4, thickness));
+            foreach (int v in plate.VertexIndices()) { Vector3d p = plate.GetVertex(v); if (p.x > 0 && p.y > 0 && p.z > 1) plate.SetVertex(v, new Vector3d(p.x, p.y, corner)); }
+            MeshEditor.Append(m, plate);
+            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
+            return m;
+        }
+
+        // At a small limit of the repair a part of the plate is lost, and half the cell shows more of it, though not all. Where the farthest missing part is at most half as far as before
+        // the finer result is kept, and says of itself what is true; else the first one stays
+        [Theory]
+        [InlineData(2.08, 2.02, true)] [InlineData(2.15, 2.004, false)]
+        public void AFinerResultThatIsNotCertified_IsKeptWhereMuchLessIsMissing(double thickness, double corner, bool kept)
+        {
+            DMesh3 m = BlockAndPlate(thickness, corner);
+            Func<bool, bool, MeshOffset> run = (fallback, parallel) => {
+                var o = new MeshOffset(m, -1) { MaxMissingRefineCells = 600, FallbackToFinerCell = fallback, UseParallel = parallel };
+                Assert.True(o.Compute());
+                return o;
+            };
+            MeshOffset plain = run(false, true), fb = run(true, true);
+            Assert.True(!plain.SurfaceComplete && plain.UncertifiedTriangles == 0 && fb.FinerCellTried);
+            Assert.Equal(kept, fb.FinerCellUsed);
+            Assert.False(fb.SurfaceComplete || fb.BandCertified);
+            if (!kept) { Assert.Equal("", Invariance.Difference(plain.Result, fb.Result)); return; }
+            Assert.True(fb.MissingBound <= 0.5 * plain.MissingBound, $"{fb.MissingBound} {plain.MissingBound}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(fb.Result, checkSelfIntersections: true) ?? "");
+            double tol = 0.5 * plain.UsedCellSize * (1 + 1e-9);
+            var tree = new DMeshAABBTree3(m, true);
+            MeshOffset.Cover all = MeshOffset.cover_offset(m, tree, fb.Result, -1, fb.UsedCellSize, tol, true, () => false);
+            Assert.True(all.Bound <= fb.MissingBound + 0.01 && all.Missing.Count > 0, $"{all.Bound} {fb.MissingBound}");
+            Assert.Equal("", Invariance.Difference(fb.Result, run(true, false).Result));
+            DMesh3 first = fb.Result;
+            Assert.True(fb.Compute());
+            Assert.Equal("", Invariance.Difference(first, fb.Result));
+        }
+
         // the option is off by default and then changes nothing
         [Fact]
         public void Off_IsTheDefault()
