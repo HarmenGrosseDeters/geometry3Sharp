@@ -52,7 +52,7 @@ namespace gs
     {
         public DMesh3 Mesh;
         /// <summary> the wrap's parameters (MeshAlphaWrap.RelativeAlpha / RelativeOffset: the bounding box diagonal over alpha / offset).
-        /// The default alpha is diagonal / 40, finer than the wrap's own default of / 20 (docs/algorithms/TET_MESHING.md; 500-mesh
+        /// The default alpha is diagonal / 40, coarser than the wrap's own default of / 100 (docs/algorithms/TET_MESHING.md; 500-mesh
         /// Thingi10K sample: every tet >= 10 degrees on 494 instead of 461 meshes, the input-to-boundary distance 0.77x, 1.3x the time, 1.7x the
         /// tets). Larger values follow the input more closely at more tets. </summary>
         public double RelativeAlpha = 40, RelativeOffset = 600;

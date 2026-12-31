@@ -57,7 +57,7 @@ Weak points: the sampled distance is a lower bound; frame dependence without pre
 
 ## Module wraphollow (issue #4708)
 
-Question: how often does a finer alpha turn a wrap that is filled at the default (1/20 of the diagonal) into a hollow shell, and how wide is the opening? Wraps at 1/20, 1/30, 1/50, 1/70, 1/100 and
+Question: how often does a finer alpha turn a wrap that is filled at 1/20 of the diagonal (the default until #4708) into a hollow shell, and how wide is the opening? Wraps at 1/20, 1/30, 1/50, 1/70, 1/100 and
 1/100 with `MeshAlphaWrap.SkipNearFacets`; fields, judge and self-check are in the head of `Program.WrapHollow.cs`. Through `real-data-web-sample.yml` with `modules=wraphollow`.
 
 Weak points: "surrounded" (at least 90 % of 64 directions hit the model) leaves out rooms with one open side; those show in `emptied_<n>` only, together with filled hulls around open sheets.

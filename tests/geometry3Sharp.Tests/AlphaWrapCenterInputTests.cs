@@ -106,8 +106,8 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Moved(Model(1.0, 30), new Vector3d(cx, cy, cz));
             var T = new Vector3d(350208.0, 5650432.0, 1024.0);
             DMesh3 pIn = Moved(m, T);
-            var wC = new MeshAlphaWrap(m) { RelativeAlpha = 150, RelativeOffset = 600, MaxThreads = 1 };
-            var wP = new MeshAlphaWrap(pIn) { RelativeAlpha = 150, RelativeOffset = 600, MaxThreads = 1 };
+            var wC = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 150, RelativeOffset = 600, MaxThreads = 1 };
+            var wP = new MeshAlphaWrap(pIn) { SkipNearFacets = false, RelativeAlpha = 150, RelativeOffset = 600, MaxThreads = 1 };
             Vector3d sC = wC.plan_centering(), sP = wP.plan_centering();
             Assert.True(sC.x != 0 || sC.y != 0 || sC.z != 0, "C must have a lattice shift of its own");
             Assert.True(wC.Compute()); Assert.True(wP.Compute());
@@ -115,7 +115,7 @@ namespace geometry3Sharp.Tests
             // the centred frame: the input moved by S_C exactly, wrapped without centering
             var cIn = new DMesh3(m, false);
             foreach (int v in cIn.VertexIndices()) cIn.SetVertex(v, cIn.GetVertex(v) - sC);
-            var wc = new MeshAlphaWrap(cIn) { RelativeAlpha = 150, RelativeOffset = 600, MaxThreads = 1, CenterInput = false };
+            var wc = new MeshAlphaWrap(cIn) { SkipNearFacets = false, RelativeAlpha = 150, RelativeOffset = 600, MaxThreads = 1, CenterInput = false };
             Assert.True(wc.Compute());
             DMesh3 c = wc.Result;
             Assert.Equal(c.MaxVertexID, rC.MaxVertexID); Assert.Equal(c.MaxVertexID, rP.MaxVertexID);

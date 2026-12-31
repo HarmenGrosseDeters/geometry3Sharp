@@ -1,8 +1,8 @@
-// Module wraphollow (#4708): does a finer alpha turn a wrap that is filled at the default alpha (1/20 of the diagonal, offset 1/600) into a hollow shell, and how wide is the opening it goes through?
-// One case = one model. Wraps at 1/20 (default), 1/30, 1/50, 1/70 and 1/100 (offset 1/3000 for all but the first), and 1/100 with MeshAlphaWrap.SkipNearFacets.
-// Judge: random points inside the default wrap (HollowPoints of them) that the model surrounds (at least 90 % of 64 directions hit it). hollow_<n> = share of those points outside the wrap at 1/n.
-// A wrap "turned hollow" has a share of at least 0.5, "partly" of at least 0.1. emptied_<n> is the same share over all points inside the default wrap;
-// with few surrounded points (enclosed = 0) the model is open or flat, and a high emptied_<n> means that the default wrap was a filled hull around sheets.
+// Module wraphollow (#4708): does a finer alpha turn a wrap that is filled at the coarse alpha of the former default (1/20 of the diagonal, offset 1/600) into a hollow shell, and how wide is the opening it goes through?
+// One case = one model. Wraps at 1/20 (the default until #4708 made it finer), 1/30, 1/50, 1/70 and 1/100 (offset 1/3000 for all but the first), and 1/100 with MeshAlphaWrap.SkipNearFacets.
+// Judge: random points inside the wrap at 1/20 (HollowPoints of them) that the model surrounds (at least 90 % of 64 directions hit it). hollow_<n> = share of those points outside the wrap at 1/n.
+// A wrap "turned hollow" has a share of at least 0.5, "partly" of at least 0.1. emptied_<n> is the same share over all points inside the wrap at 1/20;
+// with few surrounded points (enclosed = 0) the model is open or flat, and a high emptied_<n> means that the wrap at 1/20 was a filled hull around sheets.
 // The first alpha that is hollow bounds the opening: a ball of radius alpha fits through. Also per wrap: triangles, time, lost visible surface.
 // Canary, first in every case: a closed box stays filled at 1/100, a box with a window 0.04 diagonals wide is filled at 1/30 (ball 0.067 wide) and hollow at 1/100 (ball 0.02 wide); else defect canary.
 // Defects: status (a wrap failed), not_clean, near_differs (value: |hollow_100 - hollow_100r| > 0.1), near_lost (value: lost surface more than 0.003 above that without the option).

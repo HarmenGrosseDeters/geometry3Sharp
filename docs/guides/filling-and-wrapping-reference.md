@@ -137,18 +137,37 @@ if (wrap.Compute()) {
 
 ### Choosing alpha
 
-There is no alpha that is right for everyone: it depends on the input and on what the wrap is for. The wrap closes gaps narrower than about `2 * Alpha`; that can be the aim or a loss. For straight slots the limit is lower, see below the table. The default is a coarse start value, not a recommendation.
+There is no alpha that is right for everyone: it depends on the input and on what the wrap is for. The wrap closes gaps narrower than about `2 * Alpha`; that can be the aim or a loss. For straight slots the limit is lower, see below the table. The default, a hundredth of the diagonal, follows the overall shape.
 
 | Purpose | `Alpha` | What real files showed (Thingi10K and web models) |
 |---|---|---|
-| Rough hull, closed gaps are wanted | diagonal / 20 (default) or larger | Closes gaps below about a tenth of the diagonal: 21 % and 29 % of the visible surface on the median file. |
+| Rough hull, closed gaps are wanted | diagonal / 20 or larger | Closes gaps below about a tenth of the diagonal: 21 % and 29 % of the visible surface on the median file. |
 | Close gaps up to a known width | at least two thirds of that width | Half is not enough for straight slots, see below |
-| Keep the overall shape, close small gaps | diagonal / 100 | Closes gaps below about a fiftieth of the diagonal: 1.0 % and 4.0 % on the median file |
+| Keep the overall shape, close small gaps | diagonal / 100 (default) | Closes gaps below about a fiftieth of the diagonal: 1.0 % and 4.0 % on the median file |
 | Keep the shape for 3D printing | at most 0.25 mm | Closes gaps below about 0.5 mm: 0 and 0.6 % on the median file |
 
 On built blocks with a slot or hole through them, at the default ratio of offset to alpha: slots up to `1.5 * Alpha` wide stayed closed, from about `1.6 * Alpha` on the wrap went in, and from about `1.8 * Alpha` on it went through most of the depth. Round and square holes stayed closed up to nearly `2 * Alpha`. Above about `2 * (Alpha + Offset)` both stay open.
 
-A smaller alpha costs time and triangles, both roughly with `1 / Alpha²`. The shares are `LostSurfaceShare`, on the files of the table below.
+A smaller alpha costs time and triangles, at most with `1 / Alpha²` and less on flat parts: where the wrap follows the input within two offsets its triangles stay large. The shares are `LostSurfaceShare`, on the files of the table below.
+
+### A solid block or a shell
+
+A fine alpha also goes through openings into the inside. A body that is open in the file, eg a statue scanned without its base, then comes out as a thin shell with a hollow inside.
+
+- **How often:** on 300 random web models the default leaves 12 % hollow that a twentieth of the diagonal fills. Most of them have real rooms or openings; about 3 % of all are bodies one may want solid.
+- **For a solid block** take a larger alpha, and the offset with it:
+
+```csharp
+var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = 20, RelativeOffset = 600 };
+```
+
+- **The price:** a twentieth closes over 31 % of the visible surface on the median of these models, the default 4 %. In between, `RelativeAlpha = 50` with `RelativeOffset = 3000` leaves 5 % hollow and closes over 12.5 %.
+- **Not the old wraps:** these are the sizes of the earlier default, but no setting gives its triangles again: facets close to the input are no longer refined at any size, so flat parts have fewer and larger triangles.
+- **Fine detail and a solid inside together:** close the openings first, eg with `MeshRobustRepair`, then wrap.
+
+### Thin triangles
+
+On flat parts the wrap has few, large and sometimes thin triangles. Remesh the result where their shape matters, see [`Remesher`](remeshing-reference.md).
 
 ### How much shape the wrap closed over (`MeasureLostSurface`)
 
@@ -160,7 +179,7 @@ A wrap closes what is narrower than about `2 * Alpha` and rounds inner corners. 
 - **Off (default)** it takes no time, the value is `NaN` and the mark `false`. The wrap is the same either way.
 - **What to do:** if the shape matters, set a smaller `Alpha` and read the value again. `FitToInput` brings back rounded corners, but not a slot that was closed.
 - **Hidden surface does not count,** eg a closed hollow, parts inside a housing, or the bottom of a hole more than about ten times as deep as wide. The value says nothing about those, nor about a solid that comes out hollow because the wrap went in through an opening.
-- **Expect the mark at a coarse alpha.** At the default, a twentieth of the diagonal, nearly every real part has it, and rightly so. The value then tells a rounded corner (a few percent) from a lost shape.
+- **Expect the mark, above all at a coarse alpha.** At the default, a hundredth of the diagonal, four of five real parts have it, at a twentieth nearly every one, and rightly so. The value then tells a rounded corner (a few percent) from a lost shape.
 - **Not seen:** a loss that is less deep than 0.5 % of the diagonal, eg fine relief, and one below 0.15 % of the visible surface, eg a single small hole in a large part. No mark does not prove that nothing is lost.
 - **Not seen either: a filled space inside a single sheet,** eg a box modelled without wall thickness that the wrap turns into a block. The sheet counts as kept as soon as the wrap follows one of its two sides, so the value is `0` or too low. For such models compare the volume of `Result` with what you expect. At a fine alpha that happened unnoticed on 1 of 91 web models and on none of 197 Thingi10K files; a coarse alpha fills more.
 - **Cost:** 0.1 to 0.6 s on the median file, up to 6 s where much surface is hidden, on one thread. At a coarse alpha the wrap itself takes no longer than that, so the time about doubles (last column).
@@ -175,8 +194,8 @@ Real files ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/
 
 | `Alpha` | Files with the mark | Median `LostSurfaceShare` | Time on top, all files together | Time on top, median file |
 |---|---|---|---|---|
-| diagonal / 20 (default) | 97 % and 98 % | 21 % and 29 % | 80 % and 77 % | 133 % and 150 % |
-| diagonal / 100 | 80 % and 88 % | 1.0 % and 4.0 % | 34 % and 52 % | 28 % and 52 % |
+| diagonal / 20 | 97 % and 98 % | 21 % and 29 % | 80 % and 77 % | 133 % and 150 % |
+| diagonal / 100 (default) | 80 % and 88 % | 1.0 % and 4.0 % | 34 % and 52 % | 28 % and 52 % |
 | at most 0.25 mm, for 3D printing | 32 % and 64 % | 0 and 0.6 % | 3 % and 8 % | 5 % and 12 % |
 
 In the last row an independent comparison of the shapes had judged each file: the mark was on 85 of 94 files that had lost shape and on 5 of 150 right ones. The limit was chosen on these files.

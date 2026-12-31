@@ -62,7 +62,7 @@ namespace geometry3Sharp.Tests
         static void BoxWrapUncached(Box3d b, out DMesh3 wrap, out DMesh3 simplified, out double tol)
         {
             DMesh3 box = new TrivialBox3Generator() { Box = b, NoSharedVertices = false }.Generate().MakeDMesh();
-            var w = new MeshAlphaWrap(box) { RelativeAlpha = 60, RelativeOffset = 600 };
+            var w = new MeshAlphaWrap(box) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600 };
             Assert.True(w.Compute());
             wrap = w.Result;
             tol = 0.5 * w.UsedOffset;
