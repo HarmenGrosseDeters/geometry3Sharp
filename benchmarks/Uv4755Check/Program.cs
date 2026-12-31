@@ -9,6 +9,18 @@ using g3;
 
 class Program
 {
+    static DMesh3 LoadMesh(string path)
+    {
+        var builder = new DMesh3Builder();
+        IOReadResult rr = StandardMeshReader.ReadFile(path, new ReadOptions(), builder);
+        if (rr.code != IOCode.Ok || builder.Meshes.Count == 0)
+            return null;
+        DMesh3 mesh = builder.Meshes[0];
+        for (int i = 1; i < builder.Meshes.Count; ++i)
+            MeshEditor.Append(mesh, builder.Meshes[i]);
+        return mesh;
+    }
+
     static int Main(string[] args)
     {
         if (args.Length < 1) { Console.Error.WriteLine("usage: canary | run <label> <meshPath>"); return 2; }
@@ -21,7 +33,7 @@ class Program
             return ok ? 0 : 1;
         }
         if (args[0] == "stats" && args.Length >= 2) {
-            DMesh3 m = StandardMeshReader.ReadMesh(args[1]);
+            DMesh3 m = LoadMesh(args[1]);
             if (m == null || m.TriangleCount == 0) { Console.WriteLine("{\"ok\":false}"); return 0; }
             Console.WriteLine(JsonSerializer.Serialize(new { ok = true, verts = m.VertexCount, tris = m.TriangleCount }));
             return 0;
@@ -29,7 +41,7 @@ class Program
         if (args[0] == "run" && args.Length >= 3) {
             string label = args[1];
             string path = args[2];
-            DMesh3 m = StandardMeshReader.ReadMesh(path);
+            DMesh3 m = LoadMesh(path);
             if (m == null || m.TriangleCount == 0) {
                 Console.WriteLine(JsonSerializer.Serialize(new { label, read_ok = false }));
                 return 0;
