@@ -27,7 +27,8 @@ namespace gs
         //   - otherwise the first crossing of the offset surface on the dual edge of a facet towards an inside cell, if that
         //     facet's circumradius is at least that much: the point is the center of an empty ball through the facet's
         //     vertices, at least as large as the facet's circumcircle.
-        // Terminates: at most MaxNonManifoldRounds rounds, each inserts at least one point or ends the loop.
+        // Terminates: at most MaxNonManifoldRounds rounds (SkipNearFacets: MaxNonManifoldRoundsNear), each inserts at least one point (or, with
+        // SkipNearFacets, marks a new grid cell for the full rule) or ends the loop.
         /// <summary>
         /// (tests) the pinch refinement before the quality refinement ends without the full trial that confirms a local trial
         /// which found nothing (Alpha Wrap 3.0 lever 4): the pinch refinement after the quality refinement runs then (also

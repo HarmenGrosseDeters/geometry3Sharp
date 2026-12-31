@@ -20,6 +20,8 @@ Checks:
    A gate postponed by the narrow-passage guard is a REQUEUE gate of this model (kept, writes nothing); the guard's own queries
    read the input only, and alpha_at the cells g.C and g.N, so the evaluation read set is unchanged.
    The guard's anchor array is per cell like label: a carving writes anchor[g.C] with label[g.C], an evaluation reads anchor[g.N].
+   A gate dropped by SkipNearFacets (GateNear) is a gate of this model that writes nothing and is not queued again, as GateDrop; its test
+   reads C's vertices and the marked grid cells, which change between the rounds only.
    Narrow-passage queue keys (postponed_key_obligations): the key -1 / Phi is below every ordinary key and keeps the order of Phi,
    and a round popped in heap order never holds an ordinary and a postponed gate (mutant: without the put-back it can).
 3. Binary64 guard replays: the constants FastFacetMin/FastFacetMax/FastW2Min are read from the C# source; each replay
@@ -42,11 +44,11 @@ WRAP_ANCHORS = [
      '324fed6884294c8fd98c1284a18282c95697b9f203b4c8cf70c1c3d3ef0833c0'),
     # (the postponed key: computed and recognized in the serial loop and in evaluate)
     ('// (traversable: only such gates are queued.', '// (rejected: too close to a vertex',
-     '6e668297f6b8b5612103d41939d9e364a302b8ce5f856a64e0686b7cfe343f2c'),
+     'dd142cdb405eea4b79904276b7ec8bbe5f6d5b9516f7c59fabed3cf04de2ad6a'),
     ('void evaluate(RoundGate g, uint walkSeed)', '// (tests) called by the narrow-passage guard',
-     'cdd16e21a91aa08289ce4f262fa70b12e0a6f6bf4c110660a46ee581cae27e08'),
+     'ac4600376a716e68261a001b4035e75b867b00bdf2ad2dd5758cf50d5b3ab1d8'),
     ('ulong[] markBits = roundMarkBits;', "// (the evaluation's wall time,",
-     'c708d47be14471be9451c7fdc25143d4d1755cab7e82b77df6afe2845d202bc4'),
+     '027ddc30084c71f66a073cb7651e506547cef0aae48440d8776fd00e23e3f525'),
     ('void apply_gate(RoundGate g)', '// the gates the serial loop pushes',
      '51caed368b9d8e1df092b713d03f7fee188a3a1bf69a5d2c4224ac0efd441cef'),
     ('const double MinNormal', 'static int Pow2Exp(', 'd4a45623489d5f8023ebfefc22836d75b01eb9932da20c65f8ee5ff21b309aeb'),
