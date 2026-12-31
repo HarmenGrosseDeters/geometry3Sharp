@@ -28,8 +28,19 @@ namespace gs
         public int RebuiltWallMeshes { get; }
         /// <summary> Number of synchronous seam rescue passes executed during the update. </summary>
         public int RescuePasses { get; }
-        /// <summary> Coordinates <c>(tileX, tileY, level)</c> of every tile whose <see cref="TerrainTile.SurfaceMesh"/> was rebuilt, sorted deterministically. </summary>
+        /// <summary> Coordinates <c>(tileX, tileY, level)</c> of every tile whose <see cref="TerrainTile.SurfaceMesh"/> was rebuilt, sorted deterministically by <c>(level, tileY, tileX)</c>. </summary>
         public IReadOnlyList<Index3i> RebuiltTileCoords { get; }
+        /// <summary>
+        /// Coordinates <c>(tileX, tileY, level)</c> of every tile whose <see cref="TerrainTile.MeshWithWalls"/> changed
+        /// (including wall-only neighbours and tiles that became empty due to <c>NoData</c>), sorted deterministically by
+        /// <c>(level, tileY, tileX)</c>. Always satisfies <c>RebuiltWallTileCoords.Count == RebuiltWallMeshes</c>.
+        /// </summary>
+        public IReadOnlyList<Index3i> RebuiltWallTileCoords { get; }
+        /// <summary>
+        /// <c>true</c> if <see cref="TerrainTilePyramid.SharedDatumZ"/> changed during this update and every tile's
+        /// <see cref="TerrainTile.TileOrigin"/> Z coordinate was updated to match (untouched tiles keep their existing mesh references).
+        /// </summary>
+        public bool SharedDatumChanged { get; }
 
         internal TerrainTileUpdateResult(
             TerrainTilePyramidStatus status,
@@ -39,7 +50,9 @@ namespace gs
             int rebuiltTiles,
             int rebuiltWallMeshes,
             int rescuePasses,
-            IReadOnlyList<Index3i> rebuiltTileCoords)
+            IReadOnlyList<Index3i> rebuiltTileCoords,
+            IReadOnlyList<Index3i> rebuiltWallTileCoords,
+            bool sharedDatumChanged)
         {
             Status = status;
             Message = message ?? "";
@@ -49,6 +62,8 @@ namespace gs
             RebuiltWallMeshes = rebuiltWallMeshes;
             RescuePasses = rescuePasses;
             RebuiltTileCoords = rebuiltTileCoords ?? new Index3i[0];
+            RebuiltWallTileCoords = rebuiltWallTileCoords ?? new Index3i[0];
+            SharedDatumChanged = sharedDatumChanged;
         }
     }
 
@@ -59,7 +74,20 @@ namespace gs
         /// rectangle <paramref name="region"/>. Rebuilds only affected tiles, seams whose two-cell strip overlaps the
         /// region, neighbours whose shared edge changed, and any seam-rescue component coupled to them, producing the
         /// same result bit-for-bit as a fresh <see cref="Compute"/>.
-        /// On non-<see cref="TerrainTilePyramidStatus.Ok"/> status, the previously computed pyramid remains unchanged.
+        /// <para>
+        /// Blocks the caller and runs worker threads via <see cref="gParallel"/>, reading <see cref="Grid"/>.<c>Z</c> in place
+        /// (the same <see cref="HeightGrid"/> and <c>Z</c> array instance must remain assigned). Concurrent calls or writing
+        /// to <c>Grid.Z</c> while an update runs are not supported; background callers should queue height edits until this
+        /// method returns. For interactive digging (multiple digs per second), use a small <see cref="TileSize"/> (e.g. <c>32</c>–<c>64</c>).
+        /// </para>
+        /// <para>
+        /// On non-<see cref="TerrainTilePyramidStatus.Ok"/> status or if <see cref="CancelF"/> throws, the previously computed
+        /// pyramid stays unchanged and the clamped edit box is retained and unioned into subsequent <c>UpdateRegion</c> calls
+        /// until one commits (or <see cref="Compute"/> resets the pyramid). Re-upload <see cref="TerrainTile.SurfaceMesh"/> for
+        /// <see cref="TerrainTileUpdateResult.RebuiltTileCoords"/>, <see cref="TerrainTile.MeshWithWalls"/> for
+        /// <see cref="TerrainTileUpdateResult.RebuiltWallTileCoords"/>, and update <see cref="TerrainTile.TileOrigin"/> Z for
+        /// all tiles when <see cref="TerrainTileUpdateResult.SharedDatumChanged"/> is <c>true</c>.
+        /// </para>
         /// </summary>
         public TerrainTileUpdateResult UpdateRegion(AxisAlignedBox2d region)
         {
@@ -79,9 +107,12 @@ namespace gs
             if (!IsFinite(gx1) || !IsFinite(gy1))
                 return FailUpdate(TerrainTilePyramidStatus.InvalidInput, "Grid world bounds overflow finite double range.");
 
-            // Strictly disjoint from the grid: clean no-op without risking division overflow on huge boxes.
-            if (region.Max.x < g.X0 || region.Min.x > gx1 || region.Max.y < g.Y0 || region.Min.y > gy1)
-                return new TerrainTileUpdateResult(TerrainTilePyramidStatus.Ok, "", 0, 0, 0, 0, 0, new Index3i[0]);
+            // Strictly disjoint from the grid: clean no-op unless an earlier failed/cancelled edit box is still pending.
+            if (region.Max.x < g.X0 || region.Min.x > gx1 || region.Max.y < g.Y0 || region.Min.y > gy1) {
+                if (!_hasPendingBox)
+                    return new TerrainTileUpdateResult(TerrainTilePyramidStatus.Ok, "", 0, 0, 0, 0, 0, new Index3i[0], new Index3i[0], false);
+                return UpdateRegion(_pendingMinI, _pendingMinJ, _pendingMaxI, _pendingMaxJ);
+            }
 
             int minI = region.Min.x <= g.X0 ? 0 : MathUtil.FloorToIntSaturating((region.Min.x - g.X0) / g.CellSize);
             int minJ = region.Min.y <= g.Y0 ? 0 : MathUtil.FloorToIntSaturating((region.Min.y - g.Y0) / g.CellSize);
@@ -95,7 +126,20 @@ namespace gs
         /// box <c>[minI, maxI] x [minJ, maxJ]</c>. Rebuilds only affected tiles, seams whose two-cell strip overlaps
         /// the box, neighbours whose shared edge changed, and any seam-rescue component coupled to them, producing the
         /// same result bit-for-bit as a fresh <see cref="Compute"/>.
-        /// On non-<see cref="TerrainTilePyramidStatus.Ok"/> status, the previously computed pyramid remains unchanged.
+        /// <para>
+        /// Blocks the caller and runs worker threads via <see cref="gParallel"/>, reading <see cref="Grid"/>.<c>Z</c> in place
+        /// (the same <see cref="HeightGrid"/> and <c>Z</c> array instance must remain assigned). Concurrent calls or writing
+        /// to <c>Grid.Z</c> while an update runs are not supported; background callers should queue height edits until this
+        /// method returns. For interactive digging (multiple digs per second), use a small <see cref="TileSize"/> (e.g. <c>32</c>–<c>64</c>).
+        /// </para>
+        /// <para>
+        /// On non-<see cref="TerrainTilePyramidStatus.Ok"/> status or if <see cref="CancelF"/> throws, the previously computed
+        /// pyramid stays unchanged and the clamped edit box is retained and unioned into subsequent <c>UpdateRegion</c> calls
+        /// until one commits (or <see cref="Compute"/> resets the pyramid). Re-upload <see cref="TerrainTile.SurfaceMesh"/> for
+        /// <see cref="TerrainTileUpdateResult.RebuiltTileCoords"/>, <see cref="TerrainTile.MeshWithWalls"/> for
+        /// <see cref="TerrainTileUpdateResult.RebuiltWallTileCoords"/>, and update <see cref="TerrainTile.TileOrigin"/> Z for
+        /// all tiles when <see cref="TerrainTileUpdateResult.SharedDatumChanged"/> is <c>true</c>.
+        /// </para>
         /// </summary>
         public TerrainTileUpdateResult UpdateRegion(int minI, int minJ, int maxI, int maxJ)
         {
@@ -107,14 +151,35 @@ namespace gs
             if (minI > maxI || minJ > maxJ)
                 return FailUpdate(TerrainTilePyramidStatus.InvalidInput, "Update index bounds must satisfy minI <= maxI and minJ <= maxJ.");
 
-            // Outside the grid: clean no-op.
-            if (maxI < 0 || maxJ < 0 || minI >= g.NX || minJ >= g.NY)
-                return new TerrainTileUpdateResult(TerrainTilePyramidStatus.Ok, "", 0, 0, 0, 0, 0, new Index3i[0]);
+            // Outside the grid: clean no-op unless an earlier failed/cancelled edit box is still pending.
+            bool outsideGrid = maxI < 0 || maxJ < 0 || minI >= g.NX || minJ >= g.NY;
+            if (outsideGrid) {
+                if (!_hasPendingBox)
+                    return new TerrainTileUpdateResult(TerrainTilePyramidStatus.Ok, "", 0, 0, 0, 0, 0, new Index3i[0], new Index3i[0], false);
+            } else {
+                int cMinI = Math.Max(0, minI);
+                int cMinJ = Math.Max(0, minJ);
+                int cMaxI = Math.Min(g.NX - 1, maxI);
+                int cMaxJ = Math.Min(g.NY - 1, maxJ);
+                // Union into pending box BEFORE IsCancelled() or any work so failures/cancels/exceptions never drop dirty nodes.
+                if (!_hasPendingBox) {
+                    _hasPendingBox = true;
+                    _pendingMinI = cMinI;
+                    _pendingMinJ = cMinJ;
+                    _pendingMaxI = cMaxI;
+                    _pendingMaxJ = cMaxJ;
+                } else {
+                    if (cMinI < _pendingMinI) _pendingMinI = cMinI;
+                    if (cMinJ < _pendingMinJ) _pendingMinJ = cMinJ;
+                    if (cMaxI > _pendingMaxI) _pendingMaxI = cMaxI;
+                    if (cMaxJ > _pendingMaxJ) _pendingMaxJ = cMaxJ;
+                }
+            }
 
-            minI = Math.Max(0, minI);
-            minJ = Math.Max(0, minJ);
-            maxI = Math.Min(g.NX - 1, maxI);
-            maxJ = Math.Min(g.NY - 1, maxJ);
+            minI = _pendingMinI;
+            minJ = _pendingMinJ;
+            maxI = _pendingMaxI;
+            maxJ = _pendingMaxJ;
 
             if (IsCancelled())
                 return FailUpdate(TerrainTilePyramidStatus.Cancelled, "cancelled");
@@ -282,6 +347,7 @@ namespace gs
             int rescuePasses = 0;
             int rebuiltTiles = 0, rebuiltWallMeshes = 0;
             var rebuiltCoords = new List<Index3i>();
+            var rebuiltWallCoords = new List<Index3i>();
             var newTiles = (TerrainTile[,,])_tiles.Clone();
 
             for (int l = 0; l < levelCount; ++l) {
@@ -454,12 +520,12 @@ namespace gs
 
                 // 5. Build wall meshes for tiles in comp and for wallDirty tiles whose SurfaceMesh stayed valid.
                 var wallJobs = new List<(int tx, int ty, bool isNewSurface)>();
-                foreach (var p in comp)
-                    wallJobs.Add((p.tx, p.ty, true));
                 for (int ty = 0; ty < tilesY; ++ty)
-                    for (int tx = 0; tx < tilesX; ++tx)
-                        if (wallDirty[tx, ty] && !comp.Contains((ty, tx)))
-                            wallJobs.Add((tx, ty, false));
+                    for (int tx = 0; tx < tilesX; ++tx) {
+                        bool inComp = comp.Contains((ty, tx));
+                        if (inComp || wallDirty[tx, ty])
+                            wallJobs.Add((tx, ty, inComp));
+                    }
 
                 var builtWallTiles = new TerrainTile[wallJobs.Count];
                 var wallErrors = new string[wallJobs.Count];
@@ -528,13 +594,16 @@ namespace gs
 
                 for (int idx = 0; idx < wallJobs.Count; ++idx) {
                     var (tx, ty, isNewSurface) = wallJobs[idx];
+                    bool hadDataBefore = _tiles[tx, ty, l].HasData;
                     newTiles[tx, ty, l] = builtWallTiles[idx];
                     if (isNewSurface) {
                         rebuiltTiles++;
                         rebuiltCoords.Add(new Index3i(tx, ty, l));
                     }
-                    if (builtWallTiles[idx].HasData)
+                    if (builtWallTiles[idx].HasData || hadDataBefore) {
                         rebuiltWallMeshes++;
+                        rebuiltWallCoords.Add(new Index3i(tx, ty, l));
+                    }
                 }
 
                 if (datumChanged) {
@@ -587,17 +656,19 @@ namespace gs
             TotalRescuedSeams = liveRescuedSeams;
             TotalRescuedNodes = liveRescuedNodes;
             _tiles = newTiles;
+            _hasPendingBox = false;
+            _pendingMinI = _pendingMinJ = _pendingMaxI = _pendingMaxJ = 0;
             Status = TerrainTilePyramidStatus.Ok;
             Message = "";
             return new TerrainTileUpdateResult(
                 TerrainTilePyramidStatus.Ok, "",
                 seamJobs.Count, changedSeams, rebuiltTiles, rebuiltWallMeshes, rescuePasses,
-                rebuiltCoords.AsReadOnly());
+                rebuiltCoords.AsReadOnly(), rebuiltWallCoords.AsReadOnly(), datumChanged);
         }
 
         TerrainTileUpdateResult FailUpdate(TerrainTilePyramidStatus status, string message)
         {
-            return new TerrainTileUpdateResult(status, message, 0, 0, 0, 0, 0, new Index3i[0]);
+            return new TerrainTileUpdateResult(status, message, 0, 0, 0, 0, 0, new Index3i[0], new Index3i[0], false);
         }
 
         bool MatchesComputedState(HeightGrid g)

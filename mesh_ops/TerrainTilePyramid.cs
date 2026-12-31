@@ -177,6 +177,8 @@ namespace gs
         bool _computedWallLocked;
         int _computedNX, _computedNY, _computedTileSize, _computedLevelCount;
         double _computedX0, _computedY0, _computedCellSize, _computedHeightError;
+        bool _hasPendingBox;
+        int _pendingMinI, _pendingMinJ, _pendingMaxI, _pendingMaxJ;
 
         /// <summary>
         /// Returns the built tile at <paramref name="tileX"/>, <paramref name="tileY"/>, <paramref name="level"/>,
@@ -653,6 +655,8 @@ namespace gs
             _computedTileSize = 0;
             _computedLevelCount = 0;
             _computedHeightError = 0.0;
+            _hasPendingBox = false;
+            _pendingMinI = _pendingMinJ = _pendingMaxI = _pendingMaxJ = 0;
             BaseSeamsV = null;
             BaseSeamsH = null;
             ActiveSeamsV = null;
