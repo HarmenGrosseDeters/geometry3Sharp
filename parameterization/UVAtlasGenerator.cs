@@ -555,7 +555,9 @@ namespace g3
             // the segmentation of the second pass is the first one stopped at half: it is resumed from there
             MeshChartSegmentation.State half0 = null;
             int[] labels;
+            var swG = System.Diagnostics.Stopwatch.StartNew();
             int n = ahead != null ? ahead.Take(out labels, out half0) : firstSegmentation(comp, budget, localFrom, null, out labels, out half0);
+            tick("divide " + MaxNormalAngle, swG);
             List<Chart> result = splitCharts(comp, budget, false, n, labels);
             used = 0;
             if (result == null)
@@ -1227,13 +1229,14 @@ namespace g3
             return c;
         }
 
+        static bool FIRST = Environment.GetEnvironmentVariable("UVC_AHEAD") == "1";
         void evaluate(Chart c, ParameterizationResult r, string method)
         {
             c.UV = r.UV;
             c.Info.Method = method;
             c.Info.Distortion = r.Distortion;
             if (early != null && early(c)) { c.Injective = false; c.Info.WithinLimits = false; return; }
-            var swE = System.Diagnostics.Stopwatch.StartNew(); UVOverlap ov = UVOverlap.Compute(c.Disc, r.UV); tick("e overlap", swE);
+            var swE = System.Diagnostics.Stopwatch.StartNew(); UVOverlap ov; UVOverlap.FirstOnly = FIRST; try { ov = UVOverlap.Compute(c.Disc, r.UV); } finally { UVOverlap.FirstOnly = false; } tick("e overlap", swE);
             // UV triangles may be degenerate only where the surface triangle is
             c.Injective = ov.OverlappingPairs == 0 && ov.InvertedTriangles == 0 && CollapsedTriangles(c.Disc, ov) == 0;
             c.Info.WithinLimits = c.Injective && r.Distortion.Triangles > 0

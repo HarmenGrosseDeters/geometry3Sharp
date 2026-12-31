@@ -72,6 +72,7 @@ namespace g3
         }
 
         internal static int ParallelTriangleThreshold = 4096;
+        [ThreadStatic] internal static bool FirstOnly;   // only whether there is a fault matters: stop at the first (measurement)
 
         void compute(DMesh3 mesh, IList<Vector2d> uv)
         {
@@ -132,7 +133,8 @@ namespace g3
                     triCount++;
                 }
             }
-            if (triCount < 2)
+            bool first = FirstOnly; int hits = 0;
+            if (triCount < 2 || (first && InvertedTriangles > 0))
                 return;
 
             // a hierarchy of uniform grids: each level has cells of about twice the median size of the triangles
@@ -172,6 +174,7 @@ namespace g3
                                 if (ry * level.NX + rx != key)
                                     continue;
                                 test(s, t);
+                                if (first && OverlappingPairs > 0) return;
                             }
                         }
                     }
@@ -188,6 +191,7 @@ namespace g3
                     int cnt = 0;
                     List<Index2i> lp = null;
                     for (int ci = c0; ci < c1; ++ci) {
+                        if (first && System.Threading.Volatile.Read(ref hits) > 0) break;
                         int key = cellKeys[ci];
                         int p0 = cellOff[ci], p1 = cellOff[ci + 1];
                         for (int p = p0; p < p1; ++p) {
@@ -200,7 +204,7 @@ namespace g3
                                 if (ry * nx + rx != key)
                                     continue;
                                 if (InteriorsOverlap(s.A, s.B, s.C, t.A, t.B, t.C)) {
-                                    cnt++;
+                                    cnt++; if (first) System.Threading.Volatile.Write(ref hits, 1);
                                     if (maxPairs > 0 && (lp == null || lp.Count < maxPairs)) {
                                         if (lp == null) lp = new List<Index2i>();
                                         lp.Add(new Index2i(Math.Min(s.Id, t.Id), Math.Max(s.Id, t.Id)));
@@ -242,7 +246,7 @@ namespace g3
                                         if (stamp[j] == mark) continue;
                                         stamp[j] = mark;
                                         if (boxesOverlap(b, tris[j].Box))
-                                            test(tris[i], tris[j]);
+                                            { test(tris[i], tris[j]); if (first && OverlappingPairs > 0) return; }
                                     }
                                 }
                             }
@@ -260,6 +264,7 @@ namespace g3
                     List<Index2i> lp = null;
                     int[] stamp = st.Stamp;
                     for (int i = i0; i < i1; ++i) {
+                        if (first && System.Threading.Volatile.Read(ref hits) > 0) break;
                         int mark = st.Next();
                         Tri si = tris[i];
                         AxisAlignedBox2d b = si.Box;
@@ -278,7 +283,7 @@ namespace g3
                                         stamp[j] = mark;
                                         Tri sj = tris[j];
                                         if (boxesOverlap(b, sj.Box) && InteriorsOverlap(si.A, si.B, si.C, sj.A, sj.B, sj.C)) {
-                                            cnt++;
+                                            cnt++; if (first) System.Threading.Volatile.Write(ref hits, 1);
                                             if (maxPairs > 0 && (lp == null || lp.Count < maxPairs)) {
                                                 if (lp == null) lp = new List<Index2i>();
                                                 lp.Add(new Index2i(Math.Min(si.Id, sj.Id), Math.Max(si.Id, sj.Id)));

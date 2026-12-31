@@ -22,14 +22,15 @@ public partial class UVAtlasGenerator {
         else {
             if (env("UVC_NA", 0) > 0) MaxNormalAngle = env("UVC_NA", 0);
             string st = BEST2 > 0 ? Environment.GetEnvironmentVariable("UVC_STARTS") ?? "20" : null;
+            useCone = env("UVC_C1", 0);
             if (st == null) conceptBuild(totalArea);
             else { // smooth parts are started in two ways, on two cores; the shorter seams stay
-                var other = (UVAtlasGenerator)MemberwiseClone(); other.charts = new List<Chart>(); other.second = true; if (st != "dc") other.MaxNormalAngle = double.Parse(st, System.Globalization.CultureInfo.InvariantCulture); else other.useDC = true;
+                var other = (UVAtlasGenerator)MemberwiseClone(); other.charts = new List<Chart>(); other.second = true; other.useCone = 0; if (env("UVC_S2B", 0) > 0) other.MaxCharts = (int)env("UVC_S2B", 0); if (st[0] == 'k') other.useCone = double.Parse(st.Substring(1), System.Globalization.CultureInfo.InvariantCulture); else if (st != "dc") other.MaxNormalAngle = double.Parse(st, System.Globalization.CultureInfo.InvariantCulture); else other.useDC = true;
                 var both = new[] { this, other }; System.Threading.Tasks.Parallel.For(0, 2, k => both[k].conceptBuild(totalArea));
                 if (hadRest && other.charts.Count > 0) { double s0 = seamScore(charts), s1 = seamScore(other.charts); if (s1 < s0 * (1 - BEST2)) { charts = other.charts; cnt("second start kept"); } MaxCharts = Math.Max(MaxCharts, other.MaxCharts); }
             }
         }
-        if (copt("cut2")) { tick("before cut", sw); sw.Restart(); int n0 = charts.Count; charts = cutLong(charts, totalArea); CT["cut2"] = charts.Count - n0; tick("cutlong", sw); }
+        if (copt("cut2")) { tick("before cut", sw); sw.Restart(); int n0 = charts.Count; charts = cutLong(charts, totalArea); lock (CT) { CT["cut2"] = charts.Count - n0; } tick("cutlong", sw); }
         tick("charts", sw); sw.Restart();
         bool ovf; string err;
         if (copt("repair")) { assemble(totalArea, false, copt("longsplit")); ovf = false; err = Status == UVAtlasStatus.Failed ? Error : null; if (copt("peel")) for (int pass = 0; pass < 6 && err == null && !ovf && FloatRoundingDefects > 0; ++pass) { cnt("peelpass"); packAndEvaluate(peel(), true, false, out ovf, out err); } }
@@ -38,8 +39,8 @@ public partial class UVAtlasGenerator {
             if (copt("peel")) for (int pass = 0; pass < 4 && err == null && !ovf && FloatRoundingDefects > 0; ++pass) { cnt("peelpass"); packAndEvaluate(peel(), true, false, out ovf, out err); }
         }
         tick("pack", sw);
-        foreach (var c in charts) if (!c.Info.WithinLimits) CT["over " + c.Info.Method + " tris " + c.Info.Triangles + " conf " + (c.Info.Distortion == null ? -1 : c.Info.Distortion.MeanConformal).ToString("F3") + " area " + (c.Info.Distortion == null ? -1 : c.Info.Distortion.MeanAreaDistortion).ToString("F3")] = 1;
-        CT["outline"] = UsedOutlinePacking ? 1 : 0; CT["pad"] = AchievedPadding;
+        foreach (var c in charts) if (!c.Info.WithinLimits) lock (CT) { CT["over " + c.Info.Method + " tris " + c.Info.Triangles + " conf " + (c.Info.Distortion == null ? -1 : c.Info.Distortion.MeanConformal).ToString("F3") + " area " + (c.Info.Distortion == null ? -1 : c.Info.Distortion.MeanAreaDistortion).ToString("F3")] = 1; }
+        lock (CT) { CT["outline"] = UsedOutlinePacking ? 1 : 0; } lock (CT) { CT["pad"] = AchievedPadding; }
         SelectedCandidate = CMode;
         applyScaleExp();
         return Status == UVAtlasStatus.Success;
@@ -50,7 +51,7 @@ public partial class UVAtlasGenerator {
         var ov = UVOverlap.Compute(AtlasMesh, storedUV(), 1000000); var bad = new HashSet<int>(ov.InvertedTriangleIds);
         foreach (int t in ov.DegenerateTriangleIds) if (AtlasMesh.GetTriArea(t) > 0) bad.Add(t);
         foreach (var p in ov.Pairs) if (!bad.Contains(p.a) && !bad.Contains(p.b)) bad.Add(uvA(p.a) < uvA(p.b) || (uvA(p.a) == uvA(p.b) && p.a < p.b) ? p.a : p.b);
-        CT["peeled"] = bad.Count + (CT.ContainsKey("peeled") ? CT["peeled"] : 0);
+        lock (CT) { CT["peeled"] = bad.Count + (CT.ContainsKey("peeled") ? CT["peeled"] : 0); }
         var res = new List<Chart>();
         for (int ci = 0; ci < charts.Count; ++ci) {
             Chart c = charts[ci]; int[] d = discToAtlasT[ci]; bool any = false; for (int i = 0; i < d.Length; ++i) any |= bad.Contains(d[i]);
@@ -85,7 +86,7 @@ public partial class UVAtlasGenerator {
         foreach (int t in work.TriangleIndices()) { Index3i q = work.GetTriangle(t), r = new Index3i(); for (int j = 0; j < 3; ++j) { int f = F(3 * t + j), v; if (!id2.TryGetValue(f, out v)) { id2[f] = v = m.AppendVertex(work.GetVertex(q[j])); tv.Add(workToV[q[j]]); } r[j] = v; }
             if (m.AppendTriangle(r) < 0) { ++extra; for (int j = 0; j < 3; ++j) { r[j] = m.AppendVertex(work.GetVertex(q[j])); tv.Add(workToV[q[j]]); } m.AppendTriangle(r); }
             tt.Add(workToT[t]); }
-        CT["join_extra"] = extra; work = m; workToV = tv.ToArray(); workToT = tt.ToArray(); ComponentCount = triangleComponents(work).Count;
+        lock (CT) { CT["join_extra"] = extra; } work = m; workToV = tv.ToArray(); workToT = tt.ToArray(); ComponentCount = triangleComponents(work).Count;
     }
 
     // ---- pieces that hold back the scale of the whole map are cut in two along the shortest cut (minimum cut of the triangle graph; holes are no obstacle) ----
@@ -259,6 +260,20 @@ public partial class UVAtlasGenerator {
     }
     static double BEST2 = env("UVC_BEST2", 0), BW = env("UVC_BW", .2); bool hadRest, second, useDC;
     double seamScore(List<Chart> L) { double c30 = Math.Cos(30 * MathUtil.Deg2Rad), s = 0; foreach (var c in L) foreach (int e in c.Disc.BoundaryEdgeIndices()) { Index2i ev = c.Disc.GetEdgeV(e); int w = work.FindEdge(c.ToWorkV[ev.a], c.ToWorkV[ev.b]); if (w < 0) continue; Index2i et = work.GetEdgeT(w); if (et.b < 0) continue; bool hid = cArea[et.a] > 0 && cArea[et.b] > 0 && cN[et.a].Dot(cN[et.b]) < c30; s += .5 * edgeLen(work, w) * (hid ? BW : 1); } return s; }
+    double useCone; static double CK = env("UVC_CK", .1);
+    // neighbouring triangles joined pair by pair while all normals stay within a cone: the narrowest cone and the roundest outline first
+    int coneCharts(List<int> comp, double angle, double totalArea) {
+        var sw = System.Diagnostics.Stopwatch.StartNew(); int n = comp.Count; var ix = new Dictionary<int, int>(n); for (int i = 0; i < n; ++i) ix[comp[i]] = i; double lim = angle * MathUtil.Deg2Rad;
+        var par = new int[n]; var ver = new int[n]; var ax = new Vector3d[n]; var half = new double[n]; var ar = new double[n]; var pe = new double[n]; var nb = new Dictionary<int, double>[n]; Func<int, int> F = x => { while (par[x] != x) x = par[x] = par[par[x]]; return x; };
+        for (int i = 0; i < n; ++i) { par[i] = i; int t = comp[i]; ax[i] = cN[t]; half[i] = cArea[t] > 0 ? 0 : -1; ar[i] = cArea[t]; nb[i] = new Dictionary<int, double>(); Index3i te = work.GetTriEdges(t), tn = work.GetTriNeighbourTris(t); for (int j = 0; j < 3; ++j) { double l = edgeLen(work, te[j]); pe[i] += l; int o; if (tn[j] >= 0 && ix.TryGetValue(tn[j], out o)) { double q; nb[i].TryGetValue(o, out q); nb[i][o] = q + l; } } }
+        Action<Vector3d, double, Vector3d, double, Action<Vector3d, double>> cone = (a, x, b, y, r) => { if (x < 0) { r(b, y); return; } if (y < 0) { r(a, x); return; } double d = Math.Atan2(a.Cross(b).Length, a.Dot(b)); if (d + y <= x) { r(a, x); return; } if (d + x <= y) { r(b, y); return; } double h = .5 * (d + x + y); if (!(h < Math.PI / 2) || !(d > 0)) { r(a, Math.PI); return; } double w = (h - x) / d; Vector3d c = Math.Sin((1 - w) * d) * a + Math.Sin(w * d) * b; c.Normalize(); r(c, h); };
+        var Q = new SortedSet<(double, int, int, int, int)>(); Action<int, int> push = (i, j) => { if (i > j) { int z = i; i = j; j = z; } double h = 0; cone(ax[i], half[i], ax[j], half[j], (c, x) => h = x); if (h > lim) return; double A = ar[i] + ar[j], P = pe[i] + pe[j] - 2 * nb[i][j]; Q.Add((Math.Max(h, 0) / lim + CK * (A > 0 ? Math.Min(50, P * P / (4 * Math.PI * A)) : 0), i, j, ver[i], ver[j])); };
+        for (int i = 0; i < n; ++i) foreach (int j in nb[i].Keys) if (j > i) push(i, j);
+        while (Q.Count > 0) { var q = Q.Min; Q.Remove(q); int i = q.Item2, j = q.Item3; if (par[i] != i || par[j] != j || ver[i] != q.Item4 || ver[j] != q.Item5) continue; if (nb[i].Count < nb[j].Count) { int z = i; i = j; j = z; }
+            cone(ax[i], half[i], ax[j], half[j], (c, x) => { ax[i] = c; half[i] = x; }); pe[i] += pe[j] - 2 * nb[i][j]; ar[i] += ar[j]; par[j] = i; ++ver[i]; nb[i].Remove(j); foreach (var k in nb[j]) if (k.Key != i) { double l; nb[i].TryGetValue(k.Key, out l); nb[i][k.Key] = l + k.Value; nb[k.Key].Remove(j); nb[k.Key][i] = nb[i][k.Key]; } nb[j] = null; var K = new List<int>(nb[i].Keys); K.Sort(); foreach (int k in K) push(i, k); }
+        var reg = new SortedDictionary<int, List<int>>(); for (int i = 0; i < n; ++i) { List<int> L; int r = F(i); if (!reg.TryGetValue(r, out L)) reg[r] = L = new List<int>(); L.Add(comp[i]); } tick("divide cone", sw); int n0 = charts.Count; string err; var parts = new List<List<int>>(reg.Values); var res = new Chart[parts.Count]; System.Threading.Tasks.Parallel.For(0, parts.Count, i => res[i] = flattenHoles(parts[i]) ?? flattenDisc(parts[i], out _));
+        for (int i = 0; i < res.Length; ++i) { if (res[i] != null && res[i].Injective && res[i].Info.WithinLimits) { charts.Add(res[i]); continue; } int used; if (!flattenCharts(parts[i], MaxCharts, LocalFrom, null, totalArea, out used, false)) charts.AddRange(unfoldToCharts(parts[i], ref globalUnfoldSteps)); } return charts.Count - n0 - 1;
+    }
     int dcharts(List<int> comp, double totalArea) {
         string err; Chart one = flattenHoles(comp) ?? flattenDisc(comp, out err); if (one != null && one.Injective && one.Info.WithinLimits) { charts.Add(one); return 0; }
         var cen = new Dictionary<int, Vector3d>(); foreach (int t in comp) cen[t] = work.GetTriCentroid(t); var lab = new Dictionary<int, int>(); List<Chart> best = null; int cap = Math.Max(2, Math.Min(comp.Count, 256));
@@ -301,13 +316,14 @@ public partial class UVAtlasGenerator {
         var rest = new List<int>(); foreach (int t in work.TriangleIndices()) if (!isAtom[t]) rest.Add(t);
         int splits = 0; hadRest = rest.Count > 0; if (second && !hadRest) return; foreach (var comp in connectedParts(rest)) {
             int used; int before = charts.Count;
+            if (useCone > 0) { splits += coneCharts(comp, useCone, totalArea); continue; }
             if (DC > 0 || useDC) { splits += dcharts(comp, totalArea); continue; }
             if (!flattenCharts(comp, Math.Max(1, FREE ? MaxCharts - splits : MaxCharts - charts.Count), LocalFrom, null, totalArea, out used, false)) charts.AddRange(unfoldToCharts(comp, ref globalUnfoldSteps));
             // a part over the limits only because the limit on splits is used up: laid out whole if that is within the limits
             if (FREE && charts.GetRange(before, charts.Count - before).Exists(c => !c.Info.WithinLimits)) { Chart w = flattenCones(comp, new ConeAttempt { Triangles = comp.Count }); if (w != null && w.Injective && w.Info.WithinLimits) { charts.RemoveRange(before, charts.Count - before); charts.Add(w); cnt("whole"); } }
             splits += Math.Max(0, charts.Count - before - 1);
         }
-        tick("segment+flatten rest", sw); sw.Restart(); CT["atoms"] = charts.Count;
+        tick("segment+flatten rest", sw); sw.Restart(); lock (CT) { CT["atoms"] = charts.Count; }
         if (!copt("noglue")) charts = glueAll(charts, totalArea);
         tick("glue", sw);
         if (FREE) MaxCharts = Math.Max(MaxCharts, charts.Count + 4096); // room for the repair
@@ -338,11 +354,22 @@ public partial class UVAtlasGenerator {
     static double VA = env("UVC_VA", 30), VH = env("UVC_VH", 180), VR = env("UVC_VR", 0);
     static double W1 = env("UVC_W1", 0), W2 = env("UVC_W2", 0), HW = env("UVC_HW", 0), BXH = env("UVC_BXH", .2);
     static double EM = env("UVC_EM", 0), EM2 = env("UVC_EM2", 1.2), PF = env("UVC_PF", 0); double areaSum; double sumArea() { if (areaSum > 0) return areaSum; double a = 0; foreach (double x in cArea) a += x; return areaSum = a; }
+    static double ATT = env("UVC_ATT", 0);
+    // a small piece is laid onto the border of a much larger one, which stays as it is; only the small one is flattened
+    Chart attach(Chart A, Chart B, List<int> bord) {
+        if (A.ToWorkT.Length < B.ToWorkT.Length) { var x = A; A = B; B = x; } if (B.ToWorkT.Length > ATT * A.ToWorkT.Length) return null;
+        var ia = wtIndex(A); var ib = wtIndex(B); var weld = new Dictionary<int, int>(); foreach (int e in bord) { var x = onEdge(A, ia, e); var y = onEdge(B, ib, e); foreach (var q in new[] { (y.a, x.a), (y.b, x.b) }) { int o; if (weld.TryGetValue(q.Item1, out o)) { if (o != q.Item2) return null; } else weld[q.Item1] = q.Item2; } }
+        var bu = new Vector2d[B.UV.Length]; if (weld.Count < B.Disc.VertexCount) { var L = new LSCMParameterization(B.Disc) { ScaleToSurfaceArea = false, PinnedVertices = new Dictionary<int, Vector2d>() }; foreach (var q in weld) L.PinnedVertices[q.Key] = A.UV[q.Value]; var r = L.Compute(); if (!r.Succeeded) return null; bu = r.UV; } else foreach (var q in weld) bu[q.Key] = A.UV[q.Value];
+        early = c => limits(c) != null; Chart M; try { M = join(A, B, bu, weld); } finally { early = null; } if (M != null) M.Info.Method = "attached"; return M;
+    }
+    string limits(Chart c) { var q = c.Info.Distortion; if (q == null || !(q.MeanConformal <= CM) || !(q.MeanAreaDistortion <= AM)) return "mean"; if (p99(c) > PX) return "max"; double f0 = 0, b0 = 0; for (int i = 0; i < c.ToWorkT.Length; ++i) { int w = c.ToWorkT[i]; if (!cRigid[w]) continue; f0 += cArea[w]; if (stretch(c, i) > 1.02) b0 += cArea[w]; } return b0 > .02 * f0 ? "bent" : null; }
+    // pieces that grew this way are flattened once as a whole at the end, where that is better
+    void polish(List<Chart> L, double sq) { System.Threading.Tasks.Parallel.For(0, L.Count, i => { Chart c = L[i]; if (c.Info.Method != "attached") return; var t = new List<int>(c.ToWorkT); t.Sort(); string err; Chart q = flattenHoles(t) ?? flattenDisc(t, out err); if (q == null || !q.Injective || limits(q) != null || q.Info.Distortion.MeanConformal + q.Info.Distortion.MeanAreaDistortion >= c.Info.Distortion.MeanConformal + c.Info.Distortion.MeanAreaDistortion || boxArea(q) > 1.05 * boxArea(c) || seamScore(new List<Chart> { q }) > seamScore(new List<Chart> { c }) * 1.0001) { cnt("polish no"); return; } cnt("polish yes"); L[i] = q; }); }
     static int BATCH = (int)env("UVC_BATCH", 0);
     // several joins are carried out on paper, then each piece that came out is flattened once; one that is refused sends all back, and fewer are tried
     class Plan { public List<Chart> Parts = new List<Chart>(); public double Gain, Sh; }
     void glueBatches(SortedDictionary<int, Chart> act, int[] tc, Dictionary<int, int> lin, Dictionary<(int, int), List<int>> pair, Dictionary<int, HashSet<int>> nbr, SortedSet<(double, int, int)> queue, HashSet<(int, int)> rejBig, ref int next, Func<int, bool> visible, Func<int, double> len, Func<List<int>, double> gain, Func<List<int>, double> gainH, double tol, double sq, double maxSide) {
-        Func<int, int> li = i => { int r; return lin.TryGetValue(i, out r) ? r : i; }; int k = 1; var plan = new Dictionary<int, Plan>(); var known = new Dictionary<string, (Chart, string)>();
+        Func<int, int> li = i => { int r; return lin.TryGetValue(i, out r) ? r : i; }; int k = 1, good = 0; var plan = new Dictionary<int, Plan>(); var known = new Dictionary<string, (Chart, string)>();
         Func<Chart, Plan, bool, bool> shapeOk = (M, p, count) => { double ls, mn, mx; Vector2d ax; if (measureChartLongSide(M, sq, out ls, out ax, out mn, out mx) && ls > maxSide) { double l0 = 0; foreach (var c in p.Parts) { double l; if (measureChartLongSide(c, sq, out l, out ax, out mn, out mx)) l0 = Math.Max(l0, l); } if (ls > LG * l0) return false; }
             double b = boxArea(M); foreach (var c in p.Parts) b -= boxArea(c); return !(b > BX * p.Gain * sq); };
         while (queue.Count > 0) {
@@ -369,13 +396,13 @@ public partial class UVAtlasGenerator {
             Action<int> go = i => { var P = plan[ids[i]]; string key = string.Join(",", act[ids[i]].ToWorkT) + "|" + P.Parts.Count; (Chart, string) hit; lock (known) if (known.TryGetValue(key, out hit)) { got[i] = hit.Item1; why0[i] = hit.Item2; return; } lastWhy = "ok"; Chart M = refitParts(P.Parts, P.Sh, len); why0[i] = lastWhy; if (M != null && !shapeOk(M, P, true)) { M = null; why0[i] = "shape"; } got[i] = M; lock (known) known[key] = (M, why0[i]); cnt("flattened"); cnt("batch " + why0[i]); };
             if (ids.Count == 1) go(0); else System.Threading.Tasks.Parallel.For(0, ids.Count, go); tick("refit", sB); cnt("batches");
             bool all = true; for (int i = 0; i < got.Length; ++i) { if (got[i] == null) { all = false; shapeOnly |= why0[i] == "shape"; } }
-            if (all) { for (int i = 0; i < got.Length; ++i) act[ids[i]] = got[i]; k = Math.Min(BATCH, 2 * k); continue; }
+            if (all) { for (int i = 0; i < got.Length; ++i) act[ids[i]] = got[i]; good += made; if (good >= 3 && made >= k) k = Math.Min(BATCH, 2 * k); continue; }
             // back
             act.Clear(); foreach (var q in sAct) act[q.Key] = q.Value; pair.Clear(); foreach (var q in sPair) pair[q.Key] = q.Value; nbr.Clear(); foreach (var q in sNbr) nbr[q.Key] = q.Value; queue.Clear(); queue.UnionWith(sQ); lin.Clear(); foreach (var q in sLin) lin[q.Key] = q.Value; next = sNext;
             if (made == 1) { // this very pair is refused
                 if (!shapeOnly) rejBig.Add(lastKey);
             } else queue.Add(sTop);
-            k = Math.Max(1, made / 2);
+            good = 0; k = Math.Max(1, made / 2);
         }
     }
     class Ahead { public Chart M; public bool Rigid; public string Why; public double Ms; }
@@ -440,7 +467,7 @@ public partial class UVAtlasGenerator {
                 nbr.Remove(a); nbr.Remove(b);
             }
         }
-        return new List<Chart>(act.Values);
+        var fin = new List<Chart>(act.Values); if (ATT > 0) { var sP = System.Diagnostics.Stopwatch.StartNew(); polish(fin, sq); tick("polish", sP); } return fin;
     }
 
     // corners of a chart's triangle on a work edge: disc vertex ids of the edge's two work vertices
@@ -487,6 +514,7 @@ public partial class UVAtlasGenerator {
         double sh = 0; foreach (int e in bord) sh += len(e);
         var L = new List<int>(A.ToWorkT); L.AddRange(B.ToWorkT); L.Sort(); string err; Chart M; err = null;
         if (EM > 0) { double miss, worst, l0, pl, pa, la, ba, lb, bb; Vector2d[] all; place(A, B, bord, out miss, out worst, out l0, out all); boxOf(all, out pl, out pa); boxOf(A.UV, out la, out ba); boxOf(B.UV, out lb, out bb); double sqT = Math.Sqrt(sumArea()); if (pa - ba - bb > EM * BX * sh * sqT || (pl > EM2 * sqT && pl > EM2 * LG * Math.Max(la, lb))) { why("outline", sh); return null; } }
+        if (ATT > 0) { Chart q = attach(A, B, bord); if (q != null) { cnt("attached"); return q; } cnt("not attached"); }
         if (PF > 0) { Chart q = planar(L); if (q != null && q.Injective && q.Info.WithinLimits && p99(q) <= PF && q.Info.Distortion.MeanConformal <= CM && q.Info.Distortion.MeanAreaDistortion <= AM) { cnt("projected"); double b0 = 0, f0 = 0; for (int k = 0; k < q.ToWorkT.Length; ++k) { int w = q.ToWorkT[k]; if (!cRigid[w]) continue; f0 += cArea[w]; if (stretch(q, k) > 1.02) b0 += cArea[w]; } if (!(b0 > .02 * f0)) return q; } }
         if (AHEAD > 0) { // what refuses the joined map anyway is asked before the exact overlap test
             try {
@@ -533,7 +561,7 @@ public partial class UVAtlasGenerator {
     static double boxArea(Chart c) { var p = new List<Vector2d>(); foreach (int v in c.Disc.VertexIndices()) p.Add(c.UV[v]); if (p.Count < 3) return 0; Box2d b = new ContMinBox2(p.ToArray(), 1e-10, QueryNumberType.QT_DOUBLE, false).MinBox; return 4 * b.Extent.x * b.Extent.y; }
     static double CM = env("UVC_CM", 1.05), AM = env("UVC_AM", .1), PX = env("UVC_PX", 1.5), PQ = env("UVC_PQ", 1);
     [ThreadStatic] static string lastWhy; static double lastRefit;
-    static void why(string k, double l) { lastWhy = k; cnt("n no " + k); if (k == "long" || k == "box") lock (CT) { double q; CT.TryGetValue("refit t shape", out q); CT["refit t shape"] = q + lastRefit; if (lastRefit > 0) { CT.TryGetValue("refit n shape", out q); CT["refit n shape"] = q + 1; } } lock (CT) { double d; CT.TryGetValue("no " + k, out d); CT["no " + k] = d + l; } }
+    static void why(string k, double l) { lastWhy = k; cnt("n no " + k); if (k == "long" || k == "box") lock (CT) { double q; CT.TryGetValue("refit t shape", out q); lock (CT) { CT["refit t shape"] = q + lastRefit; } if (lastRefit > 0) { CT.TryGetValue("refit n shape", out q); lock (CT) { CT["refit n shape"] = q + 1; } } } lock (CT) { double d; CT.TryGetValue("no " + k, out d); lock (CT) { CT["no " + k] = d + l; } } }
     // the stretch (either way) that a share 1 - PQ of the piece's surface stays below; PQ = 1: the largest
     double p99(Chart M) {
         var L = new List<(double, double)>(); double A = 0; for (int i = 0; i < M.ToWorkT.Length; ++i) { double a = cArea[M.ToWorkT[i]]; if (!(a > 0)) continue; L.Add((stretch(M, i), a)); A += a; }

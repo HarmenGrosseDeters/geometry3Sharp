@@ -16,9 +16,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 8
       matrix:
-        shard: ['thingi 8000 8125 14', 'thingi 8125 8250 14', 'web 1535 1600 14', 'web 1610 1655 14', 'othingi 9100 9500 12', 'othingi 9500 9990 12', 'oweb 1655 1700 12', 'oweb 1790 1850 12']
+        shard: ['thingi 7620 7700 14', 'thingi 7920 8000 14', 'web 1576 1655 14', 'web 1655 1700 14', 'web 1790 1850 14', 'othingi 5000 5400 12', 'othingi 5400 5800 12', 'othingi 5800 6200 12']
     steps:
       - uses: actions/checkout@v4
         with: { path: new_repo, persist-credentials: false }

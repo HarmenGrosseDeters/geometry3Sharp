@@ -5,7 +5,9 @@ import filecmp,os.path
 A='join+cut2+build+repair+peel:FREE=1:GRIDN=500'; OLD='old@'+A; FAST=A+':FASTPACK=1:AHEAD=1'
 R2=':VH=75:VR=1:BXH=.05'; S2=':BEST2=.03:STARTS=20'; PQ=':PQ=.99'; H=FAST.replace('peel:','peel+hidden:')
 N=H+R2+S2+PQ; N_R2=FAST+S2+PQ; N_S2=H+R2+PQ; N_PQ=H+R2+S2   # the whole, and without each part
-NAME={OLD:'old',FAST:'fast',N:'new',N_R2:'new-round2',N_S2:'new-start2',N_PQ:'new-sliver','xatlass':'xatlas','master':'master'}; WARM={OLD,FAST,N}
+Q=H+R2+PQ+':EM=1.5:ATT=.25:BEST2=.03:STARTS=k20'; Q1=H+R2+PQ+':EM=1.5:ATT=.25:C1=20'   # round 2: quicker second start; only that start
+USED=set(open(os.path.dirname(os.path.abspath(__file__))+'/used.txt').read().split())
+NAME={OLD:'old',FAST:'fast',N:'new',N_R2:'new-round2',N_S2:'new-start2',N_PQ:'new-sliver','xatlass':'xatlas','master':'master',Q:'quick',Q1:'single'}; WARM={OLD,FAST,Q,Q1}
 def organic(m):
     v,F,A0,n,E,reg,ra,(big,rig)=ev.geom(f'/tmp/m/in/{m}.obj'); s=t=0
     for (a,b),q in E: l=np.linalg.norm(v[a]-v[b]); t+=l; d=n[q[0]]@n[q[1]]; s+=l*(np.cos(np.radians(30))<d<np.cos(np.radians(.1)))
@@ -22,15 +24,15 @@ o=[(0,0),(4,0),(4,4),(0,4)];h=[(1,1),(3,1),(3,3),(1,3)];V=[(x,y,z) for z in(0,1)
 for i in range(4):
     j=(i+1)%4; F+=[(8+i,8+j,12+j),(8+i,12+j,12+i),(j,i,4+j),(4+j,i,4+i),(i,j,8+j),(i,8+j,8+i),(4+j,4+i,12+j),(4+i,12+i,12+j)]
 open('/tmp/m/in/plate.obj','w').write(''.join('v %g %g %g\n'%p for p in V)+''.join('f %d %d %d\n'%tuple(a+1 for a in t) for t in F))
-c={(m,t):runv(m,t) for m in('cube','plate') for t in('master','xatlass','build',OLD,FAST,N)}; [ev.show(r) for r in c.values()]
-assert c['cube','master']['charts']==3 and c['cube','build']['charts']==6 and all(c['cube',t]['split']+c['cube',t]['slit']==0 for t in('master','xatlass','build',OLD,FAST,N)) and c['cube',N]['charts']==6
-assert c['plate','master']['slit']==2 and c['plate','xatlass']['slit']==0 and c['plate','build']['slit']==0 and c['plate',N]['slit']==0 and all(c[m,OLD]['charts']==c[m,FAST]['charts'] for m in('cube','plate')); print('CANARY PASS',flush=True)
-org=k[0]=='o'; k=k[1:] if org else k; rows=get.T if k=='thingi' else get.W; done=0; L=k[0]; ARMS=[OLD,FAST,N,N_R2,N_S2,N_PQ,'xatlass','master']; import time; t0=time.time()
+c={(m,t):runv(m,t) for m in('cube','plate') for t in('master','xatlass','build',OLD,FAST,Q)}; [ev.show(r) for r in c.values()]
+assert c['cube','master']['charts']==3 and c['cube','build']['charts']==6 and all(c['cube',t]['split']+c['cube',t]['slit']==0 for t in('master','xatlass','build',OLD,FAST,Q)) and c['cube',Q]['charts']==6
+assert c['plate','master']['slit']==2 and c['plate','xatlass']['slit']==0 and c['plate','build']['slit']==0 and c['plate',Q]['slit']==0 and all(c[m,OLD]['charts']==c[m,FAST]['charts'] for m in('cube','plate')); print('CANARY PASS',flush=True)
+org=k[0]=='o'; k=k[1:] if org else k; rows=get.T if k=='thingi' else get.W; done=0; L=k[0]; ARMS=[OLD,FAST,Q,Q1,'xatlass']; import time; t0=time.time()
 with open(out,'w') as f:
     for i in range(lo,min(hi,len(rows))):
         if done>=n or time.time()-t0>1260: break
         r=rows[i]
-        if r['file_id'] in get.ex: continue
+        if r['file_id'] in get.ex or f'{L}{i}' in USED: continue
         name=f"{L}{i}_{r['file_id'][:8]}"; m=get.one((L,r,name))[1]
         if not isinstance(m,int) or m>20000 or m<20: print('skip',name,m,flush=True); continue
         if org and not organic(name): print('not organic',name,flush=True); continue
