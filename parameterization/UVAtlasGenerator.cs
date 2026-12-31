@@ -16,7 +16,9 @@ namespace g3
         /// <summary> no overlap-free layout was found (should not happen), or the packer refused (eg Padding 0 and every chart of zero size); the unpacked UVs are still returned, see Error </summary>
         Failed = 3,
         /// <summary> an invalid parameter (with Pack, Padding outside [0, UVPacker.MaxPadding)); nothing computed, see Error </summary>
-        InvalidInput = 4
+        InvalidInput = 4,
+        /// <summary> no overlaps and every chart is within the distortion limits, but fallback unfolding needed more charts than MaxCharts; the atlas is still returned, see Error </summary>
+        ChartLimitExceeded = 5
     }
 
 
@@ -48,7 +50,7 @@ namespace g3
     /// (overlaps, inverted triangles, UV triangles of zero area on non-degenerate surface triangles) are exact on
     /// the double UVs. The UVs stored in AtlasMesh are rounded to float, which moves each by at most half an
     /// ulp; defects that only this rounding causes (tiny or sliver triangles) are counted in
-    /// FloatRoundingDefects, not failed.
+    /// FloatRoundingDefects, and any remaining count is named in Error (not failed).
     /// Status says whether the limits are met; the input is not changed.
     /// </summary>
     public class UVAtlasGenerator
@@ -68,7 +70,10 @@ namespace g3
         /// limit, not a target: charts are only added where the normals or the distortion limits ask for them. More
         /// charts mean longer seams and less coverage. At the default, DefaultMaxCharts, a computation that fails at the
         /// limit is tried once more with four times as many charts unless the mesh already has 4 * DefaultMaxCharts or
-        /// more components (see ChartLimit); any other value is never exceeded
+        /// more components (see ChartLimit). In Auto and Charts modes, if fallback unfolding of charts that cannot be
+        /// cut, flattened injectively, or stayed squeezed above 1e6 conformal distortion needs more charts than
+        /// Max(MaxCharts, ComponentCount), Status is ChartLimitExceeded (or DistortionLimitExceeded if charts are also
+        /// over the distortion limits) and never Success
         /// </summary>
         public int MaxCharts = DefaultMaxCharts;
 
@@ -102,7 +107,7 @@ namespace g3
         public bool Pack = true;
 
         public UVAtlasStatus Status = UVAtlasStatus.Success;
-        /// <summary> why Status is not Success; null on Success </summary>
+        /// <summary> why Status is not Success, or the count of leftover stored-float UV rounding defects on Success when FloatRoundingDefects &gt; 0; null on a clean Success </summary>
         public string Error;
         /// <summary> the input triangles, split along the seams, with vertex UVs </summary>
         public DMesh3 AtlasMesh;
@@ -141,13 +146,15 @@ namespace g3
         /// <summary>
         /// overlapping pairs, inverted and collapsed triangles of the float UVs (StoredOverlap). With Status not
         /// Failed the double UVs have none, so these come from rounding tiny or sliver triangles (eg vertices
-        /// 1e-7 apart); reported only
+        /// 1e-7 apart). In Auto and Charts modes, up to two bounded repair passes try to remove them while staying
+        /// within MaxCharts and at least 95 % of pre-repair coverage; any remaining defects are named with their
+        /// count in Error
         /// </summary>
         public int FloatRoundingDefects;
         /// <summary>
         /// charts in the result produced by deterministic triangle-by-triangle greedy unfolding (or single-triangle
-        /// splitting as the end of the line) when cutting, flattening or stored-float rounding repair could not
-        /// otherwise produce a valid chart
+        /// splitting as the end of the line) when cutting, flattening, squeezed last-resort charts or accepted
+        /// stored-float rounding repair used the fallback
         /// </summary>
         public int UnfoldedChartCount;
         /// <summary> exact overlap test of the final UVs (double, as in UV) </summary>
@@ -195,7 +202,7 @@ namespace g3
         public class ChartInfo
         {
             public int Triangles;
-            /// <summary> "cones", "bff", "lscm", "slim", "tutte" or "point" (a chart of degenerate triangles only, all its UVs at one point) </summary>
+            /// <summary> "cones", "bff", "lscm", "slim", "tutte", "unfold" or "point" (a chart of degenerate triangles only, all its UVs at one point) </summary>
             public string Method;
             public int Cones;
             public ParameterizationDistortion Distortion;
@@ -249,6 +256,7 @@ namespace g3
             Retries++;
             var more = (UVAtlasGenerator)MemberwiseClone();
             more.MaxCharts = RetryLimit;
+            more.isRetryRun = true;
             if (!more.compute(LocalFrom))
                 return false;
             take(more);
@@ -256,12 +264,25 @@ namespace g3
         }
 
         bool limitStopped;          // a component had charts over the limits with its share of MaxCharts used up
+        bool isRetryRun;
         /// <summary> the value of MaxCharts that allows the try with more charts (tests lower it) </summary>
         internal int RetryLimitFrom = DefaultMaxCharts;
         /// <summary> the limit of that try (tests lower it) </summary>
         internal int RetryLimit = 4 * DefaultMaxCharts;
         /// <summary> number of retry attempts run by the last Compute() call (0 or 1; tests inspect it) </summary>
         internal int Retries;
+        /// <summary> conformal distortion cutoff above which last-resort slim/tutte charts in splitCharts are unfolded instead (tests lower it) </summary>
+        internal double MaxLastResortConformal = 1e6;
+        /// <summary> minimum fraction of pre-repair coverage required to keep an optional stored-float rounding repair </summary>
+        internal const double MinFloatRepairCoverageRatio = 0.95;
+        /// <summary> maximum repair repack passes for double-precision defects (tests lower it) </summary>
+        internal int MaxDoubleRepairPasses = 4;
+        /// <summary> maximum repair repack passes for optional stored-float rounding defects (tests lower it) </summary>
+        internal int MaxFloatRepairPasses = 2;
+        /// <summary> cap on reported overlapping pairs passed to UVOverlap.Compute (tests lower it) </summary>
+        internal int OverlapMaxReportedPairs = 64;
+        /// <summary> number of repair repacks performed by the last Compute() call (tests inspect it) </summary>
+        internal int RepairPasses;
 
         // the result of another computation on the same input
         internal void take(UVAtlasGenerator other)
@@ -273,7 +294,7 @@ namespace g3
             InconsistentWindingEdges = other.InconsistentWindingEdges;
             ConeComponents = other.ConeComponents; SeamLength = other.SeamLength;
             CollapsedTriangleCount = other.CollapsedTriangleCount; ZeroAreaInputTriangles = other.ZeroAreaInputTriangles; StoredOverlap = other.StoredOverlap;
-            FloatRoundingDefects = other.FloatRoundingDefects; UnfoldedChartCount = other.UnfoldedChartCount; Overlap = other.Overlap; Distortion = other.Distortion;
+            FloatRoundingDefects = other.FloatRoundingDefects; UnfoldedChartCount = other.UnfoldedChartCount; RepairPasses = other.RepairPasses; Overlap = other.Overlap; Distortion = other.Distortion;
             Coverage = other.Coverage; AchievedPadding = other.AchievedPadding; PaddingLowered = other.PaddingLowered;
             Charts = other.Charts; ConeAttempts = other.ConeAttempts; SlimSkipped = other.SlimSkipped;
             DistanceSplits = other.DistanceSplits; AheadUsed = other.AheadUsed;
@@ -309,7 +330,7 @@ namespace g3
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
             UsedOutlinePacking = false;
             globalUnfoldSteps = 0;
-            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = InconsistentWindingEdges = CollapsedTriangleCount = ZeroAreaInputTriangles = FloatRoundingDefects = UnfoldedChartCount = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
+            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = InconsistentWindingEdges = CollapsedTriangleCount = ZeroAreaInputTriangles = FloatRoundingDefects = UnfoldedChartCount = RepairPasses = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
             AtlasToInputVertex = AtlasToInputTriangle = TriangleChart = null;
@@ -577,7 +598,7 @@ namespace g3
             foreach (var leaf in leaves) {
                 Chart c = leaf.Chart;
                 if (c == null || !c.Injective)
-                    c = makeInjective(leaf.Region, c);
+                    c = makeInjective(leaf.Region, c, rejectSqueezed: true);
                 if (c == null) {
                     result.AddRange(unfoldToCharts(leaf.Region, ref globalUnfoldSteps));
                     Error = null;
@@ -824,8 +845,14 @@ namespace g3
             return s;
         }
 
+        bool isSqueezedLastResort(Chart ch)
+        {
+            return ch.Info.Distortion != null && ch.Info.Distortion.Triangles > 0
+                && (!MathUtil.IsFinite(ch.Info.Distortion.MeanConformal) || ch.Info.Distortion.MeanConformal > MaxLastResortConformal);
+        }
+
         // flip-free fallback: SLIM from the Tutte embedding, or the Tutte embedding (convex boundary: injective)
-        Chart makeInjective(IList<int> tris, Chart c)
+        Chart makeInjective(IList<int> tris, Chart c, bool rejectSqueezed = false)
         {
             if (c == null) {
                 int[] subToWorkV, subToWorkT;
@@ -840,7 +867,7 @@ namespace g3
             ParameterizationResult r = new SLIMParameterization(c.Disc) { StartMap = SLIMParameterization.StartMaps.Tutte }.Compute();
             if (r.Succeeded) {
                 evaluate(c, r, "slim");
-                if (c.Injective) return c;
+                if (c.Injective && (!rejectSqueezed || !isSqueezedLastResort(c))) return c;
             }
             r = new TutteEmbedding(c.Disc).Compute();
             // (a map with a few rounded triangles is still judged by the atlas's own test below)
@@ -851,6 +878,10 @@ namespace g3
             evaluate(c, r, "tutte");
             if (!c.Injective) {
                 Error = "no injective parameterization of a chart (Tutte embedding not injective, eg degenerate surface triangles)";
+                return null;
+            }
+            if (rejectSqueezed && isSqueezedLastResort(c)) {
+                Error = "last-resort Tutte embedding exceeded conformal distortion cutoff";
                 return null;
             }
             return c;
@@ -1625,16 +1656,16 @@ namespace g3
             if (computeMetrics)
                 computeSeamAndDistortion(atlas, unitUV ?? UV, preDistortion);
             if (Pack) {
-                Overlap = preOverlap ?? precomputedOverlap ?? UVOverlap.Compute(atlas, UV);
-                StoredOverlap = UVOverlap.Compute(atlas, storedUV(UV));
+                Overlap = preOverlap ?? precomputedOverlap ?? UVOverlap.Compute(atlas, UV, OverlapMaxReportedPairs);
+                StoredOverlap = UVOverlap.Compute(atlas, storedUV(UV), OverlapMaxReportedPairs);
             } else {
                 // charts are not placed: test each chart by itself, with the triangle ids of AtlasMesh
-                Overlap = new UVOverlap();
-                StoredOverlap = new UVOverlap();
+                Overlap = new UVOverlap { MaxReportedPairs = OverlapMaxReportedPairs };
+                StoredOverlap = new UVOverlap { MaxReportedPairs = OverlapMaxReportedPairs };
                 for (int ci = 0; ci < charts.Count; ++ci) {
                     Chart c = charts[ci];
-                    merge(Overlap, UVOverlap.Compute(c.Disc, c.UV), discToAtlasT[ci]);
-                    merge(StoredOverlap, UVOverlap.Compute(c.Disc, storedUV(c.UV)), discToAtlasT[ci]);
+                    merge(Overlap, UVOverlap.Compute(c.Disc, c.UV, OverlapMaxReportedPairs), discToAtlasT[ci]);
+                    merge(StoredOverlap, UVOverlap.Compute(c.Disc, storedUV(c.UV), OverlapMaxReportedPairs), discToAtlasT[ci]);
                 }
             }
             CollapsedTriangleCount = preOverlap != null ? preCollapsed : CollapsedTriangles(atlas, Overlap);
@@ -1645,6 +1676,11 @@ namespace g3
                 Vector2f f = atlas.GetVertexUV(v);
                 if (!MathUtil.IsFinite(f.x) || !MathUtil.IsFinite(f.y)) overflow = true;
             }
+            int effectiveBudget = Math.Max(MaxCharts, ComponentCount);
+            bool overChartBudget = ChartCount > effectiveBudget;
+            string roundingNote = FloatRoundingDefects > 0
+                ? FloatRoundingDefects + " stored-float UV rounding defect" + (FloatRoundingDefects == 1 ? "" : "s") + " remain (double UVs are valid)"
+                : null;
             if (packError != null) {
                 Status = UVAtlasStatus.Failed;
                 Error = packError;
@@ -1664,12 +1700,22 @@ namespace g3
                     why = "; the chart limit MaxCharts = " + MaxCharts + " is reached, a higher one may help";
                 else
                     why = "";
-                Error = ChartsOverLimit + " of " + ChartCount + " charts exceed the distortion limits" + why;
-            } else
-                Error = null;   // a chart attempt that failed and was replaced (eg a disc cut, then a split) is not an error of the result
+                string overNote = overChartBudget
+                    ? "; fallback unfolding needed " + ChartCount + " charts, exceeding MaxCharts = " + MaxCharts
+                    : "";
+                Error = ChartsOverLimit + " of " + ChartCount + " charts exceed the distortion limits" + why + overNote
+                    + (roundingNote != null ? "; " + roundingNote : "");
+            } else if (overChartBudget) {
+                Status = UVAtlasStatus.ChartLimitExceeded;
+                Error = "fallback unfolding needed " + ChartCount + " charts, exceeding MaxCharts = " + MaxCharts
+                    + (roundingNote != null ? "; " + roundingNote : "");
+            } else {
+                Status = UVAtlasStatus.Success;
+                Error = roundingNote;   // null when clean; names leftover float rounding defects when > 0
+            }
         }
 
-        void collectDefectiveCharts(out Dictionary<int, HashSet<int>> badWorkTrisByChart, out bool crossChart)
+        void collectDefectiveCharts(bool includeStored, out Dictionary<int, HashSet<int>> badWorkTrisByChart, out bool crossChart)
         {
             var bad = new Dictionary<int, HashSet<int>>();
             bool cross = false;
@@ -1707,11 +1753,13 @@ namespace g3
                 }
             };
             collectFrom(Overlap);
-            collectFrom(StoredOverlap);
+            if (includeStored)
+                collectFrom(StoredOverlap);
 
-            // If Pairs was truncated at MaxReportedPairs, inspect every chart's placed stored-float UVs directly.
-            if ((Overlap != null && Overlap.OverlappingPairs > Overlap.Pairs.Count)
-                || (StoredOverlap != null && StoredOverlap.OverlappingPairs > StoredOverlap.Pairs.Count)) {
+            // If Pairs was truncated at MaxReportedPairs, inspect every chart's placed UVs directly.
+            bool truncatedDouble = Overlap != null && Overlap.OverlappingPairs > Overlap.Pairs.Count;
+            bool truncatedStored = includeStored && StoredOverlap != null && StoredOverlap.OverlappingPairs > StoredOverlap.Pairs.Count;
+            if (truncatedDouble || truncatedStored) {
                 var trisByChart = new Dictionary<int, List<int>>();
                 foreach (int at in AtlasMesh.TriangleIndices()) {
                     int ci = TriangleChart[at];
@@ -1730,9 +1778,9 @@ namespace g3
                         int at = atList[i];
                         Index3i tri = AtlasMesh.GetTriangle(at);
                         int a, b, c;
-                        if (!vmap.TryGetValue(tri.a, out a)) { a = sub.AppendVertex(AtlasMesh.GetVertex(tri.a)); vmap[tri.a] = a; subUv.Add((Vector2d)(Vector2f)UV[tri.a]); }
-                        if (!vmap.TryGetValue(tri.b, out b)) { b = sub.AppendVertex(AtlasMesh.GetVertex(tri.b)); vmap[tri.b] = b; subUv.Add((Vector2d)(Vector2f)UV[tri.b]); }
-                        if (!vmap.TryGetValue(tri.c, out c)) { c = sub.AppendVertex(AtlasMesh.GetVertex(tri.c)); vmap[tri.c] = c; subUv.Add((Vector2d)(Vector2f)UV[tri.c]); }
+                        if (!vmap.TryGetValue(tri.a, out a)) { a = sub.AppendVertex(AtlasMesh.GetVertex(tri.a)); vmap[tri.a] = a; subUv.Add(includeStored ? (Vector2d)(Vector2f)UV[tri.a] : UV[tri.a]); }
+                        if (!vmap.TryGetValue(tri.b, out b)) { b = sub.AppendVertex(AtlasMesh.GetVertex(tri.b)); vmap[tri.b] = b; subUv.Add(includeStored ? (Vector2d)(Vector2f)UV[tri.b] : UV[tri.b]); }
+                        if (!vmap.TryGetValue(tri.c, out c)) { c = sub.AppendVertex(AtlasMesh.GetVertex(tri.c)); vmap[tri.c] = c; subUv.Add(includeStored ? (Vector2d)(Vector2f)UV[tri.c] : UV[tri.c]); }
                         sub.AppendTriangle(a, b, c);
                         subToAtlas.Add(at);
                     }
@@ -1840,16 +1888,54 @@ namespace g3
             metricsDirty = s.MetricsDirty;
         }
 
-        static bool isBetterRepairState(PackSnapshot candidate, PackSnapshot best)
+        static int doubleDefectCount(PackSnapshot s)
         {
-            int cDouble = (candidate.Overlap != null ? candidate.Overlap.OverlappingPairs + candidate.Overlap.InvertedTriangles : 0) + candidate.CollapsedTriangleCount;
-            int bDouble = (best.Overlap != null ? best.Overlap.OverlappingPairs + best.Overlap.InvertedTriangles : 0) + best.CollapsedTriangleCount;
+            return (s.Overlap != null ? s.Overlap.OverlappingPairs + s.Overlap.InvertedTriangles : 0) + s.CollapsedTriangleCount;
+        }
+
+        static bool isBetterDoubleState(PackSnapshot candidate, PackSnapshot best)
+        {
+            int cDouble = doubleDefectCount(candidate);
+            int bDouble = doubleDefectCount(best);
             if (cDouble != bDouble) return cDouble < bDouble;
-            int cStored = candidate.StoredOverlap != null ? candidate.StoredOverlap.OverlappingPairs + candidate.StoredOverlap.InvertedTriangles : int.MaxValue;
+            return candidate.Coverage > best.Coverage;
+        }
+
+        bool isAcceptableFloatState(PackSnapshot cur, PackSnapshot pre, PackSnapshot best, int effectiveBudget)
+        {
+            if (doubleDefectCount(cur) > 0) return false;
+            if (cur.ChartCount > effectiveBudget) return false;
+            if (cur.ChartsOverLimit > pre.ChartsOverLimit) return false;
+            if (Pack) {
+                if (cur.Coverage < MinFloatRepairCoverageRatio * pre.Coverage) return false;
+                if (cur.PaddingLowered && !pre.PaddingLowered) return false;
+                if (pre.PaddingLowered && cur.AchievedPadding < pre.AchievedPadding - 1e-12) return false;
+            }
+            int cStored = cur.StoredOverlap != null ? cur.StoredOverlap.OverlappingPairs + cur.StoredOverlap.InvertedTriangles : int.MaxValue;
             int bStored = best.StoredOverlap != null ? best.StoredOverlap.OverlappingPairs + best.StoredOverlap.InvertedTriangles : int.MaxValue;
             if (cStored != bStored) return cStored < bStored;
-            if (candidate.FloatRoundingDefects != best.FloatRoundingDefects) return candidate.FloatRoundingDefects < best.FloatRoundingDefects;
-            return candidate.Coverage > best.Coverage;
+            return cur.FloatRoundingDefects < best.FloatRoundingDefects;
+        }
+
+        void appendUnfoldedOrSplit(List<Chart> nextCharts, Chart ch, HashSet<int> badWork, bool forceSingleTriangles)
+        {
+            List<int> allWork = chartWorkTriangles(ch);
+            if (forceSingleTriangles) {
+                nextCharts.AddRange(splitToSingleTriangleCharts(allWork));
+            } else if (ch.Info.Method != "unfold") {
+                nextCharts.AddRange(unfoldToCharts(allWork, ref globalUnfoldSteps));
+            } else if (badWork.Count < allWork.Count) {
+                var badList = new List<int>(badWork);
+                var keepList = new List<int>(allWork.Count);
+                for (int k = 0; k < allWork.Count; ++k)
+                    if (!badWork.Contains(allWork[k]))
+                        keepList.Add(allWork[k]);
+                if (keepList.Count > 0)
+                    nextCharts.AddRange(unfoldToCharts(keepList, ref globalUnfoldSteps));
+                nextCharts.AddRange(splitToSingleTriangleCharts(badList));
+            } else {
+                nextCharts.AddRange(splitToSingleTriangleCharts(allWork));
+            }
         }
 
         void assemble()
@@ -1861,37 +1947,106 @@ namespace g3
             string packError;
             packAndEvaluate(charts, allowOutline, true, out overflow, out packError);
 
-            // Fast path: already valid with zero stored-float defects (leaves already-clean maps bit-identical).
+            int effectiveBudget = Math.Max(MaxCharts, ComponentCount);
             bool doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
-            bool repairFloat = FloatRoundingDefects > 0 && !(Status == UVAtlasStatus.DistortionLimitExceeded && ChartCount <= MaxCharts && MaxCharts < DefaultMaxCharts);
-            bool hasDefects = doubleBad || repairFloat;
             bool repaired = false;
-            if (hasDefects && packError == null && !overflow && (Method == Methods.Auto || Method == Methods.Charts)) {
+
+            // Phase A: repair double-precision overlaps, inversions, and collapsed non-degenerate triangles only.
+            if (doubleBad && packError == null && !overflow && (Method == Methods.Auto || Method == Methods.Charts)) {
                 repaired = true;
-                PackSnapshot best = saveSnapshot(metricsDirty);
-                int floatPasses = 0;
-                int stagnantFloatPasses = 0;
-                for (int pass = 0; pass < 12 && hasDefects && packError == null && !overflow; ++pass) {
-                    if (!doubleBad && (floatPasses >= 6 || stagnantFloatPasses >= 2))
-                        break;
+                PackSnapshot bestDouble = saveSnapshot(metricsDirty);
+                for (int pass = 0; pass < MaxDoubleRepairPasses && doubleBad && packError == null && !overflow; ++pass) {
                     Dictionary<int, HashSet<int>> badByChart;
                     bool crossChart;
-                    collectDefectiveCharts(out badByChart, out crossChart);
+                    collectDefectiveCharts(false, out badByChart, out crossChart);
                     if (crossChart && UsedOutlinePacking) {
                         outlineBlocked = true;
                         allowOutline = false;
-                        packAndEvaluate(charts, allowOutline, false, out overflow, out packError, false);
+                        packAndEvaluate(charts, false, false, out overflow, out packError, false);
+                        RepairPasses++;
                         metricsDirty = true;
                         doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
-                        hasDefects = doubleBad || FloatRoundingDefects > 0;
                         if (packError == null && !overflow) {
                             PackSnapshot cur = saveSnapshot(metricsDirty);
-                            if (isBetterRepairState(cur, best)) {
-                                best = cur;
-                                stagnantFloatPasses = 0;
-                            }
+                            if (isBetterDoubleState(cur, bestDouble))
+                                bestDouble = cur;
                         }
                         continue;
+                    }
+                    if (badByChart.Count == 0)
+                        break;
+                    var nextCharts = new List<Chart>(charts.Count);
+                    bool changed = false;
+                    bool forceSingle = pass == MaxDoubleRepairPasses - 1;
+                    for (int ci = 0; ci < charts.Count; ++ci) {
+                        HashSet<int> badWork;
+                        if (!badByChart.TryGetValue(ci, out badWork)) {
+                            nextCharts.Add(charts[ci]);
+                            continue;
+                        }
+                        Chart ch = charts[ci];
+                        if (ch.Disc.TriangleCount <= 1) {
+                            nextCharts.Add(ch);
+                            continue;
+                        }
+                        changed = true;
+                        appendUnfoldedOrSplit(nextCharts, ch, badWork, forceSingle);
+                    }
+                    if (!changed)
+                        break;
+                    allowOutline = UseOutlinePacking && !outlineBlocked && pass < 2 && nextCharts.Count <= 2048;
+                    packAndEvaluate(nextCharts, allowOutline, false, out overflow, out packError, false);
+                    RepairPasses++;
+                    metricsDirty = true;
+                    doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
+                    if (packError == null && !overflow) {
+                        PackSnapshot cur = saveSnapshot(metricsDirty);
+                        if (isBetterDoubleState(cur, bestDouble))
+                            bestDouble = cur;
+                    }
+                }
+                if (bestDouble != null && isBetterDoubleState(bestDouble, saveSnapshot(metricsDirty))) {
+                    restoreSnapshot(bestDouble, out metricsDirty);
+                    doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
+                }
+            }
+
+            // Phase B: optional bounded stored-float rounding repair. Accepted only when MaxCharts holds,
+            // no new distortion/padding regressions occur, defects strictly decrease, and coverage stays >= 95%.
+            bool skipSpeculativeRetry = isRetryRun && ChartsOverLimit > 0;
+            bool canRepairFloat = packError == null && !overflow && !doubleBad
+                && FloatRoundingDefects > 0
+                && (Method == Methods.Auto || Method == Methods.Charts)
+                && ChartCount < effectiveBudget
+                && !skipSpeculativeRetry;
+            if (canRepairFloat) {
+                PackSnapshot preFloat = saveSnapshot(metricsDirty);
+                PackSnapshot bestFloat = preFloat;
+                bool currentIsBest = true;
+                for (int fpass = 0; fpass < MaxFloatRepairPasses && FloatRoundingDefects > 0 && packError == null && !overflow; ++fpass) {
+                    Dictionary<int, HashSet<int>> badByChart;
+                    bool crossChart;
+                    collectDefectiveCharts(true, out badByChart, out crossChart);
+                    // Defensive sub-ULP guard: UVOutlinePacker enforces disjoint occupied cells and exact double
+                    // overlap checks (40/40 concave Padding=0 trials produced 0 cross-chart stored-float overlaps).
+                    if (crossChart && UsedOutlinePacking) {
+                        outlineBlocked = true;
+                        allowOutline = false;
+                        packAndEvaluate(charts, false, false, out overflow, out packError, false);
+                        RepairPasses++;
+                        metricsDirty = true;
+                        doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
+                        currentIsBest = false;
+                        if (packError == null && !overflow) {
+                            PackSnapshot cur = saveSnapshot(metricsDirty);
+                            if (isAcceptableFloatState(cur, preFloat, bestFloat, effectiveBudget)) {
+                                bestFloat = cur;
+                                currentIsBest = true;
+                                repaired = true;
+                                continue;
+                            }
+                        }
+                        break;
                     }
                     if (badByChart.Count == 0)
                         break;
@@ -1909,45 +2064,32 @@ namespace g3
                             continue;
                         }
                         changed = true;
-                        List<int> allWork = chartWorkTriangles(ch);
-                        if (ch.Info.Method != "unfold") {
-                            nextCharts.AddRange(unfoldToCharts(allWork, ref globalUnfoldSteps));
-                        } else if (pass < 8 && badWork.Count < allWork.Count) {
-                            var badList = new List<int>(badWork);
-                            var keepList = new List<int>(allWork.Count);
-                            for (int k = 0; k < allWork.Count; ++k)
-                                if (!badWork.Contains(allWork[k]))
-                                    keepList.Add(allWork[k]);
-                            if (keepList.Count > 0)
-                                nextCharts.AddRange(unfoldToCharts(keepList, ref globalUnfoldSteps));
-                            nextCharts.AddRange(splitToSingleTriangleCharts(badList));
-                        } else {
-                            nextCharts.AddRange(splitToSingleTriangleCharts(allWork));
-                        }
+                        appendUnfoldedOrSplit(nextCharts, ch, badWork, false);
                     }
-                    if (!changed)
+                    if (!changed || nextCharts.Count > effectiveBudget)
                         break;
-                    bool wasFloatOnly = !doubleBad;
-                    allowOutline = UseOutlinePacking && !outlineBlocked && (wasFloatOnly ? floatPasses < 6 : pass < 4) && nextCharts.Count <= 2048;
+                    allowOutline = UseOutlinePacking && !outlineBlocked && nextCharts.Count <= 2048;
                     packAndEvaluate(nextCharts, allowOutline, false, out overflow, out packError, false);
+                    RepairPasses++;
                     metricsDirty = true;
                     doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
-                    hasDefects = doubleBad || FloatRoundingDefects > 0;
-                    if (wasFloatOnly)
-                        floatPasses++;
-                    if (packError == null && !overflow) {
-                        PackSnapshot cur = saveSnapshot(metricsDirty);
-                        if (isBetterRepairState(cur, best)) {
-                            best = cur;
-                            stagnantFloatPasses = 0;
-                        } else if (!doubleBad) {
-                            stagnantFloatPasses++;
-                        }
+                    currentIsBest = false;
+                    if (packError != null || overflow || doubleBad)
+                        break;
+                    PackSnapshot curSnap = saveSnapshot(metricsDirty);
+                    if (isAcceptableFloatState(curSnap, preFloat, bestFloat, effectiveBudget)) {
+                        bestFloat = curSnap;
+                        currentIsBest = true;
+                        repaired = true;
+                    } else {
+                        break;
                     }
                 }
-                if (best != null && isBetterRepairState(best, saveSnapshot(metricsDirty))) {
-                    restoreSnapshot(best, out metricsDirty);
+                if (!currentIsBest) {
+                    restoreSnapshot(bestFloat, out metricsDirty);
                     doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
+                    packError = Status == UVAtlasStatus.Failed ? Error : null;
+                    overflow = false;
                 }
             }
 

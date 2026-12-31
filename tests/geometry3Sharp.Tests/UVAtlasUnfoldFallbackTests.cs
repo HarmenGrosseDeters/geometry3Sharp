@@ -214,11 +214,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(UVAtlasStatus.Success, atlas.Status);
             Assert.Equal(0, atlas.Overlap.OverlappingPairs);
             Assert.Equal(0, atlas.Overlap.InvertedTriangles);
-            Assert.Equal(0, atlas.FloatRoundingDefects);
-            Assert.Equal(0, atlas.StoredOverlap.OverlappingPairs);
-            Assert.Equal(0, atlas.StoredOverlap.InvertedTriangles);
+            Assert.Equal(0, atlas.CollapsedTriangleCount);
             Assert.True(MeshDiscCut.IsDiscs(atlas.AtlasMesh, out string why), $"{name}: {why}");
+            if (atlas.FloatRoundingDefects == 0) {
+                Assert.Equal(0, atlas.StoredOverlap.OverlappingPairs);
+                Assert.Equal(0, atlas.StoredOverlap.InvertedTriangles);
+                Assert.Null(atlas.Error);
+            } else {
+                Assert.NotNull(atlas.Error);
+                Assert.Contains(atlas.FloatRoundingDefects.ToString(), atlas.Error);
+                Assert.Contains("rounding defect", atlas.Error);
+            }
             if (name == "identity" || name.StartsWith("scale 2^")) {
+                Assert.Equal(0, atlas.FloatRoundingDefects);
                 Assert.Equal(refAtlas.ChartCount, atlas.ChartCount);
                 Assert.Equal(refAtlas.UnfoldedChartCount, atlas.UnfoldedChartCount);
                 Assert.Equal(refAtlas.UV.Length, atlas.UV.Length);
@@ -227,6 +235,539 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(BitConverter.DoubleToInt64Bits(refAtlas.UV[i].y), BitConverter.DoubleToInt64Bits(atlas.UV[i].y));
                 }
             }
+        }
+
+        // ---- Direct UVGreedyUnfolder whole-mesh tests & mutant killers ----
+
+        static DMesh3 SaddleStrip(int cols = 45)
+        {
+            var m = new DMesh3();
+            var bot = new int[cols + 1];
+            var top = new int[cols + 1];
+            for (int i = 0; i <= cols; ++i) {
+                double t = i / (double)cols;
+                double a = t * 3.0 * Math.PI;
+                double r = 1.0 + 0.15 * Math.Sin(4.0 * a);
+                double z = 0.6 * Math.Sin(2.0 * a);
+                bot[i] = m.AppendVertex(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z));
+                top[i] = m.AppendVertex(new Vector3d((r + 0.45) * Math.Cos(a), (r + 0.45) * Math.Sin(a), -z));
+            }
+            for (int i = 0; i < cols; ++i) {
+                m.AppendTriangle(bot[i], bot[i + 1], top[i + 1]);
+                m.AppendTriangle(bot[i], top[i + 1], top[i]);
+            }
+            return m;
+        }
+
+        static DMesh3 InconsistentlyWoundStrip(int tris = 83)
+        {
+            var m = new DMesh3();
+            var vs = new int[tris + 2];
+            for (int i = 0; i < vs.Length; ++i) {
+                double x = (i / 2) * 0.8 + (i % 2) * 0.35;
+                double y = (i % 2) * 1.0;
+                double z = 0.25 * Math.Sin(i * 0.3);
+                vs[i] = m.AppendVertex(new Vector3d(x, y, z));
+            }
+            for (int i = 0; i < tris; ++i) {
+                if (i % 3 == 1)
+                    m.AppendTriangle(vs[i], vs[i + 2], vs[i + 1]); // reversed winding relative to neighbours
+                else
+                    m.AppendTriangle(vs[i], vs[i + 1], vs[i + 2]);
+            }
+            return m;
+        }
+
+        static DMesh3 LargeAndTinyCurveMesh(int largeCount = 1)
+        {
+            // Tiny seed T0 (edge ~0.01 => cellH ~0.023), bridge T1 and fat large T2 (normal +Z, spans > 400
+            // grid cells so T2 enters TriGrid.large and covers [0.05..0.45] x [0.05..0.35]).
+            // A tiny planar strip attached to (v0, v1) is hinged by 60 deg into plane P (cost = 0.5 > T1/T2 cost),
+            // so T1 and T2 are inserted into TriGrid.large first; the strip then stays coplanar in P and curves
+            // from (0,0) -> (0,-0.04) -> (0.25,-0.04) -> (0.25,+0.20) straight into the interior of T2.
+            var m = new DMesh3();
+            int v0 = m.AppendVertex(new Vector3d(0.0, 0.0, 0.0));
+            int v1 = m.AppendVertex(new Vector3d(0.01, 0.0, 0.0));
+            int v2 = m.AppendVertex(new Vector3d(0.0, 0.01, 0.0));
+            m.AppendTriangle(v0, v1, v2);
+
+            int v3 = m.AppendVertex(new Vector3d(0.5, 0.0, 0.0));
+            m.AppendTriangle(v1, v3, v2);
+            int prevA = v3, prevB = v2;
+            for (int k = 0; k < largeCount; ++k) {
+                int tip = m.AppendVertex(new Vector3d(0.5 + 0.15 * k, 0.5 + 0.05 * k, 0.0));
+                m.AppendTriangle(prevA, tip, prevB);
+                prevA = tip;
+            }
+
+            double c60 = 0.5, s60 = Math.Sqrt(3.0) * 0.5;
+            Func<double, double, Vector3d> inPlane = (x, s) => new Vector3d(x, -s * c60, s * s60);
+            int pA = v0, pB = v1; // edge on y = 0 from x=0 to x=0.01; strip leaves toward s > 0 (unfolds to v < 0)
+            (double x0, double s0, double x1, double s1)[] rungs = {
+                (0.0, 0.02, 0.01, 0.02),
+                (0.0, 0.04, 0.02, 0.04),
+                (0.06, 0.04, 0.06, 0.02),
+                (0.14, 0.04, 0.14, 0.02),
+                (0.24, 0.04, 0.26, 0.02),
+                (0.24, -0.02, 0.26, -0.02),
+                (0.24, -0.08, 0.26, -0.08),
+                (0.24, -0.14, 0.26, -0.14),
+                (0.24, -0.20, 0.26, -0.20),
+            };
+            foreach (var r in rungs) {
+                int nA = m.AppendVertex(inPlane(r.x0, r.s0));
+                int nB = m.AppendVertex(inPlane(r.x1, r.s1));
+                m.AppendTriangle(pA, nA, pB);
+                m.AppendTriangle(pB, nA, nB);
+                pA = nA; pB = nB;
+            }
+            return m;
+        }
+
+        static DMesh3 LBracketMesh()
+        {
+            var m = new DMesh3();
+            double[,] pts = { { 0, 0 }, { 2, 0 }, { 2, 0.5 }, { 0.5, 0.5 }, { 0.5, 2 }, { 0, 2 } };
+            var bot = new int[6];
+            var top = new int[6];
+            for (int i = 0; i < 6; ++i) {
+                bot[i] = m.AppendVertex(new Vector3d(pts[i, 0], pts[i, 1], 0));
+                top[i] = m.AppendVertex(new Vector3d(pts[i, 0], pts[i, 1], 0.6));
+            }
+            int[] tris = { 0, 1, 3, 1, 2, 3, 0, 3, 5, 3, 4, 5 };
+            for (int i = 0; i < tris.Length; i += 3) {
+                m.AppendTriangle(bot[tris[i + 2]], bot[tris[i + 1]], bot[tris[i]]);
+                m.AppendTriangle(top[tris[i]], top[tris[i + 1]], top[tris[i + 2]]);
+            }
+            for (int i = 0; i < 6; ++i) {
+                int j = (i + 1) % 6;
+                m.AppendTriangle(bot[i], bot[j], top[j]);
+                m.AppendTriangle(bot[i], top[j], top[i]);
+            }
+            return m;
+        }
+
+        static void AssertValidUnfoldedResult(DMesh3 mesh, List<UVGreedyUnfolder.UnfoldedChart> charts, string label)
+        {
+            var seen = new HashSet<int>();
+            for (int ci = 0; ci < charts.Count; ++ci) {
+                var uc = charts[ci];
+                Assert.True(uc.Disc.TriangleCount > 0, $"{label}: empty chart {ci}");
+                foreach (int dt in uc.Disc.TriangleIndices()) {
+                    int wt = uc.ToWorkT[dt];
+                    Assert.True(seen.Add(wt), $"{label}: duplicate triangle {wt}");
+                }
+                if (!uc.IsPoint) {
+                    Assert.True(MeshDiscCut.IsDiscs(uc.Disc, out string why), $"{label} chart {ci}: {why}");
+                    UVOverlap ov = UVOverlap.Compute(uc.Disc, uc.UV);
+                    Assert.Equal(0, ov.OverlappingPairs);
+                    Assert.Equal(0, ov.InvertedTriangles);
+                    Assert.Equal(0, UVAtlasGenerator.CollapsedTriangles(uc.Disc, ov));
+                }
+            }
+            Assert.Equal(mesh.TriangleCount, seen.Count);
+        }
+
+        [Fact]
+        public void GreedyUnfolder_WholeMeshes_ValidDiscsNoOverlap()
+        {
+            var cyl = new CappedCylinderGenerator { BaseRadius = 1, TopRadius = 1, Height = 2, Slices = 16 }.Generate().MakeDMesh();
+            var torus = new DMesh3();
+            int nu = 16, nv = 8;
+            for (int i = 0; i < nu; ++i)
+                for (int j = 0; j < nv; ++j) {
+                    double u = 2 * Math.PI * i / nu, v = 2 * Math.PI * j / nv;
+                    torus.AppendVertex(new Vector3d((2 + 0.6 * Math.Cos(v)) * Math.Cos(u), (2 + 0.6 * Math.Cos(v)) * Math.Sin(u), 0.6 * Math.Sin(v)));
+                }
+            for (int i = 0; i < nu; ++i)
+                for (int j = 0; j < nv; ++j) {
+                    int a = i * nv + j, b = ((i + 1) % nu) * nv + j, c = ((i + 1) % nu) * nv + (j + 1) % nv, d = i * nv + (j + 1) % nv;
+                    torus.AppendTriangle(a, b, c);
+                    torus.AppendTriangle(a, c, d);
+                }
+            var fan = new DMesh3();
+            int pole = fan.AppendVertex(new Vector3d(0, 0, 0));
+            for (int i = 0; i < 8; ++i) {
+                double a = 2 * Math.PI * i / 8;
+                fan.AppendVertex(new Vector3d(Math.Cos(a), Math.Sin(a), 0.3 * (i % 2)));
+            }
+            for (int i = 0; i < 8; ++i) fan.AppendTriangle(pole, 1 + i, 1 + (i + 1) % 8);
+
+            var twoBoxes = ScaledBox(1, 1, 1, 2);
+            var secondBox = ScaledBox(1, 1, 1, 2);
+            foreach (int v in secondBox.VertexIndices()) secondBox.SetVertex(v, secondBox.GetVertex(v) + new Vector3d(3, 0, 0));
+            MeshEditor.Append(twoBoxes, secondBox);
+
+            var cases = new (string Name, DMesh3 Mesh)[] {
+                ("box", ScaledBox(1, 1, 1, 3)),
+                ("sphere", new Sphere3Generator_NormalizedCube { EdgeVertices = 5 }.Generate().MakeDMesh()),
+                ("torus", torus),
+                ("cylinder", cyl),
+                ("saddle90", SaddleStrip(45)),
+                ("lbracket", LBracketMesh()),
+                ("twoBoxes", twoBoxes),
+                ("cubeCaps", CubeWithCaps(4)),
+                ("inconsistent83", InconsistentlyWoundStrip(83)),
+                ("fan", fan),
+            };
+
+            foreach (var (name, mesh) in cases) {
+                var tids = new List<int>(mesh.TriangleIndices());
+                long steps1 = 0, steps2 = 0;
+                var c1 = UVGreedyUnfolder.Unfold(mesh, tids, 1.2, ref steps1);
+                var c2 = UVGreedyUnfolder.Unfold(mesh, tids, 1.2, ref steps2);
+                AssertValidUnfoldedResult(mesh, c1, name);
+                Assert.Equal(steps1, steps2);
+                Assert.Equal(c1.Count, c2.Count);
+                for (int i = 0; i < c1.Count; ++i) {
+                    Assert.Equal(c1[i].UV.Length, c2[i].UV.Length);
+                    for (int v = 0; v < c1[i].UV.Length; ++v) {
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(c1[i].UV[v].x), BitConverter.DoubleToInt64Bits(c2[i].UV[v].x));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(c1[i].UV[v].y), BitConverter.DoubleToInt64Bits(c2[i].UV[v].y));
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void GreedyUnfolder_LargeTriangleInLargeList_CheckedForOverlap()
+        {
+            // Direct check of TriGrid.large (huge triangle spanning > 16 tiny cells) plus a 90-tri saddle strip.
+            DMesh3 mixed = LargeAndTinyCurveMesh(1);
+            var tids = new List<int>(mixed.TriangleIndices());
+            long steps = 0;
+            var charts = UVGreedyUnfolder.Unfold(mixed, tids, 1.2, ref steps);
+            AssertValidUnfoldedResult(mixed, charts, "largeAndTiny");
+
+            DMesh3 saddle = SaddleStrip(45);
+            long sSteps = 0;
+            var sCharts = UVGreedyUnfolder.Unfold(saddle, new List<int>(saddle.TriangleIndices()), 1.2, ref sSteps);
+            AssertValidUnfoldedResult(saddle, sCharts, "saddle90");
+        }
+
+        [Fact]
+        public void GreedyUnfolder_InconsistentlyWoundSoup_NoInversion()
+        {
+            DMesh3 soup = InconsistentlyWoundStrip(83);
+            long steps = 0;
+            var charts = UVGreedyUnfolder.Unfold(soup, new List<int>(soup.TriangleIndices()), 1.2, ref steps);
+            AssertValidUnfoldedResult(soup, charts, "soup83");
+            Assert.True(charts.Count > 1, "expected reversed triangles to split into separate charts");
+        }
+
+        [Fact]
+        public void GreedyUnfolder_StepAndTriLimits_Enforced()
+        {
+            // 6x6 planar grid (72 triangles)
+            var grid = new DMesh3();
+            int N = 7;
+            var vid = new int[N, N];
+            for (int r = 0; r < N; ++r)
+                for (int c = 0; c < N; ++c)
+                    vid[r, c] = grid.AppendVertex(new Vector3d(c, r, 0));
+            for (int r = 0; r < N - 1; ++r)
+                for (int c = 0; c < N - 1; ++c) {
+                    grid.AppendTriangle(vid[r, c], vid[r, c + 1], vid[r + 1, c + 1]);
+                    grid.AppendTriangle(vid[r, c], vid[r + 1, c + 1], vid[r + 1, c]);
+                }
+            var tids = new List<int>(grid.TriangleIndices());
+
+            long stTri = 0;
+            var cTri = UVGreedyUnfolder.Unfold(grid, tids, 1.2, ref stTri, maxTrisPerChart: 5);
+            AssertValidUnfoldedResult(grid, cTri, "maxTris5");
+            Assert.True(cTri.Count > 1);
+            Assert.All(cTri, c => Assert.True(c.Disc.TriangleCount <= 5));
+
+            long stStep = 0;
+            var cStep = UVGreedyUnfolder.Unfold(grid, tids, 1.2, ref stStep, maxStepsPerChart: 2);
+            AssertValidUnfoldedResult(grid, cStep, "maxSteps2");
+            Assert.True(cStep.Count > 10);
+
+            long stGlob = 0;
+            var cGlob = UVGreedyUnfolder.Unfold(grid, tids, 1.2, ref stGlob, maxGlobalSteps: 3);
+            AssertValidUnfoldedResult(grid, cGlob, "maxGlobal3");
+            Assert.True(stGlob <= 50 && cGlob.Count > 20, $"expected global step cap to stop early (steps={stGlob}, charts={cGlob.Count})");
+
+            // Large-triangle cap: tiny seed + 2 large triangles spanning > 16 cells.
+            DMesh3 large2 = LargeAndTinyCurveMesh(2);
+            var ltids = new List<int>(large2.TriangleIndices());
+            long stL1 = 0, stL10 = 0;
+            var cL1 = UVGreedyUnfolder.Unfold(large2, ltids, 1.2, ref stL1, maxLargeTrisPerChart: 1);
+            var cL10 = UVGreedyUnfolder.Unfold(large2, ltids, 1.2, ref stL10, maxLargeTrisPerChart: 10);
+            AssertValidUnfoldedResult(large2, cL1, "maxLarge1");
+            AssertValidUnfoldedResult(large2, cL10, "maxLarge10");
+            Assert.True(cL1.Count > cL10.Count, $"expected maxLargeTrisPerChart=1 ({cL1.Count}) to split more than 10 ({cL10.Count})");
+        }
+
+        // ---- Findings 1-5 & repair mutant killers ----
+
+        [Fact]
+        public void FloatRoundingRepair_CoverageLossOrRegression_RejectedAndOriginalRestored()
+        {
+            // Rotated CubeWithCaps(4) hits stored-float rounding defects on pass 0; Phase B tries to repair
+            // them and must restore the pre-repair snapshot rather than accepting a worse or lower-coverage state.
+            DMesh3 rot = CubeWithCaps(4);
+            Quaterniond q = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37);
+            foreach (int v in rot.VertexIndices())
+                rot.SetVertex(v, q * rot.GetVertex(v));
+            foreach (double pad in new[] { 0.005, 0.07, 0.09 }) {
+                var baseline = new UVAtlasGenerator(rot) { Method = UVAtlasGenerator.Methods.Charts, Padding = pad, MaxFloatRepairPasses = 0 };
+                Assert.True(baseline.Compute(), baseline.Status + ": " + baseline.Error);
+                Assert.True(baseline.FloatRoundingDefects > 0, $"pad={pad}: expected baseline FloatRoundingDefects > 0");
+                double preCov = baseline.Coverage;
+
+                var atlas = new UVAtlasGenerator(rot) { Method = UVAtlasGenerator.Methods.Charts, Padding = pad };
+                Assert.True(atlas.Compute(), atlas.Status + ": " + atlas.Error);
+                Assert.Equal(UVAtlasStatus.Success, atlas.Status);
+                Assert.True(atlas.RepairPasses > 0, $"pad={pad}: expected Phase B to attempt at least one repair pass");
+                Assert.True(atlas.Coverage >= UVAtlasGenerator.MinFloatRepairCoverageRatio * preCov,
+                    $"pad={pad}: coverage dropped below 95%: {atlas.Coverage:F4} < {0.95 * preCov:F4}");
+                Assert.Equal(baseline.ChartCount, atlas.ChartCount);
+                Assert.Equal(baseline.UnfoldedChartCount, atlas.UnfoldedChartCount);
+                Assert.Equal(baseline.FloatRoundingDefects, atlas.FloatRoundingDefects);
+                Assert.NotNull(atlas.Error);
+                Assert.Contains(atlas.FloatRoundingDefects.ToString(), atlas.Error);
+                Assert.Contains("rounding defect", atlas.Error);
+            }
+        }
+
+        [Fact]
+        public void FloatRoundingRepair_PassCap_Enforced()
+        {
+            DMesh3 rot = Invariance.Transformed(CubeWithCaps(4), Similarity.ByName("rotated"));
+            var atlas1 = new UVAtlasGenerator(rot) { Method = UVAtlasGenerator.Methods.Charts, MaxFloatRepairPasses = 1 };
+            atlas1.Compute();
+            Assert.Equal(1, atlas1.RepairPasses);
+
+            // On a mesh that repairs cleanly across passes, MaxFloatRepairPasses = 2 caps total passes.
+            var two = CubeWithCaps(4);
+            var second = CubeWithCaps(4);
+            foreach (int v in second.VertexIndices()) second.SetVertex(v, second.GetVertex(v) + new Vector3d(3, 0, 0));
+            MeshEditor.Append(two, second);
+            var atlas2 = new UVAtlasGenerator(two) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 64, MaxFloatRepairPasses = 2 };
+            atlas2.Compute();
+            Assert.True(atlas2.RepairPasses <= 2, $"expected <= 2 float repair passes, got {atlas2.RepairPasses}");
+        }
+
+        static DMesh3 PureOverlapNotch(double ox)
+        {
+            double y0 = 0.4224079261638261, slope = -0.05039427845058696, xMid = 0.3347791351539917, gap = 1.581208403879458E-10;
+            var m = new DMesh3();
+            int v0 = m.AppendVertex(new Vector3d(ox + 0, 0, 0));
+            int v1 = m.AppendVertex(new Vector3d(ox + 1, 0, 0));
+            int v2 = m.AppendVertex(new Vector3d(ox + 1, y0 + slope * 0.8, 0));
+            int v3 = m.AppendVertex(new Vector3d(ox + 0.2, y0, 0));
+            int v4 = m.AppendVertex(new Vector3d(ox + xMid, y0 + slope * (xMid - 0.2) + gap, 0));
+            int v5 = m.AppendVertex(new Vector3d(ox + 1, y0 + slope * 0.8 + 0.05, 0));
+            int v6 = m.AppendVertex(new Vector3d(ox + 1, 1, 0));
+            int v7 = m.AppendVertex(new Vector3d(ox + 0, 1, 0));
+            m.AppendTriangle(v0, v1, v3); m.AppendTriangle(v1, v2, v3);
+            m.AppendTriangle(v0, v3, v7); m.AppendTriangle(v3, v4, v7);
+            m.AppendTriangle(v4, v5, v6); m.AppendTriangle(v4, v6, v7);
+            return m;
+        }
+
+        [Fact]
+        public void TruncatedOverlapPairs_RepairsAllDefectiveCharts()
+        {
+            // Two separated pure-overlap Notch components: each has 3 stored-float overlapping pairs,
+            // 0 inverted triangles, and 0 degenerate triangles. With OverlapMaxReportedPairs = 1, only one
+            // pair is reported in StoredOverlap.Pairs, so repairing both components requires the truncated-pair
+            // per-chart inspection fallback.
+            DMesh3 two = PureOverlapNotch(0);
+            MeshEditor.Append(two, PureOverlapNotch(3));
+
+            var baseline = new UVAtlasGenerator(two) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxCharts = 64,
+                OverlapMaxReportedPairs = 1,
+                Pack = false,
+                MaxFloatRepairPasses = 0
+            };
+            Assert.True(baseline.Compute(), baseline.Status + ": " + baseline.Error);
+            Assert.True(baseline.StoredOverlap.OverlappingPairs > baseline.StoredOverlap.Pairs.Count,
+                $"expected truncated pairs ({baseline.StoredOverlap.OverlappingPairs} > {baseline.StoredOverlap.Pairs.Count})");
+            Assert.Equal(0, baseline.StoredOverlap.InvertedTriangles);
+            Assert.Equal(0, baseline.StoredOverlap.DegenerateTriangles);
+
+            var atlas = new UVAtlasGenerator(two) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxCharts = 64,
+                OverlapMaxReportedPairs = 1,
+                Pack = false,
+                MaxFloatRepairPasses = 1
+            };
+            Assert.True(atlas.Compute(), atlas.Status + ": " + atlas.Error);
+            Assert.Equal(1, atlas.RepairPasses);
+            Assert.Equal(0, atlas.FloatRoundingDefects);
+            Assert.Equal(0, atlas.StoredOverlap.OverlappingPairs);
+            Assert.Equal(0, atlas.StoredOverlap.InvertedTriangles);
+            Assert.Equal(0, atlas.Overlap.OverlappingPairs);
+            Assert.Equal(0, atlas.Overlap.InvertedTriangles);
+        }
+
+        [Fact]
+        public void Retry4096_ExcludesUnfoldedChartsFromDenominator()
+        {
+            // 4-component mesh: a sphere (2 charts over distortion limits) plus 3 ScaleJumpStrips (6 unfolded
+            // charts), total ChartCount = 8, UnfoldedChartCount = 6, ChartsOverLimit = 2.
+            // Without subtracting UnfoldedChartCount: 4*2 = 8 <= 8 triggers a retry (Retries == 1).
+            // With subtraction: 4*2 = 8 > (8 - 6) = 2 skips the retry (Retries == 0).
+            DMesh3 mesh = new Sphere3Generator_NormalizedCube { EdgeVertices = 5 }.Generate().MakeDMesh();
+            for (int i = 0; i < 3; ++i) {
+                double s = 1e-10;
+                double ox = 10.0 + i * 5.0;
+                int a = mesh.AppendVertex(new Vector3d(ox, 0, 0));
+                int b = mesh.AppendVertex(new Vector3d(ox + s, 0, 0));
+                for (int k = 0; k < 18; ++k) {
+                    double sNext = s * 10.0;
+                    int c = mesh.AppendVertex(new Vector3d(ox, sNext, 0));
+                    mesh.AppendTriangle(a, b, c);
+                    int d = mesh.AppendVertex(new Vector3d(ox + sNext, sNext, 0));
+                    mesh.AppendTriangle(b, d, c);
+                    a = c; b = d; s = sNext;
+                }
+            }
+
+            var atlas = new UVAtlasGenerator(mesh) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxCharts = 5,
+                RetryLimitFrom = 5,
+                RetryLimit = 24,
+                Pack = false
+            };
+            Assert.False(atlas.Compute());
+            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, atlas.Status);
+            Assert.Equal(8, atlas.ChartCount);
+            Assert.Equal(6, atlas.UnfoldedChartCount);
+            Assert.Equal(2, atlas.ChartsOverLimit);
+            Assert.Equal(0, atlas.Retries);
+        }
+
+        [Fact]
+        public void MaxCharts_EnforcedInFloatRepair_NeverExceedsBudget()
+        {
+            DMesh3 caps = CubeWithCaps(4);
+            var atlas = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 4 };
+            Assert.True(atlas.Compute(), atlas.Status + ": " + atlas.Error);
+            Assert.Equal(UVAtlasStatus.Success, atlas.Status);
+            Assert.True(atlas.ChartCount <= 4, $"expected ChartCount <= 4, got {atlas.ChartCount}");
+            Assert.Equal(0, atlas.UnfoldedChartCount);
+            Assert.True(atlas.FloatRoundingDefects > 0);
+            Assert.NotNull(atlas.Error);
+            Assert.Contains(atlas.FloatRoundingDefects.ToString(), atlas.Error);
+            Assert.Contains("rounding defect", atlas.Error);
+
+            // With MaxCharts = 5, Phase B enters (4 < 5) and must still refuse expanding past 5 charts.
+            var atlas5 = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 5 };
+            Assert.True(atlas5.Compute(), atlas5.Status + ": " + atlas5.Error);
+            Assert.Equal(UVAtlasStatus.Success, atlas5.Status);
+            Assert.True(atlas5.ChartCount <= 5, $"expected ChartCount <= 5, got {atlas5.ChartCount}");
+        }
+
+        [Fact]
+        public void MaxCharts_ExceededBySplitChartsFallback_ReturnsChartLimitExceeded()
+        {
+            // Single-component ScaleJumpStrip: BFF/LSCM/SLIM/Tutte cannot flatten it, so splitCharts unfolds
+            // it into multiple isometric charts (ChartsOverLimit == 0). With MaxCharts = 1, ChartCount > 1
+            // and Status MUST be ChartLimitExceeded (never Success).
+            DMesh3 strip = new DMesh3();
+            double s = 1e-10;
+            int a = strip.AppendVertex(new Vector3d(0, 0, 0));
+            int b = strip.AppendVertex(new Vector3d(s, 0, 0));
+            for (int k = 0; k < 18; ++k) {
+                double sNext = s * 10.0;
+                int c = strip.AppendVertex(new Vector3d(0, sNext, 0));
+                strip.AppendTriangle(a, b, c);
+                int d = strip.AppendVertex(new Vector3d(sNext, sNext, 0));
+                strip.AppendTriangle(b, d, c);
+                a = c; b = d; s = sNext;
+            }
+
+            var okAtlas = new UVAtlasGenerator(strip) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 1024, Pack = false };
+            Assert.True(okAtlas.Compute(), okAtlas.Status + ": " + okAtlas.Error);
+            Assert.Equal(UVAtlasStatus.Success, okAtlas.Status);
+            Assert.True(okAtlas.UnfoldedChartCount > 0);
+
+            var over = new UVAtlasGenerator(strip) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 1, Pack = false };
+            Assert.False(over.Compute());
+            Assert.Equal(UVAtlasStatus.ChartLimitExceeded, over.Status);
+            Assert.True(over.ChartCount > 1);
+            Assert.Equal(0, over.ChartsOverLimit);
+            Assert.Equal(0, over.Overlap.OverlappingPairs);
+            Assert.Equal(0, over.Overlap.InvertedTriangles);
+            Assert.NotNull(over.Error);
+            Assert.Contains("MaxCharts", over.Error);
+        }
+
+        [Fact]
+        public void LeftoverRoundingDefects_NamedInError_BothSuccessAndLimitExceeded()
+        {
+            // Success with leftover defects: rotated CubeWithCaps(4).
+            DMesh3 rot = Invariance.Transformed(CubeWithCaps(4), Similarity.ByName("rotated"));
+            var ok = new UVAtlasGenerator(rot) { Method = UVAtlasGenerator.Methods.Charts };
+            Assert.True(ok.Compute(), ok.Status + ": " + ok.Error);
+            Assert.Equal(UVAtlasStatus.Success, ok.Status);
+            Assert.True(ok.FloatRoundingDefects > 0);
+            Assert.NotNull(ok.Error);
+            Assert.Contains(ok.FloatRoundingDefects.ToString(), ok.Error);
+            Assert.Contains("rounding defect", ok.Error);
+
+            // DistortionLimitExceeded with leftover defects: rotated CubeWithCaps(4) plus a sphere, MaxCharts = 5.
+            DMesh3 rotSp = new DMesh3(rot);
+            DMesh3 sp = new Sphere3Generator_NormalizedCube { EdgeVertices = 5 }.Generate().MakeDMesh();
+            foreach (int v in sp.VertexIndices()) sp.SetVertex(v, sp.GetVertex(v) + new Vector3d(5, 0, 0));
+            MeshEditor.Append(rotSp, sp);
+            var lim = new UVAtlasGenerator(rotSp) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 5 };
+            Assert.False(lim.Compute());
+            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, lim.Status);
+            Assert.True(lim.FloatRoundingDefects > 0);
+            Assert.NotNull(lim.Error);
+            Assert.Contains(lim.FloatRoundingDefects.ToString(), lim.Error);
+            Assert.Contains("rounding defect", lim.Error);
+        }
+
+        [Fact]
+        public void SqueezedLastResortChart_ConformalCutoff_UnfoldedInsteadOfKept()
+        {
+            // Bumpy closed sphere forced to MaxCharts = 1: BFF/LSCM fold so makeInjective falls back to "slim"
+            // (MeanConformal > 2). With a high cutoff it stays as "slim" (0 unfolded); with MaxLastResortConformal
+            // below its distortion, splitCharts rejects the squeezed last-resort chart and unfolds it instead.
+            var rng = new Random(110);
+            DMesh3 mesh = new Sphere3Generator_NormalizedCube { EdgeVertices = 4 }.Generate().MakeDMesh();
+            foreach (int v in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(v);
+                double k = 0.25 + 1.8 * Math.Abs(Math.Sin(11.0 * p.x * 2.5 + p.y * 1.9));
+                if (rng.NextDouble() < 0.3) k *= 3.0;
+                mesh.SetVertex(v, p * k);
+            }
+
+            var loose = new UVAtlasGenerator(mesh) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxCharts = 1,
+                MaxLastResortConformal = 1e6,
+                Pack = false
+            };
+            loose.Compute();
+            Assert.NotNull(loose.AtlasMesh);
+            Assert.Contains(loose.Charts, c => c.Method == "slim" || c.Method == "tutte");
+            Assert.Equal(0, loose.UnfoldedChartCount);
+            double lastResortConf = loose.Charts[0].Distortion.MeanConformal;
+            Assert.True(lastResortConf > 2.0, $"expected squeezed conformal > 2, got {lastResortConf}");
+
+            var strict = new UVAtlasGenerator(mesh) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxCharts = 1,
+                MaxLastResortConformal = 2.0,
+                Pack = false
+            };
+            strict.Compute();
+            Assert.NotNull(strict.AtlasMesh);
+            Assert.True(strict.UnfoldedChartCount > 0, $"expected fallback unfolding when MeanConformal ({lastResortConf:E2}) > cutoff (2.0)");
+            Assert.DoesNotContain(strict.Charts, c => (c.Method == "slim" || c.Method == "tutte")
+                && c.Distortion != null && (!MathUtil.IsFinite(c.Distortion.MeanConformal) || c.Distortion.MeanConformal > 2.0));
+            Assert.Equal(0, strict.Overlap.OverlappingPairs);
+            Assert.Equal(0, strict.Overlap.InvertedTriangles);
         }
     }
 }
