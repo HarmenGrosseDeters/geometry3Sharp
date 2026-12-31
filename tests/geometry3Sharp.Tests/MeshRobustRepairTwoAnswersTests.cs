@@ -167,7 +167,7 @@ namespace geometry3Sharp.Tests
 
         // the exact stages drop an open sheet and refuse for it. A wrap keeps it, but sees a hollow body from outside only and would fill it, also where the sheet cuts through the hollow space
         [Theory]
-        [InlineData("beside", 0.2)] [InlineData("through", 0.2)] [InlineData("under", 0.2)] [InlineData("beside", 0.4)]
+        [InlineData("beside", 0.2)] [InlineData("through", 0.2)] [InlineData("under", 0.2)] [InlineData("beside", 0.35)]
         public void HollowSpacesAreNotFilledByTheWrap(string where, double wall)
         {
             DMesh3 sheet = where == "beside" ? Beside() : where == "through" ? Through() : Sheet(-1, -1, 2, 2, -0.1);
@@ -175,6 +175,23 @@ namespace geometry3Sharp.Tests
             Assert.StartsWith(MeshRobustRepair.SecondAnswerFills, r.ResultReason);
             Assert.Equal("", r.InputWrapReason);
             Assert.Equal("", r.NextStep);
+        }
+
+        // one that is less than a hundredth of the solid is filled and named (0.8 %; 1.6 % is refused), with an opening in its wall, too
+        [Theory]
+        [InlineData(0.4, false, true)] [InlineData(0.375, false, false)] [InlineData(0.4, true, true)] [InlineData(0.375, true, false)]
+        public void TinyHollowSpaceIsNamedNotRefused(double wall, bool open, bool taken)
+        {
+            DMesh3 inner = Cube(wall, true);
+            if (open)
+                inner.RemoveTriangle(0);
+            MeshRobustRepair r = Repair(Joined(Cube(0), inner, Beside()), 0.012);
+            if (taken) {
+                Clean(r);
+                Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface | MeshRobustRepair.Losses.UnclearHollowSpace, r.ResultLosses);
+                Assert.Equal(1, r.HollowSpacesFilled);
+            } else
+                Assert.StartsWith(MeshRobustRepair.SecondAnswerFills, r.ResultReason);
         }
 
         // the question about an inner shell that runs outward is asked of the file where the exact stages gave no result to ask

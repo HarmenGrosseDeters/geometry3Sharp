@@ -209,16 +209,19 @@ namespace gs
                 ResultReason = SecondAnswerEmpties;
                 return false;
             }
-            int hollows = hollows_filled_by(wrap.Mesh, reading, given);
+            double hollows = hollows_filled_by(wrap.Mesh, reading, given, out int filled);
             end_phase("hollows_check");
             if (CancelF())
                 return false;
-            if (hollows > 0) {
+            if (hollows > MaxSpaceFilledByWrap) {
                 ResultReason = SecondAnswerFills + (reason == "" ? "" : "; " + reason);
                 return false;
             }
             take_input_wrap(wrap, given, reason == "" ? InputWrapLostSurface : reason);
             WrapMissingVolumeShare = emptied;
+            HollowSpacesFilled = filled;
+            if (filled > 0)
+                ResultLosses |= Losses.UnclearHollowSpace;
             if (fileWrap.Closed)
                 ResultLosses |= Losses.OpenSpaceFilled;
             return true;
@@ -234,19 +237,24 @@ namespace gs
                 useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false;
         }
 
-        // What a wrap cannot reach is solid in it. An open sheet that goes through a hollow space hides it from the count, as the wall is then no longer one inside a closed body: so the closed parts are asked alone, too
-        int hollows_filled_by(DMesh3 wrap, DMesh3 reading, DMesh3 given)
+        // What a wrap cannot reach is solid in it: the share of its solid that is hollow in the file. Files of many bodies often have a tiny one that is stored inside out in another, eg a screw in a beam: such a share is
+        // named, not refused. An open sheet that goes through a hollow space hides it from the count, as the wall is then no longer one inside a closed body: so the closed parts are asked alone, too
+        double hollows_filled_by(DMesh3 wrap, DMesh3 reading, DMesh3 given, out int filled)
         {
-            int filled = 0;
+            filled = 0;
+            double share = 0, solid = Math.Abs(MeshMeasurements.VolumeArea(wrap, wrap.TriangleIndices(), wrap.GetVertex).x);
             foreach (DMesh3 m in new[] { reading, closed_parts(reading) }) {
                 if (m == null || MeshRobustRepairHollows.HasInnerShell(m) == false)
                     continue;
-                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(m, m == reading ? given : m, wrap, cancelF: CancelF);
-                filled = Math.Max(filled, counts.Filled - counts.Thin);
-                if (filled > 0 || counts.Cancelled)
+                double volume = MeshRobustRepairHollows.FilledVolume(m, m == reading ? given : m, wrap, out int count, CancelF);
+                if (CancelF())
+                    break;
+                filled = Math.Max(filled, count);
+                share = Math.Max(share, volume / solid);
+                if (share > MaxSpaceFilledByWrap)
                     break;
             }
-            return filled;
+            return share;
         }
         // the parts of m without an open edge, null if that is all of it or nothing
         static DMesh3 closed_parts(DMesh3 m)
