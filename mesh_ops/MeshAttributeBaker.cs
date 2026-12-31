@@ -583,6 +583,9 @@ namespace g3
                 highFaceNormals[tid] = MeshTangents.ComputeTriangleFaceNormal(a, b, c);
             }
 
+            // Built by the first texel whose closest source triangle faces away (the other threads wait for it).
+            var highNormalBounds = new Lazy<double[]>(() => highTree.BuildNormalBounds(highFaceNormals));
+
             double[]? highVertCurvature = null;
             if (wantCurvature) {
                 highVertCurvature = ComputeVertexMeanCurvature(highWork, highFaceNormals, cancel, cancelGate, ref cancelled);
@@ -935,7 +938,7 @@ namespace g3
                                 if (matchNormal == Vector3d.Zero)
                                     matchNormal = nLow;
                                 pbrHitTid = FindClosestSourceTriangle(
-                                    highWork, highTree, highFaceNormals, pLow, matchNormal, maxRayDistLocal, matchScale,
+                                    highWork, highTree, highFaceNormals, highNormalBounds, pLow, matchNormal, maxRayDistLocal, matchScale,
                                     out double hitDistLocal, out bool wrongSideWithSameFacingAlt);
                                 if (pbrHitTid != DMesh3.InvalidID) {
                                     bool hasCustomBary = false;
@@ -1169,7 +1172,7 @@ namespace g3
                                 }
 
                                 int pbrHitTid = FindClosestSourceTriangle(
-                                    highWork, highTree, highFaceNormals, pLow, matchNormal, secondSearchDistLocal, matchScale,
+                                    highWork, highTree, highFaceNormals, highNormalBounds, pLow, matchNormal, secondSearchDistLocal, matchScale,
                                     out _, out _);
                                 if (pbrHitTid == DMesh3.InvalidID)
                                     continue;

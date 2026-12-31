@@ -780,69 +780,11 @@ namespace g3
             return count;
         }
 
-        struct ClosestOrientationVisitor : DMeshAABBTree3.ITreeVisitor
-        {
-            public DMesh3 HighWork;
-            public Vector3d[] HighFaceNormals;
-            public Vector3d PLow;
-            public Vector3d NLow;
-            public double DTieSqr;
-            public int BestTid;
-            public double BestDistSqr;
-            public double BestDot;
-
-            public bool NextBox(ref AxisAlignedBox3d box, int depth)
-            {
-                return box.DistanceSquared(PLow) <= DTieSqr;
-            }
-
-            public void NextTriangle(int tid)
-            {
-                double dSqr = MeshQueries.TriDistanceSqr(HighWork, tid, PLow);
-                if (dSqr > DTieSqr)
-                    return;
-                double dot = HighFaceNormals[tid].Dot(NLow);
-                if (dot <= 0.0)
-                    return;
-                if (BestTid == DMesh3.InvalidID
-                    || dSqr < BestDistSqr
-                    || (dSqr == BestDistSqr && (dot > BestDot || (dot == BestDot && tid < BestTid)))) {
-                    BestTid = tid;
-                    BestDistSqr = dSqr;
-                    BestDot = dot;
-                }
-            }
-        }
-
-        struct SameFacingExistsVisitor : DMeshAABBTree3.ITreeVisitor
-        {
-            public DMesh3 HighWork;
-            public Vector3d[] HighFaceNormals;
-            public Vector3d PLow;
-            public Vector3d NLow;
-            public double MaxDistSqr;
-            public bool Found;
-
-            public bool NextBox(ref AxisAlignedBox3d box, int depth)
-            {
-                return !Found && box.DistanceSquared(PLow) <= MaxDistSqr;
-            }
-
-            public void NextTriangle(int tid)
-            {
-                if (Found)
-                    return;
-                if (MeshQueries.TriDistanceSqr(HighWork, tid, PLow) > MaxDistSqr)
-                    return;
-                if (HighFaceNormals[tid].Dot(NLow) > 0.0)
-                    Found = true;
-            }
-        }
-
         static int FindClosestSourceTriangle(
             DMesh3 highWork,
             DMeshAABBTree3 highTree,
             Vector3d[] highFaceNormals,
+            Lazy<double[]> highNormalBounds,
             Vector3d pLow,
             Vector3d nLow,
             double maxMatchDistLocal,
@@ -864,20 +806,11 @@ namespace g3
 
             double dTie = Math.Min(Math.Max(dMin * 1.05, dMin + 1e-4 * matchScale), maxMatchDistLocal);
             double dTieSqr = dTie < 1e150 ? dTie * dTie : double.MaxValue;
-            var visitor = new ClosestOrientationVisitor {
-                HighWork = highWork,
-                HighFaceNormals = highFaceNormals,
-                PLow = pLow,
-                NLow = nLow,
-                DTieSqr = dTieSqr,
-                BestTid = DMesh3.InvalidID,
-                BestDistSqr = double.MaxValue,
-                BestDot = double.NegativeInfinity
-            };
-            highTree.DoTraversal(ref visitor);
-            if (visitor.BestTid != DMesh3.InvalidID) {
-                hitDistLocal = Math.Sqrt(Math.Max(0.0, visitor.BestDistSqr));
-                return visitor.BestTid;
+            double[] normalBounds = highNormalBounds.Value;
+            int facingId = highTree.FindNearestFacingTriangle(pLow, nLow, highFaceNormals, normalBounds, dTieSqr, out double facingDistSqr);
+            if (facingId != DMesh3.InvalidID) {
+                hitDistLocal = Math.Sqrt(Math.Max(0.0, facingDistSqr));
+                return facingId;
             }
 
             // Never reject the closest match solely because source winding faces backwards,
@@ -885,16 +818,7 @@ namespace g3
             if (highFaceNormals[bestId].Dot(nLow) < 0.0) {
                 double altMaxDist = Math.Min(maxMatchDistLocal, 0.05 * matchScale);
                 double maxDistSqr = altMaxDist < 1e150 ? altMaxDist * altMaxDist : double.MaxValue;
-                var altVisitor = new SameFacingExistsVisitor {
-                    HighWork = highWork,
-                    HighFaceNormals = highFaceNormals,
-                    PLow = pLow,
-                    NLow = nLow,
-                    MaxDistSqr = maxDistSqr,
-                    Found = false
-                };
-                highTree.DoTraversal(ref altVisitor);
-                wrongSideWithSameFacingAlt = altVisitor.Found;
+                wrongSideWithSameFacingAlt = highTree.HasFacingTriangle(pLow, nLow, highFaceNormals, normalBounds, maxDistSqr);
             }
             hitDistLocal = dMin;
             return bestId;
