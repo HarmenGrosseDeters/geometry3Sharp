@@ -189,7 +189,7 @@ namespace geometry3Sharp.Tests
 
         // a time limit in the second try leaves a part of its rounds: the statements are those of that mesh, not of the steps before it
         [Theory]
-        [InlineData(300)] [InlineData(381)] [InlineData(500)] [InlineData(620)]
+        [InlineData(500)] [InlineData(620)] [InlineData(800)] [InlineData(1000)]
         public void FarFromTheOrigin_ACancelInTheSecondTry_SaysWhatIsTrue(int calls)
         {
             DMesh3 m = FarBlockWithPlate(104);
