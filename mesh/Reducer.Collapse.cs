@@ -373,6 +373,16 @@ namespace g3
                     retVal = ProcessResult.Ignored_CannotCollapse;
                     goto skip_to_end;
                 }
+                // (the distance checks and the check for self-intersections cost far more than the mesh's own tests of the neighbourhood,
+                // and what these refuse is not collapsed whatever the other checks say, #4171. Not where the answer would be "too far
+                // outside", which queues the edge again, nor while the step-back copy can still be taken before a refused collapse)
+                if (side == 0 && askMeshFirst && (MaxDeviation > 0 || SampleDeviation > 0 || checkSiHere)
+                    && (stepBackMesh != null || double.IsInfinity(stepBackLimit))
+                    && MeshAcceptsCollapse(mesh, iKeep, iCollapse) == false
+                    && !(collapse_to == -1 && too_far_outside(vWanted, vA, vB))) {
+                    ++RefusedByMeshFirst;
+                    goto skip_to_end;
+                }
                 if (volumeLimit < double.PositiveInfinity && collapse_changes_volume_too_far(sa, sb, vNewPos)) {
                     retVal = ProcessResult.Ignored_ExceedsDeviation;
                     goto skip_to_end;
