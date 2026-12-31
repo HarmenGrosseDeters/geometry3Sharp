@@ -19,7 +19,7 @@ namespace gs
         // NextStep: a wide opening, in diagonals of the input. (the repair closes smaller ones well, and the wrap makes a hollow body of a solid with one)
         internal const double WideOpeningShare = 0.05;
         // the reasons of a refusal that have nothing to do with openings: the next step would hide them. (not LostFarOpenPart: the wrap keeps an open part wherever it fits)
-        static readonly string[] OtherCauses = { ScaleNotFinite, OutsideRange, NoArea, HollowFilled, InsideOutPartLost, NestingAmbiguous, ScaleDisparity, LostFarPart, OpenSurfaceInput, OpenSurfaceLost };
+        static readonly string[] OtherCauses = { ScaleNotFinite, OutsideRange, NoArea, HollowFilled, SecondAnswerFills, SecondAnswerEmpties, SecondAnswerTooCoarse, SecondAnswerFails, InsideOutPartLost, NestingAmbiguous, ScaleDisparity, LostFarPart, OpenSurfaceInput, OpenSurfaceLost };
 
         // the last question, in the working frame, about the result that stands. losses: those that WrapInput = SurfaceFilesAndFailures asks for (without the single lost pieces found after it)
         string next_step(DMesh3 given, bool ok, Losses losses)

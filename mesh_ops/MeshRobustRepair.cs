@@ -1754,7 +1754,7 @@ namespace gs
         internal bool FinalInputSolidReused { get; private set; }
         internal bool FinalVolumeIoUReused { get; private set; }
         /// <summary> (tests) this instance still holds a tree that only the Apply() before needed </summary>
-        internal bool HoldsTrees { get { return inputSolid != null || rawReferenceSolid != null || resultTree != null || applyCache != null || readCopy != null; } }
+        internal bool HoldsTrees { get { return inputSolid != null || rawReferenceSolid != null || resultTree != null || applyCache != null || readCopy != null || fileWraps != null || closedByRepair != null; } }
 
         // the state of the mesh that the stages got: unchanged where Mesh still is the input
         int inputStamp;
