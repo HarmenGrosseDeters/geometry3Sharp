@@ -1,6 +1,6 @@
 # Alpha wrap: facets near the input are not refined
 
-Internal option `MeshAlphaWrap.SkipNearFacets`, off (#4708). Code: `MeshAlphaWrap.NearFacets.cs`, `AlphaWrapOracle.NearFacets.cs`. The wrap is that of
+Internal option `MeshAlphaWrap.SkipNearFacets`, off (#4708). Code: `MeshAlphaWrap.SkipNearFacets.cs`, `AlphaWrapOracle.NearFacets.cs`. The wrap is that of
 Portaneri et al. 2022 ([paper notes](ALPHA_WRAP_PAPER_NOTES.md)); the rule is our own addition, no source.
 
 ## 1. Why
