@@ -150,7 +150,6 @@ namespace g3
             List<long> joins = PerPatchOpenWinding && TracedOpenWinding == false && ExactWinding != null && any_generalized() ? new List<long>() : null;
             safeSurfaceEdges = TracedSurfaceCarry && TracedOpenWinding && arr.CulledCount == 0 && ExactWinding != null && any_generalized() ? new byte[3 * n] : null;
             join_pieces(output, stack, representative, keepNonRepStacks, edgeKeys, edgeTri, parent, joins);
-            Func<int, int> find = (x) => find_root(parent, x);
 
             steps.LapMicroseconds("classification.patches");
             // winding numbers in front of each patch, sparse (the nonzero ones, as pairs mesh, winding number):
@@ -189,17 +188,46 @@ namespace g3
                     windingTrees[openMeshes[k]] = built[k];
             steps.LapMicroseconds("classification.prep");
             var closedTree = hasClosedMesh ? new TriangleBoxTree(closedBoxes) : null;
-            var patchWinding = new int[n][];
-            var firsts = new List<int>();
+            // Compact join_pieces forest in-place into dense patch ids piecePatch[i] in [0, firsts.Count) for
+            // representative pieces (-1 otherwise), preserving exact firsts order (#4570).
+            // ExactMeshEdgeGroups.Union links larger ids under smaller ids (0 <= parent[i] <= i), so one forward
+            // pass flattens every node to its root r <= i.
             for (int i = 0; i < n; ++i) {
-                if (representative[i] == false)
-                    continue;
-                int root = find(i);
-                if (patchWinding[root] == null) {
-                    patchWinding[root] = noWinding;
-                    firsts.Add(i);
+                int p = parent[i];
+                if (p != i)
+                    parent[i] = parent[p];
+            }
+            var firsts = new List<int>();
+            // Pass 2: encode root r's assigned patch id as -(pid + 2) (or -1 if no representative piece seen yet).
+            for (int i = 0; i < n; ++i) {
+                int r = parent[i];
+                if (r == i) {
+                    if (representative[i]) {
+                        int pid = firsts.Count;
+                        firsts.Add(i);
+                        parent[i] = -(pid + 2);
+                    } else {
+                        parent[i] = -1;
+                    }
+                } else if (representative[i] == false) {
+                    parent[i] = -1;
+                } else {
+                    int pr = parent[r];
+                    if (pr == -1) {
+                        int pid = firsts.Count;
+                        firsts.Add(i);
+                        pr = -(pid + 2);
+                        parent[r] = pr;
+                    }
+                    parent[i] = pr;
                 }
             }
+            for (int i = 0; i < n; ++i)
+                parent[i] = representative[i] ? -(parent[i] + 2) : -1;
+            int[] piecePatch = parent;
+            var patchWinding = new int[firsts.Count][];
+            for (int k = 0; k < firsts.Count; ++k)
+                patchWinding[k] = noWinding;
             Patches = firsts.Count;
             PatchesReadyForTests?.Invoke();
             steps.LapMicroseconds("classification.firsts");
@@ -209,7 +237,7 @@ namespace g3
             // (Cancellation: the loops skip their work, and classify returns before the winding numbers are read; Compute
             // then stops)
             // (#2409 lever 3: when no mesh uses exact closed winding, patch_winding filters out every candidate and
-            // returns an empty array, while patchWinding[root] is already initialized to noWinding above.)
+            // returns an empty array, while patchWinding[k] is already initialized to noWinding above.)
             if (hasClosedMesh) {
                 bool cellGraphFits = nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
                     && openMeshes.Count == 0 && sheetRole == null && CoverMesh == null;
@@ -219,14 +247,14 @@ namespace g3
                 }
                 if (cellGraphFits && arr.CulledCount == 0) {     // (the cell graph needs every wall)
                     UsedCellGraph = true;
-                    classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
+                    classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, firsts, patchWinding, closedTree, noOpen, nm);
                     PatchWindingEvaluated = CellGraphAnchorRays;
                 } else {
                     gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
                         if (Cancellation.IsCancellationRequested)
                             return;
                         int i = firsts[k];
-                        patchWinding[find_const(parent, i)] = patch_winding(i, stack[i], closedTree, noOpen, candidates);
+                        patchWinding[k] = patch_winding(i, stack[i], closedTree, noOpen, candidates);
                     });
                     if (Cancellation.IsCancellationRequested == false)
                         PatchWindingEvaluated = firsts.Count;
@@ -247,7 +275,7 @@ namespace g3
                 openWinding = new int[n][];
                 // (L1 only without L2: with L2 every piece costs a boundary sum and short tests, and the direct evaluation of
                 // each patch's first piece that L1 needs costs more than the sums it saves)
-                PatchOpen po = PerPatchOpenWinding && TracedOpenWinding == false && antipodalSegments.Count > 0 ? open_winding_per_patch(firsts, stack, openMeshes, parent, representative, joins) : null;
+                PatchOpen po = PerPatchOpenWinding && TracedOpenWinding == false && antipodalSegments.Count > 0 ? open_winding_per_patch(firsts, stack, openMeshes, piecePatch, representative, joins) : null;
                 // (L2: the other pieces of the Antipodal meshes by carried rays, trace_open_winding)
                 Traced tr = TracedOpenWinding && antipodalSegments.Count > 0 && Cancellation.IsCancellationRequested == false
                     ? trace_open_winding(openMeshes, stack, representative, po) : null;
@@ -266,7 +294,7 @@ namespace g3
             // the sheets: the label of the cell in front of and behind each piece (the cells of the first mesh that the sheet cuts)
             sbyte[][] sheetFront = null, sheetBack = null;
             if (sheetRole != null) {
-                label_sheets(output, stack, representative, find, patchWinding, out sheetFront, out sheetBack);
+                label_sheets(output, stack, representative, piecePatch, patchWinding, out sheetFront, out sheetBack);
                 steps.LapMicroseconds("classification.sheets");
                 if (SheetReason != SheetRefusal.None)
                     return;
@@ -330,7 +358,7 @@ namespace g3
                 if (representative[i] == false)
                     continue;
                 var ot = output[i];
-                int[] w = patchWinding[find(i)];
+                int[] w = patchWinding[piecePatch[i]];
                 for (int k = 0; k < w.Length; k += 2)
                     add(w[k], w[k + 1]);
                 if (openWinding != null) {
@@ -443,7 +471,7 @@ namespace g3
         // are the included pieces; ExactMeshCells joins their sides around the edges into local cells; the sheet's pieces mark the cell in front
         // of them 0 and the one behind them 1. Where that fails, SheetReason and the witness fields are set.
         [MethodImpl(JitHints.Optimize)]
-        void label_sheets(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative, Func<int, int> find, int[][] patchWinding,
+        void label_sheets(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative, int[] piecePatch, int[][] patchWinding,
             out sbyte[][] front, out sbyte[][] back)
         {
             int n = output.Count, nm = arr.Meshes.Count;
@@ -455,7 +483,7 @@ namespace g3
             for (int i = 0; i < n; ++i) {
                 if (representative[i] == false)
                     continue;
-                int[] w = patchWinding[find(i)];
+                int[] w = patchWinding[piecePatch[i]];
                 int f = 0;
                 for (int k = 0; k < w.Length; k += 2)
                     if (w[k] == 0)
@@ -966,15 +994,6 @@ namespace g3
         }
 
         static readonly int[] noWinding = new int[0];
-
-        // the root of x in the union-find forest parent, without changing it (thread-safe for reading)
-        [MethodImpl(JitHints.Optimize)]
-        static int find_const(int[] parent, int x)
-        {
-            while (parent[x] != x)
-                x = parent[x];
-            return x;
-        }
 
         // (#3507) the plane sides of the rays of 64 patches spread over firsts, scaled to all patches, against
         // CullDropSidesPerPiece per piece of the culled arrangement plus per triangle and box pair that the cull left out

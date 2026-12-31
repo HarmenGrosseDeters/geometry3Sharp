@@ -241,5 +241,108 @@ namespace geometry3Sharp.Tests
             Assert.False(walkOn.Arrangement.HasActiveCoplanarPlanes);
             Assert.Equal(HashMesh(walkOff.Result), HashMesh(walkOn.Result));
         }
+
+        [Fact]
+        public void Way3_PatchIndexedDeltasAndWinding_AllPathsMatch()
+        {
+            // (a) Multi-patch closed boolean: CellGraph vs per-patch, 1t vs 4t (kills PM1, PM2, PM3).
+            DMesh3 a = MakeBox(0, 0, 0, 2, 2, 2);
+            DMesh3 b = MakeBox(0.8, 0.3, -0.2, 2.8, 1.7, 1.4);
+            DMesh3 c = MakeBox(0.2, 0.8, 0.5, 1.4, 2.5, 2.4);
+            var perPatch = new ExactMeshBoolean(new[] { a, b, c }, ExactMeshBoolean.Operations.Union) {
+                CellGraphMinMeshes = int.MaxValue
+            };
+            Assert.True(perPatch.Compute(), perPatch.Error);
+            string refHash = HashMesh(perPatch.Result);
+            foreach (int threads in new[] { 1, 4 }) {
+                bool prevSerial = gParallel.SerialOnThisThread;
+                int prevMax = gParallel.MaxThreadsOnThisThread;
+                try {
+                    gParallel.SerialOnThisThread = (threads == 1);
+                    gParallel.MaxThreadsOnThisThread = threads;
+                    var cellGraph = new ExactMeshBoolean(new[] { a, b, c }, ExactMeshBoolean.Operations.Union) {
+                        CellGraphMinMeshes = 2,
+                        CellGraphMinPatches = 1
+                    };
+                    Assert.True(cellGraph.Compute(), cellGraph.Error);
+                    Assert.True(cellGraph.UsedCellGraph);
+                    Assert.Equal(refHash, HashMesh(cellGraph.Result));
+                } finally {
+                    gParallel.SerialOnThisThread = prevSerial;
+                    gParallel.MaxThreadsOnThisThread = prevMax;
+                }
+            }
+
+            // (a2) Coplanar 3-box CellGraph scene with non-null stack deltas (kills PM1).
+            DMesh3 ca = MakeBox(0, 0, 0, 2, 2, 2);
+            DMesh3 cb = MakeBox(0.5, 0.5, 0, 2.5, 1.5, 2);
+            DMesh3 cc = Reversed(MakeBox(0, 0, 0, 1.2, 2, 2));
+            var copPp = new ExactMeshBoolean(new[] { ca, cb, cc }, ExactMeshBoolean.Operations.Union) {
+                CellGraphMinMeshes = int.MaxValue
+            };
+            var copCg = new ExactMeshBoolean(new[] { ca, cb, cc }, ExactMeshBoolean.Operations.Union) {
+                CellGraphMinMeshes = 2,
+                CellGraphMinPatches = 1
+            };
+            Assert.True(copPp.Compute(), copPp.Error);
+            Assert.True(copCg.Compute(), copCg.Error);
+            Assert.True(copCg.UsedCellGraph);
+            Assert.Equal(HashMesh(copPp.Result), HashMesh(copCg.Result));
+
+            // (b) Sheet cut (exercises label_sheets with piecePatch).
+            var sheet = new DMesh3();
+            int v0 = sheet.AppendVertex(new Vector3d(-1, -1, 1.0));
+            int v1 = sheet.AppendVertex(new Vector3d(3, -1, 1.0));
+            int v2 = sheet.AppendVertex(new Vector3d(3, 3, 1.0));
+            int v3 = sheet.AppendVertex(new Vector3d(-1, 3, 1.0));
+            sheet.AppendTriangle(v0, v1, v2);
+            sheet.AppendTriangle(v0, v2, v3);
+            var sheetOp = new ExactMeshBoolean(new[] { a, sheet }, ExactMeshBoolean.Operations.Difference) {
+                Roles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet }
+            };
+            Assert.True(sheetOp.Compute(), sheetOp.Error);
+            Assert.True(sheetOp.Result.TriangleCount > 0);
+            Assert.InRange(Math.Abs(MeshMeasurements.VolumeArea(sheetOp.Result, sheetOp.Result.TriangleIndices(), sheetOp.Result.GetVertex).x), 3.9, 4.1);
+
+            // (c) Open-mesh per-patch (exercises open_winding_per_patch with piecePatch).
+            DMesh3 oa = MakeOpenBox(0, 0, 0, 2, 2, 2);
+            var opPerPatch = new ExactMeshBoolean(oa, b, ExactMeshBoolean.Operations.Union) {
+                AllowOpenMeshes = true,
+                PerPatchOpenWinding = true,
+                TracedOpenWinding = false
+            };
+            var opPerPiece = new ExactMeshBoolean(oa, b, ExactMeshBoolean.Operations.Union) {
+                AllowOpenMeshes = true,
+                PerPatchOpenWinding = false,
+                TracedOpenWinding = false
+            };
+            Assert.True(opPerPatch.Compute(), opPerPatch.Error);
+            Assert.True(opPerPiece.Compute(), opPerPiece.Error);
+            Assert.Equal(HashMesh(opPerPiece.Result), HashMesh(opPerPatch.Result));
+
+            // (d) Inside-out refusal with partially overlapping inverted box.
+            DMesh3 inv = Reversed(MakeBox(1.5, 0.5, 0.5, 3.0, 1.5, 1.5));
+            var io = new ExactMeshBoolean(a, inv, ExactMeshBoolean.Operations.Union) {
+                RefuseInsideOutInputs = true
+            };
+            Assert.False(io.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.InsideOutInput, io.Status);
+
+            // (e) Doubled mesh with RecordStacks = true (exercises non-rep + rep pieces sharing a patch class).
+            DMesh3 dupA = MakeBox(0, 0, 0, 2, 2, 2);
+            DMesh3 dupB = MakeBox(0, 0, 0, 2, 2, 2);
+            var dupCg = new ExactMeshBoolean(dupA, dupB, ExactMeshBoolean.Operations.Union) {
+                RecordStacks = true,
+                CellGraphMinMeshes = 2,
+                CellGraphMinPatches = 1
+            };
+            var dupPp = new ExactMeshBoolean(dupA, dupB, ExactMeshBoolean.Operations.Union) {
+                RecordStacks = true,
+                CellGraphMinMeshes = int.MaxValue
+            };
+            Assert.True(dupCg.Compute(), dupCg.Error);
+            Assert.True(dupPp.Compute(), dupPp.Error);
+            Assert.Equal(HashMesh(dupPp.Result), HashMesh(dupCg.Result));
+        }
     }
 }
