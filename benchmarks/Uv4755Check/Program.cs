@@ -18,6 +18,7 @@ class Program
         DMesh3 mesh = builder.Meshes[0];
         for (int i = 1; i < builder.Meshes.Count; ++i)
             MeshEditor.Append(mesh, builder.Meshes[i]);
+        new gs.MergeCoincidentEdges(mesh) { MergeDistance = 0 }.Apply();
         return mesh;
     }
 

@@ -90,16 +90,16 @@ elif shard == "fail_scan":
         if not dest:
             continue
         st = run_tool(new_dll, ["stats", dest], timeout=60)
-        if not st.get("ok") or st.get("tris", 0) > 100000:
+        if not st.get("ok") or st.get("tris", 0) > 400000:
             safe_unlink(dest)
             continue
         scanned += 1
-        m_res = run_tool(master_dll, ["run", f"{idx:04d}_{r['file_id'][:8]}", dest], timeout=90)
+        m_res = run_tool(master_dll, ["run", f"{idx:04d}_{r['file_id'][:8]}", dest], timeout=120)
         mc_str = str(m_res.get("max_last_resort_conf", "0"))
         mc_val = float("inf") if mc_str == "Inf" else float(mc_str)
         is_bad = (
             m_res.get("status") == "Failed"
-            or (m_res.get("read_ok") and m_res.get("status") not in (None, "Timeout") and m_res.get("coverage", 1.0) < 0.02)
+            or (m_res.get("read_ok") and m_res.get("status") not in (None, "Timeout") and (m_res.get("coverage", 1.0) < 0.02 or m_res.get("ov", 0) > 0 or m_res.get("inv", 0) > 0 or m_res.get("col", 0) > 0))
             or mc_val > 1e4
         )
         print(f"[fail_scan] row={idx} tris={st.get('tris')} status={m_res.get('status')} cov={m_res.get('coverage')} lr_conf={mc_str} bad={is_bad}", flush=True)
@@ -132,7 +132,7 @@ elif shard == "unseen8_check":
         if not dest:
             results.append({"shard": shard, "row": idx, "file_id": r["file_id"], "fetch_failed": True})
             continue
-        run_pair(idx, r["file_id"], dest, timeout=300)
+        run_pair(idx, r["file_id"], dest, timeout=240)
         safe_unlink(dest)
 
 elif shard in ("fail_large_a", "fail_large_b"):
