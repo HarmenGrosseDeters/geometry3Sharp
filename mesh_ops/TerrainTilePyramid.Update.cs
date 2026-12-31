@@ -31,7 +31,7 @@ namespace gs
         /// <summary> Coordinates <c>(tileX, tileY, level)</c> of every tile whose <see cref="TerrainTile.SurfaceMesh"/> was rebuilt, sorted deterministically by <c>(level, tileY, tileX)</c>. </summary>
         public IReadOnlyList<Index3i> RebuiltTileCoords { get; }
         /// <summary>
-        /// Coordinates <c>(tileX, tileY, level)</c> of every tile whose <see cref="TerrainTile.MeshWithWalls"/> changed
+        /// Coordinates <c>(tileX, tileY, level)</c> of every tile whose <see cref="TerrainTile.MeshWithWalls"/> was rebuilt
         /// (including wall-only neighbours and tiles that became empty due to <c>NoData</c>), sorted deterministically by
         /// <c>(level, tileY, tileX)</c>. Always satisfies <c>RebuiltWallTileCoords.Count == RebuiltWallMeshes</c>.
         /// </summary>

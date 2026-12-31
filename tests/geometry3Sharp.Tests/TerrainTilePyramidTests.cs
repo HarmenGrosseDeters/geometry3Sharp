@@ -1998,23 +1998,24 @@ namespace geometry3Sharp.Tests
             Assert.Contains(new Index3i(0, 0, 0), rUnion.RebuiltTileCoords);
             AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
 
-            // (b) CancelF throws during dig A -> old pyramid intact, pending box A still merged into dig B.
+            // (b) CancelF throws during lower-left dig A -> InvalidInput leaves box intact, then upper-right dig B expands cMaxI/cMaxJ.
             ulong h1 = HashFullState(p);
-            for (int j = 36; j <= 38; ++j)
-                for (int i = 36; i <= 38; ++i)
-                    g[i, j] -= 3.0;
-            p.CancelF = () => throw new InvalidOperationException("boom");
-            Assert.Throws<InvalidOperationException>(() => p.UpdateRegion(36, 36, 38, 38));
-            Assert.Equal(h1, HashFullState(p));
-
-            p.CancelF = null;
             for (int j = 5; j <= 6; ++j)
                 for (int i = 5; i <= 6; ++i)
                     g[i, j] -= 1.0;
-            TerrainTileUpdateResult rAfterThrow = p.UpdateRegion(5, 5, 6, 6);
+            p.CancelF = () => throw new InvalidOperationException("boom");
+            Assert.Throws<InvalidOperationException>(() => p.UpdateRegion(5, 5, 6, 6));
+            Assert.Equal(h1, HashFullState(p));
+            p.CancelF = null;
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(5, 0, 4, 5).Status);
+
+            for (int j = 36; j <= 38; ++j)
+                for (int i = 36; i <= 38; ++i)
+                    g[i, j] -= 3.0;
+            TerrainTileUpdateResult rAfterThrow = p.UpdateRegion(36, 36, 38, 38);
             Assert.Equal(TerrainTilePyramidStatus.Ok, rAfterThrow.Status);
-            Assert.Contains(new Index3i(2, 2, 0), rAfterThrow.RebuiltTileCoords);
             Assert.Contains(new Index3i(0, 0, 0), rAfterThrow.RebuiltTileCoords);
+            Assert.Contains(new Index3i(2, 2, 0), rAfterThrow.RebuiltTileCoords);
             AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
 
             // (c) Disjoint world box after cancel still processes pending box and matches full Compute.
@@ -2085,6 +2086,20 @@ namespace geometry3Sharp.Tests
             Assert.Contains(new Index3i(0, 0, 0), rDrop.RebuiltWallTileCoords);
             Assert.Equal(rDrop.RebuiltWallMeshes, rDrop.RebuiltWallTileCoords.Count);
             AssertBitIdenticalToFullRebuild(pDrop, gDrop, 16, 1, 0.1);
+
+            // Mirror on east tile (1,0) so west tile (0,0) is wallDirty-only: verifies canonical (level, tileY, tileX) order.
+            var gEast = new HeightGrid(new double[33 * 17], 33, 17, 0, 0, 1.0);
+            gEast[16, 8] = -5.0;
+            gEast[17, 8] = double.NaN;
+            TerrainTilePyramid pEast = Run(gEast, tileSize: 16, levels: 2, eps: 0.1);
+            gEast[17, 8] = 2.0;
+            TerrainTileUpdateResult rEast = pEast.UpdateRegion(17, 8, 17, 8);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rEast.Status);
+            Assert.True(rEast.SharedDatumChanged);
+            Assert.Equal(0, rEast.ChangedSeams);
+            Assert.Equal(new[] { new Index3i(1, 0, 0), new Index3i(1, 0, 1) }, rEast.RebuiltTileCoords);
+            Assert.Equal(new[] { new Index3i(0, 0, 0), new Index3i(1, 0, 0), new Index3i(0, 0, 1), new Index3i(1, 0, 1) }, rEast.RebuiltWallTileCoords);
+            AssertBitIdenticalToFullRebuild(pEast, gEast, 16, 2, 0.1);
         }
 
         [Fact]
