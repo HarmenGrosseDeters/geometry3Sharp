@@ -545,20 +545,22 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Volume(repair.Mesh) / 0.002, 0.999, 1.001);
         }
 
-        // two loose flat discs inside a box, whole or torn: a strip between their rims would make a plate whose volume is counted a second time
+        // two loose flat discs of n corners inside a box, whole or torn: a strip between their rims would make a plate whose volume is counted a second time
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void LooseSheetsInsideASolid_AreNotJoined(bool torn)
+        [InlineData(4, false)]
+        [InlineData(4, true)]
+        [InlineData(8, false)]
+        [InlineData(8, true)]
+        public void LooseSheetsInsideASolid_AreNotJoined(int n, bool torn)
         {
             var m = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One * 5) }.Generate().MakeDMesh();
             if (torn)
                 m.RemoveTriangle(m.TriangleIndices().First());
             foreach ((double z, double turn, bool up) in new[] { (0.0, 0.0, false), (0.01, 0.01, true) }) {
                 int c = m.AppendVertex(new Vector3d(0, 0, z));
-                int[] ids = Enumerable.Range(0, 8).Select(i => m.AppendVertex(new Vector3d(Math.Cos(Math.PI * (i + turn) / 4), Math.Sin(Math.PI * (i + turn) / 4), z))).ToArray();
-                for (int i = 0; i < 8; ++i)
-                    Assert.True(m.AppendTriangle(c, ids[up ? i : (i + 1) % 8], ids[up ? (i + 1) % 8 : i]) >= 0);
+                int[] ids = Enumerable.Range(0, n).Select(i => m.AppendVertex(new Vector3d(Math.Cos(2 * Math.PI * (i + turn) / n), Math.Sin(2 * Math.PI * (i + turn) / n), z))).ToArray();
+                for (int i = 0; i < n; ++i)
+                    Assert.True(m.AppendTriangle(c, ids[up ? i : (i + 1) % n], ids[up ? (i + 1) % n : i]) >= 0);
             }
             var repair = new MeshAutoRepair(m);
             Assert.True(repair.Apply());
