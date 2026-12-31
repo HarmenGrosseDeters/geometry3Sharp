@@ -177,7 +177,7 @@ namespace gs
         public bool SelfIntersectionFree;
         /// <summary>
         /// Result and the offset surface are within BandTolerance of each other, proven both ways: BandDeviation &lt;= BandTolerance (Result is near the offset) and
-        /// SurfaceComplete (no part of the offset is missing in Result, except as MissingThinPoints says); and Result does not cross itself (SelfIntersectionFree). If false on a Success, turn on RefineUncertified and FallbackToFinerCell (off by default; RefineMissingSurface is on)
+        /// SurfaceComplete (no part of the offset is missing in Result, except as MissingThinPoints says); and Result does not cross itself (SelfIntersectionFree). If false on a Success: where UncertifiedTriangles is above 0, turn on RefineUncertified and FallbackToFinerCell (off by default); where SurfaceComplete is false, raise MaxMissingRefineCells or use a smaller cell and compare MissingBound
         /// </summary>
         public bool BandCertified;
         /// <summary> proven: |sd(x) - Distance| &lt;= BandDeviation for every point x of Result, in mesh units </summary>
@@ -271,7 +271,7 @@ namespace gs
 
         /// <summary> (tests) true: the first attempt counts as having broken on the way back and no later attempt is free and refined, so the first attempt's result is restored (Snapshot) </summary>
         internal bool ForceRetryForTests;
-        bool suppressRefine, suppressMissing;
+        bool suppressRefine, suppressMissing, suppressSteps;
         bool bandWithin;            // BandDeviation <= BandTolerance: the band side of BandCertified
 
         /// <summary> (tests) fine cells (sign change on a fine cell) of the last refinement round tried, by RefineUncertified </summary>
@@ -291,6 +291,7 @@ namespace gs
             try {
                 Error = "";
                 failedWith = Status.Success;
+                suppressRefine = suppressMissing = suppressSteps = false;      // (an exception of CancelF can have left one set)
                 bool ok = compute_all();
                 if (!ok)
                     Error = failedWith == ResultStatus && failedBecause != null ? failedBecause : describe(ResultStatus);
@@ -346,7 +347,7 @@ namespace gs
                 CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF,
-                RefineUncertified = RefineUncertified, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells };
+                RefineUncertified = RefineUncertified, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells, GradedRounds = GradedRounds };
             CoarserCellTried = true;
             bool okc = o.Compute();
             CoarserCellStatus = o.ResultStatus;
@@ -378,7 +379,7 @@ namespace gs
                 ReadOneSide = false,
                 CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxCellRefinements = MaxCellRefinements,
-                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells };
+                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells, GradedRounds = GradedRounds };
             FinerCellTried = true;
             bool okf = o.Compute();
             FinerCellStatus = o.ResultStatus;
@@ -471,7 +472,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedLargerCells = false; UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; RoundsForeseen = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedLargerCells = false; UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; GradedSteps = 0; RoundsForeseen = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
         }
 
         bool compute_once()
@@ -882,7 +883,7 @@ namespace gs
                 wayBack = Math.Sqrt(3) * Pow2(Exponent(m) - 52);
             }
             // (the result before the repair of missing surface)
-            DMesh3 before = result; double beforeDev = dev; int beforeUnc = unc; bool beforeFree = SelfIntersectionFree; Cover beforeCover = null;
+            DMesh3 before = result; double beforeDev = dev; int beforeUnc = unc; bool beforeFree = SelfIntersectionFree; Cover beforeCover = null; List<Vector3i> regionBefore = region;
             if (CheckMissingSurface) {
                 double near = Math.Max(0.5 * tol, tol - wayBack);
                 Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF);
@@ -900,6 +901,24 @@ namespace gs
             }
 
             bool ok = way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
+            if (wayBackBroke && MissingRefineFactor > 1 && GradedSteps > 0 && !CancelF()) {
+                // (broken with the finer cells of the steps: the rounds that cut everything again have other triangles, so they are tried on this grid before another one)
+                var steps = new Snapshot(this);
+                DMesh3 result2 = before; double dev2 = beforeDev; int unc2 = beforeUnc; Cover cover2 = beforeCover; List<Vector3i> region2 = regionBefore;
+                double near = Math.Max(0.5 * tol, tol - wayBack);
+                SelfIntersectionFree = beforeFree; MissingRefineFactor = 1; RefineRejectReason = ""; missingRefineCells = 0; missingWork = new_missing_work(); localBase.Misfit.Clear();
+                suppressSteps = true;
+                repair_missing(dcLast, localBase, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, h, tol, near, ref result2, ref cover2, ref region2, ref dev2, ref unc2);
+                suppressSteps = false;
+                phase("refinemissing");
+                if (MissingRefineFactor > 1) {
+                    if (CancelF()) RefineRejectReason = Cut;
+                    set_cover(cover2, cover2.Thin, result2, h, wayBack, tol, sInv);
+                    wayBackBroke = false;
+                    ok = way_back(result2, dev2, unc2, wayBack, tol, refPt, sInv, recentred, phase);
+                } else
+                    steps.Restore(this);
+            }
             if (wayBackBroke && MissingRefineFactor > 1) {
                 // (broken with the finer cells: the result without them, for compute_attempts)
                 var with = new Snapshot(this);
@@ -950,11 +969,21 @@ namespace gs
             // owed: cover is that of the result before cells became small (LargerCells): a round that is kept checks what changed, else it is checked here
             string reasonBefore = RefineRejectReason;
             if (at_limit(reasonBefore)) RefineRejectReason = "";      // (that of RefineUncertified: it does not end this repair)
+            int from = Math.Max(2, 1 << RefineRounds);
+            if (GradedRounds && !suppressSteps && !largerPath && !owed && local != null && LocalRefinement) {
+                bool done = repair_graded(dc, local, nodeValue, origin, hGrid, contour, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc);
+                if (done) {
+                    if (RefineRejectReason == "" && at_limit(reasonBefore)) RefineRejectReason = reasonBefore;
+                    return;
+                }
+                RefineRejectReason = "";
+                from = Math.Max(from, MissingRefineFactor);
+            }
             var badCells = new List<Vector3i>();
             var again = new RejectedCells(cell_at(mesh.CachedBounds.Max + Math.Abs(d) * Vector3d.One, origin, hGrid));
             MissingRound last = null;        // (the round before)
             MissingRound finest = null;      // (the round at the finest cells, if it is kept)
-            for (int F = Math.Max(2, 1 << RefineRounds); F <= FinestRound && cover.Bound > near && !CancelF(); F *= 2) {
+            for (int F = from; F <= FinestRound && cover.Bound > near && !CancelF(); F *= 2) {
                 List<Vector3i> region2 = region; double dev2 = dev; int unc2 = unc;
                 Func<Vector3d, bool> nearby = null; bool free2 = SelfIntersectionFree;
                 var round = new MissingRound();
