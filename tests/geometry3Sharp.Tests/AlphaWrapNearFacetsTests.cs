@@ -262,6 +262,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(218, 2)]
         [InlineData(293, 6)]
+        [InlineData(57, 8)]      // needs the test of the old edge's middle
         public void Fit_LeavesNoPlaceOfTheInputUncovered(int seed, int count)
         {
             var r = new Random(seed);
@@ -293,6 +294,43 @@ namespace geometry3Sharp.Tests
             var off = new MeshAlphaWrap(m) { Alpha = 2, Offset = 0.07, SkipNearFacets = true, RefineMinAngleDegrees = 0 };
             Assert.True(off.Compute(), off.Error);
             Assert.True(w.Result.TriangleCount < 1.25 * off.Result.TriangleCount, $"{w.Result.TriangleCount} with the angle pass, {off.Result.TriangleCount} without");
+        }
+
+        // a shallow groove: every facet is near, but its middle is farther from the input than any vertex. The bound has to hold it
+        [Fact]
+        public void ResultDistanceBound_HoldsInsideNearTriangles()
+        {
+            const double alpha = 2, offset = 0.2;
+            var poly = new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(20, 0), new Vector2d(20, 10), new Vector2d(10.6, 10), new Vector2d(10, 9.85), new Vector2d(9.4, 10), new Vector2d(0, 10) });
+            DMesh3 m = new TriangulatedPolygonGenerator { Polygon = new GeneralPolygon2d(poly) }.Generate().MakeDMesh();
+            new MeshExtrudeMesh(m) { ExtrudedPositionF = (v, n, i) => v + new Vector3d(0, 0, 20) }.Extrude();
+            MeshAlphaWrap w = Wrap(m, alpha, offset, true);
+            var tree = new DMeshAABBTree3(m, true);
+            double farthest = 0;
+            foreach (int tid in w.Result.TriangleIndices()) {
+                Index3i t = w.Result.GetTriangle(tid);
+                for (int i = 0; i <= 20; ++i)
+                    for (int j = 0; i + j <= 20; ++j) {
+                        Vector3d p = (i * w.Result.GetVertex(t.a) + j * w.Result.GetVertex(t.b) + (20 - i - j) * w.Result.GetVertex(t.c)) / 20;
+                        tree.FindNearestTriangle(p, out double sq);
+                        farthest = Math.Max(farthest, Math.Sqrt(sq));
+                    }
+            }
+            Assert.True(farthest > 1.2 * offset, $"the groove does not test the bound: {farthest / offset} offsets");
+            Assert.True(farthest <= w.ResultDistanceBound * (1 + 1e-9), $"{farthest} from the input, bound {w.ResultDistanceBound}");
+        }
+
+        // out of splits: the answer has to be "beyond", else an opening could be lost
+        [Fact]
+        public void FacetReachesBeyond_OutOfSplits_CountsAsBeyond()
+        {
+            var grid = new List<Vector3d>();
+            for (int i = 0; i <= 20; ++i) for (int j = 0; j <= 20; ++j) grid.Add(new Vector3d(0.1 * i, 0.1 * j, 0));
+            var points = new AlphaWrapOracle(new List<Vector3d>(), grid);
+            int na = -1, nb = -1, nc = -1;
+            // (the farthest place between the points is 0.070711 away: no point is beyond 0.0708, but showing it takes many splits)
+            Assert.True(points.FacetReachesBeyond(new Vector3d(0.1, 0.1, 0), new Vector3d(1.9, 0.2, 0), new Vector3d(0.3, 1.8, 0), 0.0708, out bool limit, ref na, ref nb, ref nc));
+            Assert.True(limit);
         }
     }
 }

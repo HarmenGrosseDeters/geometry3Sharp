@@ -29,7 +29,8 @@ either Φ(f) ≤ α or f is near.
   spare meets it. ∎
 
 Limits of the argument, the same without the option: a facet at a corner of the box, for which the paper takes the box loose enough; and `PullPinchPoints` (opt-in), whose vertices lie up to
-2 δ from the input, so the ball has to have radius α + 2 δ there.
+2 δ from the input, so the ball has to have radius α + 2 δ there. Nor does it cover a run that ends at the point limit, or a gate that stays because its Steiner point
+was rejected (too close to a vertex).
 
 What the claim does not say: a ball of radius between α and α + δ may be let in or not, with and without the option, and the two can differ there. Larger facets across
 a long slot have larger empty balls, so long slots open with the option from about 1.4 α of width and without it from about 1.7 α (sweep at α = 30 δ). No slot or
