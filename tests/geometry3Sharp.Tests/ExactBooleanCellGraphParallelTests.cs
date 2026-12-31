@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Security.Cryptography;
+using System.Threading;
 using Xunit;
 using g3;
 
@@ -475,6 +478,365 @@ namespace geometry3Sharp.Tests
                         Assert.Equal(refOrder.Direction[k], sc.DirSign[k]);
                     }
                 }
+            }
+        }
+
+        static DMesh3 MakeGridBox(double x0, double y0, double z0, double x1, double y1, double z1, int edgeVerts = 4)
+        {
+            var box = new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1));
+            return new GridBox3Generator { Box = new Box3d(box), EdgeVertices = edgeVerts }.Generate().MakeDMesh();
+        }
+
+        static DMesh3 MakeOpenBoxMissingTop(double x0, double y0, double z0, double x1, double y1, double z1, int edgeVerts = 4)
+        {
+            DMesh3 m = MakeGridBox(x0, y0, z0, x1, y1, z1, edgeVerts);
+            var remove = new List<int>();
+            foreach (int tid in m.TriangleIndices()) {
+                if (Math.Abs(m.GetTriCentroid(tid).z - z1) < 1e-6)
+                    remove.Add(tid);
+            }
+            foreach (int tid in remove)
+                m.RemoveTriangle(tid);
+            return m;
+        }
+
+        static DMesh3 MakeFlatSheet(double x0, double y0, double x1, double y1, double z, int cells = 4)
+        {
+            var m = new DMesh3();
+            var vids = new int[cells + 1, cells + 1];
+            for (int iy = 0; iy <= cells; ++iy) {
+                double y = y0 + (y1 - y0) * iy / cells;
+                for (int ix = 0; ix <= cells; ++ix) {
+                    double x = x0 + (x1 - x0) * ix / cells;
+                    vids[ix, iy] = m.AppendVertex(new Vector3d(x, y, z));
+                }
+            }
+            for (int iy = 0; iy < cells; ++iy) {
+                for (int ix = 0; ix < cells; ++ix) {
+                    int a = vids[ix, iy];
+                    int b = vids[ix + 1, iy];
+                    int c = vids[ix + 1, iy + 1];
+                    int d = vids[ix, iy + 1];
+                    m.AppendTriangle(a, b, c);
+                    m.AppendTriangle(a, c, d);
+                }
+            }
+            return m;
+        }
+
+        sealed class DecisionSnapshot
+        {
+            public ExactMeshBoolean.BooleanStatus Status;
+            public string Error;
+            public string MeshHash;
+            public int[] OpenWithoutEffect;
+            public bool[] OutsideZeroOne;
+        }
+
+        static DecisionSnapshot RunDecisionScenario(DMesh3[] meshes, ExactMeshBoolean.Operations opKind,
+            bool allowOpen, bool refuseInsideOut, List<ExactMeshBoolean.InputRole> roles,
+            bool serial, int maxThreads, int parallelFrom, int blockSize)
+        {
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            int prevMax = gParallel.MaxThreadsOnThisThread;
+            int prevPF = ExactMeshEdgeGroups.ParallelFrom;
+            int prevBS = ExactMeshEdgeGroups.BlockSize;
+            try {
+                gParallel.SerialOnThisThread = serial;
+                gParallel.SerialOrderOnThisThread = 0;
+                gParallel.MaxThreadsOnThisThread = maxThreads;
+                ExactMeshEdgeGroups.ParallelFrom = parallelFrom;
+                ExactMeshEdgeGroups.BlockSize = blockSize;
+
+                var op = new ExactMeshBoolean(meshes, opKind) {
+                    AllowOpenMeshes = allowOpen,
+                    RefuseInsideOutInputs = refuseInsideOut,
+                    Roles = roles
+                };
+                op.Compute();
+                int[] openNoEffect = null;
+                if (op.OpenInputsWithoutEffect != null) {
+                    openNoEffect = new int[op.OpenInputsWithoutEffect.Count];
+                    for (int i = 0; i < openNoEffect.Length; ++i)
+                        openNoEffect[i] = op.OpenInputsWithoutEffect[i];
+                }
+                return new DecisionSnapshot {
+                    Status = op.Status,
+                    Error = op.Error ?? "",
+                    MeshHash = HashMesh(op.Result),
+                    OpenWithoutEffect = openNoEffect,
+                    OutsideZeroOne = op.WindingOutsideZeroOneOfInput == null ? null : (bool[])op.WindingOutsideZeroOneOfInput.Clone()
+                };
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+                gParallel.SerialOrderOnThisThread = prevOrder;
+                gParallel.MaxThreadsOnThisThread = prevMax;
+                ExactMeshEdgeGroups.ParallelFrom = prevPF;
+                ExactMeshEdgeGroups.BlockSize = prevBS;
+            }
+        }
+
+        static void AssertDecisionSame(DecisionSnapshot expected, DecisionSnapshot actual, string label)
+        {
+            Assert.True(expected.Status == actual.Status, label + ": status differs (" + expected.Status + " vs " + actual.Status + ")");
+            Assert.True(expected.Error == actual.Error, label + ": error differs ('" + expected.Error + "' vs '" + actual.Error + "')");
+            Assert.True(expected.MeshHash == actual.MeshHash, label + ": hash differs (" + expected.MeshHash + " vs " + actual.MeshHash + ")");
+            Assert.Equal(expected.OpenWithoutEffect, actual.OpenWithoutEffect);
+            Assert.Equal(expected.OutsideZeroOne, actual.OutsideZeroOne);
+        }
+
+        [Fact]
+        public void ClassifyDecisions_ParallelMergesFlagsAndReports_MatchesSerial()
+        {
+            var sheetRoles = new List<ExactMeshBoolean.InputRole> {
+                ExactMeshBoolean.InputRole.Solid,
+                ExactMeshBoolean.InputRole.Sheet
+            };
+
+            // 1. Open input without effect: reversed open box inside closed box in Difference
+            //    (matters[1] == true, effect[1] == false -> OpenInputsWithoutEffect == [1]).
+            DMesh3[] openNoEffectMeshes = new[] {
+                MakeGridBox(0, 0, 0, 2, 2, 2, 4),
+                Reversed(MakeOpenBoxMissingTop(0.5, 0.5, 0.5, 1.5, 1.5, 1.5, 4))
+            };
+            DecisionSnapshot openNoEffRef = RunDecisionScenario(openNoEffectMeshes, ExactMeshBoolean.Operations.Difference, true, true, null, true, 1, int.MaxValue, 8192);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, openNoEffRef.Status);
+            Assert.Equal(new[] { 1 }, openNoEffRef.OpenWithoutEffect);
+
+            // 2. Open input with effect: outward open box inside closed box in Difference
+            //    (matters[1] == true, effect[1] == true -> OpenInputsWithoutEffect is empty).
+            DMesh3[] openWithEffectMeshes = new[] {
+                MakeGridBox(0, 0, 0, 2, 2, 2, 4),
+                MakeOpenBoxMissingTop(0.5, 0.5, 0.5, 1.5, 1.5, 1.5, 4)
+            };
+            DecisionSnapshot openWithEffRef = RunDecisionScenario(openWithEffectMeshes, ExactMeshBoolean.Operations.Difference, true, true, null, true, 1, int.MaxValue, 8192);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, openWithEffRef.Status);
+            Assert.Empty(openWithEffRef.OpenWithoutEffect);
+
+            // 3. Double-layered closed solid (winding == 2 -> WindingOutsideZeroOneOfInput == [false, true]).
+            DMesh3[] doubleWindingMeshes = new[] {
+                MakeGridBox(0, 0, 0, 2, 2, 2, 4),
+                Combine(MakeGridBox(0.2, 0.2, 0.2, 1.8, 1.8, 1.8, 4), MakeGridBox(0.4, 0.4, 0.4, 1.6, 1.6, 1.6, 4))
+            };
+            DecisionSnapshot dblRef = RunDecisionScenario(doubleWindingMeshes, ExactMeshBoolean.Operations.Union, false, true, null, true, 1, int.MaxValue, 8192);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, dblRef.Status);
+            Assert.Equal(new[] { false, true }, dblRef.OutsideZeroOne);
+
+            // 4. Inside-out closed input combined with an enclosing closed box and an enclosing open box:
+            //    replay must include openWinding, otherwise mesh 0's negative-winding pieces drop out of insideOutEffect.
+            DMesh3[] ioOpenMeshes = new[] {
+                Reversed(MakeGridBox(0, 0, 0, 2, 2, 2, 4)),
+                MakeGridBox(-1, -1, -1, 3, 3, 3, 4),
+                MakeOpenBoxMissingTop(-0.5, -0.5, -0.5, 2.5, 2.5, 2.5, 4)
+            };
+            DecisionSnapshot ioOpenRef = RunDecisionScenario(ioOpenMeshes, ExactMeshBoolean.Operations.Intersection, true, true, null, true, 1, int.MaxValue, 8192);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.InsideOutInput, ioOpenRef.Status);
+            Assert.True(ioOpenRef.OutsideZeroOne[0]);
+
+            // 5. Sheet role cutting a subdivided closed box.
+            DMesh3[] sheetMeshes = new[] {
+                MakeGridBox(0, 0, 0, 2, 2, 2, 4),
+                MakeFlatSheet(-1, -1, 3, 3, 1.0, 4)
+            };
+            DecisionSnapshot sheetRef = RunDecisionScenario(sheetMeshes, ExactMeshBoolean.Operations.Difference, true, true, sheetRoles, true, 1, int.MaxValue, 8192);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, sheetRef.Status);
+
+            foreach (int threads in new[] { 1, 4, 16 }) {
+                string tag = "threads=" + threads;
+                AssertDecisionSame(openNoEffRef, RunDecisionScenario(openNoEffectMeshes, ExactMeshBoolean.Operations.Difference, true, true, null, false, threads, 1, 4), "open_no_effect " + tag);
+                AssertDecisionSame(openWithEffRef, RunDecisionScenario(openWithEffectMeshes, ExactMeshBoolean.Operations.Difference, true, true, null, false, threads, 1, 4), "open_with_effect " + tag);
+                AssertDecisionSame(dblRef, RunDecisionScenario(doubleWindingMeshes, ExactMeshBoolean.Operations.Union, false, true, null, false, threads, 1, 4), "double_winding " + tag);
+                AssertDecisionSame(ioOpenRef, RunDecisionScenario(ioOpenMeshes, ExactMeshBoolean.Operations.Intersection, true, true, null, false, threads, 1, 4), "inside_out_open " + tag);
+                AssertDecisionSame(sheetRef, RunDecisionScenario(sheetMeshes, ExactMeshBoolean.Operations.Difference, true, true, sheetRoles, false, threads, 1, 4), "sheet_role " + tag);
+            }
+        }
+
+        [Fact]
+        public void ClassifyDecisions_InsideOutReplayOrder_MatchesSerial()
+        {
+            var op = new ExactMeshBoolean(
+                new[] {
+                    Reversed(MakeGridBox(0, 0, 0, 2, 2, 2, 4)),
+                    MakeGridBox(-1, -1, -1, 3, 3, 3, 4)
+                },
+                ExactMeshBoolean.Operations.Intersection) {
+                RefuseInsideOutInputs = false,
+                RecordCertificate = true,
+                RecordStacks = true
+            };
+            op.Compute();
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, op.Status);
+
+            BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var arr = (ExactMeshArrangement)typeof(ExactMeshBoolean).GetField("arr", flags).GetValue(op);
+            Assert.NotNull(arr);
+            List<ExactMeshArrangement.OutputTriangle> output = arr.Output;
+            int n = output.Count;
+            Assert.True(n >= 64, "Expected at least 64 pieces across multiple blocks, got " + n);
+
+            var stack = op.StacksPerPiece;
+            var representative = new bool[n];
+            var piecePatch = new int[n];
+            for (int i = 0; i < n; ++i) {
+                representative[i] = stack[i] == null || stack[i][0] == output[i].Source;
+                piecePatch[i] = output[i].Mesh == 0 ? 0 : 1;
+            }
+            // On every piece of reversed mesh 0, give mesh 0 negative winding and mesh 1 winding +1
+            // so the front side (and back side when WeightOf is +1 or -1) changes under Intersection.
+            var patchWinding = new[] { new[] { 0, -1, 1, 1 }, new int[0] };
+            op.RefuseInsideOutInputs = true;
+
+            MethodInfo classifyDecisions = typeof(ExactMeshBoolean).GetMethod("classify_decisions", flags);
+            MethodInfo measureEffect = typeof(ExactMeshBoolean).GetMethod("measure_inside_out_effect", flags);
+            FieldInfo effectField = typeof(ExactMeshBoolean).GetField("insideOutEffect", flags);
+            Assert.NotNull(classifyDecisions);
+            Assert.NotNull(measureEffect);
+            Assert.NotNull(effectField);
+
+            Index3i[] CapturePieces(bool serial, int maxThreads, int parallelFrom, int blockSize,
+                out int[] changeKeys, out long[] volumeBits, out long[] areaBits, out long[] reachBits)
+            {
+                bool prevSerial = gParallel.SerialOnThisThread;
+                int prevOrder = gParallel.SerialOrderOnThisThread;
+                int prevMax = gParallel.MaxThreadsOnThisThread;
+                int prevPF = ExactMeshEdgeGroups.ParallelFrom;
+                int prevBS = ExactMeshEdgeGroups.BlockSize;
+                try {
+                    gParallel.SerialOnThisThread = serial;
+                    gParallel.SerialOrderOnThisThread = 0;
+                    gParallel.MaxThreadsOnThisThread = maxThreads;
+                    ExactMeshEdgeGroups.ParallelFrom = parallelFrom;
+                    ExactMeshEdgeGroups.BlockSize = blockSize;
+
+                    var keep = new bool[n];
+                    var flip = new bool[n];
+                    classifyDecisions.Invoke(op, new object[] {
+                        output, stack, representative, piecePatch, patchWinding, null, null, null, 2, keep, flip
+                    });
+                    measureEffect.Invoke(op, new object[0]);
+                    object eff = effectField.GetValue(op);
+                    Assert.NotNull(eff);
+                    Type effType = eff.GetType();
+                    var pieces = (List<Index3i>)effType.GetField("Pieces").GetValue(eff);
+                    var changesObj = effType.GetField("Changes").GetValue(eff);
+                    var changesList = (System.Collections.IList)changesObj;
+                    changeKeys = new int[changesList.Count * 4];
+                    if (changesList.Count > 0) {
+                        Type chType = changesList[0].GetType();
+                        FieldInfo fPiece = chType.GetField("Piece");
+                        FieldInfo fMesh = chType.GetField("Mesh");
+                        FieldInfo fFront = chType.GetField("Front");
+                        FieldInfo fBack = chType.GetField("Back");
+                        for (int k = 0; k < changesList.Count; ++k) {
+                            object ch = changesList[k];
+                            changeKeys[4 * k] = (int)fPiece.GetValue(ch);
+                            changeKeys[4 * k + 1] = (int)fMesh.GetValue(ch);
+                            changeKeys[4 * k + 2] = (int)fFront.GetValue(ch);
+                            changeKeys[4 * k + 3] = (int)fBack.GetValue(ch);
+                        }
+                    }
+                    double[] vol = (double[])effType.GetField("Volume").GetValue(eff);
+                    double[] area = (double[])effType.GetField("Area").GetValue(eff);
+                    double[] reach = (double[])effType.GetField("Reach").GetValue(eff);
+                    volumeBits = Array.ConvertAll(vol, BitConverter.DoubleToInt64Bits);
+                    areaBits = Array.ConvertAll(area, BitConverter.DoubleToInt64Bits);
+                    reachBits = Array.ConvertAll(reach, BitConverter.DoubleToInt64Bits);
+                    return pieces.ToArray();
+                } finally {
+                    gParallel.SerialOnThisThread = prevSerial;
+                    gParallel.SerialOrderOnThisThread = prevOrder;
+                    gParallel.MaxThreadsOnThisThread = prevMax;
+                    ExactMeshEdgeGroups.ParallelFrom = prevPF;
+                    ExactMeshEdgeGroups.BlockSize = prevBS;
+                }
+            }
+
+            int[] refChanges; long[] refVol; long[] refArea; long[] refReach;
+            Index3i[] refPieces = CapturePieces(true, 1, int.MaxValue, 8192, out refChanges, out refVol, out refArea, out refReach);
+            Assert.True(refPieces.Length >= 64, "Expected at least 64 inside-out pieces across multiple blocks, got " + refPieces.Length);
+
+            foreach (int threads in new[] { 1, 4, 16 }) {
+                int[] parChanges; long[] parVol; long[] parArea; long[] parReach;
+                Index3i[] parPieces = CapturePieces(false, threads, 1, 4, out parChanges, out parVol, out parArea, out parReach);
+                Assert.Equal(refPieces, parPieces);
+                Assert.Equal(refChanges, parChanges);
+                Assert.Equal(refVol, parVol);
+                Assert.Equal(refArea, parArea);
+                Assert.Equal(refReach, parReach);
+            }
+        }
+
+        [Fact]
+        public void ClassifyDecisions_WindingPredicate_RunsOnCallerThreadOnly()
+        {
+            DMesh3 a = MakeGridBox(0, 0, 0, 2, 2, 2, 5);
+            DMesh3 b = MakeGridBox(0.5, 0.5, 0.5, 1.5, 1.5, 1.5, 5);
+            int callerThread = Thread.CurrentThread.ManagedThreadId;
+
+            Snapshot RunWithPredicate(bool serial, int maxThreads, int parallelFrom, int blockSize,
+                out int calls, out ConcurrentDictionary<int, int> seenThreads)
+            {
+                int localCalls = 0;
+                var localThreads = new ConcurrentDictionary<int, int>();
+                bool prevSerial = gParallel.SerialOnThisThread;
+                int prevOrder = gParallel.SerialOrderOnThisThread;
+                int prevMax = gParallel.MaxThreadsOnThisThread;
+                int prevPF = ExactMeshEdgeGroups.ParallelFrom;
+                int prevBS = ExactMeshEdgeGroups.BlockSize;
+                try {
+                    gParallel.SerialOnThisThread = serial;
+                    gParallel.SerialOrderOnThisThread = 0;
+                    gParallel.MaxThreadsOnThisThread = maxThreads;
+                    ExactMeshEdgeGroups.ParallelFrom = parallelFrom;
+                    ExactMeshEdgeGroups.BlockSize = blockSize;
+
+                    var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) {
+                        WindingPredicate = w => {
+                            localThreads.TryAdd(Thread.CurrentThread.ManagedThreadId, 1);
+                            Interlocked.Increment(ref localCalls);
+                            return w[0] > 0 || w[1] > 0;
+                        }
+                    };
+                    op.Compute();
+                    calls = localCalls;
+                    seenThreads = localThreads;
+                    return new Snapshot {
+                        Status = op.Status,
+                        Error = op.Error ?? "",
+                        UsedCellGraph = op.UsedCellGraph,
+                        MeshHash = HashMesh(op.Result),
+                        Patches = op.CellGraphPatches,
+                        Cells = op.CellGraphCells,
+                        Anchors = op.CellGraphAnchorRays,
+                        ChainReused = op.CellGraphChainReused,
+                        Fast1 = op.CellGraphFastCase1,
+                        Fast2 = op.CellGraphFastCase2,
+                        RadFb = op.CellGraphRadialFallbacks
+                    };
+                } finally {
+                    gParallel.SerialOnThisThread = prevSerial;
+                    gParallel.SerialOrderOnThisThread = prevOrder;
+                    gParallel.MaxThreadsOnThisThread = prevMax;
+                    ExactMeshEdgeGroups.ParallelFrom = prevPF;
+                    ExactMeshEdgeGroups.BlockSize = prevBS;
+                }
+            }
+
+            int refCalls; ConcurrentDictionary<int, int> refThreads;
+            Snapshot serialRef = RunWithPredicate(true, 1, int.MaxValue, 8192, out refCalls, out refThreads);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, serialRef.Status);
+            Assert.True(refCalls > 0);
+            Assert.Single(refThreads);
+            Assert.True(refThreads.ContainsKey(callerThread));
+
+            foreach (int threads in new[] { 4, 16 }) {
+                int parCalls; ConcurrentDictionary<int, int> parThreads;
+                Snapshot par = RunWithPredicate(false, threads, 1, 4, out parCalls, out parThreads);
+                AssertSame(serialRef, par, "predicate threads=" + threads);
+                Assert.True(parCalls > 0);
+                Assert.True(parThreads.Count == 1 && parThreads.ContainsKey(callerThread),
+                    "WindingPredicate ran on non-caller thread(s) at maxThreads=" + threads + ": count=" + parThreads.Count);
             }
         }
     }
