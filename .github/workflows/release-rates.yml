@@ -117,7 +117,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 9   # (one run must not take the whole runner pool)
+      max-parallel: 4   # (measuring branch: shares the 12 jobs with other runs)
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
