@@ -7,7 +7,7 @@ namespace gs
 {
     public partial class MeshRobustRepair
     {
-        // (test branch, registered on #3248) The repair gives one of two answers: the exact solid of the file, in one of its two readings, or one wrap of the file as given, always marked.
+        // (internal and off, #3248) The repair gives one of two answers: the exact solid of the file, in one of its two readings, or one wrap of the file as given, always marked.
         // No grid step, no wrap of the repaired copy
         internal bool TwoAnswers;
         /// <summary> (tests) the share of the solid of the file that the wrap leaves out; and return such a wrap all the same, to look at it </summary>
@@ -154,6 +154,9 @@ namespace gs
         bool take_second_answer(DMesh3 given)
         {
             if (given.TriangleCount == 0)
+                return false;
+            // (the exact stages did not fail: the file does not say whether its inner shell is a second body or the wall of a hollow space. A wrap sees the outer shell only and would fill the space)
+            if (ResultReason.StartsWith(NestingAmbiguous, StringComparison.Ordinal))
                 return false;
             string reason = ResultReason;
             resultTree = null;

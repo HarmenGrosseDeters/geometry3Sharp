@@ -131,6 +131,23 @@ namespace geometry3Sharp.Tests
             Assert.InRange(r.SecondAnswerHidden, 0.25, 0.4);
         }
 
+        // a shell inside a shell, both outward: a hollow body or two bodies? The refusal asks, and a wrap would give the filled block for an answer
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void QuestionAboutAnInnerShellStaysARefusal(bool crossed)
+        {
+            DMesh3 input = Joined(Box(Vector3d.Zero, Vector3d.One, true, 2), Box(new Vector3d(0.05, 0.05, 0.05), new Vector3d(0.95, 0.95, 0.95), true, 2));
+            if (crossed)
+                MeshEditor.Append(input, Box(new Vector3d(0.9, 0.4, 0.4), new Vector3d(1.3, 0.6, 0.6), true, 1));
+            var today = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            Assert.False(today.Apply());
+            MeshRobustRepair r = Repair(input);
+            Assert.StartsWith(MeshRobustRepair.NestingAmbiguous, today.ResultReason);
+            Assert.Equal(today.ResultReason, r.ResultReason);
+            Assert.False(r.UsedAlphaWrap);
+            Assert.Equal(Bits(today.Mesh), Bits(r.Mesh));
+        }
+
         [Fact]
         public void OffByDefault()
         {
