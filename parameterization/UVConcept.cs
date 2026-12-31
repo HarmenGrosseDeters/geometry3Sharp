@@ -19,7 +19,8 @@ public partial class UVAtlasGenerator {
         else conceptBuild(totalArea);
         tick("charts", sw); sw.Restart();
         bool ovf; string err;
-        packAndEvaluate(charts, true, copt("longsplit"), out ovf, out err);
+        if (copt("repair")) assemble(totalArea, false, copt("longsplit"));
+        else packAndEvaluate(charts, true, copt("longsplit"), out ovf, out err);
         tick("pack", sw);
         SelectedCandidate = CMode;
         applyScaleExp();

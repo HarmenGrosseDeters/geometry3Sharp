@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        shard: ['thingi 6530 6800', 'thingi 6800 7100', 'web 1500 1600', 'web 1748 1800']
+        shard: ['known 0 4', 'known 1 4', 'known 2 4', 'known 3 4', 'fresh thingi 7300 7500 18', 'fresh thingi 7500 7700 18', 'fresh web 1850 1925 18', 'fresh web 1925 2000 18']
     steps:
       - uses: actions/checkout@v4
         with: { path: new_repo, persist-credentials: false }
@@ -41,7 +41,7 @@ jobs:
           git clone -q https://github.com/jpcy/xatlas.git x && git -C x checkout -q f700c7790aaa030e794b52ba7791a05c085faf0c
           S=$(find x -name xatlas.cpp -not -path '*/example*' | head -n 1)
           g++ -std=c++17 -O2 -pthread -I "$(dirname "$S")" new_repo/benchmarks/UVAtlasBenchmark/xatlas/xatlas_driver.cpp "$S" -o /tmp/b/xatlas_driver
+          g++ -std=c++17 -O2 -pthread -I "$(dirname "$S")" new_repo/benchmarks/UVAtlasBenchmark/concept/xfit.cpp "$S" -o /tmp/b/xfit
       - name: Run ${{ matrix.shard }}
         run: |
-          set -- ${{ matrix.shard }}
-          G3=$GITHUB_WORKSPACE/new_repo python3 new_repo/benchmarks/UVAtlasBenchmark/concept/shard.py $1 $2 $3 15 /tmp/out.jsonl
+          G3=$GITHUB_WORKSPACE/new_repo python3 new_repo/benchmarks/UVAtlasBenchmark/concept/counter.py ${{ matrix.shard }} /tmp/out.jsonl

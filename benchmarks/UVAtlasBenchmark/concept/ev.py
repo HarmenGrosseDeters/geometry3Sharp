@@ -71,7 +71,10 @@ def atlas(g,f):
     return r
 def run(m,t):
     i=f'/tmp/m/in/{m}.obj'; o=f"{O}{m}_{t.replace('+','_').replace(':','_').replace('.','p').replace('=','')}.obj"
-    if t=='xbest': pr=lj(sh(['/tmp/b/xatlas_best',i,o,'--res','1024','--pad','4']))
+    if t=='xfit':
+        p=subprocess.run(['/tmp/b/xfit',i,o,'--res','1024','--pad','4'],capture_output=True,text=True,timeout=170,env=dict(os.environ,XFIT='1'))
+        pr=lj(p.stdout) or {}; pr['ct']=p.stderr.strip().split('\n')[-1]
+    elif t=='xbest': pr=lj(sh(['/tmp/b/xatlas_best',i,o,'--res','1024','--pad','4']))
     elif t=='xatlas': pr=lj(sh(['/tmp/b/xatlas_driver',i,o,'--res','1024','--pad','4']))
     else:
         env={}; b=t
