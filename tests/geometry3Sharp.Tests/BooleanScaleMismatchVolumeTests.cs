@@ -55,6 +55,20 @@ public class BooleanScaleMismatchVolumeTests
         Assert.Equal(expected, SixVolumeTimes512(op.Result));
     }
 
+    /// <summary> the unit feature is gone, and only its own volume with it: the large face it stood on stays where it is (#4682) </summary>
+    [Fact]
+    public void Union_WithSafeRounding_LosesOnlyTheVolumeOfTheFeature()
+    {
+        var (a, b) = Pair();
+        var off = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { SafeRounding = false };
+        var on = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+        Assert.True(off.Compute() && on.Compute());
+        Assert.True(on.Rounding.Collapses > 0 && on.RoundingClean);
+        Assert.Equal(-0.75, (double)(SixVolumeTimes512(on.Result) - SixVolumeTimes512(off.Result)) / (6.0 * 512.0));
+        Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, false));
+    }
+
+    /// <summary> the report of a large change: with the input corner always kept, as before #4682, the feature takes the large face with it </summary>
     [Fact]
     public void Union_WithSafeRounding_ChangesTheVolumeByTheReportedRepairChange_WithinTheDisplacementBound()
     {
@@ -62,7 +76,8 @@ public class BooleanScaleMismatchVolumeTests
         var off = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { SafeRounding = false };
         var on = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
         Assert.True(off.Compute());
-        Assert.True(on.Compute());
+        MeshRoundingRepair.InputCornerAlwaysStaysOnThisThread = true;
+        try { Assert.True(on.Compute()); } finally { MeshRoundingRepair.InputCornerAlwaysStaysOnThisThread = false; }
         Assert.NotNull(on.Rounding);
         Assert.True(on.Rounding.Collapses > 0, "the unit feature is collapsed by the repair");
 

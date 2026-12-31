@@ -55,7 +55,7 @@ BATCH_ANCHORS = [
     ('const int BlockSize =', 'public static BatchStatus IntersectBatch(',
      '5837ed9d4679e7653d90d27a708d762cb68d3235e2dec3b03f78808e70773630'),
     ('static BatchStatus Execute(', 'static double HitParameter(',
-     '549f0fc2a322d703ac4a0bfc504fddcd8a348a6f10deed2dbd813bdaffbcae06'),
+     '169d68ddd29e259792244d711587d09a73809b53cc047bda89a351cb0d27f3d1'),
     ('static ulong[] RayKeys(', 'static ulong[] PointKeys(',
      'de7f0a2ad321dc90e4253b2549b0766c5f75f39d9f1ff048008fddf9da2f3206'),
     ('static double Unit(', 'static ulong Morton3(',
@@ -374,7 +374,7 @@ def batch_morton(timeout_ms):
                     ['min_1023_removed'])
 
     # Block scheduling of Execute: blocks = (int)(((long)n + BlockSize - 1) / BlockSize); block b visits
-    # [b * BlockSize, min(n, (b + 1) * BlockSize)).
+    # [b * BlockSize, min(n, (b + 1) * BlockSize)), unless a cancel ends it early (topology_winding_batch_followups.py: then never Ok).
     text = (ROOT / BATCH_PATH).read_text(encoding='utf-8-sig')
     block_size = int(re.search(r'const int BlockSize = (\d+);', text).group(1))
     max_int = 2**31 - 1

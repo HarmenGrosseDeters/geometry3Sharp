@@ -414,7 +414,7 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 6; ++i)
                 MeshEditor.Append(m, Moved(new Sphere3Generator_NormalizedCube { EdgeVertices = 6 }.Generate().MakeDMesh(), 3.0 * i));
             DMesh3 c = new DMesh3(m);
-            var r = new Reducer(c);
+            var r = new Reducer(c) { KeepShape = false };
             Assert.True(r.TargetReached && r.LargestErrorEstimate == 0);
             r.ReduceToTriangleCount(m.TriangleCount / 2);
             double small = r.LargestErrorEstimate;

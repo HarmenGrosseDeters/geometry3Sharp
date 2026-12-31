@@ -366,6 +366,18 @@ namespace g3
             incValid = false;
         }
 
+        // Frees what Generate leaves for inspection: several hundred bytes per cell, more than Mesh. Mesh and the counts stay; the next Generate searches again, as it does after any Generate.
+        internal void ReleaseWork()
+        {
+            incValid = searchedByCaller = searchUsed = false;
+            values = null; sparseValues = null; crossings = null; edgeDecisions = null; faceDecisions = null; imposedCells = null;
+            incRefined = incCandidateKeys = null; incAllCells = null; incCrossings = incInsideEdges = incOutsideEdges = null;
+            genMass = genPlane = genLast = null; genCell = null; genPatches = null; genPoints = genNormals = null; builtCrossingIndex = null;
+            lastCellList = new Cell[0]; VertexCrossings = null;
+            faceVertices = new Dictionary<EdgeKey, int>();
+            coveredTriangles = new TriangleMarks(); edgeVertexIds = new HashSet<int>(); faceVertexIds = new HashSet<int>();
+        }
+
         void search()
         {
             if (searchUsed) incValid = false;       // (the field may have changed since that Generate: no value of the search is kept)

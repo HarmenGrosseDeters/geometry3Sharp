@@ -136,10 +136,11 @@ namespace geometry3Sharp.Tests
 
         // ---- checks ----
 
+        // (without KeepShape: a repeat would hide what these cases look for in the first reduction)
         static DMesh3 Reduced(DMesh3 input, Action<Reducer> reduce)
         {
             DMesh3 m = new DMesh3(input);
-            reduce(new Reducer(m));
+            reduce(new Reducer(m) { KeepShape = false });
             return m;
         }
 

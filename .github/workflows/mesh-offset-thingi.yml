@@ -81,6 +81,10 @@ on:
         description: 'Pass --lfs and run --lfs-canary (K4 local feature size estimate)'
         type: boolean
         default: false
+      versions:
+        description: 'Instead of the plain run: four versions of the defaults on every case (#4492; benchmarks/MeshOffsetThingi/Versions.cs), with their own canary'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -188,7 +192,7 @@ jobs:
           dotnet build benchmarks/MeshOffsetThingi/MeshOffsetThingi.csproj -c Release
           { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
       - name: Run procedural canaries
-        if: ${{ inputs.run_canary }}
+        if: ${{ inputs.run_canary && !inputs.versions }}
         env:
           REFINE: ${{ inputs.refine }}
           FALLBACK: ${{ inputs.fallback }}
@@ -200,6 +204,11 @@ jobs:
           [ "$FALLBACK" = "true" ] && EXTRA="$EXTRA --fallback"
           [ "$COARSER" = "true" ] && EXTRA="$EXTRA --coarser"
           dotnet benchmarks/MeshOffsetThingi/bin/Release/net10.0/MeshOffsetThingi.dll --canary $EXTRA | tee canary.jsonl
+      - name: Run the canary of the versions
+        if: ${{ inputs.versions }}
+        run: |
+          set -o pipefail
+          dotnet benchmarks/MeshOffsetThingi/bin/Release/net10.0/MeshOffsetThingi.dll --versions-canary | tee canary.jsonl
       - name: Run LFS canaries
         if: ${{ inputs.lfs }}
         run: |
@@ -229,8 +238,10 @@ jobs:
           NO_REF: ${{ inputs.no_ref }}
           REPAIR_FIRST: ${{ inputs.repair_first }}
           LFS: ${{ inputs.lfs }}
+          VERSIONS: ${{ inputs.versions }}
         run: |
           EXTRA=""
+          [ "$VERSIONS" = "true" ] && EXTRA="$EXTRA --versions"
           [ "$REFINE" = "true" ] && EXTRA="$EXTRA --refine"
           [ "$FALLBACK" = "true" ] && EXTRA="$EXTRA --fallback"
           [ "$COARSER" = "true" ] && EXTRA="$EXTRA --coarser"
@@ -263,7 +274,13 @@ jobs:
           path: art
           pattern: rows-*
           merge-multiple: true
+      - name: Summary of the versions
+        if: ${{ inputs.versions }}
+        run: |
+          set -o pipefail
+          python3 -I benchmarks/MeshOffsetThingi/thingi_sdf_offset.py versions art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Summary
+        if: ${{ !inputs.versions }}
         run: |
           set -o pipefail
           python3 -I benchmarks/MeshOffsetThingi/thingi_sdf_offset.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
