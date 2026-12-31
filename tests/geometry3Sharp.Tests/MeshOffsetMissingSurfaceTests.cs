@@ -28,10 +28,9 @@ namespace geometry3Sharp.Tests
 
         static MeshOffset Run(DMesh3 m, double d, bool check, bool refine, bool parallel = true, Action<MeshOffset> set = null)
         {
-            var o = new MeshOffset(m, d) { CheckMissingSurface = check, RefineMissingSurface = refine, UseParallel = parallel };
+            var o = new MeshOffset(m, d) { FallbackToFinerCell = false, CheckMissingSurface = check, RefineMissingSurface = refine, UseParallel = parallel };
             set?.Invoke(o);
-            o.Compute();
-            Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
+            Assert.True(o.Compute() || o.ResultStatus == MeshOffset.Status.LargePartMissing, o.ResultStatus.ToString());
             return o;
         }
 
@@ -885,7 +884,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = FarBlockWithPlate(seed);
             Func<bool, long, (MeshOffset, long)> run = (refine, stop) => {
                 long polls = 0;
-                var o = new MeshOffset(new DMesh3(m), -0.25) { CellSize = 0.125, UseParallel = false, RefineMissingSurface = refine, GradedRounds = steps };
+                var o = new MeshOffset(new DMesh3(m), -0.25) { FallbackToFinerCell = false, CellSize = 0.125, UseParallel = false, RefineMissingSurface = refine, GradedRounds = steps };
                 o.CancelF = () => ++polls > stop;
                 o.Compute();
                 return (o, polls);
@@ -896,7 +895,7 @@ namespace geometry3Sharp.Tests
             int cut = 0;
             for (long stop = before; stop < all; stop += Math.Max(1, (all - before) / (steps ? 6 : 12))) {
                 MeshOffset o = run(true, stop).Item1;
-                if (o.ResultStatus == MeshOffset.Status.Success) {
+                if (o.ResultStatus == MeshOffset.Status.Success || o.ResultStatus == MeshOffset.Status.LargePartMissing) {
                     Assert.True(o.SelfIntersectionFree, $"{stop} of {all}");
                     if (o.RefineRejectReason == "cancelled") ++cut;
                 } else {

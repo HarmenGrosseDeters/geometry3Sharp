@@ -69,7 +69,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = BlockAndPlate(thickness, corner);
             Func<bool, bool, MeshOffset> run = (fallback, parallel) => {
                 var o = new MeshOffset(m, -1) { MaxMissingRefineCells = 600, FallbackToFinerCell = fallback, UseParallel = parallel };
-                Assert.True(o.Compute());
+                Assert.True(o.Compute() || o.ResultStatus == MeshOffset.Status.LargePartMissing);
                 return o;
             };
             MeshOffset plain = run(false, true), fb = run(true, true);
@@ -89,11 +89,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(first, fb.Result));
         }
 
-        // the option is off by default and then changes nothing
+        // the option is on by default (#4492)
         [Fact]
-        public void Off_IsTheDefault()
+        public void On_IsTheDefault()
         {
-            Assert.False(new MeshOffset(TiltedCube(), D).FallbackToFinerCell);
+            Assert.True(new MeshOffset(TiltedCube(), D).FallbackToFinerCell);
             Assert.False(new MeshOffset(TiltedCube(), D).FinerCellUsed);
         }
 
@@ -213,7 +213,7 @@ namespace geometry3Sharp.Tests
         {
             using var loose = new CentreBoundsOnly();     // (the case needs triangles that this bound does not certify)
             DMesh3 m = TiltedCube();
-            var plain = new MeshOffset(m, D) { MaxBandSplitDepth = 3 };
+            var plain = new MeshOffset(m, D) { MaxBandSplitDepth = 3, FallbackToFinerCell = false };
             plain.Compute();
             var fb = new MeshOffset(m, D) { MaxBandSplitDepth = 3, FallbackToFinerCell = true };
             fb.Compute();
@@ -247,7 +247,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = TiltedCube();
             double tol = TolOverD * Math.Abs(D);
             int n1 = 0;
-            var plain = new MeshOffset(m, D) { UseParallel = false, BandTolerance = tol, CancelF = () => { ++n1; return false; } };
+            var plain = new MeshOffset(m, D) { FallbackToFinerCell = false, UseParallel = false, BandTolerance = tol, CancelF = () => { ++n1; return false; } };
             plain.Compute();
             Assert.False(plain.BandCertified);
             int n = 0;

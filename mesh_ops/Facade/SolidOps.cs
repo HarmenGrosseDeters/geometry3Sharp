@@ -507,6 +507,7 @@ namespace g3
             var offset = new MeshOffset(validated.Value, distance);
             ApplyOffsetOptions(offset, opts);
             offset.CancelF = () => cancel.IsCancellationRequested;
+            OffsetForTests?.Invoke(offset);
 
             bool ok;
             try
@@ -539,6 +540,9 @@ namespace g3
                     case MeshOffset.Status.NotClosed:
                     case MeshOffset.Status.InsideOut:
                         return GeometryResult<DMesh3>.Fail(GeometryStatus.NotClean, "Offset input is not a valid outward solid: " + offset.ResultStatus + ". Call SolidOps.Repair first.");
+                    case MeshOffset.Status.LargePartMissing:
+                        return GeometryResult<DMesh3>.Fail(GeometryStatus.OperationFailed, "Offset lacks a large part, up to " + offset.MissingDistance.ToString("G6", CultureInfo.InvariantCulture)
+                            + " away from the result: use a smaller CellSize than " + offset.UsedCellSize.ToString("G6", CultureInfo.InvariantCulture) + ".");
                     case MeshOffset.Status.NotResolved:
                         string msg = offset.SuggestedCellSize > 0
                             ? "Offset was not resolved at the current grid; try SuggestedCellSize " + offset.SuggestedCellSize.ToString("G6", CultureInfo.InvariantCulture) + "."
@@ -910,6 +914,9 @@ namespace g3
             if (opts.MaxDeviation.HasValue)
                 remesher.MaxDeviation = opts.MaxDeviation.Value;
         }
+
+        // (tests, on this thread) called with the offset before it is computed
+        [ThreadStatic] internal static Action<MeshOffset>? OffsetForTests;
 
         internal static void ApplyOffsetOptions(MeshOffset offset, SolidOffsetFacadeOptions opts)
         {
