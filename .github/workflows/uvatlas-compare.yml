@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        shard: ['thingi 7700 7850', 'thingi 7850 8000', 'web 2000 2100', 'web 2100 2200']
+        shard: ['web 1350 1425', 'web 1425 1500']
     steps:
       - uses: actions/checkout@v4
         with: { path: new_repo, persist-credentials: false }
