@@ -15,6 +15,7 @@ namespace gs
         // (both as shares of the rim itself, so the rest of the model does not decide)
         const double RimGapOfEdge = 0.1;        // of the median edge of the coarser rim: the sagitta of a chord of a circle of n points is about 0.8/n of it
         const double RimGapOfSize = 0.01;       // of the diagonal of the box of the smaller rim: a rim of few long edges may stand well apart
+        const double RimGapOfWidth = 0.25;      // of the mean width of the narrower rim (twice its area by its length; a circle: its radius)
         const int RimMinCorners = 4;        // (a square pocket, #1786; a loop of 3 corners is one missing triangle)
         const double RimSameWall = 1e-5;        // of the same: two surfaces this close along a rim are one surface stored twice, whichever way they face, and no thin wall
         const double RimSameCorner = 1e-6;      // of the diagonal of the box of a rim: corners this close are one corner stored twice
@@ -148,7 +149,9 @@ namespace gs
 
         static double gap_of(Rim a, Rim b)
         {
-            return Math.Min(RimGapOfEdge * Math.Max(a.MedianEdge, b.MedianEdge), RimGapOfSize * Math.Min(a.Box.DiagonalLength, b.Box.DiagonalLength));
+            double gap = Math.Min(RimGapOfEdge * Math.Max(a.MedianEdge, b.MedianEdge), RimGapOfSize * Math.Min(a.Box.DiagonalLength, b.Box.DiagonalLength));
+            // (a slit: rims farther apart than they are wide are two openings side by side, not the two sides of one)
+            return Math.Min(gap, RimGapOfWidth * Math.Min(a.Width, b.Width));
         }
 
         // does a narrow wall run from one rim to the other somewhere (the side wall of a thin plate whose faces are missing)? A strip would double that wall, and the plate is lost
@@ -247,7 +250,7 @@ namespace gs
             public readonly int[] Vertices;
             public readonly Vector3d[] Points;
             public readonly AxisAlignedBox3d Box = AxisAlignedBox3d.Empty;
-            public readonly double MedianEdge, Length, MaxGap;
+            public readonly double MedianEdge, Length, MaxGap, Width;
             readonly Vector3d[] normal, inward;     // of the triangle beside each edge: its normal, and the way from the edge into it
             TriangleBoxTree edges;
 
@@ -272,6 +275,7 @@ namespace gs
                 Array.Sort(lengths);
                 MedianEdge = lengths[n / 2];
                 MaxGap = RimGapOfSize * Box.DiagonalLength;
+                Width = Length > 0 ? AreaVector().Length / Length : 0;
             }
 
             // does every corner of this rim lie within gap of an edge of the other one
