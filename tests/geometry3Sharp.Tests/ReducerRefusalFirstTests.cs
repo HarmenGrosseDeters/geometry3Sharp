@@ -187,6 +187,36 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // moves every point it is asked for far above the mesh, too far outside
+        sealed class Lift : IProjectionTarget
+        {
+            public Vector3d Project(Vector3d p, int identifier = -1) { return p + 100 * Vector3d.AxisY; }
+        }
+
+        // the question "too far outside" is about the point that the queue asked for, not the one that a constraint's target moves it
+        // to. Lone triangles: the mesh refuses every collapse, and nothing else does
+        [Fact]
+        public void TooFarOutside_AsksAboutThePointOfTheQueue()
+        {
+            var input = new DMesh3();
+            for (int i = 0; i < 8; ++i) {
+                var at = new Vector3d(3 * i, 0, 0);
+                input.AppendTriangle(input.AppendVertex(at), input.AppendVertex(at + Vector3d.AxisX), input.AppendVertex(at + Vector3d.AxisZ));
+            }
+            long early = SameAsReference((r, diagonal) => {
+                var constraints = new MeshConstraints();
+                var target = new Lift();
+                for (int v = 0; v < input.MaxVertexID; ++v)
+                    constraints.SetOrUpdateVertexConstraint(v, new VertexConstraint(true, 1) { Target = target });
+                r.SetExternalConstraints(constraints);
+                r.AllowCollapseFixedVertsWithSameSetID = true;     // (both ends held alike: neither is chosen)
+                r.CostConstrainedPoint = false;       // (the queue's point is the free optimum, at the edge)
+                r.PreserveBoundaryShape = false;
+                r.PreventSelfIntersections = true;
+            }, 0.0, new[] { input });
+            Assert.True(early > 0);
+        }
+
         // the copy to step back to can be taken just before a collapse that the mesh then refuses: nothing is dropped early while it
         // can still be taken (here no error is ever large enough to take it)
         [Fact]
