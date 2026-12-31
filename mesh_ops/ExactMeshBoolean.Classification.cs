@@ -130,7 +130,7 @@ namespace g3
             bool keepNonRepStacks = RecordStacks || RetainClassification || any_generalized();
             gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(i, output[i], coplanarBoxes, out stack[i], keepNonRepStacks); });
             if (walked != null)
-                gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack));
+                gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack, keepNonRepStacks));
             arr.ReleaseEdgeLines();       // (#1630: the edge planes are read by the walk only)
             StacksPerPiece = (RecordStacks || RetainClassification) ? stack : null;
             steps.LapMicroseconds("classification.stacks");
@@ -796,7 +796,7 @@ namespace g3
         /// the edge tested again at the new centroid. The lists are built in ascending order as the scan builds them.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        void coplanar_walk(List<ExactMeshArrangement.OutputTriangle> output, int s, int e, double[] boxes, bool[] representative, List<int>[] stack)
+        void coplanar_walk(List<ExactMeshArrangement.OutputTriangle> output, int s, int e, double[] boxes, bool[] representative, List<int>[] stack, bool keepNonRep)
         {
             int count = e - s, source = output[s].Source;
             var src = arr.Triangles[source];
@@ -821,7 +821,6 @@ namespace g3
                         open[key] = slot;
                 }
             }
-            bool keepNonRep = RecordStacks || RetainClassification || any_generalized();
             List<int>[] walkStack = keepNonRep ? null : new List<int>[count];
             List<int> seed;
             representative[s] = coplanar_stack(s, output[s], boxes, out seed, true);
