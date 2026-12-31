@@ -85,6 +85,24 @@ namespace geometry3Sharp.Tests
             Assert.Single(profile.Gaps); // single interior hole along y = 8
         }
 
+        [Fact]
+        public void MeshFingerprintExample_HashesCompactAndGappedMeshesEqually()
+        {
+            MeshFingerprintExample.Result r = MeshFingerprintExample.Run();
+            Assert.Equal(32, r.GappedSha256.Length);
+            Assert.Equal(r.GappedSha256, r.CompactSha256);
+            ulong leFirst8 = ((ulong)r.GappedSha256[0])
+                | ((ulong)r.GappedSha256[1] << 8)
+                | ((ulong)r.GappedSha256[2] << 16)
+                | ((ulong)r.GappedSha256[3] << 24)
+                | ((ulong)r.GappedSha256[4] << 32)
+                | ((ulong)r.GappedSha256[5] << 40)
+                | ((ulong)r.GappedSha256[6] << 48)
+                | ((ulong)r.GappedSha256[7] << 56);
+            Assert.Equal(leFirst8, r.ShortId);
+            Assert.NotEqual(r.ShortId, r.PerturbedShortId);
+        }
+
         static string FindDocsDir()
         {
             for (DirectoryInfo dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent) {
@@ -2782,6 +2800,20 @@ namespace geometry3Sharp.Tests
             Assert.True(t.MeshWithWalls.TriangleCount > t.SurfaceMesh.TriangleCount);
             Assert.True(t.MeshWithWalls.CheckValidity(false, FailMode.ReturnOnly));
 #pragma warning restore G3EXP006
+        }
+
+        [Fact]
+        public void TerrainBuildingPadExample_BalancesCutAndFill()
+        {
+#pragma warning disable G3EXP008
+            TerrainBuildingPad pad = TerrainBuildingPadExample.SolveBalancedPad();
+            Assert.Equal(TerrainBuildingPadStatus.Ok, pad.Status);
+            // Fixed (i,j)-(i+1,j+1) diagonal triangulation introduces tiny (~4e-4) left-right corner asymmetry.
+            Assert.True(Math.Abs(pad.PadElevation) < 1e-3);
+            Assert.True(pad.CutVolume > 0.0 && pad.FillVolume > 0.0);
+            Assert.True(Math.Abs(pad.EarthBalance) / pad.FillVolume < 1e-6);
+            Assert.NotNull(pad.ChangedWindow);
+#pragma warning restore G3EXP008
         }
     }
 }

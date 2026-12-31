@@ -31,14 +31,6 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Wrap(DMesh3 m, bool center = true) => new MeshAlphaWrap(m) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1, CenterInput = center };
 
-        static string Hash(DMesh3 m)
-        {
-            var h = new System.Text.StringBuilder();
-            foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); h.Append(BitConverter.DoubleToInt64Bits(p.x)).Append(',').Append(BitConverter.DoubleToInt64Bits(p.y)).Append(',').Append(BitConverter.DoubleToInt64Bits(p.z)).Append(';'); }
-            foreach (int t in m.TriangleIndices()) { Index3i tri = m.GetTriangle(t); h.Append(tri.a).Append(',').Append(tri.b).Append(',').Append(tri.c).Append(';'); }
-            return h.ToString();
-        }
-
         static string Topology(DMesh3 m)
         {
             var h = new System.Text.StringBuilder();
@@ -193,7 +185,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Model();
             var on = Wrap(m, true); var off = Wrap(m, false);
             Assert.True(on.Compute()); Assert.True(off.Compute());
-            Assert.Equal(Hash(off.Result), Hash(on.Result));
+            Assert.Equal(MeshFingerprint.Sha256(off.Result), MeshFingerprint.Sha256(on.Result));
         }
 
         // Compute twice on one instance, and the inputs are restored (Mesh, Points, AlphaField)
@@ -206,7 +198,7 @@ namespace geometry3Sharp.Tests
             Func<Vector3d, double> field = p => { lock (queried) queried.Add(p); return 1e9; };
             var w = new MeshAlphaWrap(m) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1, AlphaField = field };
             Assert.True(w.Compute());
-            string h1 = Hash(w.Result);
+            byte[] h1 = MeshFingerprint.Sha256(w.Result);
             Assert.Same(m, w.Mesh);
             Assert.Equal(bounds.Min, m.GetBounds().Min);
             Assert.Same(field, w.AlphaField);
@@ -215,7 +207,7 @@ namespace geometry3Sharp.Tests
             double margin = 10 * w.UsedAlpha;
             Assert.All(queried, p => Assert.True(p.x > bounds.Min.x - margin && p.x < bounds.Max.x + margin && p.y > bounds.Min.y - margin && p.y < bounds.Max.y + margin));
             Assert.True(w.Compute());
-            Assert.Equal(h1, Hash(w.Result));
+            Assert.Equal(h1, MeshFingerprint.Sha256(w.Result));
             Assert.Same(field, w.AlphaField);
         }
 
@@ -248,7 +240,7 @@ namespace geometry3Sharp.Tests
             Assert.True(off.Compute());
             Assert.True(on.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.Success, on.Status);
-            Assert.Equal(Hash(off.Result), Hash(on.Result));
+            Assert.Equal(MeshFingerprint.Sha256(off.Result), MeshFingerprint.Sha256(on.Result));
         }
 
         // the lattice is the smallest power of two at least the diagonal, exactly (Math.Log(2^m, 2) is above m for m = 29, 31, 39, ...)
@@ -346,7 +338,7 @@ namespace geometry3Sharp.Tests
             DMesh3 neg = Moved(m, new Vector3d(-0.3 * lattice - b.Center.x, 0.4 * lattice - b.Center.y, -0.3 * lattice - b.Center.z));
             var on = Wrap(neg, true); var off = Wrap(neg, false);
             Assert.True(on.Compute()); Assert.True(off.Compute());
-            Assert.Equal(Hash(off.Result), Hash(on.Result));
+            Assert.Equal(MeshFingerprint.Sha256(off.Result), MeshFingerprint.Sha256(on.Result));
         }
 
         // the invariance over the similarities on the default path: powers of two bit for bit, the others the same wrap up to the rounding
@@ -551,7 +543,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Moved(Model(), new Vector3d(58.0, -58.0, 58.0));
             var on = Wrap(m, true); var off = Wrap(m, false);
             Assert.True(on.Compute()); Assert.True(off.Compute());
-            Assert.Equal(Hash(off.Result), Hash(on.Result));
+            Assert.Equal(MeshFingerprint.Sha256(off.Result), MeshFingerprint.Sha256(on.Result));
         }
 
         // a coordinate whose subtraction of the lattice multiple would round: nothing is moved (kills dropping the exactness check)
@@ -566,7 +558,7 @@ namespace geometry3Sharp.Tests
             bool okOn = on.Compute(), okOff = off.Compute();
             Assert.Equal(okOff, okOn);
             Assert.Equal(off.Status, on.Status);
-            if (okOff) Assert.Equal(Hash(off.Result), Hash(on.Result));
+            if (okOff) Assert.Equal(MeshFingerprint.Sha256(off.Result), MeshFingerprint.Sha256(on.Result));
         }
     }
 }

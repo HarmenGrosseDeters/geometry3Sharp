@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using g3.CoreMathPort;
 
@@ -15,7 +16,9 @@ namespace g3
         /// <summary>Input meshes, dimensions, caps, or baking options were invalid.</summary>
         InvalidInput = 1,
         /// <summary>Baking was stopped via <see cref="MeshAttributeBaker.Cancel"/>.</summary>
-        Cancelled = 2
+        Cancelled = 2,
+        /// <summary>Baking completed and output buffers are populated, but at least 5% of rasterized PBR texels had no matching source surface; see <see cref="MeshAttributeBaker.Error"/> and <see cref="MeshAttributeBaker.UnmatchedMask"/>.</summary>
+        PartialSuccess = 3
     }
 
     /// <summary>Tangent-space normal map Y-axis convention.</summary>
@@ -71,8 +74,10 @@ namespace g3
     /// such as <c>V in [1, 2]</c>); out-of-range triangles are counted in <see cref="OutOfUnitUvTriangleCount"/>.
     /// Overlapping UV triangles break ties deterministically by lowest triangle ID and are reported via
     /// <see cref="OverlappingUvTexelCount"/> and <see cref="OverlappingUvSampleCount"/>. If no texels fall inside
-    /// <c>[0, 1]^2</c> or hit the high-poly mesh, <see cref="Compute"/> returns <see cref="MeshAttributeBakerStatus.Success"/>
-    /// with neutral buffers and <see cref="CoveredTexelCount"/> set to <c>0</c>.
+    /// <c>[0, 1]^2</c>, or if a geometry-only bake hits nothing on the high-poly mesh, <see cref="Compute"/> returns
+    /// <see cref="MeshAttributeBakerStatus.Success"/> with neutral buffers and <see cref="CoveredTexelCount"/> set to <c>0</c>.
+    /// When PBR texture channels are requested and at least 5% of rasterized texels (including no source hit at all) have
+    /// no matching source surface, <see cref="Compute"/> returns <see cref="MeshAttributeBakerStatus.PartialSuccess"/> while keeping the baked buffers.
     /// <see cref="Curvature"/> is multiplied by <c>sqrt(lowPolySurfaceArea / pi)</c> (invariant under translation, rotation,
     /// and uniform scale; bit-identical across <c>2^k</c>).
     /// <see cref="SignedHeight"/> and <see cref="Curvature"/> float32 outputs are clamped to <c>[-float.MaxValue, float.MaxValue]</c>
@@ -87,6 +92,8 @@ namespace g3
         /// <summary>Maximum allowed gutter dilation passes in pixels.</summary>
         public const int MaxDilationPixels = 256;
 
+        // Minimum integer percentage of unmatched rasterized PBR texels at which Compute reports PartialSuccess.
+        internal const long PartialSuccessUnmatchedPercent = 5;
         const int TileHeight = 16;
         // Safety cap on per-axis UV tile repetitions when WrapUVs is enabled to avoid runaway rasterization on extreme UVs.
         const int MaxWrapTilesPerAxis = 4;
@@ -154,7 +161,7 @@ namespace g3
 
         /// <summary>Status of the most recent <see cref="Compute"/> call.</summary>
         public MeshAttributeBakerStatus Status { get; private set; } = MeshAttributeBakerStatus.InvalidInput;
-        /// <summary>Error description when <see cref="Status"/> is not <see cref="MeshAttributeBakerStatus.Success"/>.</summary>
+        /// <summary>Error or partial-success description when <see cref="Status"/> is not <see cref="MeshAttributeBakerStatus.Success"/>.</summary>
         public string Error { get; private set; } = string.Empty;
 
         /// <summary>Coverage mask (length <c>W * H</c>): true for texels hit by both low-poly UV rasterization and a high-poly ray.</summary>
@@ -200,7 +207,7 @@ namespace g3
         }
 
         /// <summary>Executes the attribute bake.</summary>
-        /// <returns><c>true</c> if <see cref="Status"/> is <see cref="MeshAttributeBakerStatus.Success"/>.</returns>
+        /// <returns><c>true</c> if <see cref="Status"/> is <see cref="MeshAttributeBakerStatus.Success"/> or <see cref="MeshAttributeBakerStatus.PartialSuccess"/>.</returns>
         public bool Compute()
         {
             ResetState();
@@ -1331,8 +1338,18 @@ namespace g3
             OverlappingUvTexelCount = totalOverlapTexels;
             OverlappingUvSampleCount = totalOverlapSamples;
             OutOfUnitUvTriangleCount = outOfUnitCount;
-            Status = MeshAttributeBakerStatus.Success;
-            Error = string.Empty;
+            int rasterizedCount = totalCovered + totalUncertain + unmatchedCount;
+            if (wantPbr && rasterizedCount > 0 && (long)unmatchedCount * 100L >= (long)rasterizedCount * PartialSuccessUnmatchedPercent) {
+                Status = MeshAttributeBakerStatus.PartialSuccess;
+                double unmatchedPct = 100.0 * unmatchedCount / rasterizedCount;
+                Error = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} of {1} rasterized texels ({2:0.0}%) had no matching source surface (raise MaxRayDistance if needed).",
+                    unmatchedCount, rasterizedCount, unmatchedPct);
+            } else {
+                Status = MeshAttributeBakerStatus.Success;
+                Error = string.Empty;
+            }
             return true;
         }
 
@@ -1442,7 +1459,7 @@ namespace g3
 
         void EnsureChannelReady(float[] buf, BakeChannels ch)
         {
-            if (Status != MeshAttributeBakerStatus.Success)
+            if (Status != MeshAttributeBakerStatus.Success && Status != MeshAttributeBakerStatus.PartialSuccess)
                 throw new InvalidOperationException("MeshAttributeBaker has no valid result (call Compute() first).");
             if (buf.Length == 0)
                 throw new InvalidOperationException($"Channel {ch} was not baked.");
