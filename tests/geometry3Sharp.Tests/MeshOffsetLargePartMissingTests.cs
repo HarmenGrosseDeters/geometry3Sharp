@@ -160,6 +160,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(without.Result, o.Result));
         }
 
+        // turned, the repair changes the bound and the uncertified triangles too: they go back with the result
+        [Fact]
+        public void WithoutMemoryAfterAKeptRound_TheStatedBoundIsThatOfTheReturnedResult()
+        {
+            DMesh3 m = BlockWithPlate(0.8, 0.2);
+            MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37));
+            MeshOffset without = Unrepaired(m, -Ad);
+            without.Compute();
+            Assert.True(without.UncertifiedTriangles > 0);
+            bool thrown = false;
+            var o = new MeshOffset(m, -Ad) { FallbackToFinerCell = false, GradedRounds = false };
+            o.CancelF = () => { if (o.MissingRefineFactor > 1 && !o.PhaseMilliseconds.ContainsKey("refinemissing")) { thrown = true; throw new OutOfMemoryException(); } return false; };
+            o.Compute();
+            Assert.True(thrown);
+            Assert.Equal("out of memory", o.RefineRejectReason);
+            Assert.Equal((without.BandDeviation, without.UncertifiedTriangles, without.BandCertified), (o.BandDeviation, o.UncertifiedTriangles, o.BandCertified));
+            Assert.Equal("", Invariance.Difference(without.Result, o.Result));
+        }
+
+        // the measured defaults (#4492): a change of either needs new numbers
+        [Fact]
+        public void TheDefaults_AreTheMeasuredOnes()
+        {
+            var o = new MeshOffset(new DMesh3(), 1);
+            Assert.Equal((1000000L, true, true), (o.MaxMissingRefineCells, o.FallbackToFinerCell, o.RefineMissingSurface));
+        }
+
         [Fact]
         public void TheFacade_NamesTheMissingPart()
         {

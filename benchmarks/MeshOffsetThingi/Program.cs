@@ -167,7 +167,7 @@ static class Program
     static MeshOffset RunOffset(DMesh3 input, double signedDistance, Dictionary<string, object> row, string p)
     {
         var sw = Stopwatch.StartNew();
-        var op = new MeshOffset(new DMesh3(input), signedDistance) { RefineMissingSurface = false };      // (RefineMissing below runs the default)
+        var op = new MeshOffset(new DMesh3(input), signedDistance) { RefineMissingSurface = false, FallbackToFinerCell = false };      // (RefineMissing below repairs)
         if (bandTolOverD > 0 && p == "") op.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
         if (p == "") { op.RefineUncertified = optRefine; op.FallbackToFinerCell = optFallback; op.AllowCoarserCell = optCoarser; }
         bool ok = op.Compute();
@@ -185,7 +185,7 @@ static class Program
         string verdict;
         if (st == MeshOffset.Status.Empty) verdict = "empty";
         else if (st == MeshOffset.Status.InvalidInput || st == MeshOffset.Status.NotClosed || st == MeshOffset.Status.InsideOut) verdict = "refused-input";
-        else if (st != MeshOffset.Status.Success || op.Result == null) {
+        else if ((st != MeshOffset.Status.Success && st != MeshOffset.Status.LargePartMissing) || op.Result == null) {
             verdict = "refused";
             row[p + "non_manifold_tris"] = op.NonManifoldTriangles;
             if (p == "" && st == MeshOffset.Status.GridTooLarge) LipschitzProbe(input, signedDistance, row);

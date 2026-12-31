@@ -261,21 +261,31 @@ def print_lfs_summary(rs):
                 dstr = "hi=worse" if hi_worse else "lo=worse"
                 print(f"| {mode} | {frac} | {cname} | `{key}` | {dstr} | {len(pv)} | {len(nv)} | {pm:.3f} [{p25:.3f}, {p75:.3f}] | {nm:.3f} [{n25:.3f}, {n75:.3f}] | {tail:.3f} | {auc:.3f} | {v} |")
 
+HAS_RESULT = ("Success", "LargePartMissing")
+
 def versions(paths):
     """#4492: the four versions of the defaults (Versions.cs). A version that was not run has A's numbers. The rules are those of the registration on the issue."""
     rs, seen = [], set()
     for r in base.load_rows(paths):
         if r["case"] not in seen:
             seen.add(r["case"]); rs.append(r)
-    good = [r for r in rs if r.get("A_status") == "Success"]
+    good = [r for r in rs if r.get("A_status") in HAS_RESULT]
+    # a version that threw (eg out of memory) leaves no numbers: the offset counts for no version, and is named
+    failed = [r for r in good if any(not r.get(n + "_same") and r.get(n + "_ms") is None for n in ("A", "D", "K", "DK"))]
+    good = [r for r in good if r not in failed]
     print(f"## Four versions of the MeshOffset defaults ({len(rs)} offsets of {len({r['id'] for r in rs})} models, {len(good)} with a result)\n")
     print("Other verdicts: " + (", ".join(f"{k} {n}" for k, n in Counter(r["verdict"] for r in rs if r not in good).most_common()) or "none") + "\n")
+    if failed:
+        print(f"**{len(failed)} offsets ended with an error in a version and are left out of every number below:**\n")
+        for r in failed:
+            print(f"- {r['id']} {r['mode']} {r['fraction']}: no result of " + ", ".join(n for n in ("A", "D", "K", "DK") if not r.get(n + "_same") and r.get(n + "_ms") is None) + f" ({r['verdict']} {r.get('error', '')})")
+        print()
     def v(r, n, k):
         return r.get(f"A_{k}") if r.get(n + "_same") else r.get(f"{n}_{k}")
     def judge(r, n):
         if r.get(n + "_same") or n == "A":
             return "same"
-        if v(r, n, "status") != "Success" or v(r, n, "false_complete") or v(r, n, "clean") not in ("", "skipped") or not v(r, n, "closed") or not v(r, n, "free"):
+        if v(r, n, "status") not in HAS_RESULT or v(r, n, "false_complete") or v(r, n, "clean") not in ("", "skipped") or not v(r, n, "closed") or not v(r, n, "free"):
             return "WRONG"
         a, b = r["A_missing_pct"], v(r, n, "missing_pct")
         if (r["A_complete"] and not v(r, n, "complete")) or (r["A_cert"] and not v(r, n, "cert")) or b >= a + 0.1:
@@ -305,7 +315,7 @@ def versions(paths):
     def cell(r, n):
         if r.get(n + "_same"):
             return "as A"
-        if v(r, n, "status") != "Success":
+        if v(r, n, "status") not in HAS_RESULT:
             return str(v(r, n, "status"))
         mark = "certified" if v(r, n, "cert") else "complete" if v(r, n, "complete") else "lacks"
         j = judge(r, n)

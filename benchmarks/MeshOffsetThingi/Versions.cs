@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using g3;
 using gs;
 
-// #4492: four versions of the defaults on one offset, everything else as a caller gets it. A: plain; D: MaxMissingRefineCells 1,000,000; K: FallbackToFinerCell; DK: both.
+// #4492: four versions of the defaults on one offset, everything else as a caller gets it. A: the defaults before PR 4760 (300,000 cells, no second run); D: MaxMissingRefineCells 1,000,000; K: FallbackToFinerCell; DK: both.
 // A version that cannot differ from A by the code (D: nothing is missing; K: certified) is not run and gets A's numbers, unless --all.
 // What is missing is measured from the input alone: points of the true offset over the input's faces (moved by the distance along the normal, kept where nothing of the input is nearer),
 // and their distance to the result. Only the nearest-point search is the library's.
@@ -28,10 +28,10 @@ static class Versions
         foreach (string n in Names) {
             bool raised = n[0] == 'D', finer = n[^1] == 'K';
             bool differs = a == null || (raised && !a.SurfaceComplete) || (finer && !a.BandCertified);
-            if (a != null && (a.ResultStatus != MeshOffset.Status.Success || (!differs && !all))) { row[n + "_same"] = true; continue; }
+            if (a != null && (!HasResult(a) || (!differs && !all))) { row[n + "_same"] = true; continue; }
             GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
             ResetPeak();
-            var o = new MeshOffset(new DMesh3(mesh), d);
+            var o = new MeshOffset(new DMesh3(mesh), d) { MaxMissingRefineCells = 300000, FallbackToFinerCell = false };
             if (limit > 0) o.MaxMissingRefineCells = limit;
             if (raised) o.MaxMissingRefineCells = 1000000;
             if (finer) o.FallbackToFinerCell = true;
@@ -41,7 +41,7 @@ static class Versions
             row[n + "_mb"] = PeakMB();
             row[n + "_status"] = o.ResultStatus.ToString();
             if (a == null) a = o;
-            if (o.ResultStatus != MeshOffset.Status.Success) { if (n == "A") verdict = o.ResultStatus.ToString(); continue; }
+            if (!HasResult(o)) { if (n == "A") verdict = o.ResultStatus.ToString(); continue; }
             row[n + "_cert"] = o.BandCertified; row[n + "_complete"] = o.SurfaceComplete; row[n + "_unc"] = o.UncertifiedTriangles; row[n + "_tris"] = o.Result.TriangleCount;
             row[n + "_bound"] = o.MissingBound / Math.Abs(d); row[n + "_far"] = o.MissingDistance / Math.Abs(d); row[n + "_reason"] = o.RefineRejectReason; row[n + "_factor"] = o.MissingRefineFactor;
             row[n + "_finer"] = o.FinerCellUsed; row[n + "_finer_tried"] = o.FinerCellTried; row[n + "_free"] = o.SelfIntersectionFree; row[n + "_closed"] = o.Result.IsClosed();
@@ -54,6 +54,8 @@ static class Versions
         }
         return verdict;
     }
+
+    static bool HasResult(MeshOffset o) { return o.ResultStatus == MeshOffset.Status.Success || o.ResultStatus == MeshOffset.Status.LargePartMissing; }
 
     sealed class Judge
     {

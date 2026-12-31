@@ -31,9 +31,10 @@ namespace gs
         /// <summary>
         /// Limit on the work of RefineMissingSurface, in contoured cells: the finer cells that hold a part of the surface, over all rounds, and a share of the result's size for each
         /// round. A round that would exceed it is not contoured: the result is that of the rounds before, with what is still missing reported (SurfaceComplete) and RefineRejectReason
-        /// "work limit". The default mostly takes 10 to 40 s, at most about a minute, on a 4-core machine at the default BandTolerance. A tighter one makes the certificate and the check of
+        /// "work limit". The default mostly takes 10 to 40 s, for single models over a minute, on a 4-core machine at the default BandTolerance. A tighter one makes the certificate and the check of
         /// each cell far more costly: their work is counted beside the cells and has a limit of its own, so the repair takes up to about five times as long, and at a tight
-        /// tolerance it may stop with fewer rounds (raise the limit for more). It counts work, not time, so the same input gives the same result everywhere.
+        /// tolerance it may stop with fewer rounds (raise the limit for more). It counts work, not time, so the same input gives the same result everywhere, unless the
+        /// memory runs out: then the result before the repair is returned (RefineRejectReason "out of memory").
         /// It counts from 0 again for each grid that Compute() tries (another grid shift far from the origin, FallbackToFinerCell, AllowCoarserCell), and far from the origin once more on the same grid
         /// where the first repair crosses itself after the way back. 0 or less: no limit
         /// </summary>
