@@ -687,6 +687,38 @@ namespace gs
                 return false;
             }
 
+            bool TryPositionFieldVariant(PositionField basePf, DMesh3 pfMesh, double coarsenDot, bool parallelTransport, bool safeMiddle)
+            {
+                if (Cancellation.IsCancellationRequested || basePf.Field == null || !basePf.Field.Success) return false;
+                var pfSw = System.Diagnostics.Stopwatch.StartNew();
+                var pfVar = new PositionField(pfMesh, basePf.Field) {
+                    TargetEdgeLength = TargetEdgeLength,
+                    Sweeps = Sweeps,
+                    Parallel = Parallel,
+                    CornerAngleDegrees = CornerAngleDegrees,
+                    MiddleRegularization = MiddleRegularization,
+                    PreserveCreases = second.PreserveCreases,
+                    CreaseAngleDegrees = second.CreaseAngleDegrees,
+                    SpacingFactors = basePf.SpacingFactors,
+                    RotationAngles = basePf.RotationAngles,
+                    ChunkSize = ChunkSize,
+                    CoarsenNormalDot = coarsenDot,
+                    ParallelTransportOrient = parallelTransport,
+                    SafeMiddlePoint = safeMiddle,
+                    Cancellation = Cancellation
+                };
+                PositionFieldStatus pfStatus = pfVar.Compute();
+                second.PositionSeconds += pfSw.Elapsed.TotalSeconds;
+                if (Cancellation.IsCancellationRequested) {
+                    ResetResults();
+                    Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                    return false;
+                }
+                if (pfStatus != PositionFieldStatus.Success) return false;
+                if (TryExtractAndAccept(pfVar, pfMesh, double.NegativeInfinity)) return true;
+                return !Cancellation.IsCancellationRequested && TryExtractAndAccept(pfVar, pfMesh, 0.0);
+            }
+
             if (second.Status == QuadRemeshStatus.Success && AcceptIfClean(second.Result))
                 return true;
 
@@ -696,36 +728,12 @@ namespace gs
                 DMesh3 pfMesh = basePf.Mesh ?? copy;
                 if (TryExtractAndAccept(basePf, pfMesh, 0.0))
                     return true;
-                if (!Cancellation.IsCancellationRequested && basePf.Field != null && basePf.Field.Success) {
-                    var pfSw = System.Diagnostics.Stopwatch.StartNew();
-                    var pfNg = new PositionField(pfMesh, basePf.Field) {
-                        TargetEdgeLength = TargetEdgeLength,
-                        Sweeps = Sweeps,
-                        Parallel = Parallel,
-                        CornerAngleDegrees = CornerAngleDegrees,
-                        MiddleRegularization = MiddleRegularization,
-                        PreserveCreases = second.PreserveCreases,
-                        CreaseAngleDegrees = second.CreaseAngleDegrees,
-                        SpacingFactors = basePf.SpacingFactors,
-                        RotationAngles = basePf.RotationAngles,
-                        ChunkSize = ChunkSize,
-                        GuardOppositeNormals = true,
-                        Cancellation = Cancellation
-                    };
-                    PositionFieldStatus pfStatus = pfNg.Compute();
-                    second.PositionSeconds += pfSw.Elapsed.TotalSeconds;
-                    if (Cancellation.IsCancellationRequested) {
-                        ResetResults();
-                        Fail(QuadRemeshStatus.Cancelled, "cancelled");
-                        return false;
-                    }
-                    if (pfStatus == PositionFieldStatus.Success) {
-                        if (TryExtractAndAccept(pfNg, pfMesh, double.NegativeInfinity))
-                            return true;
-                        if (!Cancellation.IsCancellationRequested && TryExtractAndAccept(pfNg, pfMesh, 0.0))
-                            return true;
-                    }
-                }
+                if (TryPositionFieldVariant(basePf, pfMesh, 0.0, false, false))
+                    return true;
+                if (TryPositionFieldVariant(basePf, pfMesh, 0.5, true, true))
+                    return true;
+                if (TryPositionFieldVariant(basePf, pfMesh, 0.0, true, true))
+                    return true;
             }
             return false;
         }
