@@ -1226,16 +1226,20 @@ counterexample. A form the reader does not know is refused, and the whole method
   pieces, the limit of the edge array), and there is one block with a `WindingPredicate`, so the caller's function stays on its thread.
 * **Shared slots.** Every write of a block is listed from the text: only `keep`, `flip` and `front` at its own piece and the five
   `blk*` arrays at its own number. Any other write, or a call of a method that is not known to only read, counts as a write to any slot.
-* **Reset per thread.** Every piece starts with all numbers 0, no flag and empty lists, whether it is the first of its block or not, also in
-  the replay. The questions with another number for one input (`dec_inside_with`, `dec_inside_turned`) leave the numbers as they were.
+* **Independent of the block.** The decision at a piece reads only the inputs of the loop, the thread's own objects and its own variables: not
+  the block, how the loop runs, a merged flag or the result of another piece.
+* **Start of a piece.** Every piece starts with all numbers 0, no flag, and an empty `touched` and `negative`, whether it is the first of
+  its block or not, also in the replay. `mine` and `zeroFront` are set for every open input before they are read. The questions with another
+  number for one input (`dec_inside_with`, `dec_inside_turned`) leave the numbers as they were.
 * **Merge.** Each of the four flags (`outsideZeroOne`, `matters`, `effect`, `alone`) is true after the merge exactly if one piece of
   the serial loop sets it, and a piece never takes back a flag that is true.
-* **Replay of the inside-out pieces.** Every listed piece once and in the serial order; the same lines as in the block add the same
-  numbers and collect the same inputs; the skipped questions about open inputs do not change the order of the closed ones.
+* **Replay of the inside-out pieces.** It runs whenever a piece is listed, takes every listed piece once and in the serial order, and its
+  whole body is, as text, the block's with the serial branch (the results, flags and questions about open inputs left out). Both collect the
+  same inputs; the skipped questions about open inputs do not change the order of the closed ones.
 * **`same_plane_normal_dot_sign`.** For two normals N and f N (f not 0) with the same `Axis`, the product of the two `Sign`s is the sign of their dot product.
 
-Not shown: that the decision at one piece is the right one beyond `inside` (the back side of a coplanar stack, `keep` and
-`flip` are only pinned); the parallel part of `classify_cell_graph` (radial order, chains, union-find), which has no solver row;
+Not shown: that the decision at one piece is the right one beyond `inside`. A fault that the serial loop has too is seen by the hash only: a
+wrong `keep` or `flip`, a wrong sign at the back side in both copies, wrong questions behind `matters` and `effect`. Not shown either: the parallel part of `classify_cell_graph` (radial order, chains, union-find), which has no solver row;
 that equal `CanonicalPlane` keys mean one plane. Assumed: the block count of `ExactMeshEdgeGroups` (`Blocks`, `Per`) is the copy in
 the module, so a change there is not noticed here; `ForBlocks` runs every block once and returns after the last one; the methods in
 `READ_ONLY` change nothing that a second thread reads (a cached plane is stored with the same values by every thread).

@@ -3,14 +3,14 @@
 The loop over the pieces runs in blocks on several threads; each block has its own winding numbers and flags, the flags are merged
 afterwards and the inside-out pieces are replayed serially. What is shown: every result of the blocks is the one of the serial loop.
 `topology_winding_morton.py` has the decision at one piece (the sparse numbers, `inside`); this module has what the blocks add:
-the partition into blocks, the slots written by two blocks, the numbers a piece starts with, the merge of the flags, the replay.
+the partition into blocks, the slots written by two blocks, what a piece reads and starts with, the merge of the flags, the replay.
 
 The models read the C# text: the arithmetic and the conditions are translated (`translate`), a missing statement (a reset, a merge
 line, a store) is missing in the model. Every row is about arbitrary pieces, blocks and meshes and any number of them; nothing is
 unrolled. A `__mutant_*` row plants its fault in the C# text, not in the model, reads that text again and must be `sat`
 (the block count is a copy, `BLOCK_COUNT`: its faults only show that the rows need it). A text the
-reader does not know is refused (ValueError), and `DECISION_ANCHORS` pins the whole method, so what no row models is still a drift
-detector.
+reader does not know is refused (ValueError). A fault that the serial loop has too (a wrong `keep`) is seen by no row;
+`DECISION_ANCHORS` pins the whole method, so it is a drift detector for the rest.
 
 Assumed: the block count is `BLOCK_COUNT`; `ForBlocks` runs every block once and returns after the last one (or throws, then no result is read); a thread sees what was
 written before the loop, and the merge sees what the blocks wrote; the methods in `READ_ONLY` change nothing a second thread reads
@@ -45,6 +45,12 @@ READ_ONLY = {'inside', 'WeightOf', 'region_listed_before', 'same_plane_normal_do
 # the only shared arrays that a block may write to, at its pieces and at its number
 OF_PIECE = {'keep', 'flip', 'front'}
 OF_BLOCK = {'blkOutside', 'blkMatters', 'blkEffect', 'blkAlone', 'blkInsideOut'}
+# what the decision at a piece may read beside its own variables: the inputs of the loop, which no block writes, and the thread's own objects, whose
+# state at the start of a piece the rows on it model. Not here: the block (b, lo, hi, parallel, blocks, per) and the flags, which have fixed places
+INPUTS = {'representative', 'output', 'patchWinding', 'piecePatch', 'openWinding', 'sheetFront', 'sheetBack', 'sheetRole', 'nm', 'recordFront',
+          'RecordCertificate', 'stack', 'ExactWinding', 'askInsideOut', 'hasOpenInputs', 'openInputs', 'arr', 'RegionClipping'}
+OWN = {'winding', 'isTouched', 'touched', 'negative', 'given', 'mine', 'zeroFront'}
+WORDS = {'if', 'else', 'for', 'foreach', 'in', 'int', 'bool', 'var', 'continue', 'true', 'false', 'null'}
 FLAGS = dict(outsideZeroOne='bOutside', matters='bMatters', effect='bEffect', alone='bAlone')
 
 
@@ -155,6 +161,7 @@ class Code:
         end = braces(method, at)
         self.before, self.worker, self.after = method[:at], method[at:end], method[end:]
         self.replay = between(self.after, 'if (anyIo) {', 'classifiedWithoutEffect =')
+        self.lists_made = one(r'var blkInsideOut = (.*?) \? new List<int>\[blocks\] : null;', self.before)
         self.blocks_of = one(r'internal static int Blocks\(int count\) \{ return ([^;]*); \}', code['groups'])
         self.per_of = one(r'internal static int Per\(int count, int blocks\) \{ return ([^;]*); \}', code['groups'])
         self.blocks = one(r'int blocks = ([^;]*);', self.before)
@@ -162,7 +169,19 @@ class Code:
         self.loop = one(r'for \(int i = lo; ([^;]*); \+\+i\) \{', self.worker)
         one(r'int per = ExactMeshEdgeGroups\.Per\(n, blocks\);', self.before)
         one(r'bool parallel = blocks > 1;', self.before)
-        self.piece = self.worker[self.worker.index('for (int i = lo;'):]
+        start = self.worker.index('for (int i = lo;')
+        self.piece = self.worker[start:braces(self.worker, start)]
+        # the blocks store their flags and lists, the merge and the replay read them: nothing else stands there
+        stores = re.fullmatch(r' if \(parallel\) \{ ((?:blk\w+\[\w+\] = \w+; )*)(if \(blkInsideOut != null\) blkInsideOut\[b\] = bInsideOut; )?\} \}',
+                              self.worker[braces(self.worker, start):])
+        merge = re.match(r'\); if \(parallel\) \{ for \(int b = ([^;]*); ([^;]*); \+\+b\) \{ bool\[\] ((?:\w+ = \w+\[b\](?:, |; ))+)'
+                         r'for \(int m = 0; m < nm; \+\+m\) \{ ((?:if \(\w+\[m\]\) \w+\[m\] = true; )*)\} \} '
+                         r'if \(blkInsideOut != null\) \{ bool anyIo = false; for \(int b = ([^;]*); ([^;]*); \+\+b\) '
+                         r'if \(blkInsideOut\[b\] != null\) \{ anyIo = true; break; \} if \(anyIo\) \{', self.after)
+        if stores is None or merge is None:
+            raise ValueError('unknown form: the merge of the blocks')
+        self.stores, self.stores_list = stores[1], stores[2] is not None
+        self.merge_bounds, self.merge_reads, self.merge_lines, self.any_bounds = (merge[1], merge[2]), merge[3], merge[4], (merge[5], merge[6])
 
     def helper(self, name):
         text = self.code['helpers']
@@ -245,12 +264,7 @@ def predicate_on_several_threads(code):
 
 def shared_writes(code):
     """The writes of a parallel block to anything but its own objects, as (name, index text). The serial branch is taken out."""
-    text = code.piece
-    at = text.find('if (parallel) { (bInsideOut ?? (bInsideOut = new List<int>())).Add(i); } else {')
-    if at < 0:
-        raise ValueError('unknown form: the branch of the inside-out pieces')
-    serial = text.index('else {', at)
-    worker = code.worker.replace(text, text[:serial] + text[braces(text, serial):])
+    worker = code.worker.replace(code.piece, without_the_parallel_branch(code.piece))
     head = 'ExactMeshEdgeGroups.ForBlocks(blocks, [MethodImpl(JitHints.Optimize)] (int b) => {'
     if not worker.startswith(head):
         raise ValueError('unknown form: the head of the block body')
@@ -272,9 +286,10 @@ def shared_writes(code):
     target = rf'(?<![\w.])(\w+)({element})(?:\.\w+{element})* (?:[-+|*&^/%]|<<|>>|\?\?)?=(?![=>])'
     if re.search(r'\b(?:ref|out|fixed|unsafe|goto)\b', worker):
         raise ValueError('unknown form: a reference in the block')
+    calls = re.findall(rf'(?<![\w.])(\w+)({element})(?:\.\w+{element})*\.(?!Contains|Clone|WeightOf|Min)\w+\(', worker)
+    writes += [(name, '*') for name, _ in calls if name not in own]     # (also through a local name of a shared list)
     for name, index in re.findall(target, worker) + re.findall(r'(\w+)((?:\[[^\]]*\])*)(?:\+\+|--)', worker) \
-            + re.findall(r'(?:\+\+|--)(\w+)((?:\[[^\]]*\])*)', worker) \
-            + re.findall(rf'(?<![\w.])(\w+)({element})(?:\.\w+{element})*\.(?!Contains|Clone|WeightOf|Min)\w+\(', worker):
+            + re.findall(r'(?:\+\+|--)(\w+)((?:\[[^\]]*\])*)', worker):
         if name in own or (index == '' and (name in scalars or name in locals_)):
             continue
         writes.append((name, index[1:-1] if name in OF_PIECE | OF_BLOCK and index.count('[') == 1 else '*'))
@@ -339,6 +354,66 @@ def dec_add(code, state, delta):
     return value + delta if body.endswith('winding[m] += d;') else value, flag, count
 
 
+def tests_around(body, at):
+    """The tests that the statement at `at` of a loop body stands under, outside in (the loop itself is left out)."""
+    if body[:at].rstrip()[-1] not in ';{}':
+        raise ValueError('unknown form: a statement under a condition without braces')
+    opened = []
+    for k, c in enumerate(body[:at]):
+        if c == '{':
+            opened.append(re.split(r'[;{}]', body[:k])[-1].strip())
+        elif c == '}':
+            opened.pop()
+    heads = [re.fullmatch(r'if \((.*)\)', head) for head in opened[1:]]
+    if None in heads:
+        raise ValueError('unknown form: a statement in an inner loop')
+    return [head[1] for head in heads]
+
+
+def without_the_parallel_branch(text):
+    """The piece without `if (parallel) { ... } else { ... }`, the one place where it may ask how the loop runs."""
+    head = 'if (parallel) { (bInsideOut ?? (bInsideOut = new List<int>())).Add(i); } else {'
+    at = text.find(head)
+    if at < 0:
+        raise ValueError('unknown form: the branch of the inside-out pieces')
+    return text[:at] + text[braces(text, at + len(head) - 1):]
+
+
+def piece_depends_on_its_block(code):
+    """The rows on the merge and on the start of a piece take what a piece sets as a function of the piece. So the decision reads only `INPUTS`, `OWN` and its
+    own variables: not the block, no flag beside its own update, no result of another piece."""
+    body = without_the_parallel_branch(code.piece)
+    body = body[body.index('{'):]
+    for known in (r'bOutside\[m\] = true;', r'bEffect\[m\] = true;', r'&& bMatters\[m\] == false\) bMatters\[m\] =',
+                  r'(?<=dec_note_alone\(winding, isTouched, touched, negative, )bAlone,'):
+        body = re.sub(known, ' ', body)
+    slots = re.findall(r'\b(?:keep|flip|front)\b(\[i\])?', body)
+    body = re.sub(r'\b(?:keep|flip|front)\[i\]', ' ', body)
+    declared = {'i'} | set(re.findall(r'\b(?:int|bool|var|int\[\]) (\w+)(?= = | in )', body))
+    names = set(re.findall(r'(?<![\w.])[A-Za-z_]\w*', body))
+    helpers = READ_ONLY | {'dec_add', 'dec_inside_with', 'dec_inside_turned', 'dec_note_alone'}
+    alone = all(slots) and names <= INPUTS | OWN | WORDS | declared | helpers
+    here, there = z.Ints('set_in_this_block set_in_another_block')
+    return [z.Implies(alone, here == there)], here != there
+
+
+def last_piece_is_remembered(code):
+    """The other objects that live as long as the block: `mine` and `zeroFront` are set for every open input before they are read, `given` is only the
+    scratch of dec_inside_turned. A new one is refused."""
+    head = code.worker[:code.worker.index('for (int i = lo;')]
+    objects = set(re.findall(r'(?:\[\]|List<int>|var) (\w+) = ', head))
+    if objects != OWN | set(FLAGS.values()) | {'changeFront', 'changeBack', 'bInsideOut'}:
+        raise ValueError(f'unknown form: the objects of a block {sorted(objects)}')
+    body = code.piece[code.piece.index('{'):]
+    sets = re.search(r'if \(hasOpenInputs\) \{ foreach \(int m in openInputs\) \{ mine\[m\] = ([^;]*); if \(stack\[i\] != null\) foreach \(int ti in stack\[i\]\) '
+                     r'mine\[m\] \|= ([^;]*); zeroFront\[m\] = ([^;]*);', body)
+    fresh = sets is not None and not re.search(r'\b(?:mine|zeroFront)\b', body[:sets.start()] + ''.join(sets.groups())) \
+        and tests_around(body, sets.start()) == []
+    scratch = len(re.findall(r'\bgiven\b', body)) == len(re.findall(r'dec_inside_turned\(winding, touched, negative, given\)', body))
+    now, before = z.Ints('read_at_a_piece read_after_another_piece')
+    return [z.Implies(fresh and scratch, now == before)], now != before
+
+
 def piece_starts_with_other_numbers(code, text, first_piece):
     """At the start of a piece all numbers are 0, whichever piece ran before it on the thread (or none). So a piece's decision does not depend on the
     block it is in, and the serial loop makes the same one."""
@@ -362,8 +437,14 @@ def piece_starts_with_other_numbers(code, text, first_piece):
         count = z.IntVal(0) if reset[3] else count
     start = (z.If(first, 0 if fresh else dirty.value, value), z.If(first, False if fresh else dirty.flag, flag),
              z.If(first, 0 if fresh else dirty.count, count))
-    cleared = body.count('negative.Clear();') == 1
-    return [before.ok()], z.Or(start[0] != 0, start[1], start[2] != 0, z.And(z.Not(first), negative_left, not cleared))
+    # (the list of the inputs with a negative number: cleared where it is not empty)
+    at = body.find('negative.Clear();')
+    tests = tests_around(body, at) if at >= 0 else ['false']
+    cleared = z.And(*(translate(t, {'askInsideOut': z.BoolVal(True), 'negative.Count': z.IntVal(1)}) for t in tests)) \
+        if set(tests) <= {'false', 'askInsideOut && negative.Count > 0'} else z.Bool('cleared_sometimes')
+    if reset is not None and tests_around(body, reset.start()):
+        raise ValueError('unknown form: a reset under a condition')
+    return [before.ok()], z.Or(start[0] != 0, start[1], start[2] != 0, z.And(z.Not(first), negative_left, z.Not(cleared)))
 
 
 def dec_add_breaks_the_list(code):
@@ -409,12 +490,12 @@ def merged_flag_differs(code, flag):
     serial, merged = z.Bools('serial_flag merged_flag')
     piece, block = z.Ints('piece_of_serial block_of_merged')
     own = FLAGS[flag]
-    stored = re.findall(r'(blk\w+)\[b\] = ' + own + ';', code.worker)
+    stored = re.findall(r'(blk\w+)\[b\] = ' + own + ';', code.stores)
     slot = stored[0] if len(stored) == 1 else None
-    merge = between(code.after, 'if (parallel) {', 'if (blkInsideOut != null)')
-    first, bound = one(r'for \(int b = ([^;]*); ([^;]*); \+\+b\) \{ bool\[\]', merge)
-    read = re.search(r'\b(\w+) = ' + slot + r'\[b\]', merge) if slot else None
-    done = read is not None and f'if ({read[1]}[m]) {flag}[m] = true;' in merge and 'for (int m = 0; m < nm; ++m) {' in merge
+    first, bound = code.merge_bounds
+    read = re.search(r'\b(\w+) = ' + slot + r'\[b\]', code.merge_reads) if slot else None
+    writers = re.findall(rf'if \((\w+)\[m\]\) {flag}\[m\] = true;', code.merge_lines)
+    done = read is not None and writers == [read[1]]
 
     def read_by_merge(b):
         return z.And(translate(first, {'blocks': p.blocks}) <= b, translate(bound, {'b': b, 'blocks': p.blocks}))
@@ -458,13 +539,14 @@ def flag_is_lost_in_a_block(code, flag):
 # ---- the replay of the inside-out pieces -----------------------------------------------------------------------
 
 def replay_order_differs(code):
-    """The pieces are replayed in the order of the serial loop, each of them once: for two of them i < j, i comes first. A block appends its pieces
+    """The replay runs if a piece is listed, in the order of the serial loop, each piece once: for two of them i < j, i comes first. A block appends its pieces
     in ascending order; its list is read from the start."""
     p = Partition(code)
     i, j = z.Ints('first_piece second_piece')
     b, quotient_b = p.block_of(i, 'first')
     c, quotient_c = p.block_of(j, 'second')
-    stored = 'if (blkInsideOut != null) blkInsideOut[b] = bInsideOut;' in code.worker
+    stored = code.stores_list
+    made = translate(code.lists_made, {'blocks': p.blocks, 'askInsideOut': z.BoolVal(True)})
     outer = one(r'for \(int b = ([^;]*); ([^;]*); (\+\+b|--b)\) \{ List<int> list = blkInsideOut\[b\];', code.replay)
     inner = one(r'for \(int li = ([^;]*); ([^;]*); (\+\+li|--li)\) \{ int i = list\[li\];', code.replay)
     if inner[:2] not in (('0', 'li < list.Count'), ('list.Count - 1', 'li >= 0')):
@@ -474,36 +556,66 @@ def replay_order_differs(code):
         start, up = translate(outer[0], {'blocks': p.blocks}), outer[2] == '++b'
         return z.And(stored, start <= block if up else block <= start, translate(outer[1], {'b': block, 'blocks': p.blocks}))
 
+    def asked(block):
+        return z.And(translate(code.any_bounds[0], {'blocks': p.blocks}) <= block, translate(code.any_bounds[1], {'b': block, 'blocks': p.blocks}))
+
     blocks_in_order = b < c if outer[2] == '++b' else b > c
     in_list = i < j if inner[2] == '++li' else i > j
-    return p.premises + [0 <= i, i < j, j < p.n] + quotient_b + quotient_c, \
-        z.Not(z.And(read(b), read(c), z.Or(blocks_in_order, z.And(b == c, in_list))))
+    # (one listed piece alone must start the replay too: each of them, not only the first)
+    return p.premises + [p.blocks > 1, 0 <= i, i < j, j < p.n] + quotient_b + quotient_c, \
+        z.Not(z.And(made, asked(b), asked(c), read(b), read(c), z.Or(blocks_in_order, z.And(b == c, in_list))))
+
+
+def replayed_text(code):
+    """The replay's body as it follows from the block's: without the results, the flags and the questions about the open inputs, with the serial branch. The tests
+    for a negative number are left to replay_lists_other_inputs."""
+    text = code.piece[code.piece.index('{') + 1:-1]
+    collect = 'foreach (int m in touched) COLLECT'
+
+    def drop(pattern, count, put=''):
+        nonlocal text
+        text, found = re.subn(pattern, put, text)
+        if found != count:
+            raise ValueError(f'unknown form: {found} matches of {pattern}')
+    drop(r'if \(representative\[i\] == false\) continue; ', 1)
+    drop(r'if \(recordFront [^;]*\) front\[i\] = [^;]*; ', 1)
+    drop(r'foreach \(int m in touched\) if \([^;{}]*\) \{ bOutside\[m\] = \w+; if \([^;{}]*\) negative\.Add\(m\); \}', 2, collect)
+    drop(r'askInsideOut \? negative\.Count : 0', 1, 'negative.Count')
+    drop(r'if \(\w+ != \w+\) dec_note_alone\([^;]*\); ', 2)
+    drop(r'keep\[i\] = [^;]*; flip\[i\] = [^;]*; ', 1)
+    for _ in range(2):
+        at = text.find('if (hasOpenInputs) {')
+        if at < 0:
+            raise ValueError('unknown form: the questions about the open inputs')
+        text = text[:at] + text[braces(text, at) + 1:]
+    # the three blocks around the serial branch are opened; its own flags of `alone` are the shared ones there
+    for head in ('if (askInsideOut && negative.Count > 0) {', 'if (frontTurned != inFront || backTurned != inBack) {'):
+        at = text.find(head)
+        if at < 0:
+            raise ValueError(f'unknown form: {head}')
+        end = braces(text, at)
+        text = text[:at] + text[at + len(head) + 1:end - 1] + text[end + 1:]
+    head = 'if (parallel) { (bInsideOut ?? (bInsideOut = new List<int>())).Add(i); } else {'
+    at = text.find(head)
+    if at < 0:
+        raise ValueError('unknown form: the branch of the inside-out pieces')
+    end = braces(text, at + len(head) - 1)
+    text = text[:at] + text[at + len(head) + 1:end - 1] + text[end + 1:]
+    return text.replace('bAlone', 'alone').strip()
 
 
 def replay_numbers_differ(code):
-    """The replay adds the same numbers as the block, on both sides. Its lines are compared with the block's as text; then a decision is the same function
-    of the same numbers."""
-    parts = [('int[] w = patchWinding[piecePatch[i]];', 'dec_add(winding, isTouched, touched, m, sheetFront[m][i]);'),
-             ('if (stack[i] == null) {', 'dec_add(winding, isTouched, touched, m, sheetBack[m][i] - sheetFront[m][i]);'),
-             ('int changedFront = ', 'add_inside_out_effect(')]
+    """The replay does for a listed piece what the serial loop does: its whole body is compared as text with the block's (replayed_text); then the report gets the
+    same function of the same numbers. Its objects are made before the first piece."""
+    start = code.replay.index('for (int li = ')
+    body = code.replay[code.replay.index('{', start) + 1:braces(code.replay, start) - 1]
+    body, found = re.subn(r'foreach \(int m in touched\) if \([^;{}]*\) negative\.Add\(m\);', 'foreach (int m in touched) COLLECT', body)
+    before = re.sub(r'(?:int\[\]|bool\[\]|var) \w+ = new [^;]*;', '', code.replay[:code.replay.index('for (int b = ')])
+    after = code.replay[braces(code.replay, start):]
+    same = found == 2 and body.replace('int i = list[li];', '', 1).strip() == replayed_text(code) \
+        and before.split() == ['if', '(anyIo)', '{'] and set(after) <= set('} ')
     number, other = z.Ints('number_in_the_block number_in_the_replay')
-    same = [part_of(code.piece, *p) == part_of(code.replay, *p) for p in parts]
-    # and the four decisions, each once, in this order
-    steps = ['bool inFront = inside(winding, touched);',
-             'bool frontTurned = negativeInFront > 0 ? dec_inside_turned(winding, touched, negative, given) : inFront;',
-             'bool inBack = inside(winding, touched);', 'bool backTurned = dec_inside_turned(winding, touched, negative, given);']
-    for text in (code.piece, code.replay):
-        at = [text.find(step) for step in steps]
-        same.append(at == sorted(at) and all(text.count(step) == 1 for step in steps))
-    return [z.Implies(all(same), number == other)], number != other
-
-
-def part_of(text, start, end):
-    right = text.find(end)
-    left = text.rfind(start, 0, right) if right >= 0 else -1
-    if left < 0:
-        raise ValueError(f'unknown form: {start} ... {end}')
-    return text[left:right]
+    return [z.Implies(same, number == other)], number != other
 
 
 def replay_lists_other_inputs(code):
@@ -591,6 +703,7 @@ ROWS = {
         ('shared_numbers', 'method', 'int[] winding = new int[nm]; bool[] isTouched', 'winding = shared; bool[] isTouched'),
         ('wrong_piece', 'method', 'flip[i] = inFront;', 'flip[i + 1] = inFront;'),
         ('wrong_block', 'method', 'blkEffect[b] = bEffect;', 'blkEffect[0] = bEffect;'),
+        ('shared_list_by_another_name', 'method', 'flip[i] = inFront;', 'flip[i] = inFront; var q = openInputs; q.Add(i);'),
         ('effect_noted_in_the_block', 'method', 'flip[i] = inFront;', 'flip[i] = inFront; add_inside_out_effect(ot, stack[i], given, given, negative, bAlone);')]),
     'touched_list_misses_a_number': (dec_add_breaks_the_list, [
         ('flag_not_set', 'helpers', 'isTouched[m] = true; ', ''),
@@ -600,7 +713,18 @@ ROWS = {
         ('flag_not_reset', 'method', RESET, RESET.replace('isTouched[m] = false; ', '')),
         ('list_not_cleared', 'method', RESET, RESET.replace('touched.Clear(); ', '')),
         ('negative_not_cleared', 'method', 'negative.Clear(); ', ''),
+        ('negative_cleared_only_with_an_effect', 'method', ' } } negative.Clear(); }', ' } negative.Clear(); } }'),
         ('numbers_made_once_for_all_blocks', 'method', 'int[] winding = new int[nm]; bool[] isTouched', 'bool[] isTouched')]),
+    'a_piece_depends_on_its_block': (piece_depends_on_its_block, [
+        ('kept_by_the_way_it_runs', 'method', 'keep[i] = inFront != inBack;', 'keep[i] = parallel ? inFront : inFront != inBack;'),
+        ('effect_not_in_the_first_block', 'method', 'if ((zeroFront[m] != zeroBack) != keep[i])', 'if (b > 0 && (zeroFront[m] != zeroBack) != keep[i])'),
+        ('front_only_in_a_serial_run', 'method', 'if (recordFront && (', 'if (recordFront && !parallel && ('),
+        ('first_piece_skipped', 'method', 'if (representative[i] == false)', 'if (representative[i] == false || i == lo)'),
+        ('last_result_read', 'method', 'flip[i] = inFront;', 'flip[i] = i > 0 && keep[i - 1];'),
+        ('flag_read', 'method', 'flip[i] = inFront;', 'flip[i] = inFront != bEffect[0];')]),
+    'a_piece_reads_what_the_last_one_left': (last_piece_is_remembered, [
+        ('mine_kept', 'method', 'mine[m] = ot.Mesh == m;', 'mine[m] |= ot.Mesh == m;'),
+        ('zero_front_set_sometimes', 'method', 'zeroFront[m] = winding[m] > 0 ?', 'if (stack[i] == null) zeroFront[m] = winding[m] > 0 ?')]),
     'a_replayed_piece_starts_with_other_numbers': (lambda c: piece_starts_with_other_numbers(c, c.replay, REPLAY_START), [
         ('number_not_reset', 'last:method', RESET, RESET.replace('winding[m] = 0; ', '')),
         ('flag_not_reset', 'last:method', RESET, RESET.replace('isTouched[m] = false; ', '')),
@@ -618,11 +742,19 @@ ROWS = {
         ('blocks_reversed', 'method', 'for (int b = 0; b < blocks; ++b) { List<int> list', 'for (int b = blocks - 1; b >= 0; --b) { List<int> list'),
         ('first_block_skipped', 'method', 'for (int b = 0; b < blocks; ++b) { List<int> list', 'for (int b = 1; b < blocks; ++b) { List<int> list'),
         ('list_reversed', 'method', 'for (int li = 0; li < list.Count; ++li)', 'for (int li = list.Count - 1; li >= 0; --li)'),
-        ('list_not_stored', 'method', 'if (blkInsideOut != null) blkInsideOut[b] = bInsideOut;', '')]),
+        ('replay_not_started_for_the_first_block', 'method', 'for (int b = 0; b < blocks; ++b) if (blkInsideOut[b]', 'for (int b = 1; b < blocks; ++b) if (blkInsideOut[b]'),
+        ('lists_only_from_three_blocks', 'method', '(blocks > 1 && askInsideOut) ?', '(blocks > 2 && askInsideOut) ?'),
+        ('list_not_stored', 'method', 'if (blkInsideOut != null) blkInsideOut[b] = bInsideOut; ', '')]),
     'replay_adds_other_numbers': (replay_numbers_differ, [
         ('open_inputs_left_out', 'last:method', 'if (openWinding != null) {', 'if (false && openWinding != null) {'),
         ('region_rule_left_out', 'last:method', 'if (RegionClipping && region_listed_before(stack[i], ti)) continue; ', ''),
         ('sheets_left_out', 'last:method', 'if (sheetFront[m] != null && sheetFront[m][i] != 0)', 'if (false)'),
+        ('front_count_zero', 'last:method', 'int negativeInFront = negative.Count;', 'int negativeInFront = 0;'),
+        ('other_piece', 'last:method', 'var ot = output[i];', 'var ot = output[li];'),
+        ('sides_exchanged', 'last:method', 'changeFront, changeBack, negative, alone', 'changeBack, changeFront, negative, alone'),
+        ('stack_left_out', 'last:method', 'add_inside_out_effect(ot, stack[i],', 'add_inside_out_effect(ot, null,'),
+        ('other_flags', 'last:method', 'changeBack, negative, alone);', 'changeBack, negative, matters);'),
+        ('inputs_reversed', 'last:method', 'bool inBack = inside(', 'negative.Reverse(); bool inBack = inside('),
         ('back_asked_without_turning', 'last:method', 'bool backTurned = dec_inside_turned(winding, touched, negative, given);', 'bool backTurned = inBack;'),
         ('other_change', 'last:method', 'k < negativeInFront ? changedFront : 0', 'changedFront')]),
     'replay_lists_other_inputs': (replay_lists_other_inputs, [

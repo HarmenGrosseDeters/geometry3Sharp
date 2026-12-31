@@ -41,7 +41,10 @@ class WindingDecisionBlocksTests(unittest.TestCase):
                 ('bool[] bAlone = parallel ? new bool[nm] : alone;', 'bool[] bAlone = alone;', 'two_blocks_write_one_slot'),
                 ('int lo = b * per, hi = Math.Min(n, lo + per);', 'int lo = b * per, hi = Math.Min(n - 1, lo + per);', 'a_piece_is_in_no_block'),
                 ('for (int b = 0; b < blocks; ++b) {\n                            List<int> list', 'for (int b = blocks - 1; b >= 0; --b) {\n List<int> list',
-                 'replay_order_differs_from_serial')):
+                 'replay_order_differs_from_serial'),
+                ('int negativeInFront = negative.Count;', 'int negativeInFront = 0;', 'replay_adds_other_numbers'),
+                ('mine[m] = ot.Mesh == m;', 'mine[m] |= ot.Mesh == m;', 'a_piece_reads_what_the_last_one_left'),
+                ('bEffect[m] = true;', 'bEffect[m] = b > 0;', 'a_piece_depends_on_its_block')):
             with self.subTest(fault=before), TemporaryDirectory() as directory:
                 self.assertIn(before, text)
                 root = Path(directory)
@@ -61,6 +64,9 @@ class WindingDecisionBlocksTests(unittest.TestCase):
                 ('a_piece_is_in_no_block', 'int lo = b * per,', 'int lo = b * per + shift[b],'),
                 ('a_piece_starts_with_other_numbers', 'bool inFront = inside(winding, touched);', 'bool inFront = inside(winding, touched); if (inFront) continue;'),
                 ('two_blocks_write_one_slot', 'keep[i] = inFront != inBack;', 'mark(ref keep[i]);'),
+                ('a_piece_reads_what_the_last_one_left', 'List<int> bInsideOut = null;', 'List<int> bInsideOut = null; int[] kept = new int[nm];'),
+                ('a_piece_starts_with_other_numbers', 'foreach (int m in touched) { winding[m] = 0;', 'if (inBack) foreach (int m in touched) { winding[m] = 0;'),
+                ('merged_effect_differs_from_serial', 'if (be[m]) effect[m] = true;', 'if (be[m] && b > 0) effect[m] = true;'),
                 ('replay_order_differs_from_serial', 'li < list.Count; ++li', 'li < list.Count; li += 2'),
                 ('replay_lists_other_inputs', 'bOutside[m] = true; if (askInsideOut', 'bOutside[m] = true; if (nm > 2 && askInsideOut')):
             with self.subTest(change=after), self.assertRaisesRegex(ValueError, 'unknown form'):
@@ -72,7 +78,7 @@ class WindingDecisionBlocksTests(unittest.TestCase):
         self.assertEqual({('keep', 'i'), ('flip', 'i'), ('front', 'i'), *((f'blk{n}', 'b') for n in ('Outside', 'Matters', 'Effect', 'Alone', 'InsideOut'))},
                          set(w.shared_writes(w.Code(code))))
         for line in ('total += 1;', 'Patches++;', 'openInputs.Add(i);', 'arr.Weights[i] = 1;', 'this.Error = null;', 'stack[i].Clear();', 'matters[m] |= true;',
-                     'dec_add(shared, isTouched, touched, 0, 1);', 'measure_inside_out_effect();', 'Counts["pieces"] = i;'):
+                     'dec_add(shared, isTouched, touched, 0, 1);', 'measure_inside_out_effect();', 'var q = openInputs; q.Add(i);', 'var q = openInputs; q[0] = i;', 'Counts["pieces"] = i;'):
             with self.subTest(line=line):
                 changed = w.plant(code, 'method', 'flip[i] = inFront;', 'flip[i] = inFront; ' + line)
                 rows = w.decision_rows(changed, TIMEOUT, {'two_blocks_write_one_slot'}, faults=False)
