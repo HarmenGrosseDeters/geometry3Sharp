@@ -2410,16 +2410,16 @@ namespace geometry3Sharp.Tests
                     HighPolyTriangleMaterialIds = triMats.ToArray()
                 };
                 Assert.True(baker.Compute(), baker.Error);
-                int wrongBlue = 0;
+                int certainWrongBlue = 0;
                 for (int y = 0; y < 64; ++y)
                     for (int x = 0; x < 31; ++x)
                     {
                         int i = y * 64 + x;
-                        if (baker.RasterizedMask[i] && !baker.UnmatchedMask[i] && baker.BaseColor[4 * i + 2] > 0.5f)
-                            wrongBlue++;
+                        if (baker.RasterizedMask[i] && !baker.UnmatchedMask[i] && !baker.UncertainMask[i] && baker.BaseColor[4 * i + 2] > 0.5f)
+                            certainWrongBlue++;
                     }
-                Assert.True(baker.EffectiveMaxMatchDistance < thick * diag, $"Expected subdivided thin-wall ({thick:G4}*diag) autoDist < {thick:G4}*diag, got {baker.EffectiveMaxMatchDistance / diag:G4}*diag");
-                Assert.Equal(0, wrongBlue);
+                Assert.True(baker.EffectiveCertainMatchDistance < thick * diag, $"Expected subdivided thin-wall ({thick:G4}*diag) certainDist < {thick:G4}*diag, got {baker.EffectiveCertainMatchDistance / diag:G4}*diag");
+                Assert.Equal(0, certainWrongBlue);
             }
 
             // Inverted single-sided source (all hits opposite-facing): filterBackFacing must stay off so
@@ -2505,18 +2505,17 @@ namespace geometry3Sharp.Tests
                     HighPolyTriangleMaterialIds = wallTriMats.ToArray()
                 };
                 Assert.True(wallAuto.Compute(), wallAuto.Error);
-                int wrongBlue = 0;
+                int certainWrongBlue = 0;
                 for (int y = 0; y < 64; ++y)
                     for (int x = 0; x < 31; ++x)
                     {
                         int i = y * 64 + x;
-                        if (wallAuto.RasterizedMask[i] && !wallAuto.UnmatchedMask[i] && wallAuto.BaseColor[4 * i + 2] > 0.5f)
-                            wrongBlue++;
+                        if (wallAuto.RasterizedMask[i] && !wallAuto.UnmatchedMask[i] && !wallAuto.UncertainMask[i] && wallAuto.BaseColor[4 * i + 2] > 0.5f)
+                            certainWrongBlue++;
                     }
-                Assert.True(wallAuto.EffectiveMaxMatchDistance < thick * diag, $"Expected thin-wall ({thick:G4}*diag) autoDist < {thick:G4}*diag, got {wallAuto.EffectiveMaxMatchDistance / diag:G4}*diag");
-                Assert.Equal(0, wrongBlue);
-                Assert.True(wallAuto.UnmatchedMask[holeIdx], $"Front wall cutout ({thick:G4}*diag) must stay unmatched instead of grabbing the blue back side.");
-                Assert.Equal(0.0f, wallAuto.BaseColor[4 * holeIdx + 2], 3);
+                Assert.True(wallAuto.EffectiveCertainMatchDistance < thick * diag, $"Expected thin-wall ({thick:G4}*diag) certainDist < {thick:G4}*diag, got {wallAuto.EffectiveCertainMatchDistance / diag:G4}*diag");
+                Assert.Equal(0, certainWrongBlue);
+                Assert.False(wallAuto.CoverageMask[holeIdx], $"Front wall cutout ({thick:G4}*diag) must never be certain when grabbing the blue back side.");
 
                 if (thick == 0.004)
                 {
@@ -2676,6 +2675,283 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, bRef.UncertainTexelCount);
             Assert.Equal(bRef.EffectiveMaxMatchDistance, bRef.EffectiveCertainMatchDistance);
             Assert.True(bRef.EffectiveMaxMatchDistance < 0.002 * Math.Sqrt(2.0));
+        }
+
+        static void AppendAutoDistQuad(DMesh3 m, List<int> triMats, int matId, Vector3f nrm, double x0, double y0, double x1, double y1, double z, double u0, double v0, double u1, double v1)
+        {
+            int a = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, y0, z), nrm, Vector3f.One, new Vector2f((float)u0, (float)v0)));
+            int b = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, y0, z), nrm, Vector3f.One, new Vector2f((float)u1, (float)v0)));
+            int c = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, y1, z), nrm, Vector3f.One, new Vector2f((float)u1, (float)v1)));
+            int d = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, y1, z), nrm, Vector3f.One, new Vector2f((float)u0, (float)v1)));
+            if (nrm.z >= 0)
+            {
+                m.AppendTriangle(a, b, c); triMats.Add(matId);
+                m.AppendTriangle(a, c, d); triMats.Add(matId);
+            }
+            else
+            {
+                m.AppendTriangle(a, c, b); triMats.Add(matId);
+                m.AppendTriangle(a, d, c); triMats.Add(matId);
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_TurnedSourcePart_NeverDropsBelowMasterSearchDistance()
+        {
+            // Plate with 20% of its area wound the other way in the source only; low mesh lies 0.0005*diag
+            // off the plate and 0.002*diag off the turned part. Must keep 0 unmatched texels (fails on 795ace6d
+            // and if Math.Max(newMax, masterMax) is removed) while keeping EffectiveCertainMatchDistance tight.
+            double diag = Math.Sqrt(2.0);
+            var unusedMats = new List<int>();
+            var hi = new DMesh3();
+            hi.EnableVertexNormals(Vector3f.AxisZ);
+            hi.EnableVertexUVs(Vector2f.Zero);
+            AppendAutoDistQuad(hi, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 0.8, 1.0, 0.0, 0.0, 0.0, 0.8, 1.0);
+            AppendAutoDistQuad(hi, unusedMats, 0, -Vector3f.AxisZ, 0.8, 0.0, 1.0, 1.0, 0.0, 0.8, 0.0, 1.0, 1.0);
+
+            var lo = new DMesh3();
+            lo.EnableVertexNormals(Vector3f.AxisZ);
+            lo.EnableVertexUVs(Vector2f.Zero);
+            for (int iy = 0; iy < 10; ++iy)
+            {
+                for (int ix = 0; ix < 10; ++ix)
+                {
+                    double x0 = ix / 10.0, x1 = (ix + 1) / 10.0;
+                    double y0 = iy / 10.0, y1 = (iy + 1) / 10.0;
+                    double z = ix >= 8 ? 0.002 * diag : 0.0005 * diag;
+                    AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, z, x0, y0, x1, y1);
+                }
+            }
+
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Width = 64, Height = 64, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(0, baker.UnmatchedTexelCount);
+            Assert.True(baker.EffectiveCertainMatchDistance < 0.002 * diag, $"Expected tight certain limit < 0.002*diag, got {baker.EffectiveCertainMatchDistance / diag:G4}*diag");
+            Assert.True(baker.EffectiveMaxMatchDistance >= 0.002 * diag, $"Expected search limit >= 0.002*diag, got {baker.EffectiveMaxMatchDistance / diag:G4}*diag");
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_BackFaceFilter_75PercentCountAndAreaThresholds()
+        {
+            double diag = Math.Sqrt(2.0);
+            var unusedMats = new List<int>();
+            var mats = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } };
+
+            // (a) 40% of low triangles on 10% of area turned in source (kills removing the 75% count check).
+            var hiCount = new DMesh3();
+            hiCount.EnableVertexNormals(Vector3f.AxisZ);
+            hiCount.EnableVertexUVs(Vector2f.Zero);
+            AppendAutoDistQuad(hiCount, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 0.9, 1.0, 0.0, 0.0, 0.0, 0.9, 1.0);
+            AppendAutoDistQuad(hiCount, unusedMats, 0, -Vector3f.AxisZ, 0.9, 0.0, 1.0, 1.0, 0.0, 0.9, 0.0, 1.0, 1.0);
+
+            var loCount = new DMesh3();
+            loCount.EnableVertexNormals(Vector3f.AxisZ);
+            loCount.EnableVertexUVs(Vector2f.Zero);
+            for (int iy = 0; iy < 10; ++iy)
+            {
+                double y0 = iy / 10.0, y1 = (iy + 1) / 10.0;
+                for (int ix = 0; ix < 3; ++ix)
+                {
+                    double x0 = 0.9 * ix / 3.0, x1 = 0.9 * (ix + 1) / 3.0;
+                    AppendAutoDistQuad(loCount, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0002 * diag, x0, y0, x1, y1);
+                }
+                for (int ix = 0; ix < 2; ++ix)
+                {
+                    double x0 = 0.9 + 0.1 * ix / 2.0, x1 = 0.9 + 0.1 * (ix + 1) / 2.0;
+                    AppendAutoDistQuad(loCount, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.002 * diag, x0, y0, x1, y1);
+                }
+            }
+
+            var bCount = new MeshAttributeBaker(hiCount, loCount)
+            {
+                Width = 64, Height = 64, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats
+            };
+            Assert.True(bCount.Compute(), bCount.Error);
+            Assert.True(bCount.EffectiveCertainMatchDistance > 0.002 * diag, $"Expected unfiltered certain limit > 0.002*diag when 40% count turned, got {bCount.EffectiveCertainMatchDistance / diag:G4}*diag");
+
+            // (b) 10% of low triangles on 40% of area turned in source (kills removing the 75% area check).
+            var hiArea = new DMesh3();
+            hiArea.EnableVertexNormals(Vector3f.AxisZ);
+            hiArea.EnableVertexUVs(Vector2f.Zero);
+            AppendAutoDistQuad(hiArea, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 0.6, 1.0, 0.0, 0.0, 0.0, 0.6, 1.0);
+            AppendAutoDistQuad(hiArea, unusedMats, 0, -Vector3f.AxisZ, 0.6, 0.0, 1.0, 1.0, 0.0, 0.6, 0.0, 1.0, 1.0);
+
+            var loArea = new DMesh3();
+            loArea.EnableVertexNormals(Vector3f.AxisZ);
+            loArea.EnableVertexUVs(Vector2f.Zero);
+            for (int iy = 0; iy < 5; ++iy)
+            {
+                double y0 = iy / 5.0, y1 = (iy + 1) / 5.0;
+                for (int ix = 0; ix < 9; ++ix)
+                {
+                    double x0 = 0.6 * ix / 9.0, x1 = 0.6 * (ix + 1) / 9.0;
+                    AppendAutoDistQuad(loArea, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0002 * diag, x0, y0, x1, y1);
+                }
+                AppendAutoDistQuad(loArea, unusedMats, 0, Vector3f.AxisZ, 0.6, y0, 1.0, y1, 0.002 * diag, 0.6, y0, 1.0, y1);
+            }
+
+            var bArea = new MeshAttributeBaker(hiArea, loArea)
+            {
+                Width = 64, Height = 64, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats
+            };
+            Assert.True(bArea.Compute(), bArea.Error);
+            Assert.True(bArea.EffectiveCertainMatchDistance > 0.002 * diag, $"Expected unfiltered certain limit > 0.002*diag when 40% area turned, got {bArea.EffectiveCertainMatchDistance / diag:G4}*diag");
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_BulkMoved_AreaQ50Boundary_45Vs55Percent()
+        {
+            // 90% of triangles untouched at z = 0; 10% moved by 0.004*diag.
+            // 45% moved area stays tight (kills areaQ50 read at 0.40); 55% opens bulk rule (kills 0.60).
+            double diag = Math.Sqrt(2.0);
+            var unusedMats = new List<int>();
+            var mats = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } };
+            var hi = new DMesh3();
+            hi.EnableVertexNormals(Vector3f.AxisZ);
+            hi.EnableVertexUVs(Vector2f.Zero);
+            AppendAutoDistQuad(hi, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0);
+
+            foreach (double movedFrac in new[] { 0.45, 0.55 })
+            {
+                var lo = new DMesh3();
+                lo.EnableVertexNormals(Vector3f.AxisZ);
+                lo.EnableVertexUVs(Vector2f.Zero);
+                double split = 1.0 - movedFrac;
+                for (int iy = 0; iy < 5; ++iy)
+                {
+                    double y0 = iy / 5.0, y1 = (iy + 1) / 5.0;
+                    for (int ix = 0; ix < 9; ++ix)
+                    {
+                        double x0 = split * ix / 9.0, x1 = split * (ix + 1) / 9.0;
+                        AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, x0, y0, x1, y1);
+                    }
+                    AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, split, y0, 1.0, y1, 0.004 * diag, split, y0, 1.0, y1);
+                }
+
+                var baker = new MeshAttributeBaker(hi, lo)
+                {
+                    Width = 64, Height = 64, DilationPixels = 0,
+                    Channels = BakeChannels.BaseColor,
+                    SourceMaterials = mats
+                };
+                Assert.True(baker.Compute(), baker.Error);
+                if (movedFrac < 0.50)
+                {
+                    Assert.True(baker.EffectiveMaxMatchDistance < 0.002 * diag, $"Expected 45% moved area to stay tight, got {baker.EffectiveMaxMatchDistance / diag:G4}*diag");
+                    Assert.True(baker.UnmatchedTexelCount > 1000, $"Expected 45% moved patch unmatched, got {baker.UnmatchedTexelCount}");
+                }
+                else
+                {
+                    Assert.True(baker.EffectiveMaxMatchDistance > 0.004 * diag, $"Expected 55% moved area to open bulk rule, got {baker.EffectiveMaxMatchDistance / diag:G4}*diag");
+                    Assert.Equal(0, baker.UnmatchedTexelCount);
+                }
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_BulkMoved_AreaQ75CapBoundary_003Vs0015()
+        {
+            // 90% of triangles untouched on 20% of area; 10% on 80% of area moved by 0.03*matchScale (stays tight,
+            // kills cap 0.04) vs 0.015*matchScale (opens bulk rule, kills cap 0.01).
+            double matchScale = 1.0 / Math.Sqrt(2.0);
+            var unusedMats = new List<int>();
+            var mats = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } };
+            var hi = new DMesh3();
+            hi.EnableVertexNormals(Vector3f.AxisZ);
+            hi.EnableVertexUVs(Vector2f.Zero);
+            AppendAutoDistQuad(hi, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0);
+
+            foreach (double offsetScale in new[] { 0.03, 0.015 })
+            {
+                var lo = new DMesh3();
+                lo.EnableVertexNormals(Vector3f.AxisZ);
+                lo.EnableVertexUVs(Vector2f.Zero);
+                for (int iy = 0; iy < 5; ++iy)
+                {
+                    double y0 = iy / 5.0, y1 = (iy + 1) / 5.0;
+                    for (int ix = 0; ix < 9; ++ix)
+                    {
+                        double x0 = 0.2 * ix / 9.0, x1 = 0.2 * (ix + 1) / 9.0;
+                        AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, x0, y0, x1, y1);
+                    }
+                    AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, 0.2, y0, 1.0, y1, offsetScale * matchScale, 0.2, y0, 1.0, y1);
+                }
+
+                var baker = new MeshAttributeBaker(hi, lo)
+                {
+                    Width = 64, Height = 64, DilationPixels = 0,
+                    Channels = BakeChannels.BaseColor,
+                    SourceMaterials = mats
+                };
+                Assert.True(baker.Compute(), baker.Error);
+                if (offsetScale > 0.02)
+                {
+                    Assert.True(baker.EffectiveMaxMatchDistance < 0.005 * matchScale, $"Expected 0.03*matchScale moved area to stay tight, got {baker.EffectiveMaxMatchDistance / matchScale:G4}*matchScale");
+                    Assert.True(baker.UnmatchedTexelCount > 2000);
+                }
+                else
+                {
+                    Assert.True(baker.EffectiveMaxMatchDistance > 0.015 * matchScale, $"Expected 0.015*matchScale moved area to open bulk rule, got {baker.EffectiveMaxMatchDistance / matchScale:G4}*matchScale");
+                    Assert.Equal(0, baker.UnmatchedTexelCount);
+                }
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_CertainLimitFloor_1e3_FailsFor0And14e3()
+        {
+            // 99% of triangles (198/200 quads) sit at 2e-4*matchScale, so cntQ75 = cntQ95 = cntQ98 = 2e-4*matchScale
+            // and 2.5*tailRef = 5e-4*matchScale. The 1e-3*matchScale floor must keep the 0.8e-3*matchScale quad
+            // certain (kills floor 0) and mark the 1.2e-3*matchScale quad uncertain (kills floor 1.4e-3).
+            double matchScale = 1.0 / Math.Sqrt(2.0);
+            var unusedMats = new List<int>();
+            var hi = new DMesh3();
+            hi.EnableVertexNormals(Vector3f.AxisZ);
+            hi.EnableVertexUVs(Vector2f.Zero);
+            AppendAutoDistQuad(hi, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0);
+
+            var lo = new DMesh3();
+            lo.EnableVertexNormals(Vector3f.AxisZ);
+            lo.EnableVertexUVs(Vector2f.Zero);
+            for (int iy = 0; iy < 20; ++iy)
+            {
+                double y0 = iy / 20.0, y1 = (iy + 1) / 20.0;
+                for (int ix = 0; ix < 10; ++ix)
+                {
+                    double x0 = ix / 10.0, x1 = (ix + 1) / 10.0;
+                    double z = (iy == 0 && ix == 0) ? 0.8e-3 * matchScale
+                        : (iy == 0 && ix == 1) ? 1.2e-3 * matchScale
+                        : 2e-4 * matchScale;
+                    AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, z, x0, y0, x1, y1);
+                }
+            }
+
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Width = 200, Height = 200, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            double certRatio = baker.EffectiveCertainMatchDistance / matchScale;
+            Assert.InRange(certRatio, 0.95e-3, 1.05e-3);
+            Assert.Equal(0, baker.UnmatchedTexelCount);
+
+            int idx08 = 5 * 200 + 10; // center of quad (0, 0) at 0.8e-3*matchScale
+            int idx12 = 5 * 200 + 30; // center of quad (1, 0) at 1.2e-3*matchScale
+            Assert.True(baker.CoverageMask[idx08], "0.8e-3*matchScale quad must be certain under 1e-3 floor.");
+            Assert.False(baker.UncertainMask[idx08]);
+            Assert.True(baker.UncertainMask[idx12], "1.2e-3*matchScale quad must be uncertain under 1e-3 floor.");
+            Assert.False(baker.UnmatchedMask[idx12]);
         }
     }
 }
