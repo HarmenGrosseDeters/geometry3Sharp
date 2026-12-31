@@ -194,6 +194,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(coarse + fine, strip);
         }
 
+        // a surface stored twice has each rim twice with the same corners: one rim, not two with corners of their own. A strip between them has no area, and
+        // on a web model it made a later step drop a wall
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RimsOfASurfaceStoredTwice_AreNotPaired(bool turned)
+        {
+            DMesh3 m = TwoCups(40, 150, 5), copy = new DMesh3(m);
+            if (turned)
+                copy.ReverseOrientation();
+            MeshEditor.Append(m, copy);
+            var repair = new MeshAutoRepair(m);
+            int joins = 0;
+            repair.OnStage = (name, mesh) => joins += name == "join_matching_rims" ? 1 : 0;
+            repair.Apply();
+            Assert.Equal(0, joins);
+        }
+
         [Fact]
         public void ThreeRimsAtOnePlace_AreNotPaired()
         {

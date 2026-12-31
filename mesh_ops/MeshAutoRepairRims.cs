@@ -15,6 +15,7 @@ namespace gs
         const double RimGapOfEdge = 0.1;        // of the median edge of the coarser rim: the sagitta of a chord of a circle of n points is about 0.8/n of it
         const double RimGapOfSize = 0.01;       // of the diagonal of the box of the smaller rim: a rim of few long edges may stand well apart
         const int RimMinCorners = 8;
+        const double RimSameCorner = 1e-6;      // of the diagonal of the box of a rim: corners this close are one corner stored twice
 
         // the number of pairs of rims joined
         int join_matching_rims()
@@ -50,6 +51,9 @@ namespace gs
                     // (the gap of the coarser rim by its edges, of the smaller one by its size: the larger of two edge bounds, the smaller of two size bounds)
                     double gap = Math.Min(RimGapOfEdge * Math.Max(rims[i].MedianEdge, rims[k].MedianEdge), RimGapOfSize * Math.Min(rims[i].Box.DiagonalLength, rims[k].Box.DiagonalLength));
                     if (rims[i].Along(rims[k], gap) == false || rims[k].Along(rims[i], gap) == false)
+                        continue;
+                    // (the same corners twice is one rim of a surface stored twice, not a second rim with corners of its own)
+                    if (rims[i].SameCorners(rims[k]))
                         continue;
                     partner[i] = k;
                     partner[k] = i;
@@ -169,6 +173,22 @@ namespace gs
                     for (int h = 0; h < hits.Count && near == false; ++h)
                         near = segment_distance(p, other.Points[hits[h]], other.Points[(hits[h] + 1) % other.Points.Length]) <= gap;
                     if (near == false)
+                        return false;
+                }
+                return true;
+            }
+
+            // has each corner a corner of the other rim at its place, and the other none more
+            public bool SameCorners(Rim other)
+            {
+                if (other.Points.Length != Points.Length)
+                    return false;
+                double near = RimSameCorner * Box.DiagonalLength;
+                foreach (Vector3d p in Points) {
+                    bool found = false;
+                    for (int i = 0; i < other.Points.Length && found == false; ++i)
+                        found = p.DistanceSquared(other.Points[i]) <= near * near;
+                    if (found == false)
                         return false;
                 }
                 return true;
