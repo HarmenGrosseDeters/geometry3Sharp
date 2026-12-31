@@ -80,7 +80,7 @@ public partial class UVAtlasGenerator {
     }
 
     // ---- pieces that hold back the scale of the whole map are cut in two along the shortest cut (minimum cut of the triangle graph; holes are no obstacle) ----
-    static double CUTN = env("UVC_CUTN", 16), CUTS = env("UVC_CUTS", 1.0), CUTW = env("UVC_CUTW", .05), CUTG = env("UVC_CUTG", .1), CUTB = env("UVC_CUTB", .3);
+    static double CUTN = env("UVC_CUTN", 16), CUTS = env("UVC_CUTS", 1.0), CUTW = env("UVC_CUTW", .05), CUTG = env("UVC_CUTG", .1), CUTB = env("UVC_CUTB", .3), CUTT = env("UVC_CUTT", 1.25);
     List<Chart> cutLong(List<Chart> input, double totalArea) {
         double sq = Math.Sqrt(totalArea); var met = new Dictionary<Chart, (double score, Vector2d ax, double mn, double mx)>();
         Func<Chart, double> score = c => { double ls, mn, mx; Vector2d ax; if (!measureChartLongSide(c, sq, out ls, out ax, out mn, out mx)) return 0; double a = 0; foreach (int t in c.ToWorkT) a += cArea[t]; double w = (boxArea(c) - a) / totalArea;
@@ -94,7 +94,7 @@ public partial class UVAtlasGenerator {
             cur.RemoveAt(bi); cur.InsertRange(bi, parts); foreach (var c in parts) score(c);
             double cov = quickPack(cur, !many); if (cov > best * (1 + CUTG)) { best = cov; res = new List<Chart>(cur); since = 0; } else ++since;
         }
-        if (many && res != input && quickPack(res) <= quickPack(input) * (1 + CUTG)) return input;
+        if (res != input && (many ? quickPack(res) / quickPack(input) : best / best0) < CUTT) return input; // a cut costs a seam: only for much more area
         return res;
     }
     double quickPack(List<Chart> L, bool outline = true) {
