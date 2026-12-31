@@ -28,10 +28,9 @@ namespace geometry3Sharp.Tests
 
         static MeshOffset Run(DMesh3 m, double d, bool check, bool refine, bool parallel = true, Action<MeshOffset> set = null)
         {
-            var o = new MeshOffset(m, d) { CheckMissingSurface = check, RefineMissingSurface = refine, UseParallel = parallel };
+            var o = new MeshOffset(m, d) { FallbackToFinerCell = false, CheckMissingSurface = check, RefineMissingSurface = refine, UseParallel = parallel };
             set?.Invoke(o);
-            o.Compute();
-            Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
+            Assert.True(o.Compute() || o.ResultStatus == MeshOffset.Status.LargePartMissing, o.ResultStatus.ToString());
             return o;
         }
 
@@ -476,19 +475,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(first, o.Result));
         }
 
-        // a sheet that half the cell doesn't find either: the first result stays, bit for bit, though the finer one is within the band too
+        // a sheet that half the cell finds a part of only: the finer result stands in where the farthest missing part is at most half as far, and does not say that it is complete
         [Theory]
         [InlineData(0.2)]
         [InlineData(0.03)]
-        public void FinerCell_ThatIsNotCompleteEither_KeepsTheFirstResult(double w)
+        public void FinerCell_ThatIsNotCompleteEither_IsKeptWhereMuchLessIsMissing(double w)
         {
             DMesh3 m = Rotated(BlockWithPlate(w), 25);
             MeshOffset off = Run(m, -Ad, true, false), o = Run(m, -Ad, true, false, set: x => x.FallbackToFinerCell = true);
-            Assert.True(o.FinerCellTried);
-            Assert.False(o.FinerCellUsed || o.SurfaceComplete);
-            Assert.Equal(MeshOffset.Status.Success, o.FinerCellStatus);
-            Assert.Equal("", Invariance.Difference(off.Result, o.Result));
-            Assert.Equal((off.MissingPoints, off.MissingBound, off.UsedCellSize), (o.MissingPoints, o.MissingBound, o.UsedCellSize));
+            Assert.True(o.FinerCellTried && o.FinerCellUsed);
+            Assert.False(off.SurfaceComplete || o.SurfaceComplete || o.BandCertified);
+            Assert.True(o.MissingBound <= 0.5 * off.MissingBound, $"{o.MissingBound} {off.MissingBound}");
+            Assert.Equal(0.5 * off.UsedCellSize, o.UsedCellSize, 12);
         }
 
         // a result within the band and complete that crosses itself (far from the origin) is no certified one either
@@ -886,7 +884,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = FarBlockWithPlate(seed);
             Func<bool, long, (MeshOffset, long)> run = (refine, stop) => {
                 long polls = 0;
-                var o = new MeshOffset(new DMesh3(m), -0.25) { CellSize = 0.125, UseParallel = false, RefineMissingSurface = refine, GradedRounds = steps };
+                var o = new MeshOffset(new DMesh3(m), -0.25) { FallbackToFinerCell = false, CellSize = 0.125, UseParallel = false, RefineMissingSurface = refine, GradedRounds = steps };
                 o.CancelF = () => ++polls > stop;
                 o.Compute();
                 return (o, polls);
@@ -897,7 +895,7 @@ namespace geometry3Sharp.Tests
             int cut = 0;
             for (long stop = before; stop < all; stop += Math.Max(1, (all - before) / (steps ? 6 : 12))) {
                 MeshOffset o = run(true, stop).Item1;
-                if (o.ResultStatus == MeshOffset.Status.Success) {
+                if (o.ResultStatus == MeshOffset.Status.Success || o.ResultStatus == MeshOffset.Status.LargePartMissing) {
                     Assert.True(o.SelfIntersectionFree, $"{stop} of {all}");
                     if (o.RefineRejectReason == "cancelled") ++cut;
                 } else {

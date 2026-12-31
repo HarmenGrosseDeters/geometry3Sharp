@@ -173,7 +173,7 @@ Offsets or insets a closed, clean mesh. Every output point is proven within a ba
 
 - Read `BandCertified`, not only the status.
 - Half the cell costs up to about 4 times the time. A million triangles and more take a long time.
-- Parts of the offset thinner than about a cell can be missing; `SurfaceComplete` and `MissingBound` say so. Below about 0.02 cells check `MissingThinPoints == 0`.
+- Parts of the offset thinner than about a cell can be missing; `SurfaceComplete` and `MissingBound` say so. If one is farther than the distance from the result, `Compute()` returns false (`LargePartMissing`). Below about 0.02 cells check `MissingThinPoints == 0`.
 - `NotResolved` does not mean the part is gone; use `SuggestedCellSize`.
 - Overlapping or nested solids are refused. Resolve them with `ExactMeshBoolean.Resolve`, and repair broken or open meshes first.
 - A closing (dilate, then erode) loses sharp acute edges by about `h / (2 tan θ)`, with `h` the cell of the erosion and θ the half angle.
