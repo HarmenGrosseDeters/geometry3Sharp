@@ -1228,6 +1228,7 @@ counterexample. A form the reader does not know is refused, and the whole method
   `blk*` arrays at its own number. Any other write, or a call of a method that is not known to only read, counts as a write to any slot.
 * **Independent of the block.** The decision at a piece reads only the inputs of the loop, the thread's own objects and its own variables: not
   the block, how the loop runs, a merged flag or the result of another piece.
+  Before the loop and after the replay nothing asks how many blocks there are, beside the declarations of the blocks.
 * **Start of a piece.** Every piece starts with all numbers 0, no flag, and an empty `touched` and `negative`, whether it is the first of
   its block or not, also in the replay. `mine` and `zeroFront` are set for every open input before they are read. The questions with another
   number for one input (`dec_inside_with`, `dec_inside_turned`) leave the numbers as they were.

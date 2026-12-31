@@ -394,6 +394,22 @@ def piece_depends_on_its_block(code):
     return [z.Implies(alone, here == there)], here != there
 
 
+def results_depend_on_the_blocks(code):
+    """Before the loop and after the replay the code is the serial loop's too: how the loop runs (`blocks`, `parallel`, `per`, the arrays of the blocks) is asked
+    only in the known declarations, so what a block is given and what is published do not depend on it."""
+    before = code.before
+    for known in ('int blocks = ' + code.blocks + ';', 'int per = ExactMeshEdgeGroups.Per(n, blocks);', 'bool parallel = blocks > 1;',
+                  *(f'var blk{name} = new bool[blocks][];' for name in ('Outside', 'Matters', 'Effect', 'Alone')),
+                  f'var blkInsideOut = {code.lists_made} ? new List<int>[blocks] : null;'):
+        if before.count(known) != 1:
+            raise ValueError(f'unknown form: {known}')
+        before = before.replace(known, ' ')
+    published = code.after[code.after.index('classifiedWithoutEffect ='):]
+    alone = not re.search(r'\b(?:blocks|parallel|per|blk\w*|ExactMeshEdgeGroups|gParallel)\b', before + published)
+    here, there = z.Ints('result_with_one_block result_with_several')
+    return [z.Implies(alone, here == there)], here != there
+
+
 def last_piece_is_remembered(code):
     """The other objects that live as long as the block: `mine` and `zeroFront` are set for every open input before they are read, `given` is only the
     scratch of dec_inside_turned. A new one is refused."""
@@ -702,6 +718,11 @@ ROWS = {
         ('wrong_block', 'method', 'blkEffect[b] = bEffect;', 'blkEffect[0] = bEffect;'),
         ('shared_list_by_another_name', 'method', 'flip[i] = inFront;', 'flip[i] = inFront; var q = openInputs; q.Add(i);'),
         ('effect_noted_in_the_block', 'method', 'flip[i] = inFront;', 'flip[i] = inFront; add_inside_out_effect(ot, stack[i], given, given, negative, bAlone);')]),
+    'a_result_depends_on_the_number_of_blocks': (results_depend_on_the_blocks, [
+        ('open_inputs_not_asked', 'method', 'bool hasOpenInputs = openInputs.Count > 0;', 'bool hasOpenInputs = blocks == 1 && openInputs.Count > 0;'),
+        ('certificate_dropped', 'method', 'CertificateFront = front;', 'CertificateFront = parallel ? null : front;'),
+        ('flags_cleared_after_the_merge', 'method', 'classifiedWithoutEffect = new List<int>();',
+         'classifiedWithoutEffect = new List<int>(); if (blocks > 1) Array.Clear(effect, 0, nm);')]),
     'touched_list_misses_a_number': (dec_add_breaks_the_list, [
         ('flag_not_set', 'helpers', 'isTouched[m] = true; ', ''),
         ('not_listed', 'helpers', 'touched.Add(m); ', '')]),
