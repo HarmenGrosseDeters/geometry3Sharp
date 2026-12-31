@@ -74,9 +74,16 @@ static std::array<uint32_t, 3> Key(uint32_t a, uint32_t b, uint32_t c) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::fprintf(stderr, "usage: xatlas_driver in.obj out.obj\n");
+    if (argc < 3) {
+        std::fprintf(stderr, "usage: xatlas_driver in.obj out.obj [--res N --pad P]\n");
         return 2;
+    }
+    int opt_res = 0;
+    int opt_pad = -1;
+    for (int i = 3; i + 1 < argc; i += 2) {
+        std::string flag(argv[i]);
+        if (flag == "--res") opt_res = std::atoi(argv[i + 1]);
+        else if (flag == "--pad") opt_pad = std::atoi(argv[i + 1]);
     }
     const std::string file = Name(argv[1]);
     std::vector<float> pos;
@@ -104,7 +111,15 @@ int main(int argc, char** argv) {
 
     auto t0 = std::chrono::steady_clock::now();
     xatlas::ComputeCharts(atlas);
-    xatlas::PackCharts(atlas);
+    if (opt_res > 0 || opt_pad >= 0) {
+        xatlas::PackOptions pack;
+        if (opt_res > 0) pack.resolution = (uint32_t)opt_res;
+        if (opt_pad >= 0) pack.padding = (uint32_t)opt_pad;
+        pack.bilinear = true;
+        xatlas::PackCharts(atlas, pack);
+    } else {
+        xatlas::PackCharts(atlas);
+    }
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
     if (atlas->meshCount != 1 || atlas->meshes == nullptr) {
@@ -119,6 +134,8 @@ int main(int argc, char** argv) {
     }
     const xatlas::Mesh& m = atlas->meshes[0];
     const double w = atlas->width, h = atlas->height;
+    const double sx = (opt_res > 0) ? std::max((double)opt_res, std::max(w, h)) : w;
+    const double sy = (opt_res > 0) ? std::max((double)opt_res, std::max(w, h)) : h;
 
     // input faces by their sorted vertex triples; each output triangle takes one unused input face with its triple
     std::map<std::array<uint32_t, 3>, std::vector<size_t>> faces_of;
@@ -175,7 +192,7 @@ int main(int argc, char** argv) {
         out << "v " << pos[3 * x] << ' ' << pos[3 * x + 1] << ' ' << pos[3 * x + 2] << '\n';
     }
     for (uint32_t v = 0; v < m.vertexCount; ++v)
-        out << "vt " << m.vertexArray[v].uv[0] / w << ' ' << m.vertexArray[v].uv[1] / h << '\n';
+        out << "vt " << m.vertexArray[v].uv[0] / sx << ' ' << m.vertexArray[v].uv[1] / sy << '\n';
     for (size_t f = 0; f < nf; ++f) {
         if (out_of_face[f] < 0) continue;   // not emitted by xatlas: the evaluation reports the atlas as incomplete
         const uint32_t* t = &m.indexArray[3 * (size_t)out_of_face[f]];
