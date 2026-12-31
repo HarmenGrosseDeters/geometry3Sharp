@@ -44,8 +44,8 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           G_FULL_REASON: ${{ inputs.full_reason }}
-          G_MODELS: '137'
-          G_SHARDS: '8'
+          G_MODELS: '63'
+          G_SHARDS: '4'
           G_SEC_PER_CASE: '60'
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
@@ -58,7 +58,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
+        part: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,20 +67,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Canaries, then beta 1 and this commit on every eighth model of ids_place.txt (#4520)
+      - name: Canary, then the missed counts of this commit (#4520)
         env:
           PART: ${{ matrix.part }}
-          RR_ARMS: '^(r(50|25|10)_lib|remesh(_def|_guide)?)$'
         run: |
-          old=e0b12561b47b97ce853593e50990d6470c945b1b
-          echo "commit=$(git rev-parse HEAD) old=$old" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           git diff --quiet 5b4b0b2d2acf9d37f967cc268fafb183ebeb257b HEAD -- . ':(exclude).github' ':(exclude)benchmarks/ReleaseRemeshReduce' || { echo "library differs from master 5b4b0b2d"; exit 1; }
-          git worktree add -q "$RUNNER_TEMP/beta1" "$old"
-          cp -r benchmarks/ReleaseRemeshReduce "$RUNNER_TEMP/beta1/benchmarks/"
-          dotnet build "$RUNNER_TEMP/beta1/benchmarks/ReleaseRemeshReduce" -c Release
           dotnet build benchmarks/ReleaseRemeshReduce -c Release
-          dll=benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReducerBenchmark.dll
-          python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run" --tool "old=$RUNNER_TEMP/beta1/$dll" --tool "new=$PWD/$dll" --shard "$PART" --shards 8 --ids benchmarks/ReleaseRemeshReduce/ids_place.txt --timeout 900
+          python3 -I benchmarks/ReleaseRemeshReduce/run.py --command probe --out "$RUNNER_TEMP/run" --tool "new=$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReducerBenchmark.dll" --shard "$PART" --shards 4 --ids benchmarks/ReleaseRemeshReduce/missed_ids.txt --timeout 900
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -44,6 +44,12 @@ static class Program
             foreach (var op in Ops) Run(m, args[2], op);
             return 0;
         }
+        if (args.Length == 3 && args[0] == "probe") {
+            DMesh3 m = Load(args[1]);
+            if (m == null) { Console.WriteLine("{\"error\":\"load-failed\"}"); return 1; }
+            foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r25", 0.25), ("r10", 0.1) }) Probe(m, args[2], name, Math.Max(4, (int)(m.TriangleCount * ratio)));
+            return 0;
+        }
         if (args.Length == 3 && args[0] == "defaults") {
             DMesh3 m = Load(args[1]);
             if (m == null) { Console.WriteLine("{\"error\":\"load-failed\"}"); return 1; }
@@ -582,6 +588,49 @@ static class Program
             if (p.Item5 && p.Item3 != 0 && p.Item2 >= 0.1 * diag) worst = Math.Max(worst, Math.Abs(q.Item3 / p.Item3 - 1));
         }
         row["worst_big_part_volume_change"] = worst;
+    }
+
+    // the registered question on missed counts (#4520): does the plain reduction keep the shape at a count clearly below the one returned?
+    static void Probe(DMesh3 input, string id, string name, int asked)
+    {
+        var res = new DMesh3(input);
+        var r = new Reducer(res);
+        r.ReduceToTriangleCount(asked);
+        if (res.TriangleCount <= asked) return;
+        var row = new Dictionary<string, object> { ["id"] = id, ["op"] = name + "_probe", ["target"] = asked, ["got"] = res.TriangleCount,
+            ["shape_status"] = ShapeStatusOf(r), ["target_reached"] = r.TargetReached };
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["start"] = id, ["op"] = name + "_probe" }));
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        foreach (string p in new[] { "RepeatTries", "RepeatLimit", "RepeatStartTriangles" })
+            row[p] = typeof(Reducer).GetProperty(p, hidden).GetValue(r);
+        row["got_lost"] = LostShape(input, res);
+        var counts = new SortedSet<int>();
+        for (int i = 0; i < 10; ++i) counts.Add((int)Math.Round(asked * Math.Pow(res.TriangleCount / (double)asked, i / 10.0)));
+        row["counts_tried"] = counts.Count;
+        foreach (int n in counts) {
+            if (n >= res.TriangleCount) break;
+            var plain = new DMesh3(input);
+            new Reducer(plain) { KeepShape = false }.ReduceToTriangleCount(n);
+            if (LostShape(input, plain) == "") { row["plain_keeps_at"] = plain.TriangleCount; break; }
+        }
+        Console.WriteLine(JsonSerializer.Serialize(row));
+        Console.Out.Flush();
+    }
+
+    // as compare.py: lost shape, by the Reducer's own limits
+    static string LostShape(DMesh3 input, DMesh3 res)
+    {
+        var row = new Dictionary<string, object>();
+        Measures(input, res, ScaleOf(input).H, row);
+        ShapeMeasures(input, res, row);
+        double Get(string k) => row.TryGetValue(k, out object v) ? Convert.ToDouble(v) : 0;
+        var why = new List<string>();
+        if (!row.ContainsKey("max_mr")) why.Add("unmeasured");
+        if (Math.Max(Get("max_mr"), Get("max_rm")) > 0.02) why.Add("distance");
+        if (Math.Abs(Get("closed_volume_change")) > 0.0500001) why.Add("volume");
+        if (Get("worst_big_part_volume_change") > 0.2500001) why.Add("part_volume");
+        if (Get("parts_in") != Get("parts_out")) why.Add("parts");
+        return string.Join(",", why);
     }
 
     // ---- canary ----

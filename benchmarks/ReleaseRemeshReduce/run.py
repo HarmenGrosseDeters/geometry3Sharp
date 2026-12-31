@@ -28,6 +28,7 @@ def main():
     a.add_argument("--shard", type=int, default=0); a.add_argument("--shards", type=int, default=1)
     a.add_argument("--timeout", type=int, default=900)
     a.add_argument("--ids", required=True, help="a file of 'source id' lines, shard I takes every S-th")
+    a.add_argument("--command", default="defaults", help="defaults, or probe (missed counts)")
     args = a.parse_args()
     d = os.path.realpath(args.out)
     if not tm.outside_repository(d):
@@ -54,7 +55,7 @@ def main():
         # the two libraries take turns in going first
         for v in (list(tools) if i % 2 == 0 else list(tools)[::-1]):
             try:
-                p = subprocess.run(["dotnet", tools[v], "defaults", path, k], capture_output=True, text=True, timeout=args.timeout, env=env)
+                p = subprocess.run(["dotnet", tools[v], args.command, path, k], capture_output=True, text=True, timeout=args.timeout, env=env)
                 text, code = p.stdout, p.returncode
             except subprocess.TimeoutExpired as e:
                 text, code = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
@@ -70,7 +71,7 @@ def main():
                         emit(v, dict(r, source=source))
             for op in started:
                 emit(v, {"id": k, "op": op, "source": source, "verdict": "timeout" if code == "timeout" else "crash", "exit": code})
-            if not rows and not started:
+            if not rows and not started and args.command == "defaults":
                 emit(v, {"id": k, "op": "load", "source": source, "verdict": "no_rows", "exit": code})
         os.remove(path)
 
