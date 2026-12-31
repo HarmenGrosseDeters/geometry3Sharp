@@ -20,7 +20,7 @@ static class Program
 {
     static readonly HashSet<string> ValidModes = new HashSet<string>
     {
-        "default", "cleanup", "cleanup_liepa", "robust", "two", "two_look"
+        "default", "cleanup", "cleanup_liepa", "robust", "two", "two_look", "robust_option"
     };
 
     static readonly HashSet<string> ValidTransforms = new HashSet<string>
@@ -321,8 +321,9 @@ static class Program
 
         var sw = Stopwatch.StartNew();
         try {
-            if (modeName == "robust" || modeName.StartsWith("two")) {
-                var robust = new MeshRobustRepair(mesh) { TwoAnswers = modeName != "robust", KeepEmptiedForTests = modeName == "two_look" };
+            if (modeName.StartsWith("robust") || modeName.StartsWith("two")) {
+                var robust = new MeshRobustRepair(mesh) { TwoAnswers = modeName.StartsWith("two"), KeepEmptiedForTests = modeName == "two_look" };
+                if (modeName == "robust_option") robust.WrapInput = MeshRobustRepair.InputWraps.SurfaceFilesAndFailures;
                 applyOk = robust.Apply();
                 mesh = robust.Mesh;
                 path = robust.ResultPath.ToString();
@@ -332,7 +333,7 @@ static class Program
                 keptExact = robust.ExactKeptOnLoss;
                 emptied = robust.SecondAnswerEmptied;
                 (lids, withLids, hidden) = (robust.SecondAnswerLids, robust.SecondAnswerEmptiedWithLids, robust.SecondAnswerHidden);
-                phases = string.Join(" ", robust.PhaseMilliseconds.Select(k => k.Key));
+                phases = string.Join(" ", robust.PhaseMilliseconds.Select(k => k.Key + "=" + k.Value));
                 Console.Error.WriteLine("phases|" + string.Join(" ", robust.PhaseMilliseconds.Select(k => k.Key + "=" + k.Value)) + "|kept=" + robust.ExactKeptOnLoss + "|emptied=" + robust.SecondAnswerEmptied + "|wrapreason=" + robust.InputWrapReason);
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();

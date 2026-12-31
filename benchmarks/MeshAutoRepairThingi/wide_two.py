@@ -31,6 +31,7 @@ import random_rates as rr
 import run_autorepair as ra
 
 MODES = ("robust", "two")
+OPTION = "robust_option"      # third arm: today's repair with the public option WrapInput = SurfaceFilesAndFailures
 REPAIR_S, JUDGE_S, SAME_S, LID, NESTED_TRIS = 240.0, 120.0, 60.0, 0.001, 60000
 GROUPS = ("none", "overlaps", "small_holes", "large_hole", "turned_small", "turned", "unknown")     # (#4098 comment 8117083461)
 KEEP = ("path", "marks", "reason", "peak_mb", "two_answers", "kept_exact", "emptied", "lids", "emptied_with_lids", "front_hidden", "phases", "out_tris", "added", "thin", "added_ms")
@@ -191,6 +192,10 @@ def canary(td):
     print("canary nested", json.dumps(n), flush=True)
     if "skipped" in n or any(n[m]["state"] != "refused" or not n[m]["reason"].startswith("nesting ambiguous") for m in MODES):
         return False
+    o, _ = repair(src, OPTION, td)      # (the option wraps what today's repair refuses, and has no question about an inner shell: it fills this one)
+    print("canary option", json.dumps(o), flush=True)
+    if o["state"] != "ok" or "ThickenedSurface" not in o["marks"] or o["two_answers"]:
+        return False
     whole = k["two"]["state"] == "ok" and "OpenSpaceFilled" in k["two"]["marks"] and 0.99 < (k["two"].get("volume") or 0) < 1.05 and k["two"]["lids"] > 0
     print("canary", json.dumps({"boxes": r, "lost": lost, "cups": c, "torn": k}), flush=True)
     return bool(good and lost == "wrong" and differ and whole)
@@ -225,7 +230,11 @@ def one_file(c, data, td, only_nested=False, only_added=False):
             if r["state"] == "ok":
                 r.update(judge(src, out, SAME_S))
             return {**row, "state": "", "tris": load["tris"], "group": group(damage), "robust": r}
-        return {**row, "state": "", "tris": load["tris"], "group": group(damage), **damage, **both(src, td, c["id"])}
+        three = both(src, td, c["id"])
+        o, out = repair(src, OPTION, td)
+        if os.path.exists(out):
+            os.remove(out)
+        return {**row, "state": "", "tris": load["tris"], "group": group(damage), **damage, **three, "option": o}
     finally:
         if os.path.exists(f):
             os.remove(f)
@@ -328,6 +337,8 @@ def summary(a):
             if sub:
                 print(f"{g}: {len(sub)} results without a mark; new surface above 1 %: {sum(r['added'] > 0.01 for r in sub)}, thin new walls above 0.5 %: {sum(r['thin'] > 0.005 for r in sub)}")
         return 0
+    for name in ("ok", "refused", "timeout", "crash"):
+        print(f"option: {name} {sum(r.get('option', {}).get('state') == name for r in files)}")
     kinds = sorted({outcome(r[m]) for r in files for m in MODES})
     for g in (*GROUPS, "all"):
         sub = [r for r in files if g in ("all", r["group"])]
