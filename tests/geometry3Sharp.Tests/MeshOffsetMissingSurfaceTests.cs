@@ -476,19 +476,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(first, o.Result));
         }
 
-        // a sheet that half the cell doesn't find either: the first result stays, bit for bit, though the finer one is within the band too
+        // a sheet that half the cell finds a part of only: the finer result stands in where the farthest missing part is at most half as far, and does not say that it is complete
         [Theory]
         [InlineData(0.2)]
         [InlineData(0.03)]
-        public void FinerCell_ThatIsNotCompleteEither_KeepsTheFirstResult(double w)
+        public void FinerCell_ThatIsNotCompleteEither_IsKeptWhereMuchLessIsMissing(double w)
         {
             DMesh3 m = Rotated(BlockWithPlate(w), 25);
             MeshOffset off = Run(m, -Ad, true, false), o = Run(m, -Ad, true, false, set: x => x.FallbackToFinerCell = true);
-            Assert.True(o.FinerCellTried);
-            Assert.False(o.FinerCellUsed || o.SurfaceComplete);
-            Assert.Equal(MeshOffset.Status.Success, o.FinerCellStatus);
-            Assert.Equal("", Invariance.Difference(off.Result, o.Result));
-            Assert.Equal((off.MissingPoints, off.MissingBound, off.UsedCellSize), (o.MissingPoints, o.MissingBound, o.UsedCellSize));
+            Assert.True(o.FinerCellTried && o.FinerCellUsed);
+            Assert.False(off.SurfaceComplete || o.SurfaceComplete || o.BandCertified);
+            Assert.True(o.MissingBound <= 0.5 * off.MissingBound, $"{o.MissingBound} {off.MissingBound}");
+            Assert.Equal(0.5 * off.UsedCellSize, o.UsedCellSize, 12);
         }
 
         // a result within the band and complete that crosses itself (far from the origin) is no certified one either
