@@ -29,7 +29,7 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Wrap(DMesh3 input, bool fit, Action<MeshAlphaWrap> set = null)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, FitToInput = fit };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, FitToInput = fit };
             set?.Invoke(w);
             Assert.True(w.Compute(), w.Error);
             return w;
@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_IsOff_AndTheWrapIsUnchanged()
         {
-            Assert.False(new MeshAlphaWrap(LShape()).FitToInput);
+            Assert.False(new MeshAlphaWrap(LShape()) { SkipNearFacets = false }.FitToInput);
             var off = Wrap(LShape(), false);
             Assert.Null(off.FitReport);
             Assert.False(off.PhaseMilliseconds.ContainsKey("fit") || off.PhaseMilliseconds.ContainsKey("snap"));
@@ -331,7 +331,7 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(name);
             DMesh3 input = LShape();
             var w0 = Wrap(input, true);
-            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, FitToInput = true };
+            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, FitToInput = true };
             if (s.IsRotated) {
                 w.Alpha = s.ApplyLength(w0.UsedAlpha);
                 w.Offset = s.ApplyLength(w0.UsedOffset);
@@ -541,9 +541,9 @@ namespace geometry3Sharp.Tests
         public void PointLimitReached_IsNotFitted()
         {
             DMesh3 input = AlphaWrapTests.Ellipsoid(1, 1, 1);
-            var off = new MeshAlphaWrap(input) { MaxSteinerPoints = 30 };
+            var off = new MeshAlphaWrap(input) { SkipNearFacets = false, MaxSteinerPoints = 30 };
             Assert.False(off.Compute());
-            var on = new MeshAlphaWrap(input) { MaxSteinerPoints = 30, FitToInput = true };
+            var on = new MeshAlphaWrap(input) { SkipNearFacets = false, MaxSteinerPoints = 30, FitToInput = true };
             Assert.False(on.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, on.Status);
             Assert.Null(on.FitReport);
@@ -557,7 +557,7 @@ namespace geometry3Sharp.Tests
             int calls = 0, at = int.MaxValue;
             bool following = false;
             DMesh3 input = LShape();
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = 8, RelativeOffset = 100, FitToInput = true, MaxThreads = 1, Points = input.Vertices().ToList() };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 8, RelativeOffset = 100, FitToInput = true, MaxThreads = 1, Points = input.Vertices().ToList() };
             AlphaWrapSnapPass snap = null; AlphaWrapFitPass fit = null;
             w.ConfigureSnap = p => { following = true; snap = p; };
             w.ConfigureFit = p => fit = p;
@@ -585,7 +585,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = LShape();
             bool snapping = false;
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, FitToInput = true };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, FitToInput = true };
             w.ConfigureSnap = p => snapping = true;
             w.CancelF = () => snapping;
             Assert.False(w.Compute());
@@ -621,7 +621,7 @@ namespace geometry3Sharp.Tests
         public void Cancel_InThePass()
         {
             bool stop = false;
-            var w = new MeshAlphaWrap(LShape()) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, FitToInput = true, CancelF = () => stop, ConfigureFit = p => stop = true };
+            var w = new MeshAlphaWrap(LShape()) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, FitToInput = true, CancelF = () => stop, ConfigureFit = p => stop = true };
             Assert.False(w.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, w.Status);
             Assert.Null(w.Result);
@@ -633,7 +633,7 @@ namespace geometry3Sharp.Tests
         {
             var pts = new List<Vector3d>();
             for (int i = 0; i < 40; ++i) pts.Add(new Vector3d(Math.Cos(i), Math.Sin(2 * i), 0.1 * i));
-            var w = new MeshAlphaWrap(pts) { RelativeAlpha = 5, RelativeOffset = 100, FitToInput = true };
+            var w = new MeshAlphaWrap(pts) { SkipNearFacets = false, RelativeAlpha = 5, RelativeOffset = 100, FitToInput = true };
             Assert.True(w.Compute());
             Assert.Null(w.FitReport);
             DMesh3 input = LShape();

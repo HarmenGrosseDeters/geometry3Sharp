@@ -9,7 +9,7 @@ namespace gs
     public partial class MeshAlphaWrap
     {
         /// <summary>
-        /// (#4708, internal until it is decided) a gate (facet between an inside and an outside cell with Phi &gt; alpha) is refined or carved
+        /// (#4708; on by default, internal: MeshRobustRepair, MeshTetrahedralization, PassageWrap and PointCloudNormals turn it off for their wraps) a gate (facet between an inside and an outside cell with Phi &gt; alpha) is refined or carved
         /// only if some point of the facet is farther than D = NearFacetOffsets * offset from the input. On flat parts the
         /// triangles then grow beyond alpha; which gaps the wrap enters does not change:
         ///   a ball of radius alpha that fits has its center at least alpha from the input. Where the path of such a center crosses
@@ -22,7 +22,7 @@ namespace gs
         /// their angles worse); it still works on the others, where its points carve inner corners.
         /// Only with TraverseByEmptyBall.
         /// </summary>
-        internal bool SkipNearFacets = false;
+        internal bool SkipNearFacets = true;
         const double NearFacetOffsets = 2;
         // (the local alpha has to be larger than D with room for rounding; AlphaField keeps it at AlphaFieldFloorOffsets = 3 offsets or more)
         const double NearFacetMaxAlphaShare = 0.9;

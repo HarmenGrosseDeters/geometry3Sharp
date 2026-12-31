@@ -38,9 +38,9 @@ namespace geometry3Sharp.Tests
             // carving 0"; not reproduced here, where net48 does not run): a first call's JIT if this test ran before the other wrap
             // tests, or a GC pause or a loaded runner. So a warm-up wrap first, and the pinch share is judged on the least noisy of
             // three wraps (noise only adds time outside the timed parts)
-            var warm = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(42)) { RelativeAlpha = 60, RelativeOffset = 600 };
+            var warm = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(42)) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600 };
             Assert.True(warm.Compute(), warm.Error);
-            var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(42)) { RelativeAlpha = 60, RelativeOffset = 600 };
+            var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(42)) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600 };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
             var ran = Phases.Where(p => w.PhaseMilliseconds.ContainsKey(p)).ToList();

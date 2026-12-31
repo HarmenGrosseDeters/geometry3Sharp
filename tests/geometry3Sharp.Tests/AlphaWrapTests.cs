@@ -407,8 +407,8 @@ namespace geometry3Sharp.Tests
             var w = new MeshAlphaWrap(s);
             Assert.True(w.Compute());
             CheckWrap(w, Vertices(s));
-            Assert.Equal(s.CachedBounds.DiagonalLength / 20, w.UsedAlpha, 12);
-            Assert.Equal(s.CachedBounds.DiagonalLength / 600, w.UsedOffset, 12);
+            Assert.Equal(s.CachedBounds.DiagonalLength / 100, w.UsedAlpha, 12);
+            Assert.Equal(s.CachedBounds.DiagonalLength / 3000, w.UsedOffset, 12);
             // tight: the wrap of a convex input is close to the offset surface (volume of the offset sphere)
             double vol = SignedVolume(w.Result), offsetVol = 4.0 / 3 * Math.PI * Math.Pow(1 + w.UsedOffset, 3);
             Assert.InRange(vol, 0.9 * offsetVol, 1.001 * offsetVol);
@@ -428,7 +428,7 @@ namespace geometry3Sharp.Tests
         {
             // an open sheet without volume: the wrap is a thin closed shell around it
             DMesh3 t = Tris(new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0));
-            var w = new MeshAlphaWrap(t) { Alpha = 0.2, Offset = 0.02 };
+            var w = new MeshAlphaWrap(t) { SkipNearFacets = false, Alpha = 0.2, Offset = 0.02 };
             Assert.True(w.Compute());
             CheckWrap(w, new[] { new Vector3d(0.2, 0.2, 0), new Vector3d(0.01, 0.01, 0), new Vector3d(0.98, 0.01, 0) });
             Assert.Null(w.Triangulation.Validate(true));      // Delaunay also after all insertions
@@ -704,21 +704,21 @@ namespace geometry3Sharp.Tests
             // (with the gates by circumradius and without the quality refinement, as when this was found: the gates by the
             // empty ball of the paper and the refinement avoid these rejections on this input, see below)
             DMesh3 s = Sphere(1, 12);
-            var w = new MeshAlphaWrap(s) { RelativeAlpha = relativeAlpha, TraverseByEmptyBall = false, RefineMinAngleDegrees = 0 };
+            var w = new MeshAlphaWrap(s) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 600, TraverseByEmptyBall = false, RefineMinAngleDegrees = 0 };
             Assert.True(w.Compute());
             Assert.Equal(0, w.Counts["result_box_corners"]);
             Assert.Equal(0, w.Counts["rejected_rule1"]);
             Assert.Equal(1, w.Counts["box_retries"]);       // the first box (same margin on all sides) failed
             CheckWrap(w, Vertices(s));
             // the defaults: the first box succeeds
-            var dflt = new MeshAlphaWrap(s) { RelativeAlpha = relativeAlpha };
+            var dflt = new MeshAlphaWrap(s) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 600 };
             Assert.True(dflt.Compute());
             Assert.False(dflt.Counts.ContainsKey("box_retries"));
             Assert.Equal(0, dflt.Counts["rejected_rule1"]);
             CheckWrap(dflt, Vertices(s));
             // without the retry: box corners on the result, or (with the refinement at non-manifold spots, which can carve
             // them away) the rejected rule 1 points, which the result check reports as Failed, not Success
-            var symmetric = new MeshAlphaWrap(s) { RelativeAlpha = relativeAlpha, RetryWithOtherBox = false, TraverseByEmptyBall = false, RefineMinAngleDegrees = 0 };
+            var symmetric = new MeshAlphaWrap(s) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 600, RetryWithOtherBox = false, TraverseByEmptyBall = false, RefineMinAngleDegrees = 0 };
             Assert.False(symmetric.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.Failed, symmetric.Status);
             Assert.True(symmetric.Error == "result box corners on the result"
@@ -773,7 +773,7 @@ namespace geometry3Sharp.Tests
             // kept, but not reported as Success (also not after the retry with the other box)
             int calls = 0;
             DMesh3 cube = Box(Vector3d.Zero, Vector3d.One);     // (many rule 1 points, unlike a sphere)
-            var w = new MeshAlphaWrap(cube) { RelativeAlpha = 10, RetryWithOtherBox = false,
+            var w = new MeshAlphaWrap(cube) { SkipNearFacets = false, RelativeAlpha = 10, RelativeOffset = 600, RetryWithOtherBox = false,
                 RejectInsertF = (rule) => rule == 1 && ++calls > 20 && calls % 3 == 0 };
             Assert.False(w.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.Failed, w.Status);
@@ -783,14 +783,14 @@ namespace geometry3Sharp.Tests
             Assert.NotNull(w.Result);
             // with the retry (the default) it is tried once more, rejecting points there too: still Failed
             calls = 0;
-            var retried = new MeshAlphaWrap(cube) { RelativeAlpha = 10, RejectInsertF = (rule) => rule == 1 && ++calls > 20 && calls % 3 == 0 };
+            var retried = new MeshAlphaWrap(cube) { SkipNearFacets = false, RelativeAlpha = 10, RelativeOffset = 600, RejectInsertF = (rule) => rule == 1 && ++calls > 20 && calls % 3 == 0 };
             Assert.False(retried.Compute());
             Assert.Equal(1, retried.Counts["box_retries"]);
             Assert.Equal(MeshAlphaWrap.WrapStatus.Failed, retried.Status);
             // rejected rule 2 points alone do not (their cells touch the input; caught by the box corner check if they
             // reach the box)
             calls = 0;
-            var w2 = new MeshAlphaWrap(Sphere(1, 8)) { RelativeAlpha = 10, RejectInsertF = (rule) => rule == 2 && ++calls % 7 == 0 };
+            var w2 = new MeshAlphaWrap(Sphere(1, 8)) { SkipNearFacets = false, RelativeAlpha = 10, RelativeOffset = 600, RejectInsertF = (rule) => rule == 2 && ++calls % 7 == 0 };
             w2.Compute();
             Assert.True(w2.Counts["rejected_rule2"] > 0);
             Assert.Equal(0, w2.Counts["rejected_rule1"]);
@@ -798,7 +798,7 @@ namespace geometry3Sharp.Tests
             // PointLimitReached promises closed, manifold and enclosing only, which a rule 1 rejection keeps: it stays
             // PointLimitReached (no Failed, no retry)
             calls = 0;
-            var limited = new MeshAlphaWrap(cube) { RelativeAlpha = 10, MaxSteinerPoints = 60, RejectInsertF = (rule) => rule == 1 && ++calls % 5 == 0 };
+            var limited = new MeshAlphaWrap(cube) { SkipNearFacets = false, RelativeAlpha = 10, RelativeOffset = 600, MaxSteinerPoints = 60, RejectInsertF = (rule) => rule == 1 && ++calls % 5 == 0 };
             limited.Compute();
             Assert.True(limited.Counts["rejected_rule1"] > 0);
             Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, limited.Status);
@@ -951,7 +951,7 @@ namespace geometry3Sharp.Tests
             // (the cylinder: 22.2 with the serial carving, 21.0 with the round-based carving of lever (B), whose order differs;
             // the bound below it, 20.5, keeps a margin)
             foreach (var (m, p01) in new[] { (AlphaWrapQualityRefinementTests.Cylinder(), 20.5), (RandomSoup(42), 13.0) }) {
-                var w = new MeshAlphaWrap(m) { RelativeAlpha = 60, RelativeOffset = 600 };
+                var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600 };
                 Assert.True(w.Compute(), w.Error);
                 CheckWrap(w, Vertices(m));
                 Assert.True(AlphaWrapQualityRefinementTests.P01(w.Result) > p01, $"{AlphaWrapQualityRefinementTests.P01(w.Result)}");
@@ -972,7 +972,7 @@ namespace geometry3Sharp.Tests
             // which depends on the carving order and is not guaranteed; with the round-based carving of lever (B) soup 42 keeps
             // one spot for the manifold step, 2.1 degrees, while the separation bound holds: AlphaWrapRoundsTests.Rounds_Pinned)
             DMesh3 m = RandomSoup(k);
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = 20, RelativeOffset = 200, RoundWindow = 0 };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200, RoundWindow = 0 };
             Assert.True(w.Compute(), w.Error);
             CheckWrap(w, Vertices(m));
             AssertAngleBoundOnAllTriangles(w, "soup " + k);

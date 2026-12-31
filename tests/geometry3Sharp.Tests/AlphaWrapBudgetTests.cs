@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Wrap(DMesh3 m, double relativeAlpha, int budget, double cap = 0)
         {
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = relativeAlpha, RelativeOffset = 10 * relativeAlpha, MaxEstimatedTriangles = budget, MaxAlphaCoarsening = cap };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 10 * relativeAlpha, MaxEstimatedTriangles = budget, MaxAlphaCoarsening = cap };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -72,7 +72,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_Off_BitIdenticalToMaster()
         {
-            var w = new MeshAlphaWrap(Flat()) { RelativeAlpha = 50, RelativeOffset = 500, RoundWindow = 0 };
+            var w = new MeshAlphaWrap(Flat()) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, RoundWindow = 0 };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal(0, w.MaxEstimatedTriangles);
             Assert.Equal(1.0, w.AlphaCoarsening);
@@ -98,7 +98,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshAlphaWrap.WrapStatus.Success, w.Status);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
             Assert.InRange(w.Result.TriangleCount, budget / 2, budget * 2);
-            var given = new MeshAlphaWrap(flat) { Alpha = w.UsedAlpha, Offset = w.UsedOffset };
+            var given = new MeshAlphaWrap(flat) { SkipNearFacets = false, Alpha = w.UsedAlpha, Offset = w.UsedOffset };
             Assert.True(given.Compute(), given.Error);
             Assert.Equal(1.0, given.AlphaCoarsening);
             Assert.Equal(AlphaWrapManifoldStepTests.Hash(given.Result), AlphaWrapManifoldStepTests.Hash(w.Result));
@@ -111,7 +111,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 flat = Flat();
             const int budget = 2000;
-            var w = new MeshAlphaWrap(flat) { Alpha = 1e-170, Offset = 1e-171, MaxEstimatedTriangles = budget, MaxSteinerPoints = 100000 };
+            var w = new MeshAlphaWrap(flat) { SkipNearFacets = false, Alpha = 1e-170, Offset = 1e-171, MaxEstimatedTriangles = budget, MaxSteinerPoints = 100000 };
             Assert.True(w.Compute(), w.Error);
             Assert.True(double.IsPositiveInfinity(w.EstimatedTriangles), $"estimate {w.EstimatedTriangles}");
             double expected = Math.Sqrt(MeshAlphaWrap.EstimateDensity * Invariance.Area(flat) / budget);
@@ -364,7 +364,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(capped.Result));
             Assert.True(capped.Result.TriangleCount > 2 * budget, $"{capped.Result.TriangleCount}: the cap leaves the result above the budget");
             Assert.True(capped.Result.TriangleCount > free.Result.TriangleCount);
-            var given = new MeshAlphaWrap(flat) { Alpha = capped.UsedAlpha, Offset = capped.UsedOffset };
+            var given = new MeshAlphaWrap(flat) { SkipNearFacets = false, Alpha = capped.UsedAlpha, Offset = capped.UsedOffset };
             Assert.True(given.Compute(), given.Error);
             Assert.Equal(AlphaWrapManifoldStepTests.Hash(given.Result), AlphaWrapManifoldStepTests.Hash(capped.Result));
             // (a cap above the factor the budget asks for, and 0: the free result)

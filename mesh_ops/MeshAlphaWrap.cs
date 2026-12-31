@@ -47,9 +47,13 @@ namespace gs
     ///     ResultDistanceBound is the largest vertex distance plus the largest R of Result. Before Compute() nothing
     ///     bounds R in terms of Alpha and Offset.
     /// Alpha controls the detail: cavities and gaps narrower than about 2 * Alpha are not entered (they are
-    /// wrapped over), and the result has triangles with a circumradius of at most about Alpha. Smaller Alpha =
-    /// more detail, more triangles, more time (about 1 / Alpha^2). Offset keeps the result away from the input.
-    /// Typical values: Alpha 1/100 to 1/20 of the bounding box diagonal, Offset 1/30 of Alpha.
+    /// wrapped over). Smaller Alpha = more detail, more triangles, more time. Offset keeps the result away from the input.
+    /// Typical values: Alpha 1/100 (the default) to 1/20 of the bounding box diagonal, Offset 1/30 of Alpha.
+    /// A small Alpha also goes into bodies that are open in the file and leaves a shell of them: for a solid block take a larger one, eg
+    /// RelativeAlpha = 20, RelativeOffset = 600 (the defaults up to #4708).
+    /// Where the result stays within 2 Offset of the input (and Alpha is at least 2.2 Offset) its triangles are not refined, so on flat parts
+    /// they can be much larger than Alpha; elsewhere they have a circumradius of at most about Alpha (#4708,
+    /// docs/internal/design/ALPHA_WRAP_NEAR_FACETS.md).
     ///
     /// Triangle shape (derived here, not a claim of the paper; up to rounding and the contact margin, with Offset
     /// below Alpha / 2): every Steiner point is at least min(Offset, Alpha - Offset) from every other vertex (a rule 1
@@ -57,7 +61,9 @@ namespace gs
     /// the edge is replaced by a long normal segment, see clamp_center; a rule 2 point lies that deep inside an empty
     /// circumsphere, see rule_projection). So a result triangle with a circumradius of at most Alpha has a min angle of
     /// at least asin(min(Offset, Alpha - Offset) / (2 Alpha)) = asin(Offset / (2 Alpha)) (0.95 degrees at the defaults, 2.9 degrees at Alpha = 10 Offset) and a max
-    /// angle of at most 180 degrees minus twice that. Larger triangles, without an angle bound, come from the manifold
+    /// angle of at most 180 degrees minus twice that. A triangle with circumradius R has asin(min(Offset, Alpha - Offset) / (2 R)) instead, so the
+    /// large ones near the input can be thinner (smallest angle of a wrap 0.1 to 2 degrees at the defaults on 11 web models): remesh
+    /// (Remesher) where the shape of the triangles matters. More triangles above Alpha come from the manifold
     /// step (outside cells moved inside, up to 179 degrees), from rejected Steiner points (Counts["rejected_points"]) and
     /// from PointLimitReached. RefineNonManifold refines at the spots where the manifold step would move cells first, which
     /// removes most of them (an 800 mesh Thingi10K sample at Alpha = 10 Offset: triangles below 0.5 degrees 28 -> 5, above
@@ -119,12 +125,13 @@ namespace gs
         /// <summary> additional input points (point cloud) </summary>
         public List<Vector3d> Points = new List<Vector3d>();
 
-        /// <summary> ball radius (detail). If not positive: bounding box diagonal / RelativeAlpha </summary>
+        /// <summary> ball radius (detail). If not positive: bounding box diagonal / RelativeAlpha (default 100; a coarser one, eg 20 with
+        /// RelativeOffset 600, closes wider openings and gives a solid block where a finer one leaves a shell) </summary>
         public double Alpha = 0;
-        public double RelativeAlpha = 20;
+        public double RelativeAlpha = 100;
         /// <summary> distance of the result to the input. If not positive: bounding box diagonal / RelativeOffset </summary>
         public double Offset = 0;
-        public double RelativeOffset = 600;
+        public double RelativeOffset = 3000;
 
         /// <summary> stop refining after this many Steiner points (status PointLimitReached) </summary>
         public int MaxSteinerPoints = 2000000;
@@ -136,7 +143,9 @@ namespace gs
         /// way (PointLimitReached, the box corners can be on the result), the coarsened wrap is a complete wrap with all the guarantees, at
         /// the larger alpha: cavities and gaps up to about 2 * UsedAlpha are wrapped over. The wrap's time and its simplification's go with
         /// its size, not with the input's triangle count (issue #694: a closed sphere of 260 triangles flattened onto a plane gave 211,614
-        /// triangles at diagonal / 300). The budget is on the estimate, not a bound on the result. Measured (EstimateDensity): the estimate
+        /// triangles at diagonal / 300). The budget is on the estimate, not a bound on the result. The estimate counts flat parts
+        /// as if they were refined down to Alpha. They are not (class comment), so it is too high there: 1 to 80 times the result on 11 web models at the defaults, and
+        /// the wrap comes out coarser than the budget needs; TwoPassBudget wins a part of that back. Measured without that saving (EstimateDensity): the estimate
         /// is about twice the size of a closed solid and about the size of a closed surface of zero volume, so the result is about half the
         /// budget or the budget. An open input is wrapped on both sides of every sheet, so the area of its open components counts twice
         /// (a component is open if a chain of its boundary edges has a bounding box diagonal above 4 * alpha, see

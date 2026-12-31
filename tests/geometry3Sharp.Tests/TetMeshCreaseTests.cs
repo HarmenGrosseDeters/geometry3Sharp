@@ -247,7 +247,7 @@ namespace geometry3Sharp.Tests
         // the featured surface of the L-shape (the wrap + the feature pass), a copy
         static DMesh3 FeaturedSurface(out MeshAlphaWrap wrap)
         {
-            wrap = new MeshAlphaWrap(LShape()) { RelativeAlpha = 40, RelativeOffset = 600 };
+            wrap = new MeshAlphaWrap(LShape()) { SkipNearFacets = false, RelativeAlpha = 40, RelativeOffset = 600 };
             Assert.True(wrap.Compute());
             var fp = new AlphaWrapFeaturePass(new DMesh3(wrap.Result, true), LShape(), wrap.UsedAlpha, wrap.UsedOffset);
             Assert.True(fp.Compute());

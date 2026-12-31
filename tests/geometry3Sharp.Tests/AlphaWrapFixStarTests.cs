@@ -19,7 +19,7 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Limit(DMesh3 input, int points, bool reference)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = 1e5, RelativeOffset = 1e6, MaxSteinerPoints = points, ReferenceFixStar = reference };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 1e5, RelativeOffset = 1e6, MaxSteinerPoints = points, ReferenceFixStar = reference };
             w.Compute();
             return w;
         }
@@ -131,7 +131,7 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i + 2 < np; ++i) m.AppendTriangle(i, i + 1, i + 2);
             double ra = Math.Pow(10, 1.0 + 4.5 * rnd.NextDouble()), ro = ra * (1 + 80 * rnd.NextDouble());
             int points = 300 + rnd.Next(4000);
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = ra, RelativeOffset = ro, MaxSteinerPoints = points, ReferenceFixStar = reference };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = ra, RelativeOffset = ro, MaxSteinerPoints = points, ReferenceFixStar = reference };
             w.Compute();
             return w;
         }

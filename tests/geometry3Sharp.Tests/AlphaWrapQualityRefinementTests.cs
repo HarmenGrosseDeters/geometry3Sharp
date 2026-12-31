@@ -34,7 +34,7 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Wrap(DMesh3 m, double a, double o, bool emptyBall, double minAngle)
         {
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = a, RelativeOffset = o, TraverseByEmptyBall = emptyBall, RefineMinAngleDegrees = minAngle };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = a, RelativeOffset = o, TraverseByEmptyBall = emptyBall, RefineMinAngleDegrees = minAngle };
             Assert.True(w.Compute(), w.Error);
             AlphaWrapTests.CheckWrap(w, AlphaWrapTests.Vertices(m));
             AlphaWrapTests.AssertSeparationBound(w, $"{emptyBall} {minAngle}");
@@ -233,17 +233,17 @@ namespace geometry3Sharp.Tests
         public void QualityRefinement_PointLimitAndCancel()
         {
             DMesh3 m = Cylinder();
-            var plain = new MeshAlphaWrap(m) { RelativeAlpha = 60, RelativeOffset = 600, RefineMinAngleDegrees = 0, RefineNonManifold = false };
+            var plain = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600, RefineMinAngleDegrees = 0, RefineNonManifold = false };
             Assert.True(plain.Compute(), plain.Error);
             long needed = plain.Counts["steiner_points"];
-            var limited = new MeshAlphaWrap(m) { RelativeAlpha = 60, RelativeOffset = 600, RefineNonManifold = false, MaxSteinerPoints = (int)needed + 1 };
+            var limited = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600, RefineNonManifold = false, MaxSteinerPoints = (int)needed + 1 };
             Assert.False(limited.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, limited.Status);
             Assert.Equal(needed + 1, limited.Counts["steiner_points"]);
             Assert.Equal(1, limited.Counts["quality_points"]);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(limited.Result));
 
-            var cancelled = new MeshAlphaWrap(m) { RelativeAlpha = 60, RelativeOffset = 600 };
+            var cancelled = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600 };
             cancelled.CancelF = () => cancelled.PhaseMilliseconds.ContainsKey("wrap.pinches");
             Assert.False(cancelled.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, cancelled.Status);
@@ -270,9 +270,9 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 input = Cylinder();
-            var w0 = new MeshAlphaWrap(input) { RelativeAlpha = 60, RelativeOffset = 600 };
+            var w0 = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600 };
             Assert.True(w0.Compute(), w0.Error);
-            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { RelativeAlpha = 60, RelativeOffset = 600 };
+            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600 };
             if (s.IsRotated) {
                 w.Alpha = s.ApplyLength(w0.UsedAlpha);
                 w.Offset = s.ApplyLength(w0.UsedOffset);

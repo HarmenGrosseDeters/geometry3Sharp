@@ -331,7 +331,7 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Wrap(DMesh3 input, Func<Vector3d, double> field, double ra = 12)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = ra, RelativeOffset = 300, AlphaField = field };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = ra, RelativeOffset = 300, AlphaField = field };
             Assert.True(w.Compute(), w.Status + " " + w.Error);
             Assert.Equal(MeshAlphaWrap.WrapStatus.Success, w.Status);
             return w;

@@ -19,7 +19,7 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha = RelAlpha)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = relAlpha, RelativeOffset = 10 * relAlpha };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = relAlpha, RelativeOffset = 10 * relAlpha };
             Assert.True(w.Compute(), w.Error);
             return w;
         }

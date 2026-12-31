@@ -46,7 +46,7 @@ namespace geometry3Sharp.Tests
         [MemberData(nameof(Pinned))]
         public void ManifoldStep_BitIdenticalToBefore(int seed, double relAlpha, double relOffset, string hash)
         {
-            var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(seed)) { RelativeAlpha = relAlpha, RelativeOffset = relOffset, RoundWindow = 0 };
+            var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(seed)) { SkipNearFacets = false, RelativeAlpha = relAlpha, RelativeOffset = relOffset, RoundWindow = 0 };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
             // (the inputs exercise the trials: several pinch rounds, so stars are rebuilt after insertions and reused without)
@@ -63,8 +63,8 @@ namespace geometry3Sharp.Tests
             int skippedRuns = 0;
             foreach (object[] c in Pinned()) {
                 DMesh3 input = AlphaWrapTests.RandomSoup((int)c[0]);
-                var on = new MeshAlphaWrap(input) { RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2] };
-                var off = new MeshAlphaWrap(input) { RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2], SkipFirstConfirm = false };
+                var on = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2] };
+                var off = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2], SkipFirstConfirm = false };
                 Assert.True(on.SkipFirstConfirm);
                 Assert.True(on.Compute(), on.Error);
                 Assert.True(off.Compute(), off.Error);
@@ -81,8 +81,8 @@ namespace geometry3Sharp.Tests
             // no quality point: the second pass runs only to confirm (before, it did not run, and the first pass confirmed)
             foreach (object[] c in Pinned()) {
                 DMesh3 input = AlphaWrapTests.RandomSoup((int)c[0]);
-                var on = new MeshAlphaWrap(input) { RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2], RefineMinAngleDegrees = 1e-6 };
-                var off = new MeshAlphaWrap(input) { RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2], RefineMinAngleDegrees = 1e-6, SkipFirstConfirm = false };
+                var on = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2], RefineMinAngleDegrees = 1e-6 };
+                var off = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2], RefineMinAngleDegrees = 1e-6, SkipFirstConfirm = false };
                 Assert.True(on.Compute(), on.Error);
                 Assert.True(off.Compute(), off.Error);
                 Assert.Equal(0, on.Counts["quality_points"]);
@@ -101,14 +101,14 @@ namespace geometry3Sharp.Tests
             int skippedAtLimit = 0;
             foreach (object[] c in Pinned()) {
                 DMesh3 input = AlphaWrapTests.RandomSoup((int)c[0]);
-                var full = new MeshAlphaWrap(input) { RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2] };
+                var full = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2] };
                 Assert.True(full.Compute(), full.Error);
                 long q = full.Counts["quality_points"];
                 if (q < 2) continue;
                 // (a limit the quality refinement reaches: half its points short of the run without a limit)
                 int limit = (int)(full.Counts["steiner_points"] - q / 2);
-                var on = new MeshAlphaWrap(input) { RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2], MaxSteinerPoints = limit };
-                var off = new MeshAlphaWrap(input) { RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2], MaxSteinerPoints = limit, SkipFirstConfirm = false };
+                var on = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2], MaxSteinerPoints = limit };
+                var off = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = (double)c[1], RelativeOffset = (double)c[2], MaxSteinerPoints = limit, SkipFirstConfirm = false };
                 on.Compute(); off.Compute();
                 Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, on.Status);
                 Assert.Equal(off.Status, on.Status);
@@ -127,16 +127,16 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ManifoldStep_Reuse_SameResult()
         {
-            var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(3)) { RelativeAlpha = 20, RelativeOffset = 200 };
+            var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(3)) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200 };
             Assert.True(w.Compute(), w.Error);
             string first = Hash(w.Result);
             Assert.True(w.Compute(), w.Error);
             Assert.Equal(first, Hash(w.Result));
             // (and on another instance after a different input: no state carried between instances either)
-            var other = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(17)) { RelativeAlpha = 20, RelativeOffset = 200, RoundWindow = 0 };
+            var other = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(17)) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200, RoundWindow = 0 };
             Assert.True(other.Compute(), other.Error);
             Assert.Equal("614F77D53A96BA60", Hash(other.Result));        // (soup 17's pinned hash, serial carving)
-            Assert.Equal(first, Hash(new MeshAlphaWrap(AlphaWrapTests.RandomSoup(3)) { RelativeAlpha = 20, RelativeOffset = 200 }.ComputeAndGet()));
+            Assert.Equal(first, Hash(new MeshAlphaWrap(AlphaWrapTests.RandomSoup(3)) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200 }.ComputeAndGet()));
         }
 
         // invariance over Similarity.All(): the 2^k scales give the same result, scaled, bit for bit; the others are clean

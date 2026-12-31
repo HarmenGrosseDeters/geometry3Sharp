@@ -53,7 +53,7 @@ namespace g3.tests
         public void SoupResultBeyondTheUsualDistanceIsVisible()
         {
             DMesh3 input = Soup();
-            var wrap = new MeshAlphaWrap(input);
+            var wrap = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 600 };
             Assert.True(wrap.Compute(), wrap.Error);
             double usual = wrap.UsedOffset + wrap.UsedAlpha, sampled = SampledDistance(input, wrap.Result);
             Assert.True(sampled > 1.1 * usual, $"the case must go beyond the usual distance: {sampled / usual}");

@@ -21,7 +21,7 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha = RelAlpha, double relOffset = RelOffset)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = relAlpha, RelativeOffset = relOffset };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = relAlpha, RelativeOffset = relOffset };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -96,7 +96,7 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(name);
             DMesh3 input = LShape();
             var w0 = Wrap(input);
-            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset };
+            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset };
             if (s.IsRotated) {
                 w.Alpha = s.ApplyLength(w0.UsedAlpha);
                 w.Offset = s.ApplyLength(w0.UsedOffset);
@@ -436,7 +436,7 @@ namespace geometry3Sharp.Tests
             // Thin plate exercises intersection refusals and partial moves across multiple rounds
             DMesh3 input = AlphaWrapFeaturePassTests.PolyCube(10, 10, 1, (x, y, z) => true);
             MeshTransforms.Scale(input, 1, 1, 1e-3 * Math.Sqrt(200));
-            var wrap = new MeshAlphaWrap(input) { RelativeAlpha = 4, RelativeOffset = 300 };
+            var wrap = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 4, RelativeOffset = 300 };
             Assert.True(wrap.Compute(), wrap.Error);
 
             AlphaWrapSnapPass run(int maxThreads, int window)

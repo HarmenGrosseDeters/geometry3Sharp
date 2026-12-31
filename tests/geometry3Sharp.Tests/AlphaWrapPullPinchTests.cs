@@ -37,7 +37,7 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha, double relOffset, bool pull, int roundWindow = 256, int threads = 0)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = relAlpha, RelativeOffset = relOffset, PullPinchPoints = pull, RoundWindow = roundWindow, MaxThreads = threads };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = relAlpha, RelativeOffset = relOffset, PullPinchPoints = pull, RoundWindow = roundWindow, MaxThreads = threads };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -130,7 +130,7 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(name);
             DMesh3 input = AlphaWrapTests.RandomSoup(42);
             MeshAlphaWrap w0 = Identity.Value;
-            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { RelativeAlpha = 20, RelativeOffset = 200, PullPinchPoints = true, MaxThreads = 4 };
+            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200, PullPinchPoints = true, MaxThreads = 4 };
             if (s.IsRotated) {
                 w.Alpha = s.ApplyLength(w0.UsedAlpha);
                 w.Offset = s.ApplyLength(w0.UsedOffset);
@@ -156,7 +156,7 @@ namespace geometry3Sharp.Tests
         public void Reuse_And_SameResultForEveryThreadCount()
         {
             DMesh3 input = AlphaWrapTests.RandomSoup(29);
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = 20, RelativeOffset = 200, PullPinchPoints = true, MaxThreads = 4 };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200, PullPinchPoints = true, MaxThreads = 4 };
             Assert.True(w.Compute(), w.Error);
             string first = AlphaWrapRoundsTests.Fingerprint(w);
             Assert.True(Count(w, "pinch_pulled_points") > 0);
@@ -179,7 +179,7 @@ namespace geometry3Sharp.Tests
                 Func<double> unit = () => { state = state * 1664525u + 1013904223u; return ((state >> 8) & 0xFFFFFF) / (double)0x1000000; };
                 var pts = new List<Vector3d>();
                 for (int i = 0; i < 30; ++i) pts.Add(new Vector3d(2 * unit() - 1, 2 * unit() - 1, 0));
-                return new MeshAlphaWrap(pts) { RelativeAlpha = 5, RelativeOffset = 600, RefineNonManifold = refine, PullPinchPoints = true, MaxThreads = threads };
+                return new MeshAlphaWrap(pts) { SkipNearFacets = false, RelativeAlpha = 5, RelativeOffset = 600, RefineNonManifold = refine, PullPinchPoints = true, MaxThreads = threads };
             };
             MeshAlphaWrap w = make(1);
             Assert.True(w.Compute(), w.Status + " " + w.Error);

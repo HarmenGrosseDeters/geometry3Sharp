@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Wrap(DMesh3 m, double relativeAlpha, int budget = NeverCoarsens)
         {
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = relativeAlpha, RelativeOffset = 10 * relativeAlpha, MaxEstimatedTriangles = budget };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 10 * relativeAlpha, MaxEstimatedTriangles = budget };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -205,7 +205,7 @@ namespace geometry3Sharp.Tests
             DMesh3 sheet = Build("open sheet");
             double area = Invariance.Area(sheet);
             foreach (int budget in new[] { 1500, 3000 }) {
-                var w = new MeshAlphaWrap(sheet) { RelativeAlpha = 100, RelativeOffset = 1000, MaxEstimatedTriangles = budget };
+                var w = new MeshAlphaWrap(sheet) { SkipNearFacets = false, RelativeAlpha = 100, RelativeOffset = 1000, MaxEstimatedTriangles = budget };
                 Assert.True(w.Compute(), w.Error);
                 // (the bulk alone: sqrt(density * 2 area / budget); the band and the rim of the sheet make the alpha larger, and the result smaller)
                 double bulkAlpha = Math.Sqrt(MeshAlphaWrap.EstimateDensity * 2 * area / budget);
@@ -219,11 +219,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_BitIdentical_OpenAndClosed()
         {
-            var open = new MeshAlphaWrap(TwoOpenSpheres(5)) { RelativeAlpha = 30, RelativeOffset = 300 };   // (no budget: the open area is not computed)
+            var open = new MeshAlphaWrap(TwoOpenSpheres(5)) { SkipNearFacets = false, RelativeAlpha = 30, RelativeOffset = 300 };   // (no budget: the open area is not computed)
             Assert.True(open.Compute(), open.Error);
             Assert.Equal(1.0, open.AlphaCoarsening);
             output.WriteLine($"open {open.Result.TriangleCount} {AlphaWrapManifoldStepTests.Hash(open.Result)}");
-            var closed = new MeshAlphaWrap(Soup(new[] { Sphere(Vector3d.Zero, 5), Sphere(new Vector3d(1.2, 0, 0.3), 5) })) { RelativeAlpha = 30, RelativeOffset = 300 };
+            var closed = new MeshAlphaWrap(Soup(new[] { Sphere(Vector3d.Zero, 5), Sphere(new Vector3d(1.2, 0, 0.3), 5) })) { SkipNearFacets = false, RelativeAlpha = 30, RelativeOffset = 300 };
             Assert.True(closed.Compute(), closed.Error);
             output.WriteLine($"closed {closed.Result.TriangleCount} {AlphaWrapManifoldStepTests.Hash(closed.Result)}");
             Assert.Equal(5616, open.Result.TriangleCount);
