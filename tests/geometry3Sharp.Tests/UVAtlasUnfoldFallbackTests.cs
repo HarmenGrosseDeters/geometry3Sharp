@@ -84,39 +84,48 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ChartCannotBeCut_ViaNonOrientableMobius_UnfoldsFailedChart()
+        public void ChartCannotBeFlattened_DeepCappedTube_UnfoldsOnlyFailedChart()
         {
-            // Disconnected clean box + a 2-row non-orientable Mobius-like ribbon with inconsistent winding that fails cutting/flattening
-            // under MaxCharts = 2.
+            // PR #4747 pre-splits inconsistently wound edges (such as a Mobius twist seam), so test the
+            // flattening-failure path directly with a two-component mesh: a clean box plus a narrow,
+            // deep capped tube (all triangles non-degenerate and consistently wound) whose conformal
+            // map collapses the cap vertices in double precision (the same failure mode as 0317/0358).
             DMesh3 mesh = ScaledBox(1, 1, 1, 2);
-            int rings = 12;
-            var bot = new int[rings];
-            var top = new int[rings];
-            for (int i = 0; i < rings; ++i) {
-                double t = 2.0 * Math.PI * i / rings;
-                double cx = 4.0 + Math.Cos(t), cz = Math.Sin(t);
-                double nx = Math.Cos(t * 0.5) * Math.Cos(t), ny = Math.Sin(t * 0.5), nz = Math.Cos(t * 0.5) * Math.Sin(t);
-                bot[i] = mesh.AppendVertex(new Vector3d(cx - 0.15 * nx, -0.15 * ny, cz - 0.15 * nz));
-                top[i] = mesh.AppendVertex(new Vector3d(cx + 0.15 * nx, 0.15 * ny, cz + 0.15 * nz));
-            }
-            for (int i = 0; i < rings; ++i) {
-                int j = (i + 1) % rings;
-                if (j == 0) {
-                    // Mobius twist seam
-                    mesh.AppendTriangle(bot[i], top[0], bot[0]);
-                    mesh.AppendTriangle(bot[i], top[i], top[0]);
-                } else {
-                    mesh.AppendTriangle(bot[i], bot[j], top[j]);
-                    mesh.AppendTriangle(bot[i], top[j], top[i]);
+            int sides = 6;
+            int rings = 60;
+            double radius = 0.15;
+            double height = 12.0;
+            double cx = 4.0;
+            var ringVerts = new int[rings + 1, sides];
+            for (int r = 0; r <= rings; ++r) {
+                double y = height * r / rings;
+                for (int s = 0; s < sides; ++s) {
+                    double a = 2.0 * Math.PI * s / sides;
+                    ringVerts[r, s] = mesh.AppendVertex(new Vector3d(cx + radius * Math.Cos(a), y, radius * Math.Sin(a)));
                 }
+            }
+            for (int r = 0; r < rings; ++r) {
+                for (int s = 0; s < sides; ++s) {
+                    int s2 = (s + 1) % sides;
+                    mesh.AppendTriangle(ringVerts[r, s], ringVerts[r, s2], ringVerts[r + 1, s2]);
+                    mesh.AppendTriangle(ringVerts[r, s], ringVerts[r + 1, s2], ringVerts[r + 1, s]);
+                }
+            }
+            int apex = mesh.AppendVertex(new Vector3d(cx, height + 0.05, 0.0));
+            for (int s = 0; s < sides; ++s) {
+                int s2 = (s + 1) % sides;
+                mesh.AppendTriangle(ringVerts[rings, s], ringVerts[rings, s2], apex);
             }
 
             var atlas = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 2 };
             atlas.Compute();
             Assert.NotEqual(UVAtlasStatus.Failed, atlas.Status);
+            Assert.NotNull(atlas.AtlasMesh);
             Assert.True(atlas.UnfoldedChartCount > 0, $"expected UnfoldedChartCount > 0, got {atlas.UnfoldedChartCount} ({atlas.Status})");
+            Assert.Contains(atlas.Charts, c => c.Method != "unfold");
             Assert.Equal(0, atlas.Overlap.OverlappingPairs);
             Assert.Equal(0, atlas.Overlap.InvertedTriangles);
+            Assert.Equal(0, atlas.CollapsedTriangleCount);
             Assert.Equal(0, atlas.StoredOverlap.OverlappingPairs);
             Assert.Equal(0, atlas.StoredOverlap.InvertedTriangles);
             Assert.True(MeshDiscCut.IsDiscs(atlas.AtlasMesh, out string why), why);

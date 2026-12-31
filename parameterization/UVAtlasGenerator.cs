@@ -243,7 +243,7 @@ namespace g3
             // multiple of the time already spent (#4205). Where the component count already meets or exceeds RetryLimit,
             // every component would still get budget = 1 so retrying cannot split anything (#4727).
             if (Status != UVAtlasStatus.DistortionLimitExceeded || MaxCharts != RetryLimitFrom || Method == Methods.SingleChart
-                || !limitReached || 4L * ChartsOverLimit > ChartCount || ComponentCount >= RetryLimit)
+                || !limitReached || 4L * ChartsOverLimit > Math.Max(1, ChartCount - UnfoldedChartCount) || ComponentCount >= RetryLimit)
                 return false;
             // a copy computes, so that a failure leaves the result at MaxCharts
             Retries++;
@@ -1512,12 +1512,26 @@ namespace g3
             return list;
         }
 
-        void packAndEvaluate(List<Chart> inputCharts, bool allowOutline, bool allowLongSplit, out bool overflow, out string packError)
+        void computeSeamAndDistortion(DMesh3 atlas, Vector2d[] uvForDistortion, ParameterizationDistortion preDistortion)
+        {
+            SeamLength = 0;
+            // seams: atlas boundary edges on interior input edges (each seam edge has two sides)
+            foreach (int eid in atlas.BoundaryEdgeIndices()) {
+                Index2i ev = atlas.GetEdgeV(eid);
+                int ie = Mesh.FindEdge(AtlasToInputVertex[ev.a], AtlasToInputVertex[ev.b]);
+                if (ie != DMesh3.InvalidID && !Mesh.IsBoundaryEdge(ie))
+                    SeamLength += 0.5 * atlas.GetVertex(ev.a).Distance(atlas.GetVertex(ev.b));
+            }
+            Distortion = preDistortion ?? ParameterizationDistortion.Compute(atlas, uvForDistortion);
+        }
+
+        void packAndEvaluate(List<Chart> inputCharts, bool allowOutline, bool allowLongSplit, out bool overflow, out string packError, bool computeMetrics = true)
         {
             charts = inputCharts;
             Status = UVAtlasStatus.Success;
             Error = null;
             SeamLength = 0;
+            Distortion = null;
             Coverage = 0;
             AchievedPadding = 0;
             PaddingLowered = false;
@@ -1608,15 +1622,8 @@ namespace g3
             foreach (int v in atlas.VertexIndices())
                 atlas.SetVertexUV(v, (Vector2f)UV[v]);
 
-            // seams: atlas boundary edges on interior input edges (each seam edge has two sides)
-            foreach (int eid in atlas.BoundaryEdgeIndices()) {
-                Index2i ev = atlas.GetEdgeV(eid);
-                int ie = Mesh.FindEdge(AtlasToInputVertex[ev.a], AtlasToInputVertex[ev.b]);
-                if (ie != DMesh3.InvalidID && !Mesh.IsBoundaryEdge(ie))
-                    SeamLength += 0.5 * atlas.GetVertex(ev.a).Distance(atlas.GetVertex(ev.b));
-            }
-
-            Distortion = preDistortion ?? ParameterizationDistortion.Compute(atlas, unitUV ?? UV);
+            if (computeMetrics)
+                computeSeamAndDistortion(atlas, unitUV ?? UV, preDistortion);
             if (Pack) {
                 Overlap = preOverlap ?? precomputedOverlap ?? UVOverlap.Compute(atlas, UV);
                 StoredOverlap = UVOverlap.Compute(atlas, storedUV(UV));
@@ -1747,9 +1754,109 @@ namespace g3
             crossChart = cross;
         }
 
+        sealed class PackSnapshot
+        {
+            public List<Chart> ChartsList;
+            public DMesh3 AtlasMesh;
+            public Vector2d[] UV;
+            public int[] AtlasToInputVertex;
+            public int[] AtlasToInputTriangle;
+            public int[] TriangleChart;
+            public List<int[]> DiscToAtlasT;
+            public List<ChartInfo> Charts;
+            public int ChartCount;
+            public int ChartsOverLimit;
+            public double Coverage;
+            public double AchievedPadding;
+            public bool PaddingLowered;
+            public bool UsedOutlinePacking;
+            public UVOverlap Overlap;
+            public UVOverlap StoredOverlap;
+            public int CollapsedTriangleCount;
+            public int ZeroAreaInputTriangles;
+            public int FloatRoundingDefects;
+            public UVAtlasStatus Status;
+            public string Error;
+            public double SeamLength;
+            public ParameterizationDistortion Distortion;
+            public bool MetricsDirty;
+        }
+
+        PackSnapshot saveSnapshot(bool metricsDirty)
+        {
+            return new PackSnapshot {
+                ChartsList = charts,
+                AtlasMesh = AtlasMesh,
+                UV = UV,
+                AtlasToInputVertex = AtlasToInputVertex,
+                AtlasToInputTriangle = AtlasToInputTriangle,
+                TriangleChart = TriangleChart,
+                DiscToAtlasT = discToAtlasT,
+                Charts = Charts,
+                ChartCount = ChartCount,
+                ChartsOverLimit = ChartsOverLimit,
+                Coverage = Coverage,
+                AchievedPadding = AchievedPadding,
+                PaddingLowered = PaddingLowered,
+                UsedOutlinePacking = UsedOutlinePacking,
+                Overlap = Overlap,
+                StoredOverlap = StoredOverlap,
+                CollapsedTriangleCount = CollapsedTriangleCount,
+                ZeroAreaInputTriangles = ZeroAreaInputTriangles,
+                FloatRoundingDefects = FloatRoundingDefects,
+                Status = Status,
+                Error = Error,
+                SeamLength = SeamLength,
+                Distortion = Distortion,
+                MetricsDirty = metricsDirty
+            };
+        }
+
+        void restoreSnapshot(PackSnapshot s, out bool metricsDirty)
+        {
+            charts = s.ChartsList;
+            AtlasMesh = s.AtlasMesh;
+            UV = s.UV;
+            AtlasToInputVertex = s.AtlasToInputVertex;
+            AtlasToInputTriangle = s.AtlasToInputTriangle;
+            TriangleChart = s.TriangleChart;
+            discToAtlasT = s.DiscToAtlasT;
+            Charts = s.Charts;
+            ChartCount = s.ChartCount;
+            ChartsOverLimit = s.ChartsOverLimit;
+            Coverage = s.Coverage;
+            AchievedPadding = s.AchievedPadding;
+            PaddingLowered = s.PaddingLowered;
+            UsedOutlinePacking = s.UsedOutlinePacking;
+            Overlap = s.Overlap;
+            StoredOverlap = s.StoredOverlap;
+            CollapsedTriangleCount = s.CollapsedTriangleCount;
+            ZeroAreaInputTriangles = s.ZeroAreaInputTriangles;
+            FloatRoundingDefects = s.FloatRoundingDefects;
+            Status = s.Status;
+            Error = s.Error;
+            SeamLength = s.SeamLength;
+            Distortion = s.Distortion;
+            metricsDirty = s.MetricsDirty;
+        }
+
+        static bool isBetterRepairState(PackSnapshot candidate, PackSnapshot best)
+        {
+            int cDouble = (candidate.Overlap != null ? candidate.Overlap.OverlappingPairs + candidate.Overlap.InvertedTriangles : 0) + candidate.CollapsedTriangleCount;
+            int bDouble = (best.Overlap != null ? best.Overlap.OverlappingPairs + best.Overlap.InvertedTriangles : 0) + best.CollapsedTriangleCount;
+            if (cDouble != bDouble) return cDouble < bDouble;
+            int cStored = candidate.StoredOverlap != null ? candidate.StoredOverlap.OverlappingPairs + candidate.StoredOverlap.InvertedTriangles : int.MaxValue;
+            int bStored = best.StoredOverlap != null ? best.StoredOverlap.OverlappingPairs + best.StoredOverlap.InvertedTriangles : int.MaxValue;
+            if (cStored != bStored) return cStored < bStored;
+            if (candidate.FloatRoundingDefects != best.FloatRoundingDefects) return candidate.FloatRoundingDefects < best.FloatRoundingDefects;
+            return candidate.Coverage > best.Coverage;
+        }
+
         void assemble()
         {
             bool allowOutline = UseOutlinePacking;
+            bool outlineBlocked = false;
+            bool metricsDirty = false;
             bool overflow;
             string packError;
             packAndEvaluate(charts, allowOutline, true, out overflow, out packError);
@@ -1761,15 +1868,29 @@ namespace g3
             bool repaired = false;
             if (hasDefects && packError == null && !overflow && (Method == Methods.Auto || Method == Methods.Charts)) {
                 repaired = true;
+                PackSnapshot best = saveSnapshot(metricsDirty);
+                int floatPasses = 0;
+                int stagnantFloatPasses = 0;
                 for (int pass = 0; pass < 12 && hasDefects && packError == null && !overflow; ++pass) {
+                    if (!doubleBad && (floatPasses >= 6 || stagnantFloatPasses >= 2))
+                        break;
                     Dictionary<int, HashSet<int>> badByChart;
                     bool crossChart;
                     collectDefectiveCharts(out badByChart, out crossChart);
                     if (crossChart && UsedOutlinePacking) {
+                        outlineBlocked = true;
                         allowOutline = false;
-                        packAndEvaluate(charts, allowOutline, false, out overflow, out packError);
+                        packAndEvaluate(charts, allowOutline, false, out overflow, out packError, false);
+                        metricsDirty = true;
                         doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
                         hasDefects = doubleBad || FloatRoundingDefects > 0;
+                        if (packError == null && !overflow) {
+                            PackSnapshot cur = saveSnapshot(metricsDirty);
+                            if (isBetterRepairState(cur, best)) {
+                                best = cur;
+                                stagnantFloatPasses = 0;
+                            }
+                        }
                         continue;
                     }
                     if (badByChart.Count == 0)
@@ -1806,56 +1927,57 @@ namespace g3
                     }
                     if (!changed)
                         break;
-                    allowOutline = false;
-                    packAndEvaluate(nextCharts, allowOutline, false, out overflow, out packError);
+                    bool wasFloatOnly = !doubleBad;
+                    allowOutline = UseOutlinePacking && !outlineBlocked && (wasFloatOnly ? floatPasses < 6 : pass < 4) && nextCharts.Count <= 2048;
+                    packAndEvaluate(nextCharts, allowOutline, false, out overflow, out packError, false);
+                    metricsDirty = true;
                     doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
                     hasDefects = doubleBad || FloatRoundingDefects > 0;
+                    if (wasFloatOnly)
+                        floatPasses++;
+                    if (packError == null && !overflow) {
+                        PackSnapshot cur = saveSnapshot(metricsDirty);
+                        if (isBetterRepairState(cur, best)) {
+                            best = cur;
+                            stagnantFloatPasses = 0;
+                        } else if (!doubleBad) {
+                            stagnantFloatPasses++;
+                        }
+                    }
+                }
+                if (best != null && isBetterRepairState(best, saveSnapshot(metricsDirty))) {
+                    restoreSnapshot(best, out metricsDirty);
+                    doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
                 }
             }
 
             // Recover outline-packing coverage once after repair if it stays strictly valid with no new rounding defects.
             if (repaired && packError == null && !overflow && !doubleBad
                 && StoredOverlap != null && StoredOverlap.OverlappingPairs == 0 && StoredOverlap.InvertedTriangles == 0
-                && UseOutlinePacking && !UsedOutlinePacking && charts.Count <= 2048) {
-                Vector2d[] savedUV = UV;
-                double savedCov = Coverage;
-                double savedPad = AchievedPadding;
-                bool savedPadLow = PaddingLowered;
-                UVOverlap savedOv = Overlap;
-                UVOverlap savedStOv = StoredOverlap;
-                int savedCol = CollapsedTriangleCount;
-                int savedZeroArea = ZeroAreaInputTriangles;
-                int savedFrd = FloatRoundingDefects;
-                ParameterizationDistortion savedDist = Distortion;
-                double savedSeam = SeamLength;
-                UVAtlasStatus savedStatus = Status;
-                string savedErr = Error;
-
+                && UseOutlinePacking && !outlineBlocked && !UsedOutlinePacking && charts.Count <= 2048) {
+                PackSnapshot saved = saveSnapshot(metricsDirty);
                 bool tryOverflow;
                 string tryPackErr;
-                packAndEvaluate(charts, true, false, out tryOverflow, out tryPackErr);
+                packAndEvaluate(charts, true, false, out tryOverflow, out tryPackErr, true);
                 bool keepOutline = tryPackErr == null && !tryOverflow
                     && Overlap.OverlappingPairs == 0 && Overlap.InvertedTriangles == 0 && CollapsedTriangleCount == 0
                     && StoredOverlap.OverlappingPairs == 0 && StoredOverlap.InvertedTriangles == 0
-                    && FloatRoundingDefects <= savedFrd && Coverage > savedCov;
-                if (!keepOutline) {
-                    UV = savedUV;
-                    Coverage = savedCov;
-                    AchievedPadding = savedPad;
-                    PaddingLowered = savedPadLow;
-                    Overlap = savedOv;
-                    StoredOverlap = savedStOv;
-                    CollapsedTriangleCount = savedCol;
-                    ZeroAreaInputTriangles = savedZeroArea;
-                    FloatRoundingDefects = savedFrd;
-                    Distortion = savedDist;
-                    SeamLength = savedSeam;
-                    Status = savedStatus;
-                    Error = savedErr;
-                    UsedOutlinePacking = false;
-                    foreach (int v in AtlasMesh.VertexIndices())
-                        AtlasMesh.SetVertexUV(v, (Vector2f)UV[v]);
+                    && FloatRoundingDefects <= saved.FloatRoundingDefects && Coverage > saved.Coverage;
+                if (keepOutline) {
+                    metricsDirty = false;
+                } else {
+                    restoreSnapshot(saved, out metricsDirty);
                 }
+            }
+
+            if (metricsDirty && packError == null && AtlasMesh != null && UV != null) {
+                Vector2d[] distUV = UV;
+                if (!Pack && scaleExp != 0) {
+                    distUV = new Vector2d[UV.Length];
+                    for (int v = 0; v < UV.Length; ++v)
+                        distUV[v] = new Vector2d(ExactPoint3.ScaleB(UV[v].x, -scaleExp), ExactPoint3.ScaleB(UV[v].y, -scaleExp));
+                }
+                computeSeamAndDistortion(AtlasMesh, distUV, null);
             }
 
             UnfoldedChartCount = 0;
