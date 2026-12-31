@@ -19,12 +19,39 @@ public partial class UVAtlasGenerator {
         else conceptBuild(totalArea);
         tick("charts", sw); sw.Restart();
         bool ovf; string err;
-        packAndEvaluate(charts, true, copt("longsplit"), out ovf, out err);
+        if (copt("repair")) assemble(totalArea, false, copt("longsplit"));
+        else {
+            packAndEvaluate(charts, true, copt("longsplit"), out ovf, out err);
+            if (copt("peel")) for (int pass = 0; pass < 4 && err == null && !ovf && FloatRoundingDefects > 0; ++pass) { cnt("peelpass"); packAndEvaluate(peel(), true, false, out ovf, out err); }
+        }
         tick("pack", sw);
         SelectedCandidate = CMode;
         applyScaleExp();
         return Status == UVAtlasStatus.Success;
     }
+
+    // triangles that turn or overlap once the map is rounded to float leave their piece; the rest keeps its map
+    List<Chart> peel() {
+        var ov = UVOverlap.Compute(AtlasMesh, storedUV(), 1000000); var bad = new HashSet<int>(ov.InvertedTriangleIds);
+        foreach (int t in ov.DegenerateTriangleIds) if (AtlasMesh.GetTriArea(t) > 0) bad.Add(t);
+        foreach (var p in ov.Pairs) if (!bad.Contains(p.a) && !bad.Contains(p.b)) bad.Add(uvA(p.a) < uvA(p.b) || (uvA(p.a) == uvA(p.b) && p.a < p.b) ? p.a : p.b);
+        CT["peeled"] = bad.Count + (CT.ContainsKey("peeled") ? CT["peeled"] : 0);
+        var res = new List<Chart>();
+        for (int ci = 0; ci < charts.Count; ++ci) {
+            Chart c = charts[ci]; int[] d = discToAtlasT[ci]; bool any = false; for (int i = 0; i < d.Length; ++i) any |= bad.Contains(d[i]);
+            if (!any || c.Disc.TriangleCount < 2) { res.Add(c); continue; }
+            var seen = new bool[c.Disc.MaxTriangleID];
+            foreach (int s0 in c.Disc.TriangleIndices()) { if (seen[s0]) continue; var L = new List<int>(); var st = new Stack<int>(); st.Push(s0); seen[s0] = true; bool b0 = bad.Contains(d[s0]);
+                while (st.Count > 0) { int t = st.Pop(); L.Add(t); if (b0) break; Index3i nb = c.Disc.GetTriNeighbourTris(t); for (int j = 0; j < 3; ++j) if (nb[j] >= 0 && !seen[nb[j]] && !bad.Contains(d[nb[j]])) { seen[nb[j]] = true; st.Push(nb[j]); } }
+                L.Sort(); if (b0) { var w1 = new List<int> { c.ToWorkT[s0] }; Chart q = planar(w1); if (q != null) res.Add(q); else res.AddRange(splitToSingleTriangleCharts(w1)); continue; }
+                var m = new DMesh3(); var map = new Dictionary<int, int>(); var uv = new List<Vector2d>(); var wv = new List<int>(); var wt = new List<int>();
+                foreach (int t in L) { Index3i q = c.Disc.GetTriangle(t); for (int j = 0; j < 3; ++j) { int id; if (!map.TryGetValue(q[j], out id)) { map[q[j]] = id = m.AppendVertex(c.Disc.GetVertex(q[j])); uv.Add(c.UV[q[j]]); wv.Add(c.ToWorkV[q[j]]); } q[j] = id; } m.AppendTriangle(q); wt.Add(c.ToWorkT[t]); }
+                var N = new Chart { Disc = m, ToWorkV = wv.ToArray(), ToWorkT = wt.ToArray() }; N.Info.Triangles = wt.Count; var U = uv.ToArray(); evaluate(N, new ParameterizationResult { UV = U, Distortion = ParameterizationDistortion.Compute(m, U) }, "peeled"); res.Add(N); }
+        }
+        return res;
+    }
+    Vector2d[] storedUV() { var u = new Vector2d[UV.Length]; for (int i = 0; i < u.Length; ++i) u[i] = new Vector2d((float)UV[i].x, (float)UV[i].y); return u; }
+    double uvA(int t) { Index3i q = AtlasMesh.GetTriangle(t); return AtlasMesh.GetTriArea(t); }
 
     // ---- swaps ----
     void conceptFromLabels() {
@@ -144,6 +171,7 @@ public partial class UVAtlasGenerator {
             foreach (var kv in pair) { double x = g(kv.Value); if (x > 1e-6 * sq) queue.Add((-x, kv.Key.Item1, kv.Key.Item2)); }
             var rejBig = new HashSet<(int, int)>(); var lin = new Dictionary<int, int>();
             Func<int, int> li = i => { int r; return lin.TryGetValue(i, out r) ? r : i; };
+            if (ORD > 0) { queue.Clear(); foreach (var kv in pair) { double x = g(kv.Value); if (x > 1e-6 * sq) queue.Add((-benefit(act[kv.Key.Item1], act[kv.Key.Item2], gainH(kv.Value)), kv.Key.Item1, kv.Key.Item2)); } }
             while (queue.Count > 0) {
                 var top = queue.Min; queue.Remove(top); int a = top.Item2, b = top.Item3; Chart A, B; if (!act.TryGetValue(a, out A) || !act.TryGetValue(b, out B)) continue;
                 List<int> bord = pair[(a, b)];
@@ -156,11 +184,13 @@ public partial class UVAtlasGenerator {
                 }
                 if (M == null) continue;
                 double ls, mn, mx; Vector2d ax; if (measureChartLongSide(M, sq, out ls, out ax, out mn, out mx) && ls > maxSide) { double la = 0, lb = 0; measureChartLongSide(A, sq, out la, out ax, out mn, out mx); measureChartLongSide(B, sq, out lb, out ax, out mn, out mx); if (ls > LG * Math.Max(la, lb)) { why("long", gainH(bord)); continue; } }
-                if (BX < 1e8 && boxArea(M) - boxArea(A) - boxArea(B) > BX * -top.Item1 * sq) { why("box", -top.Item1); continue; }
+                if (SHARE > 0 && gainH(bord) < SHARE * Math.Min(perim(A), perim(B))) { why("share", gainH(bord)); continue; }
+                if (GAM > 0 && gam(M) > GAM * Math.Max(1, Math.Max(gam(A), gam(B)))) { why("gam", gainH(bord)); continue; }
+                if (BX < 1e8 && boxArea(M) - boxArea(A) - boxArea(B) > BX * g(bord) * sq) { why("box", g(bord)); continue; }
                 int id = next++; act.Remove(a); act.Remove(b); act[id] = M; foreach (int t in M.ToWorkT) tc[t] = id; lin[id] = A.ToWorkT.Length >= B.ToWorkT.Length ? li(a) : li(b);
                 var h = new HashSet<int>(nbr[a]); h.UnionWith(nbr[b]); h.Remove(a); h.Remove(b); nbr[id] = h; pair.Remove((a, b));
                 foreach (int o in h) { var L = new List<int>(); List<int> q; if (pair.TryGetValue(lineageKey(a, o), out q)) { L.AddRange(q); pair.Remove(lineageKey(a, o)); } if (pair.TryGetValue(lineageKey(b, o), out q)) { L.AddRange(q); pair.Remove(lineageKey(b, o)); }
-                    pair[lineageKey(o, id)] = L; nbr[o].Remove(a); nbr[o].Remove(b); nbr[o].Add(id); double x = g(L); if (x > 1e-6 * sq) queue.Add((-x, Math.Min(o, id), Math.Max(o, id))); }
+                    pair[lineageKey(o, id)] = L; nbr[o].Remove(a); nbr[o].Remove(b); nbr[o].Add(id); double x = g(L); if (x > 1e-6 * sq) queue.Add((ORD > 0 ? -benefit(act[o], M, gainH(L)) : -x, Math.Min(o, id), Math.Max(o, id))); }
                 nbr.Remove(a); nbr.Remove(b);
             }
         }
@@ -218,6 +248,11 @@ public partial class UVAtlasGenerator {
         if (bent > .02 * fa) { why("bent", sh); return null; } return M;
     }
     static double env(string k, double d) { var s = Environment.GetEnvironmentVariable(k); return s == null ? d : double.Parse(s, System.Globalization.CultureInfo.InvariantCulture); }
+    static double SHARE = env("UVC_SHARE", 0), GAM = env("UVC_GAM", 0), ORD = env("UVC_ORD", 0);
+    static System.Runtime.CompilerServices.ConditionalWeakTable<Chart, double[]> PM = new System.Runtime.CompilerServices.ConditionalWeakTable<Chart, double[]>();
+    static double perim(Chart c) { return PM.GetValue(c, q => { double s = 0; foreach (int e in q.Disc.BoundaryEdgeIndices()) { Index2i ev = q.Disc.GetEdgeV(e); s += q.UV[ev.a].Distance(q.UV[ev.b]); } double a = 0; foreach (int t in q.Disc.TriangleIndices()) { Index3i f = q.Disc.GetTriangle(t); a += .5 * Math.Abs((q.UV[f.b] - q.UV[f.a]).Cross(q.UV[f.c] - q.UV[f.a])); } return new[] { s, a }; })[0]; }
+    static double gam(Chart c) { double p = perim(c); double[] d; PM.TryGetValue(c, out d); return d[1] > 0 ? p * p / (4 * Math.PI * d[1]) : 1; }
+    static double benefit(Chart a, Chart b, double L) { double p = Math.Min(perim(a), perim(b)); return p > 0 ? Math.Min(1, L / p) : 0; }
     static double BX = env("UVC_BX", .2), LG = env("UVC_LG", 1.1);
     static double boxArea(Chart c) { var p = new List<Vector2d>(); foreach (int v in c.Disc.VertexIndices()) p.Add(c.UV[v]); if (p.Count < 3) return 0; Box2d b = new ContMinBox2(p.ToArray(), 1e-10, QueryNumberType.QT_DOUBLE, false).MinBox; return 4 * b.Extent.x * b.Extent.y; }
     static double CM = env("UVC_CM", 1.05), AM = env("UVC_AM", .1), PX = env("UVC_PX", 1.5), PQ = env("UVC_PQ", 1);

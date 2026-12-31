@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        shard: ['thingi 6530 6800', 'thingi 6800 7100', 'web 1500 1600', 'web 1748 1800']
+        shard: ['thingi 7100 7250', 'thingi 7250 7400', 'web 1180 1265', 'web 1265 1350']
     steps:
       - uses: actions/checkout@v4
         with: { path: new_repo, persist-credentials: false }
@@ -36,7 +36,7 @@ jobs:
           sed -i 's/ r\["ct"\] = UVAtlasGenerator.CT; r\["maperr"\] = gen.Error;//' master_repo/benchmarks/UVAtlasBenchmark/Program.cs
           mkdir -p /tmp/b
           dotnet build master_repo/benchmarks/UVAtlasBenchmark -c Release -v q -o /tmp/b/master
-          dotnet build new_repo/benchmarks/UVAtlasBenchmark -c Release -v q -o /tmp/b/exp
+          dotnet build new_repo/benchmarks/UVAtlasBenchmark -c Release -v q -p:RunAnalyzers=false -o /tmp/b/exp
           cp -r /tmp/b/exp /tmp/b/new
           git clone -q https://github.com/jpcy/xatlas.git x && git -C x checkout -q f700c7790aaa030e794b52ba7791a05c085faf0c
           S=$(find x -name xatlas.cpp -not -path '*/example*' | head -n 1)
