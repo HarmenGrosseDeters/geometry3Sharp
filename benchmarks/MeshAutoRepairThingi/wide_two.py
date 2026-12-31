@@ -31,7 +31,7 @@ import random_rates as rr
 import run_autorepair as ra
 
 MODES = ("robust", "two")
-REPAIR_S, JUDGE_S, SAME_S, LID = 240.0, 120.0, 60.0, 0.001
+REPAIR_S, JUDGE_S, SAME_S, LID, NESTED_TRIS = 240.0, 120.0, 60.0, 0.001, 60000
 GROUPS = ("none", "overlaps", "small_holes", "large_hole", "turned_small", "turned", "unknown")     # (#4098 comment 8117083461)
 KEEP = ("path", "marks", "reason", "peak_mb", "two_answers", "kept_exact", "emptied", "lids", "emptied_with_lids", "front_hidden", "phases", "out_tris")
 WRITE = threading.Lock()
@@ -186,12 +186,23 @@ def canary(td):
               and c["two"]["state"] == "refused" and c["two"]["emptied"] > 0.9 and "surface.wrap" in c["two"]["phases"] and "solidify" not in c["two"]["phases"])
     torn_cube(src)
     k = both(src, td, "torn")
+    ra.write_g3ar(src, *ra._merge_meshes(*box, *ra._make_box_verts_tris(0.05, 0.05, 0.05, 0.95, 0.95, 0.95)))      # (both outward: a hollow or a body in a body?)
+    n = nested(src, td, "nested")
+    print("canary nested", json.dumps(n), flush=True)
+    if "skipped" in n or any(n[m]["state"] != "refused" or not n[m]["reason"].startswith("nesting ambiguous") for m in MODES):
+        return False
     whole = k["two"]["state"] == "ok" and "OpenSpaceFilled" in k["two"]["marks"] and 0.99 < (k["two"].get("volume") or 0) < 1.05 and k["two"]["lids"] > 0
     print("canary", json.dumps({"boxes": r, "lost": lost, "cups": c, "torn": k}), flush=True)
     return bool(good and lost == "wrong" and differ and whole)
 
 
-def one_file(c, data, td):
+def nested(src, td, key):
+    """a file whose first answer can be a refusal for an unclear hollow: today's repair alone, and both versions where it refuses (every other answer without a mark is the same in both)"""
+    a, _ = repair(src, "robust", td)
+    return both(src, td, key) if a["state"] == "refused" else {"skipped": a["state"], "ms": a["ms"]}
+
+
+def one_file(c, data, td, only_nested=False):
     row = {"id": c["id"], "source": c["source"], "place": c.get("place")}
     f, src = os.path.join(data, os.path.basename(c["path"])), os.path.join(td, "in.g3ar")
     try:
@@ -203,6 +214,12 @@ def one_file(c, data, td):
             return {**row, "state": state}
         damage, _, late, crashed, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "damage", src], 60)
         damage = damage if damage and not late and not crashed else {}
+        if only_nested:
+            head = {**row, "tris": load["tris"], "group": group(damage), "dmg_parts": damage.get("dmg_parts"), "dmg_inward": damage.get("dmg_inward")}
+            if (damage.get("dmg_parts") or 0) < 2 or load["tris"] > NESTED_TRIS:
+                return {**head, "state": "one part" if load["tris"] <= NESTED_TRIS else "large"}
+            n = nested(src, td, c["id"])
+            return {**head, "state": "not refused" if "skipped" in n else "", **n}
         return {**row, "state": "", "tris": load["tris"], "group": group(damage), **damage, **both(src, td, c["id"])}
     finally:
         if os.path.exists(f):
@@ -245,7 +262,7 @@ def run(a):
         with WRITE:
             with open(a.rows, "a", encoding="utf-8") as w:
                 w.write(json.dumps(row) + "\n")
-            if a.jobs == 1:
+            if a.jobs == 1 or not row.get("state") or row["state"] in ("not_started", "not_fetched"):
                 print("row|", json.dumps(row), flush=True)
     with tempfile.TemporaryDirectory(prefix="g3c_", dir=data) as td:
         ok = canary(td)
@@ -269,12 +286,12 @@ def run(a):
                 except queue.Empty:
                     return
                 if time.monotonic() - start > 60 * a.minutes:
-                    if a.jobs > 1:
+                    if a.jobs > 1 and not a.nested:
                         return      # (a long run of a random list: as many as fit)
                     emit({"id": c["id"], "source": c["source"], "place": c["place"], "state": "not_started"})
                     continue
                 try:
-                    emit(one_file(c, data, td))
+                    emit(one_file(c, data, td, a.nested))
                 except Exception as e:
                     emit({"id": c["id"], "source": c["source"], "place": c["place"], "state": "script_error " + type(e).__name__})
                 with WRITE:
@@ -312,6 +329,11 @@ def summary(a):
         ms = sorted(r[m]["ms"] for r in files)
         if ms:
             print(f"{m}: time {sum(ms) / 1000:.0f} s, median {ms[len(ms) // 2] / 1000:.1f} s, above 20 s {sum(x > 20000 for x in ms)}, above 120 s {sum(x > 120000 for x in ms)}, largest memory {max(r[m].get('peak_mb', 0) for r in files):.0f} MB")
+    if any(r["state"] == "not refused" for r in rows.values()):
+        for m, name in zip(MODES, ("today", "two answers")):
+            print(f"unclear inner shell, {name}: {sum(str(r[m].get('reason', '')).startswith('nesting ambiguous') and r[m]['state'] == 'refused' for r in files)}")
+        for r in files:
+            print("  ", r["id"], r["tris"], *(f"{outcome(r[m])} ({str(r[m].get('reason', ''))[:60]})" for m in MODES))
     print("\nfaults of results: " + (str(Counter((m, k) for r in files for m in MODES for k in r[m].get("faults", {}))) or "none"))
     moves = Counter((outcome(r["robust"]), outcome(r["two"])) for r in files if not r["same"])
     print("differing files, today -> two answers:\n" + "\n".join(f"  {n:4}  {x} -> {y}" for (x, y), n in moves.most_common()))
@@ -334,6 +356,7 @@ if __name__ == "__main__":
     for k, v in (("shard", 0), ("shards", 1), ("jobs", 1), ("first", 0), ("files", 0)):
         p.add_argument("--" + k, type=int, default=v)
     p.add_argument("--minutes", type=float, default=22.0)
+    p.add_argument("--nested", action="store_true", help="only files that today's repair refuses, of at least two parts and at most 60,000 triangles")
     p = sp.add_parser("summary")
     p.add_argument("rows", nargs="+")
     p.add_argument("--planned", type=int, default=0)
