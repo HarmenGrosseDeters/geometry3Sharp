@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
 {
     public class TerrainBuildingPadTests
     {
-        static Polygon2d Rect(double x0, double y0, double x1, double y1)
+        internal static Polygon2d Rect(double x0, double y0, double x1, double y1)
         {
             return new Polygon2d(new[] {
                 new Vector2d(x0, y0),
@@ -334,43 +334,6 @@ namespace geometry3Sharp.Tests
             padB.ApplyTo(both);
             Assert.Equal(3.0, both[12, 12]);
             Assert.Equal(2.0, both[22, 22]);
-        }
-
-        [Fact]
-        public void LargePolygonCancel_ReturnsQuickly()
-        {
-            // F5: 2000-vertex circle on 1001 x 1001 grid cancels promptly when CancelF turns true on poll 2.
-            int n = 1001;
-            var g = new HeightGrid(new double[n * n], n, n, 0, 0, 1.0);
-            int nv = 2000;
-            var verts = new Vector2d[nv];
-            for (int k = 0; k < nv; ++k) {
-                double a = 2.0 * Math.PI * k / nv;
-                verts[k] = new Vector2d(500.0 + 400.0 * Math.Cos(a), 500.0 + 400.0 * Math.Sin(a));
-            }
-            int polls = 0;
-            var sw = Stopwatch.StartNew();
-            var pad = new TerrainBuildingPad {
-                Grid = g, Polygon = new Polygon2d(verts),
-                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), FixedElevation = 2.0,
-                CancelF = () => Interlocked.Increment(ref polls) >= 2
-            };
-            Assert.False(pad.Compute());
-            sw.Stop();
-            Assert.Equal(TerrainBuildingPadStatus.Cancelled, pad.Status);
-            Assert.True(sw.ElapsedMilliseconds < 1000, $"Cancel took too long: {sw.ElapsedMilliseconds} ms (polls={polls})");
-
-            // Also verify cancellation fires inside Pass A scanline before reaching PadHitsNoData.
-            var gRect = new HeightGrid(new double[101 * 101], 101, 101, 0, 0, 1.0);
-            gRect[50, 50] = double.NaN;
-            int rectPolls = 0;
-            var padScan = new TerrainBuildingPad {
-                Grid = gRect, Polygon = Rect(10, 10, 90, 90),
-                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), FixedElevation = 2.0,
-                CancelF = () => Interlocked.Increment(ref rectPolls) >= 10
-            };
-            Assert.False(padScan.Compute());
-            Assert.Equal(TerrainBuildingPadStatus.Cancelled, padScan.Status);
         }
 
         [Fact]
@@ -1236,6 +1199,52 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(BitConverter.DoubleToInt64Bits(pLocal.CutVolume), BitConverter.DoubleToInt64Bits(results[idx].CutVolume));
                     Assert.Equal(BitConverter.DoubleToInt64Bits(pLocal.FillVolume), BitConverter.DoubleToInt64Bits(results[idx].FillVolume));
                     Assert.Equal(pLocal.ChangedWindow.Z, results[idx].ChangedWindow.Z);
+                }
+            }
+        }
+
+        // asserts on wall time: runs while no other test runs (WallClockCollection). The class inside has the name of the
+        // outer one, so the name filters of the checks still select it
+        public class WallClock
+        {
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class TerrainBuildingPadTests
+            {
+                [Fact]
+                public void LargePolygonCancel_ReturnsQuickly()
+                {
+                    // F5: 2000-vertex circle on 1001 x 1001 grid cancels promptly when CancelF turns true on poll 2.
+                    int n = 1001;
+                    var g = new HeightGrid(new double[n * n], n, n, 0, 0, 1.0);
+                    int nv = 2000;
+                    var verts = new Vector2d[nv];
+                    for (int k = 0; k < nv; ++k) {
+                        double a = 2.0 * Math.PI * k / nv;
+                        verts[k] = new Vector2d(500.0 + 400.0 * Math.Cos(a), 500.0 + 400.0 * Math.Sin(a));
+                    }
+                    int polls = 0;
+                    var sw = Stopwatch.StartNew();
+                    var pad = new TerrainBuildingPad {
+                        Grid = g, Polygon = new Polygon2d(verts),
+                        CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), FixedElevation = 2.0,
+                        CancelF = () => Interlocked.Increment(ref polls) >= 2
+                    };
+                    Assert.False(pad.Compute());
+                    sw.Stop();
+                    Assert.Equal(TerrainBuildingPadStatus.Cancelled, pad.Status);
+                    Assert.True(sw.ElapsedMilliseconds < 1000, $"Cancel took too long: {sw.ElapsedMilliseconds} ms (polls={polls})");
+
+                    // Also verify cancellation fires inside Pass A scanline before reaching PadHitsNoData.
+                    var gRect = new HeightGrid(new double[101 * 101], 101, 101, 0, 0, 1.0);
+                    gRect[50, 50] = double.NaN;
+                    int rectPolls = 0;
+                    var padScan = new TerrainBuildingPad {
+                        Grid = gRect, Polygon = geometry3Sharp.Tests.TerrainBuildingPadTests.Rect(10, 10, 90, 90),
+                        CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), FixedElevation = 2.0,
+                        CancelF = () => Interlocked.Increment(ref rectPolls) >= 10
+                    };
+                    Assert.False(padScan.Compute());
+                    Assert.Equal(TerrainBuildingPadStatus.Cancelled, padScan.Status);
                 }
             }
         }
