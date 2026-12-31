@@ -357,6 +357,30 @@ namespace geometry3Sharp.Tests
             Assert.InRange(m.TriangleCount, 8, 60);
         }
 
+#if !NETFRAMEWORK
+        // the default is for those who ask for a reduction. Every Reducer that the library makes for a step of another operation says that it does without
+        // (SolidOps.Simplify is the caller's own reduction, and one on an empty mesh only reads settings)
+        [Fact]
+        public void ReducersInsideOtherOperations_DoWithout()
+        {
+            string root = ExactCodeAnalyzerTests.RepoRoot();
+            var open = new List<string>();
+            int seen = 0;
+            foreach (string dir in new[] { "mesh", "mesh_ops", "demos/PrintPrep/src" })
+                foreach (string file in System.IO.Directory.GetFiles(System.IO.Path.Combine(root, dir), "*.cs", System.IO.SearchOption.AllDirectories)) {
+                    string text = string.Join("\n", System.IO.File.ReadLines(file).Where(l => l.TrimStart().StartsWith("//") == false));
+                    foreach (System.Text.RegularExpressions.Match at in System.Text.RegularExpressions.Regex.Matches(text, @"new (Counting)?Reducer\(")) {
+                        ++seen;
+                        string made = text.Substring(at.Index, text.IndexOf(';', at.Index) - at.Index);
+                        if (made.Contains("KeepShape = false") == false && made.Contains("WithoutNormals()") == false && System.IO.Path.GetFileName(file) != "SolidOps.cs")
+                            open.Add(System.IO.Path.GetFileName(file) + ": " + made);
+                    }
+                }
+            Assert.True(seen >= 10, seen + " found");
+            Assert.True(open.Count == 0, string.Join("\n", open));
+        }
+#endif
+
         // too small to be seen, or a sheet with two sides: not looked at one by one
         [Fact]
         public void SmallPartsAndSheets_HaveNoLimitOfTheirOwn()

@@ -31,11 +31,11 @@ namespace geometry3Sharp.Tests
             DMesh3 input = ThinSlab();
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(input));
             DMesh3 plain = new DMesh3(input);
-            new Reducer(plain) { MinCollapseTriangleAreaRelative = 0, CheckSelfIntersections = false }.ReduceToTriangleCount(120);
+            new Reducer(plain) { MinCollapseTriangleAreaRelative = 0, CheckSelfIntersections = false, KeepShape = false }.ReduceToTriangleCount(120);
             Assert.True(MeshRepairMetrics.SelfIntersections(plain) > 0, "test does not exercise the check");
 
             DMesh3 safe = new DMesh3(input);
-            new Reducer(safe) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true }.ReduceToTriangleCount(120);
+            new Reducer(safe) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(120);
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(safe));
             Assert.True(safe.IsClosed());
             Assert.True(safe.TriangleCount < 0.2 * input.TriangleCount, $"{safe.TriangleCount} of {input.TriangleCount} triangles");
@@ -46,8 +46,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 a = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 20 }.Generate().MakeDMesh();
             DMesh3 b = new DMesh3(a);
-            new Reducer(a).ReduceToTriangleCount(500);
-            new Reducer(b) { PreventSelfIntersections = true }.ReduceToTriangleCount(500);
+            new Reducer(a) { KeepShape = false }.ReduceToTriangleCount(500);
+            new Reducer(b) { PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(500);
             Assert.Equal(a.TriangleCount, b.TriangleCount);
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(b));
         }
@@ -62,7 +62,7 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(a, b);
             int before = MeshRepairMetrics.SelfIntersections(a);
             Assert.True(before > 0);
-            new Reducer(a) { PreventSelfIntersections = true }.ReduceToTriangleCount(800);
+            new Reducer(a) { PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(800);
             Assert.True(a.TriangleCount < 1000);
             // collapses near the overlap only happen if they create no new intersecting pair; the remaining
             // pairs are the (coarser) overlap curve
@@ -121,11 +121,11 @@ namespace geometry3Sharp.Tests
             DMesh3 input = FlatRingWithIslands();
             Assert.Equal(0, IntersectingPairs(input));
             DMesh3 plain = new DMesh3(input);
-            new Reducer(plain) { CheckSelfIntersections = false }.ReduceToTriangleCount(40);
+            new Reducer(plain) { CheckSelfIntersections = false, KeepShape = false }.ReduceToTriangleCount(40);
             Assert.True(IntersectingPairs(plain) > 0, "test does not exercise the check");
 
             DMesh3 safe = new DMesh3(input);
-            new Reducer(safe) { PreventSelfIntersections = true }.ReduceToTriangleCount(40);
+            new Reducer(safe) { PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(40);
             Assert.Equal(0, IntersectingPairs(safe));
             Assert.True(safe.TriangleCount < input.TriangleCount, "nothing collapsed");
             Assert.True(safe.CheckValidity(false, FailMode.ReturnOnly));
@@ -137,10 +137,10 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 source = FlatRingWithIslands();
             DMesh3 reference = new DMesh3(source);
-            new Reducer(reference) { PreventSelfIntersections = true }.ReduceToTriangleCount(40);
+            new Reducer(reference) { PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(40);
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 mesh = Invariance.Transformed(source, s);
-                new Reducer(mesh) { PreventSelfIntersections = true }.ReduceToTriangleCount(40);
+                new Reducer(mesh) { PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(40);
                 Assert.True(mesh.TriangleCount < source.TriangleCount, s.Name);
                 // (in the rotated frames the triangles are only nearly coplanar; the check stays exact)
                 Assert.True(IntersectingPairs(mesh) == 0, s.Name);
@@ -250,7 +250,7 @@ namespace geometry3Sharp.Tests
             int b = mesh.AppendVertex(new Vector3d(0, 0, 0)), c = mesh.AppendVertex(new Vector3d(0, 1, 0));
             mesh.AppendTriangle(a, b, c);
             // (they are not checked: the exact tests need finite input)
-            new Reducer(mesh) { PreventSelfIntersections = true }.ReduceToTriangleCount(20);
+            new Reducer(mesh) { PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(20);
             Assert.True(mesh.TriangleCount < 100, $"{mesh.TriangleCount} triangles");
         }
 
@@ -262,7 +262,7 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = FlatPlate(40);
             new MeshEditor(mesh).AppendMesh(FlatPlate(40));
             Assert.Equal(6400, mesh.TriangleCount);
-            new Reducer(mesh) { PreventSelfIntersections = true }.ReduceToTriangleCount(640);
+            new Reducer(mesh) { PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(640);
             Assert.Equal(6400, mesh.TriangleCount);
             Assert.True(mesh.CheckValidity(false, FailMode.ReturnOnly));
         }
@@ -327,13 +327,13 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = UnionQueryMesh(name);
             DMesh3 perTriangle = new DMesh3(input), union = new DMesh3(input), unchecked_ = new DMesh3(input);
-            new Reducer(perTriangle) { PreventSelfIntersections = true, SelfIntersectionUnionQuery = false }.ReduceToTriangleCount(target);
-            var r = new Reducer(union) { PreventSelfIntersections = true };
+            new Reducer(perTriangle) { PreventSelfIntersections = true, SelfIntersectionUnionQuery = false, KeepShape = false }.ReduceToTriangleCount(target);
+            var r = new Reducer(union) { PreventSelfIntersections = true, KeepShape = false };
             Assert.True(r.SelfIntersectionUnionQuery);       // the default
             r.ReduceToTriangleCount(target);
             Assert.Equal("", Invariance.Difference(perTriangle, union));
             // the check refuses collapses here: without it the reduction differs
-            new Reducer(unchecked_) { CheckSelfIntersections = false }.ReduceToTriangleCount(target);
+            new Reducer(unchecked_) { CheckSelfIntersections = false, KeepShape = false }.ReduceToTriangleCount(target);
             Assert.NotEqual("", Invariance.Difference(unchecked_, union));
         }
 
@@ -345,12 +345,12 @@ namespace geometry3Sharp.Tests
             Similarity sim = Similarity.ByName(name);
             DMesh3 input = Invariance.Transformed(ThinSlab(28), sim);
             DMesh3 perTriangle = new DMesh3(input), union = new DMesh3(input), unchecked_ = new DMesh3(input);
-            new Reducer(perTriangle) { PreventSelfIntersections = true, SelfIntersectionUnionQuery = false }.ReduceToTriangleCount(60);
-            new Reducer(union) { PreventSelfIntersections = true }.ReduceToTriangleCount(60);
+            new Reducer(perTriangle) { PreventSelfIntersections = true, SelfIntersectionUnionQuery = false, KeepShape = false }.ReduceToTriangleCount(60);
+            new Reducer(union) { PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(60);
             Assert.Equal("", Invariance.Difference(perTriangle, union));
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(union));
             // (the check refuses collapses here, so the comparison is not an empty one)
-            new Reducer(unchecked_) { CheckSelfIntersections = false }.ReduceToTriangleCount(60);
+            new Reducer(unchecked_) { CheckSelfIntersections = false, KeepShape = false }.ReduceToTriangleCount(60);
             Assert.True(MeshRepairMetrics.SelfIntersections(unchecked_) > 0, "test does not exercise the check");
         }
     }

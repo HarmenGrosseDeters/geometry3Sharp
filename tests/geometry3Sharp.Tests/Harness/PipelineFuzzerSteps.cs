@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
         public override string Name => "Remesh";
         /// <summary>
         /// Remesher.SeparateSweeps and Remesher.KeepNarrowGaps. False, not the default: a recorded chain (its text, or a seed) has to give the mesh it was recorded with, or a
-        /// regression test silently tests something else. PipelineFuzzer.DefaultRemesherSteps has the default
+        /// regression test silently tests something else. PipelineFuzzer.DefaultSettingSteps has the default
         /// </summary>
         public bool SeparateSweeps = false;
         public override FuzzStepResult Run(DMesh3 m, Random rng)
@@ -38,11 +38,13 @@ namespace geometry3Sharp.Tests
     public sealed class ReduceStep : PipelineStep
     {
         public override string Name => "Reduce";
+        /// <summary> Reducer.KeepShape. False, not the default, for the reason given at RemeshStep.SeparateSweeps. PipelineFuzzer.DefaultSettingSteps has the default </summary>
+        public bool KeepShape = false;
         public override FuzzStepResult Run(DMesh3 m, Random rng)
         {
             int target = Math.Max(8, (int)(m.TriangleCount * (0.3 + 0.5 * rng.NextDouble())));
             if (target >= m.TriangleCount) return FuzzStepResult.Skip();
-            return new FuzzStepResult { Mesh = ScenarioInputs.Reduce(m, target, !IsClosedMesh(m)), Keeps = true };
+            return new FuzzStepResult { Mesh = ScenarioInputs.Reduce(m, target, !IsClosedMesh(m), keepShape: KeepShape), Keeps = true };
         }
     }
 

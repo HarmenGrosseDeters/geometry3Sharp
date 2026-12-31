@@ -52,15 +52,14 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> Reducer to a triangle count without self-intersections (SimplificationExample), boundary fixed if asked; compacted copy.
-        /// `fewest`: a count that can't be reached is not stepped back from (#4686), and comes before the shape (#4520), so the mesh keeps its worst slivers </summary>
-        public static DMesh3 Reduce(DMesh3 m, int triangles, bool fixBoundary, bool fewest = false)
+        /// `fewest`: a count that can't be reached is not stepped back from (#4686), so the mesh keeps its worst slivers.
+        /// keepShape: Reducer.KeepShape; false, not the default, so that the inputs stay those that the tests were written for </summary>
+        public static DMesh3 Reduce(DMesh3 m, int triangles, bool fixBoundary, bool fewest = false, bool keepShape = false)
         {
             var copy = new DMesh3(m);
-            var r = new Reducer(copy) { PreventSelfIntersections = true };
-            if (fewest) {
+            var r = new Reducer(copy) { PreventSelfIntersections = true, KeepShape = keepShape };
+            if (fewest)
                 r.StepBackError = 0;
-                r.KeepShape = false;
-            }
             if (fixBoundary) {
                 var c = new MeshConstraints();
                 MeshConstraintUtil.FixAllBoundaryEdges(c, copy);
