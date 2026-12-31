@@ -183,6 +183,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [FOLDOVER_FREE_MAPS.md](FOLDOVER_FREE_MAPS.md) | Fixed-boundary foldover-free UV untangling (`FoldoverFreeParameterization`) |
 | [ARAP_DEFORMATION.md](ARAP_DEFORMATION.md) | As-rigid-as-possible mesh deformation (`ArapMeshDeformer`) |
 | [BIHARMONIC_DEFORMATION.md](BIHARMONIC_DEFORMATION.md) | Biharmonic displacement deformation (`BiharmonicMeshDeformer`) |
+| [GAME_PROCEDURAL_CONTENT.md](GAME_PROCEDURAL_CONTENT.md) | Proposal (2026-12-31) for the lantern-lane siege: wall kit from rail sweeps and exact partitioning, deterministic noise, rocks, buildings, character notes |
 
 ---
 
