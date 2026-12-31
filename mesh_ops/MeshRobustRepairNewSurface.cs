@@ -23,7 +23,7 @@ namespace gs
         void name_new_surface_needed()
         {
             if (ResultReason == "not repaired" && CancelF() == false)
-                ResultReason = NewSurfaceNeeded + (ExactResolveReason != "" ? ": " + ExactResolveReason : FallbackReason != "" ? ": " + FallbackReason : "");
+                ResultReason = (TwoAnswers && NewSurfaceFallback ? NoExactSolid : NewSurfaceNeeded) + (ExactResolveReason != "" ? ": " + ExactResolveReason : FallbackReason != "" ? ": " + FallbackReason : "");
         }
     }
 }

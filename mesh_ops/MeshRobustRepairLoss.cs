@@ -81,23 +81,32 @@ namespace gs
                 return 0;
             if (result == null || result.TriangleCount == 0)
                 return 1;
+            double surface = Surface(given, result, tolerance, cancelF, parallel, layer);
+            if (double.IsNaN(surface))
+                return 0;
+            // (of the first result only: is it good enough? Of the second one the solid counts too, where the surface alone would already say no)
+            return surface > MaxShare && nestedSolid == null ? surface : Math.Max(surface, Solid(given, result, parallel, true, nestedSolid));
+        }
+
+        /// <summary> the part of Share that asks for the surface; NaN if cancelled </summary>
+        internal static double Surface(DMesh3 given, DMesh3 result, double tolerance, Func<bool> cancelF, bool parallel, double layer)
+        {
             double surface = 0;
             if (tolerance > 0) {
                 MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(given, result, tolerance, parallel, cancelF, farthest: false);
                 if (rep == null)
-                    return 0;
+                    return double.NaN;
                 if (rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity)
                     surface = rep.LostOutsideArea / rep.InputArea;
                 // (asked only where it can matter: it takes longer)
                 if (surface > MaxShare && layer > tolerance) {
                     rep = MeshRobustRepairLostArea.Measure(given, result, tolerance, parallel, cancelF, true, layer, farthest: false);
                     if (rep == null)
-                        return 0;
+                        return double.NaN;
                     surface = (rep.LostOutsideArea - rep.MovedArea - rep.LayerArea) / rep.InputArea;
                 }
             }
-            // (of the first result only: is it good enough? Of the second one the solid counts too, where the surface alone would already say no)
-            return surface > MaxShare && nestedSolid == null ? surface : Math.Max(surface, Solid(given, result, parallel, true, nestedSolid));
+            return surface;
         }
 
         /// <summary> what the result lacks of the input's solid and, with filled, fills of its empty space, as a share of that solid (0 if no point is in it). nestedSolid: see the class; null: nowhere </summary>

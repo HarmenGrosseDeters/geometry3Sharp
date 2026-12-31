@@ -98,6 +98,164 @@ namespace geometry3Sharp.Tests
             Assert.InRange(r.SecondAnswerHidden, 0, 0.002);
         }
 
+        static DMesh3 Moved(DMesh3 m, double x)
+        {
+            MeshTransforms.Translate(m, new Vector3d(x, 0, 0));
+            return m;
+        }
+        // a cube with a fin, an open sheet from the height z on: an exact solid is without the fin
+        static DMesh3 WithFin(DMesh3 cube, double z, double top = 1.8)
+        {
+            var fin = new DMesh3();
+            fin.AppendVertex(new Vector3d(0.3, 0.45, z)); fin.AppendVertex(new Vector3d(0.7, 0.45, z)); fin.AppendVertex(new Vector3d(0.7, 0.55, top)); fin.AppendVertex(new Vector3d(0.3, 0.55, top));
+            fin.AppendTriangle(0, 1, 2); fin.AppendTriangle(0, 2, 3);
+            return Joined(cube, fin);
+        }
+
+        // the wrap of a cluster of far parts is only made to compare with: where the wrap of the whole file leaves out nothing and the exact result of the cluster lacks more surface than that, there is
+        // nothing to compare (2 wraps: the file as given and without repeated triangles; 3 with one for the first cluster)
+        [Fact]
+        public void FarPartsNeedNoWrapsOfTheirOwn()
+        {
+            MeshRobustRepair r = Repair(Joined(WithFin(Cube(0), 1.02, 3), Moved(WithFin(Cube(0), 1.02, 3), 3.5)), 0.012);
+            Clean(r);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.Equal(2, r.SecondAnswerWraps);
+        }
+
+        // a cluster of far parts gets the lids of its own repair, not those of the whole file as well (68 lids)
+        [Fact]
+        public void FarPartsGetTheirOwnLids()
+        {
+            MeshRobustRepair r = Repair(Joined(WithFin(Torn(2, 0.3, 1), 1.02), Moved(WithFin(Torn(2, 0.3, 6), 1.02), 2.5)), 0.012);
+            Clean(r);
+            Assert.Equal(Opened | MeshRobustRepair.Losses.ThickenedSurface, r.ResultLosses);
+            Assert.InRange(Invariance.Volume(r.Mesh), 2, 2.25);
+            Assert.InRange(r.SecondAnswerLids, 1, 24);
+        }
+
+        // a caller who wants no new surface gets no wrap
+        [Fact]
+        public void NoWrapWithoutNewSurface()
+        {
+            var r = new MeshRobustRepair(Torn(3, 0.3, 1)) { TwoAnswers = true, NewSurfaceFallback = false, SurfaceWrapAlpha = 0.02, SurfaceWrapOffset = 0.006 };
+            Assert.False(r.Apply());
+            Assert.False(r.UsedAlphaWrap);
+            Assert.True(double.IsNaN(r.SecondAnswerEmptied));
+        }
+
+        // lids that hide a surface are tried once, not again when the file is wrapped as a whole (3 wraps before)
+        [Fact]
+        public void LidsThatDoNotFitAreTriedOnce()
+        {
+            MeshRobustRepair r = Repair(WithFin(Torn(2, 0.3, 1), 0.5));
+            Assert.Equal(MeshRobustRepair.SecondAnswerEmpties, r.ResultReason);
+            Assert.True(r.SecondAnswerHidden > MeshRobustRepair.MaxFrontHidden);
+            Assert.Equal(2, r.SecondAnswerWraps);
+        }
+
+        static DMesh3 Sheet(double x0, double y0, double x1, double y1, double z)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(x0, y0, z)); m.AppendVertex(new Vector3d(x1, y0, z)); m.AppendVertex(new Vector3d(x1, y1, z)); m.AppendVertex(new Vector3d(x0, y1, z));
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(0, 2, 3);
+            return m;
+        }
+        static DMesh3 Beside() => Sheet(1.3, -1, 3.3, 2, 0.5);
+        static DMesh3 Through() => Sheet(-0.5, -0.5, 1.5, 1.5, 0.5);
+        static DMesh3 Cube(double wall, bool insideOut = false) => Box(wall * Vector3d.One, (1 - wall) * Vector3d.One, true, 3, insideOut);
+
+        // the exact stages drop an open sheet and refuse for it. A wrap keeps it, but sees a hollow body from outside only and would fill it, also where the sheet cuts through the hollow space
+        [Theory]
+        [InlineData("beside", 0.2)] [InlineData("through", 0.2)] [InlineData("under", 0.2)] [InlineData("beside", 0.4)]
+        public void HollowSpacesAreNotFilledByTheWrap(string where, double wall)
+        {
+            DMesh3 sheet = where == "beside" ? Beside() : where == "through" ? Through() : Sheet(-1, -1, 2, 2, -0.1);
+            MeshRobustRepair r = Repair(Joined(Cube(0), Cube(wall, true), sheet), 0.012);
+            Assert.StartsWith(MeshRobustRepair.SecondAnswerFills, r.ResultReason);
+            Assert.Equal("", r.InputWrapReason);
+            Assert.Equal("", r.NextStep);
+        }
+
+        // the question about an inner shell that runs outward is asked of the file where the exact stages gave no result to ask
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void QuestionAboutAnInnerShellIsAskedBesideASheet(bool through)
+        {
+            MeshRobustRepair r = Repair(Joined(Cube(0), Cube(0.05), through ? Sheet(-2, -2, 3, 3, 0.5) : Beside()), 0.012);
+            Assert.StartsWith(MeshRobustRepair.NestingAmbiguous, r.ResultReason);
+        }
+
+        // the exact result lacks the sheet, which is too much of the file: the wrap takes its place, and the report is that of the wrap
+        [Fact]
+        public void WrapInPlaceOfAResultThatLacksTooMuch()
+        {
+            var r = new MeshRobustRepair(Joined(Cube(0), Through())) { TwoAnswers = true, SurfaceWrapAlpha = 0.02, SurfaceWrapOffset = 0.006, MeasureAddedSurface = true, MeasureFilledSpace = true };
+            Assert.True(r.Apply());
+            Clean(r);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, r.ResultLosses);
+            Assert.Equal(MeshRobustRepair.SurfaceLost, r.InputWrapReason);
+            Assert.InRange(r.WrapMissingVolumeShare, 0, 0.01);
+            Assert.False(r.GoneSurfaceShare > 0.01, r.GoneSurfaceShare.ToString());
+            Assert.InRange(r.LostSurfaceShare, 0, 0.01);
+            Assert.InRange(r.AddedSurfaceShare, 0.5, 1);         // (a wrap lies its offset away from the file; the exact result adds nothing)
+            Assert.InRange(r.FilledSpaceShare, 0, 0.01);
+            Assert.False(r.HoldsTrees);
+        }
+
+        // a small sheet in an open dish: under the lid lies the share of its area that the front of the sheet has
+        [Theory]
+        [InlineData(0.1, true)] [InlineData(0.17, false)]
+        public void LidsMayHideOnePercentOfTheSurface(double size, bool taken)
+        {
+            MeshRobustRepair r = Repair(Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 0.2), false), Sheet(0.5 - size / 2, 0.5 - size / 2, 0.5 + size / 2, 0.5 + size / 2, 0.08)), 0.01);
+            Assert.InRange(r.SecondAnswerHidden, 0.6 * size * size / 1.8, 1.4 * size * size / 1.8);
+            Assert.Equal(taken ? "" : MeshRobustRepair.SecondAnswerEmpties, r.ResultReason);
+        }
+
+        // the torn cube with a sheet inside is a small share of the solids of this file, and the lids would hide the sheet: one percent of the solids may be left out, not ten
+        [Fact]
+        public void WrapMayLeaveOutOnePercentOfTheSolids()
+        {
+            MeshRobustRepair r = Repair(Joined(Torn(2, 0.3, 1), Sheet(0.04, 0.04, 0.96, 0.96, 0.5), Box(new Vector3d(1.5, 0, 0), new Vector3d(3.6, 2.1, 2.1), true, 2)), 0.012);
+            Assert.Equal(MeshRobustRepair.SecondAnswerEmpties, r.ResultReason);
+            Assert.InRange(r.SecondAnswerEmptied, 0.02, 0.08);
+        }
+
+        // where the exact stages gave no result to compare with, the lids are those of the repaired mesh
+        [Fact]
+        public void LidsOfTheRepairedMeshWithoutAnExactResult()
+        {
+            DMesh3 crossing = Joined(Box(Vector3d.Zero, Vector3d.One, true, 2), Box(new Vector3d(0.9, 0.4, 0.4), new Vector3d(1.05, 0.6, 0.6), true, 1));
+            var r = new MeshRobustRepair(Torn(3, 0.3, 1)) { TwoAnswers = true, ExactResolve = false, RepairF = m => new DMesh3(crossing), SurfaceWrapAlpha = 0.02, SurfaceWrapOffset = 0.006 };
+            r.Apply();
+            Assert.True(r.SecondAnswerLids > 0);
+        }
+
+        // no third answer: a result that lacks a solid is not completed part by part, the wrap of the file has it
+        [Fact]
+        public void LostSolidIsNotPutBackBesideTheTwoAnswers()
+        {
+            DMesh3 big = Box(Vector3d.Zero, Vector3d.One, true, 2), small = Box(new Vector3d(1.4, 0, 0), new Vector3d(1.6, 0.2, 0.2), true, 1);
+            var r = new MeshRobustRepair(Joined(big, small)) { TwoAnswers = true, RepairF = m => new DMesh3(big), PassThroughCleanParts = false, SurfaceWrapAlpha = 0.012, SurfaceWrapOffset = 0.0036 };
+            r.Apply();
+            Clean(r);
+            Assert.Equal(0, r.LostPartsPutBack);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.InRange(Invariance.Volume(r.Mesh), 1.008, 1.07);
+            Assert.Contains(r.Mesh.Vertices(), v => v.x > 1.5);
+        }
+
+        // parts that are small against the space between them: alpha, a share of the whole, would bury them
+        [Fact]
+        public void PartsFarApartAreRefusedWithTheReason()
+        {
+            MeshRobustRepair r = Repair(Joined(Torn(3, 0.3, 1), Moved(Torn(3, 0.3, 2), 20)));
+            Assert.Equal(MeshRobustRepair.SecondAnswerTooCoarse, r.ResultReason);
+            Assert.False(r.HoldsTrees);
+        }
+
         // (the same file without the lids: the wrap coats the inside)
         [Fact]
         public void WithoutTheLidsTheWrapEmptiesTheCube()

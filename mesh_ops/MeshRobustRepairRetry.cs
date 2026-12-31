@@ -35,6 +35,8 @@ namespace gs
                 c.wrapWorkBudget = MaxClusterCountedWorkForTests - ClusterCountedWork;
                 c.plainReadingOnly = FullReading == false;
                 c.wholeScene = scene;
+                if (TwoAnswers)
+                    c.closedByRepair = new List<DMesh3>();
                 bool ok = c.apply_reported();
                 ClusterInstanceTestHook?.Invoke(c);
                 reports.Add(new ClusterReport() { Repaired = ok, ResultPath = c.ResultPath, ResultReason = c.ResultReason, SolidifyReason = c.SolidifyReason,

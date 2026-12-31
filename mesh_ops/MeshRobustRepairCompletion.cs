@@ -76,11 +76,16 @@ namespace gs
 
         bool apply_or_complete_unrefused()
         {
+            try { return apply_or_complete_with_wraps(); } finally { let_go_of_wraps(); }
+        }
+        bool apply_or_complete_with_wraps()
+        {
             guardParts = null;
             farPartInput = null;
             secondRefused = null;
             bool completes = NoCompletion == false && TwoAnswers == false && MinVolumeIoU > 0, ok;
             fileWraps = TwoAnswers ? new List<FileWrap>() : null;
+            wrapsMade = TwoAnswers ? new Counter() : null;
             closedByRepair = TwoAnswers ? new List<DMesh3>() : null;
             SecondAnswerEmptied = double.NaN;
             InputWraps wrapInput = WrapInput;
@@ -135,19 +140,11 @@ namespace gs
             lossesOfAll = ResultLosses;
             if (ok && markLostSurface && NoLostPieces == false && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
                 mark_lost_pieces(given);
-            // (both measures ask the tree of the input)
-            DMeshAABBTree3 givenTree = MeasureAddedSurface && measureFilled && double.IsNaN(filledShare) && ResultPath != ResultPaths.None && DisableApplyCacheOnThisThread == false
-                && given.TriangleCount > 0 && CancelF() == false ? new DMeshAABBTree3(given, true) : null;
-            if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
-                AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength, givenTree);
-                end_phase("added_surface");
-            }
-            if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
-                FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh, grid_cell(), givenTree) : filledShare;
-            }
+            measure_added_and_filled(given, measureFilled, filledShare);
             // (with RefuseOpenSurfaces its reasons come first)
             if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
-                ok = TwoAnswers && InputWrapReason == "" && take_second_answer(given);
+                // (an answer that is the wrap already would get the same wrap)
+                ok = TwoAnswers && InputWrapReason == "" && replaced_by_wrap(given, measureFilled);
             // (not where the result is refused: the reason says more, and the search takes longest where much is lost)
             if (ok && markLostSurface && NoLostPieces == false && UsedAlphaWrap == false && ResultPath != ResultPaths.PassThrough && Mesh.TriangleCount > 0 && CancelF() == false)
                 mark_lost_solid(given);
@@ -174,6 +171,33 @@ namespace gs
             resultTree = null;
             check_read_copy();
             return ok;
+        }
+
+        void measure_added_and_filled(DMesh3 given, bool measureFilled, double filledShare)
+        {
+            // (both measures ask the tree of the input)
+            DMeshAABBTree3 givenTree = MeasureAddedSurface && measureFilled && double.IsNaN(filledShare) && ResultPath != ResultPaths.None && DisableApplyCacheOnThisThread == false
+                && given.TriangleCount > 0 && CancelF() == false ? new DMeshAABBTree3(given, true) : null;
+            if (MeasureAddedSurface && ResultPath != ResultPaths.None && CancelF() == false) {
+                AddedSurfaceShare = added_surface_share(given, Mesh, AddedSurfaceTolerance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength, givenTree);
+                end_phase("added_surface");
+            }
+            if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
+                FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh, grid_cell(), givenTree) : filledShare;
+            }
+        }
+
+        // (TwoAnswers) the result lacks too much surface: the wrap takes its place, and what was measured of the result is measured of the wrap
+        bool replaced_by_wrap(DMesh3 given, bool measureFilled)
+        {
+            if (take_second_answer(given) == false)
+                return false;
+            GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = ThickenedSurfaceShare = DividedSpaceShare = LostPieceLength = FilledPieceLength = double.NaN;
+            lossesOfAll = ResultLosses;
+            if (MarkLostSurface && NoLostPieces == false && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
+                mark_lost_pieces(given);
+            measure_added_and_filled(given, measureFilled, double.NaN);
+            return lost_too_much(given) == false;
         }
 
         // An input whose triangles do not fit together was read in two ways (apply_reported), and both results were refused. A success of the first has to be asked, as there, whether its reading left
