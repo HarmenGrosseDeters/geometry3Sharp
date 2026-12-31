@@ -135,6 +135,41 @@ elif shard == "unseen8_check":
         run_pair(idx, r["file_id"], dest, timeout=300)
         safe_unlink(dest)
 
+elif shard in ("fail_large_a", "fail_large_b"):
+    lo, hi = (100, 300) if shard == "fail_large_a" else (1800, 2000)
+    flagged = []
+    scanned = 0
+    for idx in range(lo, hi):
+        if scanned >= 40 or len(flagged) >= 5:
+            break
+        r = rows[idx]
+        dest = fetch(idx, r)
+        if not dest:
+            continue
+        st = run_tool(new_dll, ["stats", dest], timeout=60)
+        tris = st.get("tris", 0)
+        if not st.get("ok") or tris <= 100000 or tris > 650000:
+            safe_unlink(dest)
+            continue
+        scanned += 1
+        m_res = run_tool(master_dll, ["run", f"{idx:04d}_{r['file_id'][:8]}", dest], timeout=120)
+        mc_str = str(m_res.get("max_last_resort_conf", "0"))
+        mc_val = float("inf") if mc_str == "Inf" else float(mc_str)
+        is_bad = (
+            m_res.get("status") == "Failed"
+            or (m_res.get("read_ok") and m_res.get("status") not in (None, "Timeout") and (m_res.get("coverage", 1.0) < 0.02 or m_res.get("ov", 0) > 0 or m_res.get("inv", 0) > 0 or m_res.get("col", 0) > 0))
+            or mc_val > 1e4
+        )
+        print(f"[{shard}] row={idx} tris={tris} status={m_res.get('status')} cov={m_res.get('coverage')} lr_conf={mc_str} t={m_res.get('time_s')}s bad={is_bad}", flush=True)
+        if is_bad:
+            n_res = run_tool(new_dll, ["run", f"{idx:04d}_{r['file_id'][:8]}", dest], timeout=300)
+            rec = {"shard": shard, "row": idx, "file_id": r["file_id"], "master": m_res, "new": n_res, "flagged": True}
+            results.append(rec)
+            flagged.append(rec)
+            print(json.dumps(rec), flush=True)
+        safe_unlink(dest)
+    print(f"[{shard}] scanned={scanned} flagged={len(flagged)}", flush=True)
+
 with open(out_jsonl, "w", encoding="utf-8") as f:
     for rec in results:
         f.write(json.dumps(rec) + "\n")

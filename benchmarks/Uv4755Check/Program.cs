@@ -91,7 +91,7 @@ class Program
                 ["frd"] = g.FloatRoundingDefects,
                 ["error"] = g.Error,
                 ["time_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3),
-                ["exceeded_budget_as_success"] = g.Status == UVAtlasStatus.Success && g.ChartCount > Math.Max(g.MaxCharts, g.ComponentCount),
+                ["exceeded_budget_as_success"] = g.Status == UVAtlasStatus.Success && g.ChartCount > Math.Max(g.ChartLimit, g.ComponentCount),
                 ["missing_frd_in_error"] = g.FloatRoundingDefects > 0 && (g.Error == null || !g.Error.Contains(g.FloatRoundingDefects.ToString(CultureInfo.InvariantCulture))),
             };
             Console.WriteLine(JsonSerializer.Serialize(dict));
