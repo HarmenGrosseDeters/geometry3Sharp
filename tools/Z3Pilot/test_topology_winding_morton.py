@@ -45,6 +45,8 @@ class TopologyWindingMortonTests(unittest.TestCase):
                  'case Operations.Intersection: return count >= winding.Length - 1;'),
                 (WINDING_PATH, WINDING_ANCHORS, 'm == 0 || Operation == Operations.Intersection', 'true'),
                 (BATCH_PATH, BATCH_ANCHORS, 'Math.Min(1023, MathUtil.ToIntSaturating(u * 1024))', 'MathUtil.ToIntSaturating(u * 1024)'),
+                (BATCH_PATH, BATCH_ANCHORS, 'int start = b * BlockSize;', 'int start = b * BlockSize + 1;'),
+                (BATCH_PATH, BATCH_ANCHORS, 'if (i > start && (i & 63) == 0', 'if (i > start && (i & 31) == 0'),
                 (BATCH_PATH, BATCH_ANCHORS, 'v = (v | v << 4) & 0x30c30c3;', 'v = (v | v << 4) & 0x30c30c2;')):
             with self.subTest(mutation=before), TemporaryDirectory() as directory:
                 original = read_source(path, ROOT)

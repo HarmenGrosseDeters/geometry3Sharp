@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
 using g3;
 using gs;
 using Xunit;
@@ -876,7 +875,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshAlphaWrap.WrapStatus.Success, exactWrap.Status);
             Assert.True(fastWrap.Result.IsClosed());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(fastWrap.Result, true));
-            Assert.Equal(HashMesh(exactWrap.Result), HashMesh(fastWrap.Result));
+            Assert.Equal(MeshFingerprint.Sha256(exactWrap.Result), MeshFingerprint.Sha256(fastWrap.Result));
             Assert.Equal(exactWrap.Result.TriangleCount, fastWrap.Result.TriangleCount);
             Assert.True(fastWrap.OracleForTests.FastEntryCalls > 0);
             Assert.True(fastWrap.OracleForTests.FastTetCalls > 0);
@@ -888,7 +887,7 @@ namespace geometry3Sharp.Tests
             // Parallel determinism + concurrent fast-path / Interlocked stats check (MaxThreads = 4 vs MaxThreads = 1)
             var parWrap = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 4, CountOracleStatsForTests = true };
             Assert.True(parWrap.Compute());
-            Assert.Equal(HashMesh(fastWrap.Result), HashMesh(parWrap.Result));
+            Assert.Equal(MeshFingerprint.Sha256(fastWrap.Result), MeshFingerprint.Sha256(parWrap.Result));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(parWrap.Result, true));
             Assert.True(parWrap.OracleForTests.FastEntryCalls > 0);
             Assert.True(parWrap.OracleForTests.FastTetCalls > 0);
@@ -896,15 +895,15 @@ namespace geometry3Sharp.Tests
             Assert.True(parWrap.OracleForTests.FastTetFallbacks * 100 < parWrap.OracleForTests.FastTetCalls);
 
             // Reuse check: running Compute() a second time on the same instance gives the same bit-identical result
-            string firstHash = HashMesh(fastWrap.Result);
+            byte[] firstHash = MeshFingerprint.Sha256(fastWrap.Result);
             Assert.True(fastWrap.Compute());
-            Assert.Equal(firstHash, HashMesh(fastWrap.Result));
+            Assert.Equal(firstHash, MeshFingerprint.Sha256(fastWrap.Result));
 
             // Similarity.All() invariance: fast == exact in every frame, every result is clean (closed, manifold, finite,
             // no self-intersections), and every exact 2^k frame (Pow2Small, Pow2Large, etc.) matches Identity bit for bit.
             var idWrap = new MeshAlphaWrap(input) { RelativeAlpha = 7, RelativeOffset = 70 };
             Assert.True(idWrap.Compute());
-            string identityHash = HashMesh(idWrap.Result);
+            byte[] identityHash = MeshFingerprint.Sha256(idWrap.Result);
             int exactFrameCount = 0;
             foreach (Similarity sim in Similarity.All()) {
                 DMesh3 moved = new DMesh3(input);
@@ -915,12 +914,12 @@ namespace geometry3Sharp.Tests
                 Assert.True(ew.Compute(), sim.Name);
                 Assert.True(fw.Result.IsClosed(), sim.Name);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(fw.Result, true));
-                Assert.Equal(HashMesh(ew.Result), HashMesh(fw.Result));
+                Assert.Equal(MeshFingerprint.Sha256(ew.Result), MeshFingerprint.Sha256(fw.Result));
                 if (sim.IsExact) {
                     exactFrameCount++;
                     DMesh3 unmoved = new DMesh3(fw.Result);
                     MeshTransforms.PerVertexTransform(unmoved, p => sim.Inverse(p));
-                    Assert.Equal(identityHash, HashMesh(unmoved));
+                    Assert.Equal(identityHash, MeshFingerprint.Sha256(unmoved));
                 }
             }
             Assert.True(exactFrameCount >= 3, $"expected Identity + Pow2Small + Pow2Large exact frames, got {exactFrameCount}");
@@ -984,7 +983,7 @@ namespace geometry3Sharp.Tests
 
             var idWrap = new MeshAlphaWrap(input) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 1, CountOracleStatsForTests = true };
             Assert.True(idWrap.Compute());
-            string idHash = HashMesh(idWrap.Result);
+            byte[] idHash = MeshFingerprint.Sha256(idWrap.Result);
             long idWrapFastCalls = idWrap.OracleForTests.FastEntryCalls;
             Assert.True(idWrapFastCalls > 0);
 
@@ -999,15 +998,15 @@ namespace geometry3Sharp.Tests
                 Assert.True(ew.Compute(), sim.Name);
                 Assert.True(gw.Result.IsClosed(), sim.Name);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(gw.Result, true));
-                string gh = HashMesh(gw.Result);
-                Assert.Equal(HashMesh(ew.Result), gh);
-                Assert.Equal(HashMesh(uw.Result), gh);
+                byte[] gh = MeshFingerprint.Sha256(gw.Result);
+                Assert.Equal(MeshFingerprint.Sha256(ew.Result), gh);
+                Assert.Equal(MeshFingerprint.Sha256(uw.Result), gh);
 
                 if (sim.IsExact) {
                     exactChecked++;
                     DMesh3 unmoved = new DMesh3(gw.Result);
                     MeshTransforms.PerVertexTransform(unmoved, p => sim.Inverse(p));
-                    Assert.Equal(idHash, HashMesh(unmoved));
+                    Assert.Equal(idHash, MeshFingerprint.Sha256(unmoved));
                     Assert.Equal(idWrapFastCalls, gw.OracleForTests.FastEntryCalls);
                 }
                 if (sim.Translation == Vector3d.Zero) {
@@ -1025,15 +1024,15 @@ namespace geometry3Sharp.Tests
             DMesh3 utmMesh = Invariance.Transformed(input, Similarity.RotatedUtmMillimetre);
             var reuseWrap = new MeshAlphaWrap(utmMesh) { RelativeAlpha = 8, RelativeOffset = 80, CenterInput = false, MaxThreads = 1, CountOracleStatsForTests = true };
             Assert.True(reuseWrap.Compute());
-            string h1 = HashMesh(reuseWrap.Result);
+            byte[] h1 = MeshFingerprint.Sha256(reuseWrap.Result);
             Assert.Equal(0, reuseWrap.OracleForTests.FastEntryCalls);
             Assert.True(reuseWrap.Compute());
-            Assert.Equal(h1, HashMesh(reuseWrap.Result));
+            Assert.Equal(h1, MeshFingerprint.Sha256(reuseWrap.Result));
             Assert.Equal(0, reuseWrap.OracleForTests.FastEntryCalls);
 
             var parWrap = new MeshAlphaWrap(utmMesh) { RelativeAlpha = 8, RelativeOffset = 80, CenterInput = false, MaxThreads = 4, CountOracleStatsForTests = true };
             Assert.True(parWrap.Compute());
-            Assert.Equal(h1, HashMesh(parWrap.Result));
+            Assert.Equal(h1, MeshFingerprint.Sha256(parWrap.Result));
             Assert.Equal(0, parWrap.OracleForTests.FastEntryCalls);
         }
 
@@ -1052,7 +1051,7 @@ namespace geometry3Sharp.Tests
             Assert.True(exact.Compute());
             Assert.True(guarded.Result.IsClosed());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(guarded.Result, true));
-            Assert.Equal(HashMesh(exact.Result), HashMesh(guarded.Result));
+            Assert.Equal(MeshFingerprint.Sha256(exact.Result), MeshFingerprint.Sha256(guarded.Result));
             // Fails on master (where FastEntryCalls was ~6,197 with discBand = 54.3x diag)
             Assert.Equal(0, guarded.OracleForTests.FastEntryCalls);
 
@@ -1114,27 +1113,6 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(
                     BitConverter.DoubleToInt64Bits(dupExact.FirstEntry(qa, qb, 1e-6 * s)),
                     BitConverter.DoubleToInt64Bits(dupOracle.FirstEntry(qa, qb, 1e-6 * s)));
-            }
-        }
-
-        static string HashMesh(DMesh3 mesh)
-        {
-            var compacted = new DMesh3(mesh, true);
-            using (var sha = SHA256.Create()) {
-                var bytes = new List<byte>(compacted.VertexCount * 24 + compacted.TriangleCount * 12);
-                foreach (int vid in compacted.VertexIndices()) {
-                    Vector3d v = compacted.GetVertex(vid);
-                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.x)));
-                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.y)));
-                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.z)));
-                }
-                foreach (int tid in compacted.TriangleIndices()) {
-                    Index3i t = compacted.GetTriangle(tid);
-                    bytes.AddRange(BitConverter.GetBytes(t.a));
-                    bytes.AddRange(BitConverter.GetBytes(t.b));
-                    bytes.AddRange(BitConverter.GetBytes(t.c));
-                }
-                return BitConverter.ToString(sha.ComputeHash(bytes.ToArray())).Replace("-", "");
             }
         }
     }

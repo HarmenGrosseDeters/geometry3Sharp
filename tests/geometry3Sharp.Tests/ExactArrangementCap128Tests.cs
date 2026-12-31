@@ -259,23 +259,23 @@ namespace geometry3Sharp.Tests
             foreach (int vid in b.VertexIndices())
                 b.SetVertex(vid, b.GetVertex(vid) + new Vector3d(0.45, 0.30, 0.20));
 
-            string baseline = RunBooleanHash(a, b, 1, false, 0, out int baseTris);
+            byte[] baseline = RunBooleanHash(a, b, 1, false, 0, out int baseTris);
             Assert.True(baseTris > 0);
 
             foreach (int threads in new[] { 2, 4 }) {
-                string h = RunBooleanHash(a, b, threads, false, 0, out int tris);
+                byte[] h = RunBooleanHash(a, b, threads, false, 0, out int tris);
                 Assert.Equal(baseTris, tris);
                 Assert.Equal(baseline, h);
             }
 
             foreach (int order in new[] { -1, 17 }) {
-                string h = RunBooleanHash(a, b, 1, true, order, out int tris);
+                byte[] h = RunBooleanHash(a, b, 1, true, order, out int tris);
                 Assert.Equal(baseTris, tris);
                 Assert.Equal(baseline, h);
             }
         }
 
-        static string RunBooleanHash(DMesh3 a, DMesh3 b, int maxThreads, bool serial, int serialOrder, out int triCount)
+        static byte[] RunBooleanHash(DMesh3 a, DMesh3 b, int maxThreads, bool serial, int serialOrder, out int triCount)
         {
             int prevMax = gParallel.MaxThreadsOnThisThread;
             bool prevSerial = gParallel.SerialOnThisThread;
@@ -288,35 +288,12 @@ namespace geometry3Sharp.Tests
                 Assert.True(eb.Compute(), $"ExactMeshBoolean failed: {eb.Status} {eb.Error}");
                 Assert.NotNull(eb.Result);
                 triCount = eb.Result.TriangleCount;
-                return MeshBitHash(eb.Result);
+                return MeshFingerprint.Sha256(eb.Result);
             } finally {
                 gParallel.MaxThreadsOnThisThread = prevMax;
                 gParallel.SerialOnThisThread = prevSerial;
                 gParallel.SerialOrderOnThisThread = prevOrder;
             }
-        }
-
-        static string MeshBitHash(DMesh3 m)
-        {
-            using var sha = SHA256.Create();
-            var vbuf = new byte[24];
-            foreach (int vid in m.VertexIndices()) {
-                Vector3d v = m.GetVertex(vid);
-                Buffer.BlockCopy(BitConverter.GetBytes(v.x), 0, vbuf, 0, 8);
-                Buffer.BlockCopy(BitConverter.GetBytes(v.y), 0, vbuf, 8, 8);
-                Buffer.BlockCopy(BitConverter.GetBytes(v.z), 0, vbuf, 16, 8);
-                sha.TransformBlock(vbuf, 0, 24, null, 0);
-            }
-            var tbuf = new byte[12];
-            foreach (int tid in m.TriangleIndices()) {
-                Index3i t = m.GetTriangle(tid);
-                Buffer.BlockCopy(BitConverter.GetBytes(t.a), 0, tbuf, 0, 4);
-                Buffer.BlockCopy(BitConverter.GetBytes(t.b), 0, tbuf, 4, 4);
-                Buffer.BlockCopy(BitConverter.GetBytes(t.c), 0, tbuf, 8, 4);
-                sha.TransformBlock(tbuf, 0, 12, null, 0);
-            }
-            sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-            return BitConverter.ToString(sha.Hash);
         }
     }
 }

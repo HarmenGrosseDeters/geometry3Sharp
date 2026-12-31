@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
         public override string Name => "Remesh";
         /// <summary>
         /// Remesher.SeparateSweeps and Remesher.KeepNarrowGaps. False, not the default: a recorded chain (its text, or a seed) has to give the mesh it was recorded with, or a
-        /// regression test silently tests something else. PipelineFuzzer.DefaultRemesherSteps has the default
+        /// regression test silently tests something else. PipelineFuzzer.DefaultSettingSteps has the default
         /// </summary>
         public bool SeparateSweeps = false;
         public override FuzzStepResult Run(DMesh3 m, Random rng)
@@ -38,11 +38,13 @@ namespace geometry3Sharp.Tests
     public sealed class ReduceStep : PipelineStep
     {
         public override string Name => "Reduce";
+        /// <summary> Reducer.KeepShape. False, not the default, for the reason given at RemeshStep.SeparateSweeps. PipelineFuzzer.DefaultSettingSteps has the default </summary>
+        public bool KeepShape = false;
         public override FuzzStepResult Run(DMesh3 m, Random rng)
         {
             int target = Math.Max(8, (int)(m.TriangleCount * (0.3 + 0.5 * rng.NextDouble())));
             if (target >= m.TriangleCount) return FuzzStepResult.Skip();
-            return new FuzzStepResult { Mesh = ScenarioInputs.Reduce(m, target, !IsClosedMesh(m)), Keeps = true };
+            return new FuzzStepResult { Mesh = ScenarioInputs.Reduce(m, target, !IsClosedMesh(m), keepShape: KeepShape), Keeps = true };
         }
     }
 
@@ -56,10 +58,11 @@ namespace geometry3Sharp.Tests
         {
             double sign = rng.Next(2) == 0 ? 1 : -1, d = sign * Extent(m) * (0.02 + 0.06 * rng.NextDouble());
             if (!IsClosedMesh(m) || MeshRobustRepair.NotCleanReason(m) != "") return FuzzStepResult.Skip();
-            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5, RefineMissingSurface = RefineMissingSurface };
+            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5, RefineMissingSurface = RefineMissingSurface, FallbackToFinerCell = RefineMissingSurface };
             o.Compute();
             switch (o.ResultStatus) {
                 case MeshOffset.Status.Success:
+                case MeshOffset.Status.LargePartMissing:            // (a part too thin for the finest cells within the limits; the mesh keeps the promises of Success)
                     // Success promises a closed, manifold mesh; a clean solid only where it says so (SelfIntersectionFree: false in some frames, eg
                     // a far translation, with the same mesh otherwise), and then NotCleanReason must agree with the flag
                     return new FuzzStepResult { Mesh = o.Result, Keeps = true, Solid = o.SelfIntersectionFree, UnorderedIds = true };

@@ -342,8 +342,14 @@ namespace g3
             return shape;
         }
 
-        /// <summary>Create a <see cref="ConcavePolygonShape3D"/> directly from a <see cref="DMesh3"/>.</summary>
-        public static ConcavePolygonShape3D ToConcavePolygonShape(this DMesh3 mesh, bool flipWinding = true, Vector3d originOffset = default)
-            => GodotCollisionData.ToConcaveTriangleSoup(mesh, flipWinding, originOffset).ToConcavePolygonShape();
+        /// <summary>
+        /// Create a <see cref="ConcavePolygonShape3D"/> directly from a <see cref="DMesh3"/>.
+        /// When <paramref name="zUpMesh"/> is <c>true</c>, the g3 Z-up vertices are rotated to Godot Y-up
+        /// (<c>(x, y, z)</c> to <c>(x, z, -y)</c>) via <see cref="GodotMathInterop.ToGodotFromZUp"/> after subtracting
+        /// <paramref name="originOffset"/> in g3 axes. Experimental (#4778, review 2027-01-28): stays off by default;
+        /// callers whose data has z as up turn it on, and all others must not change.
+        /// </summary>
+        public static ConcavePolygonShape3D ToConcavePolygonShape(this DMesh3 mesh, bool flipWinding = true, Vector3d originOffset = default, bool zUpMesh = false)
+            => GodotCollisionData.ToConcaveTriangleSoup(mesh, flipWinding, originOffset, zUpMesh).ToConcavePolygonShape();
     }
 }
