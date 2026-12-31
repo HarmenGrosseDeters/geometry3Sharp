@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -63,7 +63,7 @@ namespace g3
 
         void save_incremental_state(HashSet<long> candidateKeys, List<Cell> allCells, List<GridEdge> crossingsList, List<GridEdge> insideEdges, List<GridEdge> outsideEdges)
         {
-            if (!sparse || F <= 1 || refined == null || CancelF()) {
+            if (!sparse || F <= 1 || refined == null || is_cancelled()) {
                 incValid = false;
                 return;
             }
@@ -103,6 +103,7 @@ namespace g3
             HiddenGapEdges = HiddenWallEdges = 0;
             if (sparse == false) {
                 for (int k = 0; k < NK; ++k) {
+                    if (is_cancelled()) return crossings;
                     for (int j = 0; j < NJ; ++j) {
                         for (int i = 0; i < NI; ++i) {
                             int c = i + NI * (j + NJ * k);
@@ -176,6 +177,7 @@ namespace g3
             byte[] own = new byte[n];       // bit a: the edge along axis a from the origin corner crosses
             int open = 0;
             Action<int> one = (idx) => {
+                if (is_cancelled_fast() || ((idx & 63) == 0 && is_cancelled())) return;
                 Vector3i min = node_of(keys[idx]);
                 int inside = 0;
                 for (int lc = 0; lc < 8; ++lc)
@@ -202,8 +204,11 @@ namespace g3
             if (ParallelCompute)
                 gParallel.ForIndex(n, one);
             else
-                for (int idx = 0; idx < n; ++idx) one(idx);
-            if (open != 0)
+                for (int idx = 0; idx < n; ++idx) {
+                    if (is_cancelled_fast() || ((idx & 63) == 0 && is_cancelled())) break;
+                    one(idx);
+                }
+            if (is_cancelled() || open != 0)
                 return false;
             CrossingsFromCandidates = true;
             for (int idx = 0; idx < n; ++idx) {
@@ -442,8 +447,10 @@ namespace g3
         {
             List<GridEdge> edges = new List<GridEdge>(12);
             while (cells.Count > 0) {
+                if (is_cancelled()) return;
                 List<Cell> batch = cells;
                 Action<int> eval_corners = (idx) => {
+                    if (is_cancelled_fast() || ((idx & 63) == 0 && is_cancelled())) return;
                     Cell cell = batch[idx];
                     int s = cell_size(cell);
                     for (int lc = 0; lc < 8; ++lc)
@@ -459,10 +466,16 @@ namespace g3
                 if (ParallelCompute)
                     gParallel.ForIndex(batch.Count, eval_corners);
                 else
-                    for (int idx = 0; idx < batch.Count; ++idx) eval_corners(idx);
+                    for (int idx = 0; idx < batch.Count; ++idx) {
+                        if (is_cancelled_fast() || ((idx & 63) == 0 && is_cancelled())) break;
+                        eval_corners(idx);
+                    }
+                if (is_cancelled()) return;
 
                 cells = new List<Cell>();
+                int cellIdx = 0;
                 foreach (Cell cell in batch) {
+                    if ((cellIdx++ & 255) == 0 && is_cancelled()) return;
                     cell_edges(cell, edges);
                     foreach (GridEdge e in edges) {
                         if (seen.Add(edge_key(e)) == false)
@@ -506,6 +519,7 @@ namespace g3
 
         void finish_sparse_crossings(List<Cell> allCells, List<GridEdge> crossings, List<GridEdge> insideEdges, List<GridEdge> outsideEdges)
         {
+            if (is_cancelled()) return;
             var gapTimer = System.Diagnostics.Stopwatch.StartNew();
             // the outside diagonal of ambiguous faces (diagonal sign pattern): the face rule connects the
             // outside corners and separates the inside ones; material crossing the diagonal (a wall along the
@@ -514,7 +528,9 @@ namespace g3
             List<Vector3i> diagonalEnds = new List<Vector3i>();
             if (HiddenWallF != null) {
                 HashSet<EdgeKey> seenFaces = new HashSet<EdgeKey>();
+                int cellIdx = 0;
                 foreach (Cell cell in allCells) {
+                    if ((cellIdx++ & 255) == 0 && is_cancelled()) return;
                     int sz = cell_size(cell);
                     for (int f = 0; f < 6; ++f) {
                         int axis = f / 2, side = f % 2;
@@ -540,11 +556,13 @@ namespace g3
             }
             var hidden = new ConcurrentBag<KeyValuePair<long, HiddenEdge>>();
             for (int pass = 0; pass < 3; ++pass) {
+                if (is_cancelled()) return;
                 bool wall = pass >= 1;
                 List<GridEdge> list = (pass == 0) ? insideEdges : (pass == 1) ? outsideEdges : diagonals;
                 if (list.Count == 0)
                     continue;
                 Action<int> test = (i) => {
+                    if (is_cancelled_fast() || ((i & 63) == 0 && is_cancelled())) return;
                     GridEdge e = list[i];
                     // results (with the end points they were computed for) are kept for later searches
                     EdgeKey key = stable_edge_key(e, wall);
@@ -564,8 +582,12 @@ namespace g3
                 if (ParallelCompute)
                     gParallel.ForIndex(list.Count, test);
                 else
-                    for (int i = 0; i < list.Count; ++i) test(i);
+                    for (int i = 0; i < list.Count; ++i) {
+                        if (is_cancelled_fast() || ((i & 63) == 0 && is_cancelled())) break;
+                        test(i);
+                    }
             }
+            if (is_cancelled()) return;
             var hiddenList = new List<KeyValuePair<long, HiddenEdge>>(hidden);
             hiddenList.Sort((x, y) => x.Key.CompareTo(y.Key));
             foreach (var kv in hiddenList)
