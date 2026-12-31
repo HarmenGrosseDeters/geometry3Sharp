@@ -116,6 +116,115 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(worse > 0);
         }
+        // a step goes on from the step before also where that was no better than the best one: it has to look at what that one misses, not at what the best one misses. Such a step with
+        // a miss of its own is rare, so the second step is given one here: a point far from the others
+        [Theory]
+        [InlineData(0.5599, 0.5042, 0.0195, 33)] [InlineData(0.5417, 0.5072, 0.0005, 43)] [InlineData(0.5526, 0.5091, 0.0116, 31)] [InlineData(0.56, 0.5129, 0.0089, 15)]
+        public void AStep_LooksAtAllThatTheStepBeforeMisses(double thick, double thin, double slope, int turn)
+        {
+            DMesh3 m = Plate(1.1, 0.55, thick, 0, 0);
+            MeshEditor.Append(m, Plate(1.1, 0.55, thin, slope, 0.7));
+            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, turn));
+            Vector3d added = Vector3d.Zero;
+            var others = new List<Vector3d>();
+            int steps = 0, seen = 0;
+            MeshOffset o = Run(m, -Ad, x => x.StepForTests = (before, after, nearby, cover) => {
+                ++steps;
+                if (steps <= 2) others.AddRange(cover.Missing.Concat(cover.Open));
+                if (steps == 2) {
+                    double far = 0;
+                    foreach (Vector3d p in after.Vertices()) {
+                        double near = others.Select(q => q.DistanceSquared(p)).DefaultIfEmpty(double.MaxValue).Min();
+                        if (near > far) { far = near; added = p; }
+                    }
+                    Assert.True(far > 0.09, $"{far}");
+                    cover.Missing.Add(added);
+                    cover.Bound = 1;
+                } else if (steps == 3) {
+                    Assert.True(nearby != null, "all is checked again");
+                    if (nearby(added)) ++seen;
+                }
+            });
+            Assert.True(steps > 2 && seen == 1, $"{steps} {seen}");
+            AssertTrue(m, -Ad, o);
+        }
+
+        // Far from the origin the triangles of the steps can cross after the way back. Then the rounds that cut everything again are tried on the same grid: a result that they complete stays complete
+        [Theory]
+        [InlineData(25)] [InlineData(83)] [InlineData(85)] [InlineData(104)] [InlineData(113)] [InlineData(127)]
+        public void FarFromTheOrigin_AResultThatTheRoundsComplete_IsNotLost(int i)
+        {
+            DMesh3 m = FarBlockWithPlate(i);
+            MeshOffset rounds = Run(m, -Ad, o => o.GradedRounds = false), steps = Run(m, -Ad);
+            Assert.True(rounds.SurfaceComplete && rounds.BandCertified);
+            Assert.True(steps.SurfaceComplete && steps.BandCertified && steps.SelfIntersectionFree, $"{steps.RefineRejectReason} {steps.MissingPoints}");
+            DMesh3 first = steps.Result;
+            Assert.True(steps.Compute());
+            Assert.Equal("", Invariance.Difference(first, steps.Result));
+            Assert.Equal("", Invariance.Difference(first, Run(m, -Ad, o => o.UseParallel = false).Result));
+        }
+
+        // a time limit that ends while the rounds are tried after the steps: what is returned does not cross itself
+        [Theory]
+        [InlineData(25)] [InlineData(113)]
+        public void FarFromTheOrigin_ACancelAfterTheSteps_NeverGivesCrossings(int i)
+        {
+            DMesh3 m = FarBlockWithPlate(i);
+            int results = 0;
+            foreach (int calls in new[] { 1, 2, 4, 8, 16, 32, 64 }) {
+                int seen = 0;
+                var o = new MeshOffset(m, -Ad) { UseParallel = false };
+                o.CancelF = () => o.PhaseMilliseconds.ContainsKey("refinemissing") && ++seen > calls;
+                if (!o.Compute()) {
+                    Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
+                    continue;
+                }
+                ++results;
+                Assert.True(o.SelfIntersectionFree);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
+                if (o.SurfaceComplete) AssertTrue(m, -Ad, o); else Assert.Equal("cancelled", o.RefineRejectReason);
+            }
+            Assert.True(results > 2, $"{results}");
+        }
+
+        static DMesh3 FarBlockWithPlate(int i)
+        {
+            var q = new Random(50000 + i);
+            double thick = 0.5 + 0.0625 * (0.05 + 0.8 * q.NextDouble());
+            Func<Vector3d, Vector3d, DMesh3> box = (lo, hi) => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z)), NoSharedVertices = false }.Generate().MakeDMesh();
+            var u = new ExactMeshBoolean(box(Vector3d.Zero, new Vector3d(1.2, 1.2, 1.2)), box(new Vector3d(1, 0.1, 0.3), new Vector3d(1.7, 1, 0.3 + thick)), ExactMeshBoolean.Operations.Union);
+            Assert.True(u.Compute());
+            DMesh3 m = u.Result;
+            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(q.NextDouble() - 0.5, q.NextDouble() - 0.5, q.NextDouble() - 0.5).Normalized, 60 * q.NextDouble()));
+            MeshTransforms.Translate(m, new Vector3d(3e5 * (1 + q.NextDouble()), 5e5 * (1 + q.NextDouble()), 100 * q.NextDouble()));
+            return m;
+        }
+
+        // where the steps end, the rounds start from the first contour again, with all that the steps refined: without those cells the thicker plate, which the first step completed, is
+        // lost again, and only the places around the thinner one are checked. What the rounds say of the whole surface has to be true
+        [Theory]
+        [InlineData(1, 0.5585, 0.5074, 0.0014, 6)] [InlineData(1, 0.5599, 0.5042, 0.0195, 33)] [InlineData(2, 0.5591, 0.5056, 0.004, 8)] [InlineData(2, 0.5524, 0.5009, 0.0059, 14)]
+        public void AfterTheSteps_TheRoundsKeepWhatTheStepsCompleted(int steps, double thick, double thin, double slope, int turn)
+        {
+            DMesh3 m = Plate(1.1, 0.55, thick, 0, 0);
+            MeshEditor.Append(m, Plate(1.1, 0.55, thin, slope, 0.7));
+            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, turn));
+            MeshOffset o = Run(m, -Ad, x => x.StepsForTests = steps);
+            Assert.True(o.GradedSteps >= steps && o.MissingRefineFactor > (1 << steps), $"{o.GradedSteps} {o.MissingRefineFactor}");
+            AssertTrue(m, -Ad, o);
+        }
+
+        // a box whose top rises by slope along x and slightly along y
+        static DMesh3 Plate(double length, double width, double thickness, double slope, double y)
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(0, y, 0, length, y + width, 1)), NoSharedVertices = false }.Generate().MakeDMesh();
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                if (p.z > 0.5) m.SetVertex(v, new Vector3d(p.x, p.y, thickness + slope * p.x + 0.013 * (p.y - y)));
+            }
+            return m;
+        }
+
         static HashSet<(Vector3d, Vector3d, Vector3d)> Triangles(DMesh3 m)
         {
             return new HashSet<(Vector3d, Vector3d, Vector3d)>(m.Triangles().Select(t => {

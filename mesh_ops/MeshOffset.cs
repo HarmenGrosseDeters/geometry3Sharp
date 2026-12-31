@@ -177,7 +177,7 @@ namespace gs
         public bool SelfIntersectionFree;
         /// <summary>
         /// Result and the offset surface are within BandTolerance of each other, proven both ways: BandDeviation &lt;= BandTolerance (Result is near the offset) and
-        /// SurfaceComplete (no part of the offset is missing in Result, except as MissingThinPoints says); and Result does not cross itself (SelfIntersectionFree). If false on a Success, turn on RefineUncertified and FallbackToFinerCell (off by default; RefineMissingSurface is on)
+        /// SurfaceComplete (no part of the offset is missing in Result, except as MissingThinPoints says); and Result does not cross itself (SelfIntersectionFree). If false on a Success: where UncertifiedTriangles is above 0, turn on RefineUncertified and FallbackToFinerCell (off by default); where SurfaceComplete is false, raise MaxMissingRefineCells or use a smaller cell and compare MissingBound
         /// </summary>
         public bool BandCertified;
         /// <summary> proven: |sd(x) - Distance| &lt;= BandDeviation for every point x of Result, in mesh units </summary>
@@ -271,7 +271,7 @@ namespace gs
 
         /// <summary> (tests) true: the first attempt counts as having broken on the way back and no later attempt is free and refined, so the first attempt's result is restored (Snapshot) </summary>
         internal bool ForceRetryForTests;
-        bool suppressRefine, suppressMissing;
+        bool suppressRefine, suppressMissing, suppressSteps;
         bool bandWithin;            // BandDeviation <= BandTolerance: the band side of BandCertified
 
         /// <summary> (tests) fine cells (sign change on a fine cell) of the last refinement round tried, by RefineUncertified </summary>
@@ -882,7 +882,7 @@ namespace gs
                 wayBack = Math.Sqrt(3) * Pow2(Exponent(m) - 52);
             }
             // (the result before the repair of missing surface)
-            DMesh3 before = result; double beforeDev = dev; int beforeUnc = unc; bool beforeFree = SelfIntersectionFree; Cover beforeCover = null;
+            DMesh3 before = result; double beforeDev = dev; int beforeUnc = unc; bool beforeFree = SelfIntersectionFree; Cover beforeCover = null; List<Vector3i> regionBefore = region;
             if (CheckMissingSurface) {
                 double near = Math.Max(0.5 * tol, tol - wayBack);
                 Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF);
@@ -900,6 +900,24 @@ namespace gs
             }
 
             bool ok = way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
+            if (wayBackBroke && MissingRefineFactor > 1 && GradedSteps > 0 && !CancelF()) {
+                // (broken with the finer cells of the steps: the rounds that cut everything again have other triangles, so they are tried on this grid before another one)
+                var steps = new Snapshot(this);
+                DMesh3 result2 = before; double dev2 = beforeDev; int unc2 = beforeUnc; Cover cover2 = beforeCover; List<Vector3i> region2 = regionBefore;
+                double near = Math.Max(0.5 * tol, tol - wayBack);
+                SelfIntersectionFree = beforeFree; MissingRefineFactor = 1; RefineRejectReason = ""; missingRefineCells = 0; missingWork = new_missing_work(); localBase.Misfit.Clear();
+                suppressSteps = true;
+                repair_missing(dcLast, localBase, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, h, tol, near, ref result2, ref cover2, ref region2, ref dev2, ref unc2);
+                suppressSteps = false;
+                phase("refinemissing");
+                if (MissingRefineFactor > 1) {
+                    if (CancelF()) RefineRejectReason = Cut;
+                    set_cover(cover2, cover2.Thin, result2, h, wayBack, tol, sInv);
+                    wayBackBroke = false;
+                    ok = way_back(result2, dev2, unc2, wayBack, tol, refPt, sInv, recentred, phase);
+                } else
+                    steps.Restore(this);
+            }
             if (wayBackBroke && MissingRefineFactor > 1) {
                 // (broken with the finer cells: the result without them, for compute_attempts)
                 var with = new Snapshot(this);
@@ -951,7 +969,7 @@ namespace gs
             string reasonBefore = RefineRejectReason;
             if (at_limit(reasonBefore)) RefineRejectReason = "";      // (that of RefineUncertified: it does not end this repair)
             int from = Math.Max(2, 1 << RefineRounds);
-            if (GradedRounds && !largerPath && !owed && local != null && LocalRefinement) {
+            if (GradedRounds && !suppressSteps && !largerPath && !owed && local != null && LocalRefinement) {
                 bool done = repair_graded(dc, local, nodeValue, origin, hGrid, contour, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc);
                 if (done) {
                     if (RefineRejectReason == "" && at_limit(reasonBefore)) RefineRejectReason = reasonBefore;

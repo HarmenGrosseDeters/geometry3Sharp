@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -353,14 +354,14 @@ namespace gs
                 foreach (int t in bad) round.Bad.Add(keptAs[t]);
             }
             unc = uncAdded + uncKept;
-            // (which patches to cover again. On finer cells the reach is mostly that of a first cell, so it is counted in cells of the first grid, and one more)
+            // (which patches to cover again: after a step also around its cells without surface, where points were missing. On finer cells the reach is mostly that of a first cell, so it is counted in cells of the first grid, and one more)
             if (b.Finest) {
                 int per = b.Per;
                 var firsts = new HashSet<long>(EdgeKeyComparer.Instance);
-                foreach (Vector3i c in b.Steps ? round.Cells : cells) firsts.Add(pack(c.x / per, c.y / per, c.z / per));
+                foreach (Vector3i c in b.Steps ? round.Cells.Concat(cells) : cells) firsts.Add(pack(c.x / per, c.y / per, c.z / per));
                 int reach = 1 + (int)Math.Ceiling(covered_reach(h, h * per, tol) / per - 1e-9);
                 var around = new HashSet<long>(EdgeKeyComparer.Instance);
-                foreach (Vector3i c in b.Steps ? round.Cells : cells)
+                foreach (Vector3i c in b.Steps ? round.Cells.Concat(cells) : cells)
                     if (firsts.Remove(pack(c.x / per, c.y / per, c.z / per)))
                         for (int i = -reach; i <= reach; ++i) for (int j = -reach; j <= reach; ++j) for (int l = -reach; l <= reach; ++l) {
                             var o = new Vector3i(c.x / per + i, c.y / per + j, c.z / per + l);

@@ -12,6 +12,7 @@ namespace gs
         internal bool GradedRounds = true;         // (tests) false: every round cuts all the cells that the rounds before did
         internal int GradedSteps { get; private set; }      // (tests) contours made by the steps
         internal Action<DMesh3, DMesh3, Func<Vector3d, bool>, Cover> StepForTests;      // (tests) the mesh before a step and after it, the places checked again and what is missing
+        internal int StepsForTests = int.MaxValue;      // (tests) after so many steps the rounds follow, as at the node limit
         const int FinestGraded = FinestRound * FinestTips;
         const int MaxCertifyRepeats = 3;
 
@@ -50,6 +51,7 @@ namespace gs
             run.Levels.Add(new GradedLevel { Per = 1, Mesh = local.Coarse, Cover = cover, Values = nodeValue, Base = local });
             bool fits = true;
             for (int k = 1; (1 << k) <= FinestGraded && run.Cover.Bound > near && !CancelF(); ++k) {
+                if (k > StepsForTests) { fits = false; break; }
                 GradedLevel before = run.Levels[k - 1];
                 List<Vector3i> bad = cells_to_certify(before, origin, hGrid / before.Per);
                 if (graded_step(run, k, bad)) continue;
