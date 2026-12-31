@@ -29,7 +29,7 @@ def summary(rows):
     n = len(rows)
     st = {}
     for r in rows: st[r.get("status")] = st.get(r.get("status"), 0) + 1
-    done = [r for r in rows if r.get("status") in ("Success", "DistortionLimitExceeded", "Failed")]
+    done = [r for r in rows if r.get("status") in ("Success", "DistortionLimitExceeded", "ChartLimitExceeded", "Failed")]
     ms = [r["ms"] / 1000 for r in done]
     comps = sum(r["components"] for r in done)
     conec = sum(r["cone_components"] for r in done)
@@ -43,6 +43,7 @@ def summary(rows):
         "meshes": n,
         "Success": st.get("Success", 0),
         "DistortionLimitExceeded": st.get("DistortionLimitExceeded", 0),
+        "ChartLimitExceeded": st.get("ChartLimitExceeded", 0),
         "Failed": st.get("Failed", 0),
         "InvalidMesh / load_failed": st.get("InvalidMesh", 0) + st.get("load_failed", 0),
         "timeout / crash / exception": st.get("timeout_or_crash", 0) + st.get("exception", 0),
@@ -81,8 +82,8 @@ print("| | " + " | ".join(cols) + " |")
 print("|---" * (len(cols) + 1) + "|")
 for k in keys:
     print("| " + k + " | " + " | ".join(str(sums[c][k]) for c in cols) + " |")
-fails = [r for r in rows if r.get("status") not in ("Success", "DistortionLimitExceeded")]
+fails = [r for r in rows if r.get("status") not in ("Success", "DistortionLimitExceeded", "ChartLimitExceeded")]
 if fails:
-    print("\nnot Success / DistortionLimitExceeded:")
+    print("\nnot Success / DistortionLimitExceeded / ChartLimitExceeded:")
     for r in fails:
         print("  %s (%s): %s %s" % (r["file"], cat.get(r["file"], "?"), r.get("status"), (r.get("error") or "")[:120]))

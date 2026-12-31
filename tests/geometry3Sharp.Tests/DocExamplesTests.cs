@@ -2248,6 +2248,12 @@ namespace geometry3Sharp.Tests
             Assert.NotNull(r.CutWorkpiece);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.CutWorkpiece, checkSelfIntersections: true));
             Assert.Equal(52.5, Volume(r.CutWorkpiece), 10);
+
+            ExactMeshSweptVolume ring = SweptVolumeExample.RunFullTurn();
+            Assert.Equal(SweepStatus.Success, ring.Status);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(ring.Result, checkSelfIntersections: true));
+            double known = System.Math.PI * 3.25;               // radii 1 and sqrt(4.25)
+            Assert.InRange(Volume(ring.Result), known, 1.02 * known);
         }
 
         [Fact]
