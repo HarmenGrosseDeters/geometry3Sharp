@@ -177,6 +177,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", r.NextStep);
         }
 
+        // a room of six walls that overlap or touch, on open ground: no part of the file is the wall of the hollow space, but the exact result has it
+        [Theory]
+        [InlineData(0.03)] [InlineData(0)]
+        public void RoomOfWallsIsNotFilledByTheWrap(double into)
+        {
+            const double w = 0.1;
+            double a = w - into, b = 1 - a;
+            DMesh3 Wall(double x0, double y0, double z0, double x1, double y1, double z1) => Box(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1), true, 1);
+            MeshRobustRepair r = Repair(Joined(Wall(0, 0, 0, 1, 1, w), Wall(0, 0, 1 - w, 1, 1, 1), Wall(0, 0, a, 1, w, b), Wall(0, 1 - w, a, 1, 1, b), Wall(0, a, a, w, b, b), Wall(1 - w, a, a, 1, b, b), Beside()), 0.012);
+            Assert.StartsWith(MeshRobustRepair.SecondAnswerFills, r.ResultReason);
+        }
+
         // one that is less than a hundredth of the solid is filled and named (0.8 %; 1.6 % is refused), with an opening in its wall, too
         [Theory]
         [InlineData(0.4, false, true)] [InlineData(0.375, false, false)] [InlineData(0.4, true, true)] [InlineData(0.375, true, false)]

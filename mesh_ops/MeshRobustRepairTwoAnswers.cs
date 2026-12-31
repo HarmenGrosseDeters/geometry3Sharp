@@ -182,6 +182,10 @@ namespace gs
             if (given.TriangleCount == 0 || NewSurfaceFallback == false)
                 return false;
             string reason = ResultReason;
+            // (a hollow space between several bodies, eg a room of walls, is no shell of the file, but one of an exact result that was refused, eg for the open sheet it lacks)
+            var exact = asGivenCandidates.ConvertAll(c => c.Result);
+            if (Mesh.TriangleCount > 0 && ResultPath != ResultPaths.None)
+                exact.Add(new DMesh3(Mesh));
             resultTree = null;
             // (the file does not say whether its inner shell is a second body or the wall of a hollow space. A wrap sees the outer shell only and would fill the space. The exact stages ask that of a result of theirs,
             // so it is asked of the file where they gave none)
@@ -210,6 +214,12 @@ namespace gs
                 return false;
             }
             double hollows = hollows_filled_by(wrap.Mesh, reading, given, out int filled);
+            foreach (DMesh3 m in exact) {
+                if (hollows > MaxSpaceFilledByWrap || CancelF())
+                    break;
+                hollows = Math.Max(hollows, hollows_filled_by(wrap.Mesh, m, m, out int count));
+                filled = Math.Max(filled, count);
+            }
             end_phase("hollows_check");
             if (CancelF())
                 return false;
