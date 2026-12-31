@@ -494,6 +494,7 @@ Own implementation building on `HeightGrid`, `SlopeSpec`, and `ExactPredicates.O
 
 | Part | Source |
 |---|---|
+| Exact separable 2D Euclidean distance transform (`ExactEdt2d` / `Edt1d`) | P. F. Felzenszwalb, D. P. Huttenlocher, *Distance Transforms of Sampled Functions*, Theory of Computing 8(19), 2012, pp. 415–428 |
 | Euclidean cone-envelope side slopes, 8-connected BFS reachability, cancellation-free triangle volume integration, bisection earthwork balancing | Own construction matching the geometry of `TerrainSlopeDesign` and the fixed diagonal triangulation of `HeightGrid` |
 | External real-data verification tiles (not committed; kept outside the repo and deleted after runs) | SRTM 1-arcsecond tiles from `elevation-tiles-prod` (`skadi`, public domain) |
 

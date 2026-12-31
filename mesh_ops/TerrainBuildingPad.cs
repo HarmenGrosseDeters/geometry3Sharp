@@ -44,19 +44,18 @@ namespace gs
     /// surface is identically level over the entire polygon—including sub-cell pads and thin strips between rows.
     /// </para>
     /// <para>
-    /// Slope enforcement: cut and fill propagate outward from the pad using a dimensionless Lipschitz-1 distance
-    /// field (exact 2D EDT relaxed over <see cref="HeightGrid"/>'s fixed <c>(i, j)-(i+1, j+1)</c> triangulation)
-    /// plus 8-connected BFS and monotone daylight repair. Pure-cut and pure-fill graded triangles—and daylight
-    /// triangles on terrain no steeper than the asked slope—never exceed <see cref="CutSlope"/> or
-    /// <see cref="FillSlope"/>. Mixed cut-to-fill transition triangles stay within <c>max(CutSlope, FillSlope)</c>
-    /// on terrain up to that slope and stay bounded by the pre-existing terrain slope across steeper natural cliffs.
-    /// Disconnected valleys or hills behind ungraded ridges are never modified.
+    /// Slope enforcement: cut and fill propagate outward from the flattened pad footprint using the exact 2D
+    /// Euclidean distance transform (Felzenszwalb and Huttenlocher 2012) over the local window and 8-connected BFS.
+    /// Single grid triangles on a diagonal can reach up to <c>sqrt(2)</c> (~<c>1.41</c>) times the requested
+    /// <see cref="CutSlope"/> or <see cref="FillSlope"/>. Disconnected valleys or hills behind ungraded ridges are
+    /// never modified.
     /// </para>
     /// <para>
-    /// Balance may not exist: <c>FillVolume(h) - CutVolume(h) * SwellFactor</c> is monotonically non-decreasing in
-    /// <c>h</c>, so there is at most one balanced elevation, but it can jump discontinuously across zero when a
-    /// slope stops daylighting and spills into terrain steeper than itself. In that case <see cref="Compute"/>
-    /// returns <c>false</c> with <see cref="TerrainBuildingPadStatus.NoBalancedElevation"/> and populates
+    /// Balance may not exist: <c>FillVolume(h) - CutVolume(h) * SwellFactor</c> can jump discontinuously across
+    /// zero when a slope spills into terrain steeper than itself. <see cref="Compute"/> returns <c>false</c> with
+    /// <see cref="TerrainBuildingPadStatus.NoBalancedElevation"/> only when the jump exceeds the continuous
+    /// derivative bound and the smaller leftover <c>min(|fLo|, |fHi|)</c> exceeds
+    /// <c>max(continuousBound, 1e-3 * max(Cut * SwellFactor, Fill))</c>, populating
     /// <see cref="JumpLowElevation"/> / <see cref="JumpHighElevation"/> and their cut/fill volumes.
     /// </para>
     /// <para>
@@ -357,7 +356,7 @@ namespace gs
                 double fLo = BalanceFunc(evalLo, SwellFactor);
                 double fHi = BalanceFunc(evalHi, SwellFactor);
 
-                // Fallback bracket to full grid finite range for mesas / trenches.
+                // Geometric fallback bracket expansion for mesas / trenches (avoids jumping directly to distant outliers).
                 if (fLo > 0.0 || fHi < 0.0) {
                     double minZGrid = double.PositiveInfinity, maxZGrid = double.NegativeInfinity;
                     double[] zArr = g.Z;
@@ -368,19 +367,42 @@ namespace gs
                             if (zv > maxZGrid) maxZGrid = zv;
                         }
                     }
+                    double initStep = Math.Max(maxZPad - minZPad, cell * Math.Max(sCut, sFill));
+                    if (!(initStep > 0.0) || !IsFinite(initStep)) initStep = 1.0;
+
                     if (fLo > 0.0) {
-                        lo = minZGrid;
-                        evalLo = ctx.Evaluate(lo, captureMod: false);
-                        if (evalLo.Cancelled)
-                            return Fail(TerrainBuildingPadStatus.Cancelled, "cancelled");
-                        fLo = BalanceFunc(evalLo, SwellFactor);
+                        double step = initStep;
+                        while (fLo > 0.0 && lo > minZGrid) {
+                            if (cancel())
+                                return Fail(TerrainBuildingPadStatus.Cancelled, "cancelled");
+                            double nextLo = lo - step;
+                            if (!(nextLo < lo) || nextLo < minZGrid) nextLo = minZGrid;
+                            lo = nextLo;
+                            evalLo = ctx.Evaluate(lo, captureMod: false);
+                            if (evalLo.Cancelled)
+                                return Fail(TerrainBuildingPadStatus.Cancelled, "cancelled");
+                            fLo = BalanceFunc(evalLo, SwellFactor);
+                            if (lo == minZGrid) break;
+                            step *= 2.0;
+                            if (!IsFinite(step)) step = lo - minZGrid;
+                        }
                     }
                     if (fHi < 0.0) {
-                        hi = maxZGrid;
-                        evalHi = ctx.Evaluate(hi, captureMod: false);
-                        if (evalHi.Cancelled)
-                            return Fail(TerrainBuildingPadStatus.Cancelled, "cancelled");
-                        fHi = BalanceFunc(evalHi, SwellFactor);
+                        double step = initStep;
+                        while (fHi < 0.0 && hi < maxZGrid) {
+                            if (cancel())
+                                return Fail(TerrainBuildingPadStatus.Cancelled, "cancelled");
+                            double nextHi = hi + step;
+                            if (!(nextHi > hi) || nextHi > maxZGrid) nextHi = maxZGrid;
+                            hi = nextHi;
+                            evalHi = ctx.Evaluate(hi, captureMod: false);
+                            if (evalHi.Cancelled)
+                                return Fail(TerrainBuildingPadStatus.Cancelled, "cancelled");
+                            fHi = BalanceFunc(evalHi, SwellFactor);
+                            if (hi == maxZGrid) break;
+                            step *= 2.0;
+                            if (!IsFinite(step)) step = maxZGrid - hi;
+                        }
                     }
                 }
 
@@ -404,7 +426,7 @@ namespace gs
                     bool exactHit = false;
                     bool converged = false;
                     int iters = 0;
-                    const int maxIterations = 80;
+                    const int maxIterations = 120;
                     while (iters < maxIterations) {
                         double bracketScale = Math.Max(Math.Abs(lo), Math.Abs(hi));
                         double tol = Math.Max(ElevationTolerance, 1e-12 * bracketScale);
@@ -455,8 +477,8 @@ namespace gs
                             return Fail(TerrainBuildingPadStatus.Cancelled, "cancelled");
                     } else {
                         // Detect discontinuous jumps across zero where f(h) changes sign faster than the continuous
-                        // derivative bound (unionArea * (1 + SwellFactor) * deltaH) can explain.
-                        double deltaH = hi - lo;
+                        // derivative bound AND the smaller leftover exceeds max(continuousBound, 0.1% of earthwork volume).
+                        double deltaH = (0.5 * hi - 0.5 * lo) * 2.0;
                         double bracketScale = Math.Max(Math.Abs(lo), Math.Abs(hi));
                         double tol = Math.Max(ElevationTolerance, 1e-12 * bracketScale);
                         double unionCells = (double)evalLo.TouchedCellCount + (double)evalHi.TouchedCellCount;
@@ -467,7 +489,9 @@ namespace gs
                             Math.Max(evalHi.CutVolume * SwellFactor, evalHi.FillVolume));
                         double continuousBound = 1.5 * unionArea * (1.0 + SwellFactor) * Math.Max(deltaH, tol)
                             + 1e-9 * volScale;
-                        if (fHi - fLo > continuousBound) {
+                        double balanceTol = Math.Max(continuousBound, 1e-3 * volScale);
+                        double minResidual = Math.Min(Math.Abs(fLo), Math.Abs(fHi));
+                        if (IsFinite(continuousBound) && fHi - fLo > continuousBound && minResidual > balanceTol) {
                             JumpLowElevation = evalLo.Elevation;
                             JumpLowCutVolume = evalLo.CutVolume;
                             JumpLowFillVolume = evalLo.FillVolume;
@@ -756,38 +780,9 @@ namespace gs
                 }
             }
 
-            // Pass B: polygon vertices strictly inside triangles (mark 3 corners) or open edges (mark 2 endpoints).
+            // Pass C: polygon edges walked tightly across cells (supercover) to mark crossed triangles,
+            // vertices inside triangles or on edges, overlapped edges, and nodes within boundaryTol of an edge.
             double boundaryTol = 1e-12 * cell;
-            for (int k = 0; k < nVerts; ++k) {
-                if ((k & 255) == 0 && cancel()) { cancelled = true; return null; }
-                Vector2d v = verts[k];
-                double wx = v.x + polyOrigin.x;
-                double wy = v.y + polyOrigin.y;
-                int ci = ClampCellIndex(Math.Floor((wx - x0) / cell), nx - 2);
-                int cj = ClampCellIndex(Math.Floor((wy - y0) / cell), ny - 2);
-
-                int c0 = Math.Max(0, ci - 1), c1 = Math.Min(nx - 2, ci + 1);
-                int r0 = Math.Max(0, cj - 1), r1 = Math.Min(ny - 2, cj + 1);
-                for (int r = r0; r <= r1; ++r) {
-                    for (int c = c0; c <= c1; ++c) {
-                        Vector2d p00 = GridLocal(x0, y0, cell, polyOrigin, c, r);
-                        Vector2d p10 = GridLocal(x0, y0, cell, polyOrigin, c + 1, r);
-                        Vector2d p11 = GridLocal(x0, y0, cell, polyOrigin, c + 1, r + 1);
-                        Vector2d p01 = GridLocal(x0, y0, cell, polyOrigin, c, r + 1);
-
-                        if (PointDistTo(v, p00) <= boundaryTol) Mark(c, r);
-                        if (PointDistTo(v, p10) <= boundaryTol) Mark(c + 1, r);
-                        if (PointDistTo(v, p11) <= boundaryTol) Mark(c + 1, r + 1);
-                        if (PointDistTo(v, p01) <= boundaryTol) Mark(c, r + 1);
-
-                        MarkPointInTriangle(v, p00, c, r, p10, c + 1, r, p11, c + 1, r + 1, Mark);
-                        MarkPointInTriangle(v, p00, c, r, p11, c + 1, r + 1, p01, c, r + 1, Mark);
-                    }
-                }
-            }
-
-            // Pass C: polygon edges walked tightly across cells (supercover) to mark crossed triangles, overlapped
-            // edges, and nodes within boundaryTol of an edge.
             for (int e = 0; e < nVerts; ++e) {
                 if ((e & 255) == 0 && cancel()) { cancelled = true; return null; }
                 Vector2d a = verts[e];
@@ -867,13 +862,6 @@ namespace gs
             return new Vector2d((x0 + gi * cell) - polyOrigin.x, (y0 + gj * cell) - polyOrigin.y);
         }
 
-        static double PointDistTo(Vector2d a, Vector2d b)
-        {
-            double dx = a.x - b.x;
-            double dy = a.y - b.y;
-            return Math.Sqrt(dx * dx + dy * dy);
-        }
-
         static double PointToSegmentDist(Vector2d p, Vector2d a, Vector2d b)
         {
             double abx = b.x - a.x;
@@ -893,25 +881,6 @@ namespace gs
             double dx = sapx - t * sabx;
             double dy = sapy - t * saby;
             return Math.Sqrt(dx * dx + dy * dy) / inv;
-        }
-
-        static void MarkPointInTriangle(
-            Vector2d v,
-            Vector2d pA, int ai, int aj,
-            Vector2d pB, int bi, int bj,
-            Vector2d pC, int ci, int cj,
-            Action<int, int> mark)
-        {
-            int o1 = ExactPredicates.Orient2d(pA, pB, v);
-            int o2 = ExactPredicates.Orient2d(pB, pC, v);
-            int o3 = ExactPredicates.Orient2d(pC, pA, v);
-            if (o1 > 0 && o2 > 0 && o3 > 0) {
-                mark(ai, aj); mark(bi, bj); mark(ci, cj);
-                return;
-            }
-            if (o1 == 0 && o2 > 0 && o3 > 0) { mark(ai, aj); mark(bi, bj); }
-            else if (o2 == 0 && o1 > 0 && o3 > 0) { mark(bi, bj); mark(ci, cj); }
-            else if (o3 == 0 && o1 > 0 && o2 > 0) { mark(ci, cj); mark(ai, aj); }
         }
 
         static void MarkEdgeInCell(
@@ -1075,8 +1044,8 @@ namespace gs
             public double[] ChangedHeights;
         }
 
-        // Dimensionless Lipschitz-1 EDT + 8-connected BFS + monotone gentle-daylight repair over a lazily-grown
-        // reusable local window. Zero Dictionary/HashSet allocations per bisection iteration.
+        // Exact 2D Euclidean distance transform (Felzenszwalb-Huttenlocher 2012) + 8-connected BFS over a
+        // lazily-grown reusable local window. Zero Dictionary/HashSet allocations per bisection iteration.
         sealed class EvalContext
         {
             readonly HeightGrid _g;
@@ -1084,7 +1053,7 @@ namespace gs
             readonly double _cell;
             readonly int[] _padNodes;
             readonly int _padMinI, _padMinJ, _padMaxI, _padMaxJ;
-            readonly double _sCut, _sFill, _rCut, _rcCut, _rFill, _rcFill;
+            readonly double _sCut, _sFill;
             readonly Func<bool> _cancel;
 
             int _wMinI, _wMinJ, _wMaxI, _wMaxJ, _wW, _wH;
@@ -1096,8 +1065,6 @@ namespace gs
             double[] _dist;
             double[] _cutZ, _fillZ;
             int[] _queue;
-            int[] _cellQueue;
-            byte[] _cellInQ;
             int[] _modFlag;
             int _modStamp;
             int[] _modList;
@@ -1105,9 +1072,6 @@ namespace gs
 
             static readonly int[] Dx8 = { -1, 0, 1, -1, 1, -1, 0, 1 };
             static readonly int[] Dy8 = { -1, -1, -1, 0, 0, 1, 1, 1 };
-
-            const double SlopeEps = 1.0 - 1e-12;
-            static readonly double InvSqrt2 = 1.0 / Math.Sqrt(2.0);
 
             public EvalContext(
                 HeightGrid g, int[] padNodes,
@@ -1120,10 +1084,6 @@ namespace gs
                 _padMaxI = padMaxI; _padMaxJ = padMaxJ;
                 _sCut = sCut;
                 _sFill = sFill;
-                _rCut = sCut * _cell * SlopeEps;
-                _rcCut = _rCut * InvSqrt2;
-                _rFill = sFill * _cell * SlopeEps;
-                _rcFill = _rFill * InvSqrt2;
                 _cancel = cancel;
 
                 int padW = padMaxI - padMinI + 1;
@@ -1145,7 +1105,6 @@ namespace gs
                 _wW = newMaxI - newMinI + 1;
                 _wH = newMaxJ - newMinJ + 1;
                 int cap = _wW * _wH;
-                int cellCap = Math.Max(1, (_wW - 1) * (_wH - 1));
 
                 _stamp = 0;
                 _modStamp = 0;
@@ -1156,8 +1115,6 @@ namespace gs
                 _cutZ = new double[cap];
                 _fillZ = new double[cap];
                 _queue = new int[cap];
-                _cellQueue = new int[cellCap];
-                _cellInQ = new byte[cellCap];
                 _modFlag = new int[cap];
                 _modList = new int[Math.Min(cap, Math.Max(256, _padNodes.Length * 4))];
 
@@ -1170,8 +1127,6 @@ namespace gs
                 }
 
                 ExactEdt2d(_wW, _wH, _padMask, _dist, _cancel, out cancelled);
-                if (cancelled) return false;
-                RelaxLipschitzDist(_wW, _wH, _padMask, _dist, _cellQueue, _cellInQ, _cancel, out cancelled);
                 if (cancelled) return false;
 
                 _windowReady = true;
@@ -1244,126 +1199,6 @@ namespace gs
                 }
             }
 
-            // Monotone queue relaxation ensuring every HeightGrid triangle has ||grad d|| <= 1 - 1e-12 in cell units.
-            static void RelaxLipschitzDist(
-                int w, int h, byte[] padMask, double[] d,
-                int[] cellQ, byte[] cellInQ, Func<bool> cancel, out bool cancelled)
-            {
-                cancelled = false;
-                int cw = w - 1, ch = h - 1;
-                if (cw <= 0 || ch <= 0) return;
-                int cellCap = cw * ch;
-                Array.Clear(cellInQ, 0, cellCap);
-                int qHead = 0, qTail = 0, qCount = 0;
-
-                void PushCell(int ci, int cj)
-                {
-                    if (ci < 0 || ci >= cw || cj < 0 || cj >= ch) return;
-                    int idx = ci + cw * cj;
-                    if (cellInQ[idx] != 0) return;
-                    cellInQ[idx] = 1;
-                    cellQ[qTail] = idx;
-                    if (++qTail == cellCap) qTail = 0;
-                    qCount++;
-                }
-
-                void PushNodeCells(int ni, int nj)
-                {
-                    PushCell(ni - 1, nj - 1);
-                    PushCell(ni, nj - 1);
-                    PushCell(ni - 1, nj);
-                    PushCell(ni, nj);
-                }
-
-                void SetD(int ni, int nj, double val)
-                {
-                    int li = ni + w * nj;
-                    if (padMask[li] != 0) return;
-                    if (val < 0.0) val = 0.0;
-                    if (val < d[li] - 1e-14) {
-                        d[li] = val;
-                        PushNodeCells(ni, nj);
-                    }
-                }
-
-                const double r = SlopeEps;
-                for (int cj = 0; cj < ch; ++cj) {
-                    int row0 = cj * w;
-                    int row1 = row0 + w;
-                    for (int ci = 0; ci < cw; ++ci) {
-                        int l00 = row0 + ci, l10 = l00 + 1, l01 = row1 + ci, l11 = l01 + 1;
-                        double d00 = d[l00], d10 = d[l10], d11 = d[l11], d01 = d[l01];
-                        double du1 = d00 - d10, dv1 = d11 - d10;
-                        double du2 = d11 - d01, dv2 = d00 - d01;
-                        if (du1 * du1 + dv1 * dv1 > r * r || du2 * du2 + dv2 * dv2 > r * r)
-                            PushCell(ci, cj);
-                    }
-                }
-
-                int polls = 0;
-                while (qCount > 0) {
-                    if ((++polls & 1023) == 0 && cancel()) { cancelled = true; return; }
-                    int cIdx = cellQ[qHead];
-                    if (++qHead == cellCap) qHead = 0;
-                    qCount--;
-                    cellInQ[cIdx] = 0;
-                    int ci = cIdx % cw;
-                    int cj = cIdx / cw;
-
-                    for (int tri = 0; tri < 2; ++tri) {
-                        int ri, rj, ui, uj, vi, vj;
-                        if (tri == 0) {
-                            ri = ci + 1; rj = cj; ui = ci; uj = cj; vi = ci + 1; vj = cj + 1;
-                        } else {
-                            ri = ci; rj = cj + 1; ui = ci + 1; uj = cj + 1; vi = ci; vj = cj;
-                        }
-                        double dR = d[ri + w * rj];
-                        double dU = d[ui + w * uj];
-                        double dV = d[vi + w * vj];
-                        double du = dU - dR;
-                        double dv = dV - dR;
-                        double gSq = du * du + dv * dv;
-                        if (gSq <= r * r) continue;
-
-                        if (dR >= dU && dR >= dV) {
-                            double diff = Math.Abs(dU - dV);
-                            double cR;
-                            if (diff <= r) {
-                                double disc = 0.5 * r * r - 0.25 * diff * diff;
-                                cR = 0.5 * dU + 0.5 * dV + (disc > 0.0 ? Math.Sqrt(disc) : 0.0);
-                            } else {
-                                cR = Math.Min(dU, dV) + r;
-                            }
-                            SetD(ri, rj, cR);
-                        } else if (dU > dR && dV > dR) {
-                            double sc = r / Math.Sqrt(gSq);
-                            SetD(ui, uj, dR + du * sc);
-                            SetD(vi, vj, dR + dv * sc);
-                        } else if (dU > dR) {
-                            double diff = dR - dV;
-                            if (diff <= r) {
-                                double disc = r * r - diff * diff;
-                                SetD(ui, uj, dR + (disc > 0.0 ? Math.Sqrt(disc) : 0.0));
-                            } else {
-                                double val = dV + r;
-                                SetD(ri, rj, val);
-                                SetD(ui, uj, val);
-                            }
-                        } else {
-                            double diff = dR - dU;
-                            if (diff <= r) {
-                                double disc = r * r - diff * diff;
-                                SetD(vi, vj, dR + (disc > 0.0 ? Math.Sqrt(disc) : 0.0));
-                            } else {
-                                double val = dU + r;
-                                SetD(ri, rj, val);
-                                SetD(vi, vj, val);
-                            }
-                        }
-                    }
-                }
-            }
-
             bool TouchesWindowInteriorEdge(int gi, int gj)
             {
                 return (gi <= _wMinI + 3 && _wMinI > 0)
@@ -1379,217 +1214,6 @@ namespace gs
                 if (_modCount == _modList.Length)
                     Array.Resize(ref _modList, _modList.Length * 2);
                 _modList[_modCount++] = li;
-            }
-
-            static double ScaledGrad(double a, double b, double c, out double invScale)
-            {
-                double da = b - a;
-                double db = c - a;
-                double maxAbs = Math.Max(Math.Abs(da), Math.Abs(db));
-                if (maxAbs == 0.0) { invScale = 1.0; return 0.0; }
-                invScale = PowerOfTwoInvScale(maxAbs);
-                double sa = da * invScale, sb = db * invScale;
-                return Math.Sqrt(sa * sa + sb * sb) / invScale;
-            }
-
-            static double ScaledSqrtDiff(double r, double diff)
-            {
-                double scale = Math.Max(r, Math.Abs(diff));
-                if (scale == 0.0) return 0.0;
-                double inv = PowerOfTwoInvScale(scale);
-                double sr = r * inv, sd = diff * inv;
-                double disc = sr * sr - sd * sd;
-                return disc > 0.0 ? Math.Sqrt(disc) / inv : 0.0;
-            }
-
-            static double UpwindCutR(double dU, double dV, double r)
-            {
-                double diff = Math.Abs(dU - dV);
-                if (diff > r)
-                    return Math.Min(dU, dV) + r;
-                double scale = Math.Max(r, Math.Max(Math.Abs(dU), Math.Abs(dV)));
-                double inv = PowerOfTwoInvScale(scale);
-                double sr = r * inv;
-                double sDiff = diff * inv;
-                double disc = 0.5 * sr * sr - 0.25 * sDiff * sDiff;
-                double rad = disc > 0.0 ? Math.Sqrt(disc) / inv : 0.0;
-                return 0.5 * dU + 0.5 * dV + rad;
-            }
-
-            static double UpwindFillR(double dU, double dV, double r)
-            {
-                double diff = Math.Abs(dU - dV);
-                if (diff > r)
-                    return Math.Max(dU, dV) - r;
-                double scale = Math.Max(r, Math.Max(Math.Abs(dU), Math.Abs(dV)));
-                double inv = PowerOfTwoInvScale(scale);
-                double sr = r * inv;
-                double sDiff = diff * inv;
-                double disc = 0.5 * sr * sr - 0.25 * sDiff * sDiff;
-                double rad = disc > 0.0 ? Math.Sqrt(disc) / inv : 0.0;
-                return 0.5 * dU + 0.5 * dV - rad;
-            }
-
-            // 100%-monotone gentle-daylight repair: only visits triangles whose original gradient <= r (never leaks
-            // across ridges or cliffs steeper than asked). Guarantees every graded or gentle daylight triangle has
-            // gradient <= asked slope.
-            bool RepairGentleDaylight(
-                bool isCut, double h, double r, double rc,
-                int[] sideStamp, double[] sideZ, int seedCount,
-                double[] zArr, ref bool hitWindowEdge, out bool cancelled)
-            {
-                cancelled = false;
-                int w = _wW, wh = _wH, nx = _nx;
-                int cw = w - 1, ch = wh - 1;
-                if (cw <= 0 || ch <= 0) return true;
-                int cellCap = cw * ch;
-                Array.Clear(_cellInQ, 0, cellCap);
-                int qHead = 0, qTail = 0, qCount = 0;
-                bool hitEdge = hitWindowEdge;
-
-                void PushCell(int ci, int cj)
-                {
-                    if (ci < 0 || ci >= cw || cj < 0 || cj >= ch) return;
-                    int idx = ci + cw * cj;
-                    if (_cellInQ[idx] != 0) return;
-                    _cellInQ[idx] = 1;
-                    _cellQueue[qTail] = idx;
-                    if (++qTail == cellCap) qTail = 0;
-                    qCount++;
-                }
-
-                void PushNodeCells(int ni, int nj)
-                {
-                    PushCell(ni - 1, nj - 1);
-                    PushCell(ni, nj - 1);
-                    PushCell(ni - 1, nj);
-                    PushCell(ni, nj);
-                }
-
-                void TryUpdate(int ni, int nj, double origZ, double val)
-                {
-                    int li = ni + w * nj;
-                    if (_padMask[li] != 0) return;
-                    if (isCut) {
-                        if (val < h) val = h;
-                        if (!(val < origZ)) return;
-                        double curZ = sideStamp[li] == _stamp ? sideZ[li] : origZ;
-                        double tol = 1e-14 * Math.Max(r, Math.Abs(curZ));
-                        if (!(val < curZ - tol)) return;
-                        sideStamp[li] = _stamp;
-                        sideZ[li] = val;
-                    } else {
-                        if (val > h) val = h;
-                        if (!(val > origZ)) return;
-                        double curZ = sideStamp[li] == _stamp ? sideZ[li] : origZ;
-                        double tol = 1e-14 * Math.Max(r, Math.Abs(curZ));
-                        if (!(val > curZ + tol)) return;
-                        sideStamp[li] = _stamp;
-                        sideZ[li] = val;
-                    }
-                    RecordMod(li);
-                    if (TouchesWindowInteriorEdge(_wMinI + ni, _wMinJ + nj))
-                        hitEdge = true;
-                    PushNodeCells(ni, nj);
-                }
-
-                for (int k = 0; k < seedCount; ++k) {
-                    int li = _queue[k];
-                    PushNodeCells(li % w, li / w);
-                }
-
-                int polls = 0;
-                while (qCount > 0 && !hitEdge) {
-                    if ((++polls & 1023) == 0 && _cancel()) { cancelled = true; return false; }
-                    int cIdx = _cellQueue[qHead];
-                    if (++qHead == cellCap) qHead = 0;
-                    qCount--;
-                    _cellInQ[cIdx] = 0;
-                    int ci = cIdx % cw;
-                    int cj = cIdx / cw;
-
-                    for (int tri = 0; tri < 2; ++tri) {
-                        int ri, rj, ui, uj, vi, vj;
-                        if (tri == 0) {
-                            ri = ci + 1; rj = cj; ui = ci; uj = cj; vi = ci + 1; vj = cj + 1;
-                        } else {
-                            ri = ci; rj = cj + 1; ui = ci + 1; uj = cj + 1; vi = ci; vj = cj;
-                        }
-                        int lR = ri + w * rj, lU = ui + w * uj, lV = vi + w * vj;
-                        bool aR = sideStamp[lR] == _stamp;
-                        bool aU = sideStamp[lU] == _stamp;
-                        bool aV = sideStamp[lV] == _stamp;
-                        if (!aR && !aU && !aV) continue;
-
-                        double oR = zArr[(_wMinI + ri) + nx * (_wMinJ + rj)];
-                        double oU = zArr[(_wMinI + ui) + nx * (_wMinJ + uj)];
-                        double oV = zArr[(_wMinI + vi) + nx * (_wMinJ + vj)];
-                        if (!HeightGrid.IsData(oR) || !HeightGrid.IsData(oU) || !HeightGrid.IsData(oV))
-                            continue;
-
-                        if (!(aR && aU && aV)) {
-                            double g0 = ScaledGrad(oR, oU, oV, out _);
-                            if (g0 > r) continue;
-                        }
-
-                        double zR = aR ? sideZ[lR] : oR;
-                        double zU = aU ? sideZ[lU] : oU;
-                        double zV = aV ? sideZ[lV] : oV;
-                        double g = ScaledGrad(zR, zU, zV, out _);
-                        if (g <= r) continue;
-
-                        bool pR = _padMask[lR] != 0;
-                        if (isCut) {
-                            if (!pR && (aU || aV))
-                                TryUpdate(ri, rj, oR, UpwindCutR(zU, zV, r));
-                            if (aR) {
-                                if (zU > zR) {
-                                    if (zV <= zR)
-                                        TryUpdate(ui, uj, oU, zR + r);
-                                    else if (zV - zR <= rc)
-                                        TryUpdate(ui, uj, oU, zR + ScaledSqrtDiff(r, zV - zR));
-                                    else
-                                        TryUpdate(ui, uj, oU, zR + rc);
-                                }
-                                if (zV > zR) {
-                                    if (zU <= zR)
-                                        TryUpdate(vi, vj, oV, zR + r);
-                                    else if (zU - zR <= rc)
-                                        TryUpdate(vi, vj, oV, zR + ScaledSqrtDiff(r, zU - zR));
-                                    else
-                                        TryUpdate(vi, vj, oV, zR + rc);
-                                }
-                            }
-                            if (aU && zV > zU + r) TryUpdate(vi, vj, oV, zU + r);
-                            if (aV && zU > zV + r) TryUpdate(ui, uj, oU, zV + r);
-                        } else {
-                            if (!pR && (aU || aV))
-                                TryUpdate(ri, rj, oR, UpwindFillR(zU, zV, r));
-                            if (aR) {
-                                if (zU < zR) {
-                                    if (zV >= zR)
-                                        TryUpdate(ui, uj, oU, zR - r);
-                                    else if (zR - zV <= rc)
-                                        TryUpdate(ui, uj, oU, zR - ScaledSqrtDiff(r, zR - zV));
-                                    else
-                                        TryUpdate(ui, uj, oU, zR - rc);
-                                }
-                                if (zV < zR) {
-                                    if (zU >= zR)
-                                        TryUpdate(vi, vj, oV, zR - r);
-                                    else if (zR - zU <= rc)
-                                        TryUpdate(vi, vj, oV, zR - ScaledSqrtDiff(r, zR - zU));
-                                    else
-                                        TryUpdate(vi, vj, oV, zR - rc);
-                                }
-                            }
-                            if (aU && zV < zU - r) TryUpdate(vi, vj, oV, zU - r);
-                            if (aV && zU < zV - r) TryUpdate(ui, uj, oU, zV - r);
-                        }
-                    }
-                }
-                hitWindowEdge = hitEdge;
-                return !hitEdge;
             }
 
             public EvalResult Evaluate(double h, bool captureMod)
@@ -1670,11 +1294,6 @@ namespace gs
                         }
                     }
 
-                    if (!hitWindowEdge) {
-                        RepairGentleDaylight(true, h, _rCut, _rcCut, _cutStamp, _cutZ, qTail, zArr, ref hitWindowEdge, out bool repCancel);
-                        if (repCancel) { res.Cancelled = true; return res; }
-                    }
-
                     if (hitWindowEdge) {
                         int curMargin = Math.Max(
                             Math.Max(_padMinI - _wMinI, _wMaxI - _padMaxI),
@@ -1723,11 +1342,6 @@ namespace gs
                                 }
                             }
                         }
-                    }
-
-                    if (!hitWindowEdge) {
-                        RepairGentleDaylight(false, h, _rFill, _rcFill, _fillStamp, _fillZ, qTail, zArr, ref hitWindowEdge, out bool repCancel);
-                        if (repCancel) { res.Cancelled = true; return res; }
                     }
 
                     if (hitWindowEdge) {

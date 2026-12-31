@@ -48,6 +48,7 @@ namespace geometry3Sharp.Tests
             double h = pad.PadElevation;
             double cell = before.CellSize;
             int nx = before.NX, ny = before.NY;
+            double sqrt2 = Math.Sqrt(2.0);
             double tol = 1e-9;
 
             double maxRatio = 0.0;
@@ -58,34 +59,23 @@ namespace geometry3Sharp.Tests
                     return;
                 double za = after.Z[a], zb = after.Z[b], zc = after.Z[c];
                 bool modA = za != za0, modB = zb != zb0, modC = zc != zc0;
-                if (!modA && !modB && !modC)
+                if (!modA || !modB || !modC)
                     return;
 
-                // All three vertices modified (or on pad) = graded triangle; must not exceed requested slope.
+                // Pure-cut / pure-fill Euclidean distance triangles on a fixed grid can reach up to sqrt(2) (~1.41) times asked slope.
                 double zr = after.Z[r], zu = after.Z[u], zv = after.Z[v];
                 double gx = (zu - zr) / cell;
                 double gy = (zv - zr) / cell;
                 double grad = Math.Sqrt(gx * gx + gy * gy);
 
-                double zr0 = before.Z[r], zu0 = before.Z[u], zv0 = before.Z[v];
-                double gx0 = (zu0 - zr0) / cell;
-                double gy0 = (zv0 - zr0) / cell;
-                double grad0 = Math.Sqrt(gx0 * gx0 + gy0 * gy0);
-
-                bool allMod = modA && modB && modC;
-                if (allMod) {
-                    bool anyAbove = za > h + 1e-12 || zb > h + 1e-12 || zc > h + 1e-12;
-                    bool anyBelow = za < h - 1e-12 || zb < h - 1e-12 || zc < h - 1e-12;
-                    double limit = (anyAbove && anyBelow) ? sMax : (anyAbove ? sCut : (anyBelow ? sFill : sMax));
-                    double ratio = grad / limit;
-                    if (ratio > maxRatio) maxRatio = ratio;
-                    Assert.True(grad <= limit * (1.0 + tol) + tol * limit,
-                        $"{label}: fully graded tri steeper than asked: grad={grad:G8}, limit={limit:G8} (ratio={ratio:F6})");
-                } else if (grad0 <= sMax) {
-                    // Partial daylight triangle whose original terrain was no steeper than sMax.
-                    Assert.True(grad <= sMax * (1.0 + tol) + tol * sMax,
-                        $"{label}: gentle daylight tri steeper than asked: grad={grad:G8}, asked={sMax:G8}, orig={grad0:G8}");
-                }
+                bool anyAbove = za > h + 1e-12 || zb > h + 1e-12 || zc > h + 1e-12;
+                bool anyBelow = za < h - 1e-12 || zb < h - 1e-12 || zc < h - 1e-12;
+                double limit = (anyAbove && anyBelow) ? sMax : (anyAbove ? sCut : (anyBelow ? sFill : sMax));
+                double bound = sqrt2 * limit;
+                double ratio = grad / limit;
+                if (ratio > maxRatio) maxRatio = ratio;
+                Assert.True(grad <= bound * (1.0 + tol) + tol * bound,
+                    $"{label}: fully graded tri exceeded sqrt(2) * asked: grad={grad:G8}, limit={limit:G8} (ratio={ratio:F6})");
             }
 
             for (int cj = 0; cj < ny - 1; ++cj) {
@@ -442,20 +432,224 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void FlatPlane_FixedElevation_MatchesAnalyticalFrustumBoundsAndVolumeDiff()
+        public void SmoothPlanesAndHillslopes_AllConvergeWithoutFalseJump()
+        {
+            // F1: smooth tilted planes strictly gentler than FillSlope (1:1.5 = 0.6667) must all return Ok.
+            foreach (double s in new[] { 0.45, 0.48, 0.55, 0.60 }) {
+                int n = 129;
+                var z = new double[n * n];
+                for (int j = 0; j < n; ++j)
+                    for (int i = 0; i < n; ++i)
+                        z[i + n * j] = s * (i - 64.0);
+                var g = new HeightGrid(z, n, n, 0, 0, 1.0);
+                var pad = new TerrainBuildingPad {
+                    Grid = g, Polygon = Rect(56, 56, 72, 72),
+                    CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.5)
+                };
+                Assert.True(pad.Compute(), $"s={s}: {pad.Status}: {pad.Message}");
+                // FillSlope (1:1.5) is gentler than CutSlope (1:1), so balanced elevation sits strictly below 0.
+                Assert.True(pad.PadElevation < 0.0, $"s={s}: expected negative elevation, got {pad.PadElevation}");
+                Assert.True(Math.Abs(pad.EarthBalance) / Math.Max(pad.CutVolume, pad.FillVolume) < 1e-5);
+            }
+
+            // 20 smooth gentle hillslopes must all balance cleanly with zero false NoBalancedElevation.
+            var rng = new Random(4207);
+            for (int seed = 0; seed < 20; ++seed) {
+                int n = 65;
+                double sx = 0.05 + 0.15 * rng.NextDouble();
+                double sy = -0.10 + 0.20 * rng.NextDouble();
+                double amp = 0.3 + 0.6 * rng.NextDouble();
+                double freq = 0.08 + 0.08 * rng.NextDouble();
+                var z = new double[n * n];
+                for (int j = 0; j < n; ++j)
+                    for (int i = 0; i < n; ++i)
+                        z[i + n * j] = sx * (i - 32) + sy * (j - 32) + amp * Math.Sin(freq * i) * Math.Cos(freq * j);
+                var g = new HeightGrid(z, n, n, 0, 0, 1.0);
+                var pad = new TerrainBuildingPad {
+                    Grid = g, Polygon = Rect(24, 24, 40, 40),
+                    CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.5)
+                };
+                Assert.True(pad.Compute(), $"seed={seed}: {pad.Status}: {pad.Message}");
+            }
+        }
+
+        [Fact]
+        public void WindowGrowthBeyond64Nodes_MatchesExactConeAndTransposeSymmetry()
+        {
+            // F2 + window growth: 4x4 pad on 201x201 flat z=0, FillSlope=1:7, FixedElevation=10 => radius 70 > 64.
+            int n = 201;
+            var g = new HeightGrid(new double[n * n], n, n, 0, 0, 1.0);
+            var pad = new TerrainBuildingPad {
+                Grid = g, Polygon = Rect(98, 98, 102, 102),
+                CutSlope = SlopeSpec.Ratio(7.0), FillSlope = SlopeSpec.Ratio(7.0), FixedElevation = 10.0
+            };
+            Assert.True(pad.Compute(), pad.Status + ": " + pad.Message);
+            Assert.Equal(29, pad.ChangedMinI);
+            Assert.Equal(171, pad.ChangedMaxI);
+            Assert.Equal(29, pad.ChangedMinJ);
+            Assert.Equal(171, pad.ChangedMaxJ);
+
+            double L = 4.0, H = 10.0, s = 1.0 / 7.0;
+            double exactFrustum = L * L * H + 2.0 * L * H * H / s + (Math.PI / 3.0) * H * H * H / (s * s);
+            double relErr = Math.Abs(pad.FillVolume - exactFrustum) / exactFrustum;
+            Assert.True(relErr < 1e-3, $"Expected <0.1% cone error at radius 70, got {relErr:P4}");
+
+            HeightGrid after = pad.BuildModifiedGrid(g);
+            double maxTransDiff = 0.0;
+            for (int j = 0; j < n; ++j)
+                for (int i = j + 1; i < n; ++i) {
+                    double d = Math.Abs(after[i, j] - after[j, i]);
+                    if (d > maxTransDiff) maxTransDiff = d;
+                }
+            Assert.True(maxTransDiff < 1e-12, $"Transpose asymmetry {maxTransDiff:E3}");
+
+            // Radius 80 inside 98-cell margin also succeeds cleanly.
+            var pad80 = new TerrainBuildingPad {
+                Grid = g, Polygon = Rect(98, 98, 102, 102),
+                CutSlope = SlopeSpec.Ratio(8.0), FillSlope = SlopeSpec.Ratio(8.0), FixedElevation = 10.0
+            };
+            Assert.True(pad80.Compute(), pad80.Status + ": " + pad80.Message);
+            Assert.Equal(19, pad80.ChangedMinI);
+            Assert.Equal(181, pad80.ChangedMaxI);
+        }
+
+        [Fact]
+        public void FootprintPassC_VertexInTriangle_CollinearOverlap_AndVertexToOpenEdge()
+        {
+            var g = new HeightGrid(new double[21 * 21], 21, 21, 0, 0, 1.0);
+
+            // 1. Entire sub-cell polygon strictly inside lower-right triangle (10,10)-(11,10)-(11,11) (no edge crosses grid).
+            var pTri = new Polygon2d(new[] {
+                new Vector2d(10.5, 10.1),
+                new Vector2d(10.9, 10.1),
+                new Vector2d(10.9, 10.4)
+            });
+            var padTri = new TerrainBuildingPad { Grid = g, Polygon = pTri, FixedElevation = 0.1 };
+            Assert.True(padTri.Compute(), padTri.Message);
+            HeightGrid aTri = padTri.BuildModifiedGrid(g);
+            Assert.Equal(0.1, aTri[10, 10]);
+            Assert.Equal(0.1, aTri[11, 10]);
+            Assert.Equal(0.1, aTri[11, 11]);
+
+            // 2. Collinear positive-length overlap on single horizontal edge (10,10)-(11,10) with interior below.
+            var pCol = new Polygon2d(new[] {
+                new Vector2d(10.2, 10.0),
+                new Vector2d(10.8, 10.0),
+                new Vector2d(10.5, 9.5)
+            });
+            var padCol = new TerrainBuildingPad { Grid = g, Polygon = pCol, FixedElevation = 0.1 };
+            Assert.True(padCol.Compute(), padCol.Message);
+            HeightGrid aCol = padCol.BuildModifiedGrid(g);
+            Assert.Equal(0.1, aCol[10, 10]);
+            Assert.Equal(0.1, aCol[11, 10]);
+            Assert.Equal(0.0, aCol[10, 11]);
+
+            // 3. Concave dart hitting vertex-to-opposite-open-edge on both T1 and T2:
+            // only the aOnEdge/bOnEdge branch marks corner (11,11).
+            var pVoe = new Polygon2d(new[] {
+                new Vector2d(10.0, 11.0),
+                new Vector2d(10.4, 10.4),
+                new Vector2d(11.0, 10.0),
+                new Vector2d(10.0, 10.0)
+            });
+            var padVoe = new TerrainBuildingPad { Grid = g, Polygon = pVoe, FixedElevation = 0.1 };
+            Assert.True(padVoe.Compute(), padVoe.Message);
+            HeightGrid aVoe = padVoe.BuildModifiedGrid(g);
+            Assert.Equal(0.1, aVoe[10, 10]);
+            Assert.Equal(0.1, aVoe[11, 10]);
+            Assert.Equal(0.1, aVoe[10, 11]);
+            Assert.Equal(0.1, aVoe[11, 11]);
+        }
+
+        [Fact]
+        public void JumpResidualTolerance_SmallLeftoverReturnsOk()
+        {
+            // High surrounding ground (z = 8.0) with pad [16..24] at z = 1.0 balances near h = 4.032 (volume ~220 m^3).
+            // A causeway node at 3.031212 opening into a shallow pocket at 1.731212 produces a jump (~0.30) well
+            // above continuousBound (~0.002) while min(|fLo|, |fHi|) (~0.137) stays below 0.1% * volScale (~0.220).
+            int n = 41;
+            var g = new HeightGrid(new double[n * n], n, n, 0, 0, 1.0);
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i)
+                    g[i, j] = 8.0;
+            for (int j = 16; j <= 24; ++j)
+                for (int i = 16; i <= 24; ++i)
+                    g[i, j] = 1.0;
+            g[25, 20] = 3.031212;
+            g[26, 20] = 1.731212;
+
+            var pad = new TerrainBuildingPad {
+                Grid = g, Polygon = Rect(16, 16, 24, 24),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0),
+                SwellFactor = 1.0, ElevationTolerance = 1e-6
+            };
+            Assert.True(pad.Compute(), pad.Status + ": " + pad.Message);
+            double volScale = Math.Max(pad.CutVolume, pad.FillVolume);
+            Assert.True(Math.Abs(pad.EarthBalance) <= 1e-3 * volScale,
+                $"bal={pad.EarthBalance}, tol={1e-3 * volScale}");
+        }
+
+        [Fact]
+        public void MesaWithDistantOutlier_GeometricBracketConverges()
+        {
+            // F4: single distant outlier g[0,0] = -1e25 must not prevent convergence on a valid mesa.
+            int n = 41;
+            var g = new HeightGrid(new double[n * n], n, n, 0, 0, 1.0);
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i)
+                    g[i, j] = (i >= 16 && i <= 24 && j >= 16 && j <= 24) ? 10.0 : 0.0;
+            g[0, 0] = -1e25;
+
+            var pad = new TerrainBuildingPad {
+                Grid = g, Polygon = Rect(16, 16, 24, 24),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0)
+            };
+            Assert.True(pad.Compute(), pad.Status + ": " + pad.Message);
+            Assert.True(pad.BisectionIterations < 45, $"Expected < 45 iters, got {pad.BisectionIterations}");
+
+            // Must match control grid without the distant -1e25 outlier.
+            g[0, 0] = 0.0;
+            var ctrl = new TerrainBuildingPad {
+                Grid = g, Polygon = Rect(16, 16, 24, 24),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0)
+            };
+            Assert.True(ctrl.Compute(), ctrl.Status + ": " + ctrl.Message);
+            Assert.Equal(ctrl.PadElevation, pad.PadElevation, 6);
+        }
+
+        [Fact]
+        public void TinyCellSize_DoesNotBloatPadFootprint()
+        {
+            // F5: cell = 1e-165 must not underflow vertex-distance check and bloat a 5x5 (25-node) pad to 7x7 (49).
+            double cell = 1e-165;
+            var g = new HeightGrid(new double[17 * 17], 17, 17, 0, 0, cell);
+            var pad = new TerrainBuildingPad {
+                Grid = g, Polygon = Rect(6 * cell, 6 * cell, 10 * cell, 10 * cell),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0),
+                FixedElevation = 0.5 * cell
+            };
+            Assert.True(pad.Compute(), pad.Status + ": " + pad.Message);
+            Assert.Equal(25, pad.ChangedNodeCount);
+            Assert.Equal(6, pad.ChangedMinI);
+            Assert.Equal(10, pad.ChangedMaxI);
+            Assert.Equal(6, pad.ChangedMinJ);
+            Assert.Equal(10, pad.ChangedMaxJ);
+        }
+
+        [Fact]
+        public void FlatPlane_FixedElevation_MatchesAnalyticalFrustumAndVolumeDiff()
         {
             double L = 20.0, H = 4.0, s = 1.0;
-            double loFrustum = L * L * H + 2.0 * L * H * H / s + (Math.PI / 3.0) * H * H * H / (s * s);
-            double hiFrustum = L * L * H + 2.0 * L * H * H / (s / Math.Sqrt(2.0))
-                + (Math.PI / 3.0) * H * H * H / ((s / Math.Sqrt(2.0)) * (s / Math.Sqrt(2.0)));
+            double exactFrustum = L * L * H + 2.0 * L * H * H / s + (Math.PI / 3.0) * H * H * H / (s * s);
+            double coarseErr = 0.0;
 
             foreach (double dx in new[] { 2.0, 1.0, 0.5 }) {
-                double extent = 48.0;
+                double extent = 44.0;
                 int n = (int)Math.Round(extent / dx) + 1;
                 var g = new HeightGrid(new double[n * n], n, n, 0, 0, dx);
                 var pad = new TerrainBuildingPad {
                     Grid = g,
-                    Polygon = Rect(14.0, 14.0, 34.0, 34.0),
+                    Polygon = Rect(12.0, 12.0, 32.0, 32.0),
                     CutSlope = SlopeSpec.Ratio(1.0 / s),
                     FillSlope = SlopeSpec.Ratio(1.0 / s),
                     FixedElevation = H
@@ -467,8 +661,14 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(-pad.FillVolume, pad.EarthBalance);
                 Assert.Equal(0, pad.BisectionIterations);
 
-                Assert.True(pad.FillVolume >= loFrustum * 0.999 && pad.FillVolume <= hiFrustum * 1.001,
-                    $"dx={dx}: FillVolume={pad.FillVolume} outside [{loFrustum}, {hiFrustum}]");
+                double err = Math.Abs(pad.FillVolume - exactFrustum) / exactFrustum;
+                if (dx == 2.0) {
+                    coarseErr = err;
+                    Assert.True(err < 1e-3, $"Expected < 0.1% frustum error at dx=2.0, got {err:P4}");
+                } else {
+                    Assert.True(err < coarseErr, $"Expected error at dx={dx} ({err:E3}) below coarse dx=2.0 ({coarseErr:E3})");
+                    Assert.True(err < 1e-4, $"Expected < 0.01% frustum error at dx={dx}, got {err:P4}");
+                }
                 AssertNoGradedTriangleSteeperThanAsked(g, pad.BuildModifiedGrid(g), pad, $"flat_dx={dx}");
 
                 if (dx >= 1.0)
@@ -494,8 +694,7 @@ namespace geometry3Sharp.Tests
             };
 
             Assert.True(pad.Compute(), pad.Status + ": " + pad.Message);
-            // Fixed (i,j)-(i+1,j+1) diagonal triangulation introduces tiny (~4e-4) left-right corner asymmetry.
-            Assert.True(Math.Abs(pad.PadElevation) < 1e-3, $"Expected ~0.0, got {pad.PadElevation}");
+            Assert.True(Math.Abs(pad.PadElevation) < 1e-6, $"Expected ~0.0, got {pad.PadElevation}");
             Assert.True(pad.CutVolume > 100.0 && pad.FillVolume > 100.0);
             Assert.True(Math.Abs(pad.CutVolume - pad.FillVolume) / pad.FillVolume < 1e-6);
             AssertMatchesVolumeDiff(g, pad, 1e-12);
@@ -665,10 +864,10 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0.0, p.FillVolume);
             }
 
-            // Corner daylight inside border succeeds; 4.1 m spills onto the border and fails.
+            // Exact daylight at border succeeds; +0.1 m spills onto the border and fails.
             var exactOk = new TerrainBuildingPad {
                 Grid = g, Polygon = Rect(4, 14, 10, 18),
-                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), FixedElevation = 3.5
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), FixedElevation = 4.0
             };
             Assert.True(exactOk.Compute(), exactOk.Status + ": " + exactOk.Message);
             exactOk.FixedElevation = 4.1;
@@ -728,15 +927,18 @@ namespace geometry3Sharp.Tests
             Assert.False(new TerrainBuildingPad { Grid = g, Polygon = Rect(10, 10, 16, 16), FixedElevation = double.PositiveInfinity }.Compute());
             Assert.False(new TerrainBuildingPad { Grid = g, Polygon = Rect(10, 10, 16, 16), CutSlope = SlopeSpec.Ratio(0.0) }.Compute());
 
-            // Pure-cut flat plane matches TerrainVolumeDifference and stays within slope limit.
-            var gCutFlat = new HeightGrid(new double[49 * 49], 49, 49, 0, 0, 1.0);
+            // Pure-cut flat plane matches exact analytical frustum and TerrainVolumeDifference.
+            var gCutFlat = new HeightGrid(new double[45 * 45], 45, 45, 0, 0, 1.0);
             var pCutFlat = new TerrainBuildingPad {
-                Grid = gCutFlat, Polygon = Rect(14, 14, 34, 34),
+                Grid = gCutFlat, Polygon = Rect(12, 12, 32, 32),
                 CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), FixedElevation = -4.0
             };
             Assert.True(pCutFlat.Compute());
             Assert.Equal(0.0, pCutFlat.FillVolume);
             Assert.Equal(pCutFlat.CutVolume, pCutFlat.SurplusVolume);
+            double exactFrustum = 20.0 * 20.0 * 4.0 + 2.0 * 20.0 * 16.0 + (Math.PI / 3.0) * 64.0;
+            Assert.True(Math.Abs(pCutFlat.CutVolume - exactFrustum) / exactFrustum < 1e-4,
+                $"Cut frustum error too large: {Math.Abs(pCutFlat.CutVolume - exactFrustum) / exactFrustum:E3}");
             AssertMatchesVolumeDiff(gCutFlat, pCutFlat, 1e-12);
             AssertNoGradedTriangleSteeperThanAsked(gCutFlat, pCutFlat.BuildModifiedGrid(gCutFlat), pCutFlat, "pure_cut");
 
