@@ -663,6 +663,7 @@ namespace g3
         // piece is output from it (its source is the stack's first triangle); boxes: coplanar_boxes
         // (#1047: a coplanar triangle whose box misses the piece's box cannot contain the piece's centroid, which lies in
         // the piece; the exact test and the centroid only where a box meets it, the same stack in the same order)
+        // keepNonRep false: the stack of a piece that is not output is dropped (null), but every candidate is still tested, so for closed inputs Counts["coplanar_tests"] is the same with and without RetainClassification (the CLI reports it)
         [MethodImpl(JitHints.Optimize)]
         bool coplanar_stack(int piece, ExactMeshArrangement.OutputTriangle ot, double[] boxes, out List<int> stack, bool keepNonRep = true)
         {
@@ -694,13 +695,11 @@ namespace g3
                     prev = ui;
                     ++sTests;
                     if (inside_coplanar(src, arr.Triangles[ui], ref sc)) {
-                        if (ui < ot.Source) {
-                            if (keepNonRep == false) {
-                                stack = null;
-                                System.Threading.Interlocked.Add(ref coplanarTests, sTests);
-                                return false;
-                            }
+                        if (ui < ot.Source)
                             sRep = false;
+                        if (sRep == false && keepNonRep == false) {
+                            stack = null;
+                            continue;
                         }
                         if (stack == null)
                             stack = new List<int>() { ot.Source };
@@ -735,13 +734,11 @@ namespace g3
                 if (inside_coplanar(src, arr.Triangles[ui], ref c)) {
                     if (CoverMesh != null && on_left_out_edge(ot, src, ui, ref c) == false)
                         continue;
-                    if (ui < ot.Source) {
-                        if (keepNonRep == false) {
-                            stack = null;
-                            System.Threading.Interlocked.Add(ref coplanarTests, tests);
-                            return false;
-                        }
+                    if (ui < ot.Source)
                         representative = false;
+                    if (representative == false && keepNonRep == false) {
+                        stack = null;
+                        continue;
                     }
                     if (stack == null)
                         stack = new List<int>() { ot.Source };
