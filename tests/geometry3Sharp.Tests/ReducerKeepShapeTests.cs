@@ -369,7 +369,7 @@ namespace geometry3Sharp.Tests
             foreach (string dir in new[] { "mesh", "mesh_ops", "demos/PrintPrep/src" })
                 foreach (string file in System.IO.Directory.GetFiles(System.IO.Path.Combine(root, dir), "*.cs", System.IO.SearchOption.AllDirectories)) {
                     string text = string.Join("\n", System.IO.File.ReadLines(file).Where(l => l.TrimStart().StartsWith("//") == false));
-                    foreach (System.Text.RegularExpressions.Match at in System.Text.RegularExpressions.Regex.Matches(text, @"new (Counting)?Reducer\(")) {
+                    foreach (System.Text.RegularExpressions.Match at in System.Text.RegularExpressions.Regex.Matches(text, @"new (g3\.)?(Counting)?Reducer\(")) {
                         ++seen;
                         string made = text.Substring(at.Index, text.IndexOf(';', at.Index) - at.Index);
                         if (made.Contains("KeepShape = false") == false && made.Contains("WithoutNormals()") == false && System.IO.Path.GetFileName(file) != "SolidOps.cs")
