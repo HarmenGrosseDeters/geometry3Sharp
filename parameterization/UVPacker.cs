@@ -79,6 +79,7 @@ namespace g3
             Mesh = mesh;
         }
 
+        internal static bool FAST = System.Environment.GetEnvironmentVariable("UVC_FASTPACK") == "1"; internal bool Serial;
         class Chart
         {
             public List<int> Verts = new List<int>();
@@ -122,15 +123,17 @@ namespace g3
             Vector2d[] outUV;
             Defects defects;
             while (true) {
+                var swP = System.Diagnostics.Stopwatch.StartNew(); if (FAST && !Serial && charts.Count > 64) System.Threading.Tasks.Parallel.ForEach(charts, c => prepare(c, uv)); else
                 foreach (Chart c in charts)
                     prepare(c, uv);
+                UVAtlasGenerator.tick("simple: prepare", swP); swP.Restart();
                 int packIterations;
                 if (!pack(charts, out pad, out side, out padded, out packIterations))
                     return Result = ParameterizationResult.Failure(ParameterizationStatus.InvalidMesh, "all charts have zero size");
-                iterations += packIterations;
+                iterations += packIterations; UVAtlasGenerator.tick("simple: place", swP); swP.Restart();
                 scale = 1.0 / side;
                 outUV = place(charts, pad, scale);
-                defects = ExactCheck ? roundingDefects(uv, outUV) : new Defects();
+                defects = ExactCheck ? roundingDefects(uv, outUV) : new Defects(); UVAtlasGenerator.tick("simple: checks", swP);
                 // a rotation by any other angle than a multiple of 90 degrees is rounded: vertices exactly on the
                 // line of another triangle's edge (T-junctions, collinear chains of a flat CAD face) can move to the
                 // wrong side, and the chart overlaps itself. Scaling and translating keep each coordinate's order,
@@ -543,6 +546,7 @@ namespace g3
                 area += (c.W + pad) * (c.H + pad);
                 minW = Math.Max(minW, (AllowRotation ? Math.Min(c.W, c.H) : c.W) + pad);
             }
+            if (FAST) return packBestFast(order, charts, area, minW, pad, grid);
             double s0 = Math.Max(Math.Sqrt(area), minW);
             double bestSide = double.PositiveInfinity;
             double bestW = s0;
@@ -577,6 +581,56 @@ namespace g3
             }
             skyline(order, bestW, pad, true);
             return bestSide;
+        }
+
+        double packBestFast(List<Chart> order, List<Chart> charts, double area, double minW, double pad, int grid)
+        {
+            const int steps = 24; double s0 = Math.Max(Math.Sqrt(area), minW); var Ws = new List<double>();
+            for (int k = 0; k <= steps; ++k) Ws.Add(s0 * (1 + 1.0 * k / steps));
+            if (grid > 1) {
+                int cols = Math.Min(grid, order.Count); double gridWMax = 0; for (int i = 0; i < cols; ++i) gridWMax += Math.Max(order[i].W, order[i].H) + pad; Ws.Add(gridWMax);
+                double[] widths = new double[order.Count]; for (int i = 0; i < order.Count; ++i) widths[i] = (AllowRotation ? Math.Min(order[i].W, order[i].H) : order[i].W) + pad;
+                Array.Sort(widths); double gridWMin = 0; for (int i = order.Count - cols; i < order.Count; ++i) gridWMin += widths[i]; if (gridWMin > 0 && gridWMin < gridWMax) Ws.Add(gridWMin);
+            }
+            int N = order.Count; var w = new double[N]; var h = new double[N]; for (int i = 0; i < N; ++i) { w[i] = order[i].W; h[i] = order[i].H; }
+            var span = new double[Ws.Count]; double known = double.PositiveInfinity; object lk = new object();
+            Action<int> one = k => { double lim = System.Threading.Volatile.Read(ref known); span[k] = skylineFast(w, h, Ws[k], pad, lim, null); if (span[k] < lim) lock (lk) if (span[k] < known) System.Threading.Volatile.Write(ref known, span[k]); };
+            if (!Serial && !gParallel.SerialOnThisThread && N > 64) System.Threading.Tasks.Parallel.For(0, Ws.Count, one); else for (int k = 0; k < Ws.Count; ++k) one(k);
+            double bestSide = double.PositiveInfinity, bestW = s0;
+            for (int k = 0; k < Ws.Count; ++k) if (span[k] + pad < bestSide) { bestSide = span[k] + pad; bestW = Ws[k]; }
+            skylineFast(w, h, bestW, pad, double.PositiveInfinity, order); return bestSide;
+        }
+        // as skyline; gives up (infinity) as soon as the used square is larger than one that is already known
+        double skylineFast(double[] cw, double[] ch, double W, double pad, double known, List<Chart> apply)
+        {
+            var sky = new Segment[64]; int n = 1; sky[0] = new Segment { X = 0, Y = 0, W = W }; double height = 0, usedW = 0, eps = 1e-12 * W, WM = W * (1 + 1e-12); var tmp = new Segment[64]; int rots = AllowRotation ? 2 : 1;
+            for (int q = 0; q < cw.Length; ++q) {
+                double bestTop = double.PositiveInfinity, bestX = 0; int bestI = -1; bool bestRot = false;
+                for (int rot = 0; rot < rots; ++rot) {
+                    double rw = (rot == 0 ? cw[q] : ch[q]) + pad, rh = (rot == 0 ? ch[q] : cw[q]) + pad;
+                    for (int i = 0; i < n; ++i) {
+                        double x = sky[i].X; if (x + rw > WM) break;
+                        if (sky[i].Y + rh > bestTop + eps) continue; // its top can only be higher
+                        double y = 0, end = x + rw - eps; for (int j = i; j < n && sky[j].X < end; ++j) y = Math.Max(y, sky[j].Y);
+                        double top = y + rh;
+                        if (top < bestTop - eps || (Math.Abs(top - bestTop) <= eps && x < bestX)) { bestTop = top; bestX = x; bestI = i; bestRot = rot == 1; if (apply != null) apply[q].Y = y; }
+                    }
+                }
+                if (bestI < 0) return double.PositiveInfinity;
+                double w = (bestRot ? ch[q] : cw[q]) + pad; if (apply != null) { apply[q].X = bestX; apply[q].Rotated = bestRot; }
+                height = Math.Max(height, bestTop); usedW = Math.Max(usedW, bestX + w); if (height > known || usedW > known) return double.PositiveInfinity;
+                double x0 = bestX, x1 = bestX + w; int from = Math.Max(0, bestI - 1), to = bestI, m = 0; while (to < n && sky[to].X < x1) ++to; // [from, to) changes, and sky[to] may be joined
+                bool ins = false; if (tmp.Length < to - from + 6) tmp = new Segment[2 * (to - from + 6)];
+                int last = Math.Min(n, to + 1);
+                for (int i = from; i < last; ++i) { Segment s = sky[i]; double a = s.X, b = s.X + s.W;
+                    if (b <= x0 || a >= x1) { if (a >= x1 && !ins) { tmp[m++] = new Segment { X = x0, Y = bestTop, W = w }; ins = true; } tmp[m++] = s; continue; }
+                    if (a < x0) tmp[m++] = new Segment { X = a, Y = s.Y, W = x0 - a }; if (!ins) { tmp[m++] = new Segment { X = x0, Y = bestTop, W = w }; ins = true; } if (b > x1) tmp[m++] = new Segment { X = x1, Y = s.Y, W = b - x1 }; }
+                if (!ins) tmp[m++] = new Segment { X = x0, Y = bestTop, W = w };
+                int o = 0; // joined in place
+                for (int i = 0; i < m; ++i) { if (tmp[i].W <= 0) continue; Segment s = tmp[i]; if (o > 0 && tmp[o - 1].Y == s.Y) { Segment l = tmp[o - 1]; l.W = s.X + s.W - l.X; tmp[o - 1] = l; } else tmp[o++] = s; }
+                int nn = from + o + (n - last); if (nn > sky.Length) Array.Resize(ref sky, 2 * nn); if (last < n && from + o != last) Array.Copy(sky, last, sky, from + o, n - last); Array.Copy(tmp, 0, sky, from, o); n = nn;
+            }
+            return Math.Max(usedW, height);
         }
 
         struct Segment { public double X, Y, W; }
