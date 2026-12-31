@@ -502,7 +502,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        void join_pieces(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, long[] edgeKeys, int[] edgeTri, int[] parent, List<long> joins)
+        void join_pieces(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative, bool keepNonRepStacks, long[] edgeKeys, int[] edgeTri, int[] parent, List<long> joins)
         {
             byte[] safeEdge = safeSurfaceEdges;
             int m = edgeKeys.Length;
@@ -538,6 +538,8 @@ namespace g3
                         if (s1 - s0 != 2)
                             continue;
                         int a = atEdge[s0], bb = atEdge[s0 + 1];
+                        if (keepNonRepStacks == false && (representative[a] == false || representative[bb] == false))
+                            continue;
                         if (same_stack(stack[a], stack[bb]) == false)
                             continue;
                         if (stack[a] == null) {

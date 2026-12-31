@@ -127,7 +127,8 @@ namespace g3
                     for (int i = walks[w]; i < walks[w + 1]; ++i)
                         walked[i] = true;
             }
-            gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(i, output[i], coplanarBoxes, out stack[i]); });
+            bool keepNonRepStacks = RecordStacks || RetainClassification || any_generalized();
+            gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(i, output[i], coplanarBoxes, out stack[i], keepNonRepStacks); });
             if (walked != null)
                 gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack));
             arr.ReleaseEdgeLines();       // (#1630: the edge planes are read by the walk only)
@@ -148,7 +149,7 @@ namespace g3
             // (L1: the pairs of pieces without stacks joined across an edge, the adjacency of the patches)
             List<long> joins = PerPatchOpenWinding && TracedOpenWinding == false && ExactWinding != null && any_generalized() ? new List<long>() : null;
             safeSurfaceEdges = TracedSurfaceCarry && TracedOpenWinding && arr.CulledCount == 0 && ExactWinding != null && any_generalized() ? new byte[3 * n] : null;
-            join_pieces(output, stack, edgeKeys, edgeTri, parent, joins);
+            join_pieces(output, stack, representative, keepNonRepStacks, edgeKeys, edgeTri, parent, joins);
             Func<int, int> find = (x) => find_root(parent, x);
 
             steps.LapMicroseconds("classification.patches");
@@ -635,7 +636,7 @@ namespace g3
         // (#1047: a coplanar triangle whose box misses the piece's box cannot contain the piece's centroid, which lies in
         // the piece; the exact test and the centroid only where a box meets it, the same stack in the same order)
         [MethodImpl(JitHints.Optimize)]
-        bool coplanar_stack(int piece, ExactMeshArrangement.OutputTriangle ot, double[] boxes, out List<int> stack)
+        bool coplanar_stack(int piece, ExactMeshArrangement.OutputTriangle ot, double[] boxes, out List<int> stack, bool keepNonRep = true)
         {
             stack = null;
             var src = arr.Triangles[ot.Source];
@@ -665,11 +666,17 @@ namespace g3
                     prev = ui;
                     ++sTests;
                     if (inside_coplanar(src, arr.Triangles[ui], ref sc)) {
+                        if (ui < ot.Source) {
+                            if (keepNonRep == false) {
+                                stack = null;
+                                System.Threading.Interlocked.Add(ref coplanarTests, sTests);
+                                return false;
+                            }
+                            sRep = false;
+                        }
                         if (stack == null)
                             stack = new List<int>() { ot.Source };
                         stack.Add(ui);
-                        if (ui < ot.Source)
-                            sRep = false;
                     }
                 }
                 System.Threading.Interlocked.Add(ref coplanarTests, sTests);
@@ -700,11 +707,17 @@ namespace g3
                 if (inside_coplanar(src, arr.Triangles[ui], ref c)) {
                     if (CoverMesh != null && on_left_out_edge(ot, src, ui, ref c) == false)
                         continue;
+                    if (ui < ot.Source) {
+                        if (keepNonRep == false) {
+                            stack = null;
+                            System.Threading.Interlocked.Add(ref coplanarTests, tests);
+                            return false;
+                        }
+                        representative = false;
+                    }
                     if (stack == null)
                         stack = new List<int>() { ot.Source };
                     stack.Add(ui);
-                    if (ui < ot.Source)
-                        representative = false;
                 }
             }
             System.Threading.Interlocked.Add(ref coplanarTests, tests);
@@ -780,7 +793,14 @@ namespace g3
                         open[key] = slot;
                 }
             }
-            representative[s] = coplanar_stack(s, output[s], boxes, out stack[s]);
+            bool keepNonRep = RecordStacks || RetainClassification || any_generalized();
+            List<int>[] walkStack = keepNonRep ? null : new List<int>[count];
+            List<int> seed;
+            representative[s] = coplanar_stack(s, output[s], boxes, out seed, true);
+            if (keepNonRep)
+                stack[s] = seed;
+            else
+                walkStack[0] = seed;
             var seen = new bool[count];
             var queue = new int[count];
             int head = 0, tail = 0;
@@ -796,7 +816,7 @@ namespace g3
                         continue;
                     seen[q] = true;
                     queue[tail++] = q;
-                    List<int> sp = stack[s + p];
+                    List<int> sp = keepNonRep ? stack[s + p] : walkStack[p];
                     int[] planes;
                     lines.TryGetValue(edgeKey[3 * p + k], out planes);
                     if (planes == null) {
@@ -807,7 +827,10 @@ namespace g3
                             for (int m = 0; m < sp.Count; ++m)
                                 copy.Add(sp[m]);
                         }
-                        stack[s + q] = copy;
+                        if (keepNonRep)
+                            stack[s + q] = copy;
+                        else
+                            walkStack[q] = copy;
                         representative[s + q] = representative[s + p];
                         continue;
                     }
@@ -840,7 +863,10 @@ namespace g3
                         }
                     }
                     if (size == 0) {
-                        stack[s + q] = null;
+                        if (keepNonRep)
+                            stack[s + q] = null;
+                        else
+                            walkStack[q] = null;
                         representative[s + q] = true;
                     }
                     else {
@@ -848,10 +874,18 @@ namespace g3
                         list.Add(source);
                         for (int m = 0; m < size; ++m)
                             list.Add(members[m]);
-                        stack[s + q] = list;
+                        if (keepNonRep)
+                            stack[s + q] = list;
+                        else
+                            walkStack[q] = list;
                         representative[s + q] = members[0] > source;
                     }
                 }
+            }
+            if (keepNonRep == false) {
+                for (int i = 0; i < count; ++i)
+                    if (representative[s + i])
+                        stack[s + i] = walkStack[i];
             }
             System.Threading.Interlocked.Add(ref coplanarTests, tests);
         }
