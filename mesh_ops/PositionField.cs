@@ -85,6 +85,9 @@ namespace gs
         /// </summary>
         public double[] RotationAngles;
 
+        /// <summary> internal: skip matching opposite-normal neighbors during coarsening (default false: bit-identical) </summary>
+        internal bool GuardOppositeNormals = false;
+
         /// <summary> vertices per parallel work item (the result does not depend on it; tests make it small) </summary>
         internal int ChunkSize = 512;
 
@@ -320,6 +323,7 @@ namespace gs
                     if (j <= i || f.Kind[j] == 2) continue;
                     if (f.Kind[i] != f.Kind[j]) continue;
                     if (f.Kind[i] == 1 && !f.AB[k]) continue;
+                    if (GuardOppositeNormals && f.Nrm[i].Dot(f.Nrm[j]) < 0.0) continue;
                     cand.Add(new EdgeKey { Len = (f.V[i] - f.V[j]).LengthSquared, I = i, J = j });
                 }
             }

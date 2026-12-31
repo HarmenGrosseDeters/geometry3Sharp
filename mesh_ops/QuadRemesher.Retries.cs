@@ -664,29 +664,67 @@ namespace gs
                 return true;
             }
 
-            if (second.Status == QuadRemeshStatus.Success && AcceptIfClean(second.Result))
-                return true;
-
-            if (!PureQuads && !Cancellation.IsCancellationRequested && second.Status != QuadRemeshStatus.Cancelled
-                && second.Positions != null && second.Positions.Success && second.Positions.TargetEdgeLength == TargetEdgeLength) {
+            bool TryExtractAndAccept(PositionField pf, DMesh3 pfMesh, double normalGuardDot)
+            {
                 var extSw = System.Diagnostics.Stopwatch.StartNew();
-                second.Mesh = second.Positions.Mesh ?? copy;
-                DPolyMesh guarded = second.Extract(second.Positions, normalGuardDot: 0.0);
-                if (guarded != null && guarded.FaceCount > 0) {
-                    string open = OpenReason(guarded);
+                second.Mesh = pfMesh;
+                second.Positions = pf;
+                DPolyMesh cand = second.Extract(pf, normalGuardDot);
+                if (cand != null && cand.FaceCount > 0) {
+                    string open = OpenReason(cand);
                     if (open != null && second.HoleFallback) {
-                        DPolyMesh filled = QuadHoleFill.TryClose(guarded, second.Mesh, second.MaxFaceSides, out int added);
+                        DPolyMesh filled = QuadHoleFill.TryClose(cand, pfMesh, second.MaxFaceSides, out int added);
                         if (filled != null) {
-                            guarded = filled;
+                            cand = filled;
                             open = null;
                             second.FallbackFaces = added;
                         }
                     }
                     second.ExtractSeconds += extSw.Elapsed.TotalSeconds;
-                    if (open == null && AcceptIfClean(guarded))
-                        return true;
-                } else {
-                    second.ExtractSeconds += extSw.Elapsed.TotalSeconds;
+                    return open == null && AcceptIfClean(cand);
+                }
+                second.ExtractSeconds += extSw.Elapsed.TotalSeconds;
+                return false;
+            }
+
+            if (second.Status == QuadRemeshStatus.Success && AcceptIfClean(second.Result))
+                return true;
+
+            if (!PureQuads && !Cancellation.IsCancellationRequested && second.Status != QuadRemeshStatus.Cancelled
+                && second.Positions != null && second.Positions.Success && second.Positions.TargetEdgeLength == TargetEdgeLength) {
+                PositionField basePf = second.Positions;
+                DMesh3 pfMesh = basePf.Mesh ?? copy;
+                if (TryExtractAndAccept(basePf, pfMesh, 0.0))
+                    return true;
+                if (!Cancellation.IsCancellationRequested && basePf.Field != null && basePf.Field.Success) {
+                    var pfSw = System.Diagnostics.Stopwatch.StartNew();
+                    var pfNg = new PositionField(pfMesh, basePf.Field) {
+                        TargetEdgeLength = TargetEdgeLength,
+                        Sweeps = Sweeps,
+                        Parallel = Parallel,
+                        CornerAngleDegrees = CornerAngleDegrees,
+                        MiddleRegularization = MiddleRegularization,
+                        PreserveCreases = second.PreserveCreases,
+                        CreaseAngleDegrees = second.CreaseAngleDegrees,
+                        SpacingFactors = basePf.SpacingFactors,
+                        RotationAngles = basePf.RotationAngles,
+                        ChunkSize = ChunkSize,
+                        GuardOppositeNormals = true,
+                        Cancellation = Cancellation
+                    };
+                    PositionFieldStatus pfStatus = pfNg.Compute();
+                    second.PositionSeconds += pfSw.Elapsed.TotalSeconds;
+                    if (Cancellation.IsCancellationRequested) {
+                        ResetResults();
+                        Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                        return false;
+                    }
+                    if (pfStatus == PositionFieldStatus.Success) {
+                        if (TryExtractAndAccept(pfNg, pfMesh, double.NegativeInfinity))
+                            return true;
+                        if (!Cancellation.IsCancellationRequested && TryExtractAndAccept(pfNg, pfMesh, 0.0))
+                            return true;
+                    }
                 }
             }
             return false;
