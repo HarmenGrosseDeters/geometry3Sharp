@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
         // The large block keeps the rounds local
         [Theory]
         [InlineData(0.1176739681827249, 0, 16)]         // (a slab along the axes: a round of finer cells, then the tips)
-        [InlineData(0.18479655465800154, 0, 32)]
+        [InlineData(0.18479655465800154, 0, 16)]
         [InlineData(0.2221590310205515, 86, 8)]         // (the wider round for the tips is the last one)
         public void AThinSheetFarFromTheRepair_StaysCounted(double slope, int degrees, int factor)
         {

@@ -744,10 +744,10 @@ namespace g3
                     }
                 }
                 int before = PointCount;
-                gParallel.ForRange(Triangles.Count, () => new PrepareScratch(this), (ti, scratch) => {
+                gParallel.ForRangeCapped(Triangles.Count, () => new PrepareScratch(this), (ti, scratch) => {
                     if (Cancellation.IsCancellationRequested == false)
                         prepare_triangle(ti, scratch);
-                });
+                }, TriLoopMaxChunk);
                 keyIndex = null;
                 clock.Lap("merge.crossings");
                 if (cancelled())
@@ -774,10 +774,10 @@ namespace g3
                 var constraints = new List<long>[Triangles.Count];
                 edgeLines = RecordEdgeLines ? new Dictionary<long, int[]>[Triangles.Count] : null;
                 // (a culled triangle has no pairs, so it is not split: it stays one piece, which the output leaves out)
-                gParallel.ForRange(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
+                gParallel.ForRangeCapped(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
                     if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
                         triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
-                });
+                }, TriLoopMaxChunk);
                 touchedPoints = null;
                 if (ReleaseTouchAfterTriangulation)
                     ReleaseTouchTables();
@@ -808,6 +808,10 @@ namespace g3
                 inCompute = prevInCompute;
             }
         }
+
+        // Upper bound on guided chunk size for the three Triangles.Count loops (prepare_triangle, predict_pieces, triangulate).
+        // Prevents early large blocks from pinning uneven neighbour work on one worker while keeping contention negligible (#4570).
+        const int TriLoopMaxChunk = 128;
 
         /// <summary>
         /// Release per-triangle touch tables (Segments, Points, Partners, Aliases) right after triangulation while keeping Coplanar.
@@ -964,10 +968,10 @@ namespace g3
             touchedPoints = new int[Triangles.Count][];
             var per = new int[Triangles.Count];
             // (cancelled: the triangles left are skipped, and the sum is partial; Compute then stops with Cancelled)
-            gParallel.ForRange(Triangles.Count, (ti) => {
+            gParallel.ForRangeCapped(Triangles.Count, (ti) => {
                 if (Cancellation.IsCancellationRequested == false)
                     per[ti] = predicted_pieces(ti);
-            });
+            }, TriLoopMaxChunk);
             long sum = 0;
             for (int ti = 0; ti < per.Length; ++ti)
                 sum += per[ti];

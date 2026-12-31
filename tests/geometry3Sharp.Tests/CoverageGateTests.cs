@@ -259,9 +259,8 @@ namespace geometry3Sharp.Tests
         public void MeshRobustRepair_ReductionToTheTargetNotCertified_KeepsTheSimplifiedWrap()
         {
             // ReduceToTarget gives null when its result is not clean or not certified within the distance (or on a cancel); Apply()
-            // then keeps the simplified wrap and says so. Forced here with a cancel flag that is up only while the reduction runs
-            // (after the simplification's phase ended, from the second query on: the first one is the check right after that phase,
-            // which a real cancel would take as the end of Apply(); the phase of the target ends with the reduction)
+            // then keeps the simplified wrap and says so. Forced here with the thread-static test switch so Apply()'s cancel latch
+            // is not tripped.
             Func<MeshRobustRepair> make = () => new MeshRobustRepair(FlatDisc()) { SolidifyResolution = 16, WrapRelativeAlpha = 40, WrapRelativeOffset = 400 };
             MeshRobustRepair untargeted = make();
             Assert.True(untargeted.Apply(), untargeted.ResultReason);
@@ -269,14 +268,16 @@ namespace geometry3Sharp.Tests
 
             MeshRobustRepair r = make();
             r.WrapTargetTriangles = 300;
-            int queriesInTargetPhase = 0;
-            r.CancelF = () => {
-                if (!r.PhaseMilliseconds.ContainsKey("wrap.simplify") || r.PhaseMilliseconds.ContainsKey("wrap.target")) return false;
-                return ++queriesInTargetPhase > 1;
-            };
-            Assert.True(r.Apply(), r.ResultReason);
+            bool ok;
+            MeshRobustRepair.ForceReduceToTargetNullOnThisThread = true;
+            try {
+                ok = r.Apply();
+            } finally {
+                MeshRobustRepair.ForceReduceToTargetNullOnThisThread = false;
+            }
+            Assert.True(ok, r.ResultReason);
             Assert.True(r.UsedAlphaWrap);
-            Assert.True(queriesInTargetPhase > 1);
+            Assert.True(r.PhaseMilliseconds.ContainsKey("wrap.target"));
             Assert.Equal(MeshRobustRepair.TargetLimitNotCertified, r.AlphaWrapTargetLimit);
             Assert.Equal(300, r.AlphaWrapTarget);
             // the simplified wrap is the result, unreduced: the very mesh of the run without a target
@@ -284,6 +285,28 @@ namespace geometry3Sharp.Tests
             Assert.Equal(r.Mesh.TriangleCount, r.AlphaWrapTargetReached);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
             Assert.Equal(AlphaWrapManifoldStepTests.Hash(untargeted.Mesh), AlphaWrapManifoldStepTests.Hash(r.Mesh));
+        }
+
+        [Fact]
+        public void MeshRobustRepair_SingleYesDuringReductionToTarget_Cancels()
+        {
+            // A single yes from CancelF while ReduceToTarget runs is remembered by Apply() and ends the repair as cancelled.
+            var r = new MeshRobustRepair(FlatDisc()) {
+                SolidifyResolution = 16,
+                WrapRelativeAlpha = 40,
+                WrapRelativeOffset = 400,
+                WrapTargetTriangles = 300
+            };
+            int queriesInTargetPhase = 0;
+            r.CancelF = () => {
+                if (!r.PhaseMilliseconds.ContainsKey("wrap.simplify") || r.PhaseMilliseconds.ContainsKey("wrap.target")) return false;
+                return ++queriesInTargetPhase == 2;
+            };
+            Assert.False(r.Apply());
+            Assert.Equal("cancelled", r.ResultReason);
+            Assert.False(r.CutShortByCancel);
+            Assert.True(queriesInTargetPhase >= 2);
+            Assert.True(r.PhaseMilliseconds.ContainsKey("wrap.target"));
         }
 
         // ---------------------------------------------------------------- mesh_ops/MeshRoundingRepair.cs

@@ -14,7 +14,7 @@ First try to open each part with a few **cones**: points where all the curvature
 
 ## The steps
 
-1. **Prepare.** Work on a copy scaled by a power of two; split bowtie vertices; find the connected components.
+1. **Prepare.** Work on a copy scaled by a power of two; split bowtie vertices and inconsistently wound interior edges (edges whose two triangles traverse the edge in the same direction, recorded as seams and counted in `InconsistentWindingEdges`); find the connected components.
 2. **Cones** (`Auto`, `Cones`). Solve for how much each vertex must stretch so that the surface becomes flat, make the worst vertex a cone, repeat until the stretch is small or 64 cones are placed (Ben-Chen et al. 2008; Springborn et al. 2008). Cut through the cones into one disc and flatten it. In `Auto` the attempt is kept only if it does not overlap itself and is within the distortion limits; it is abandoned early if 12 cones have not brought the stretch near.
 3. **Charts.** Grow regions from seed triangles by how much their normals agree, keeping them compact (Cohen-Steiner et al. 2004; Julius et al. 2005). Add seeds while a triangle turns more than 50 degrees from its chart.
 4. **Cut each chart into a disc.** A tree of shortest paths and a tree across the triangles leave exactly the loops that must be cut (Eppstein 2003; Erickson and Whittlesey 2005). Seams prefer sharp edges, where they show less.
