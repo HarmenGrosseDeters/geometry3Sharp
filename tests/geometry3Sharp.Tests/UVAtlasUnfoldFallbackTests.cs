@@ -84,40 +84,28 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ChartCannotBeFlattened_DeepCappedTube_UnfoldsOnlyFailedChart()
+        public void ChartCannotBeFlattened_ScaleJumpStrip_UnfoldsOnlyFailedChart()
         {
-            // PR #4747 pre-splits inconsistently wound edges (such as a Mobius twist seam), so test the
-            // flattening-failure path directly with a two-component mesh: a clean box plus a narrow,
-            // deep capped tube (all triangles non-degenerate and consistently wound) whose conformal
-            // map collapses the cap vertices in double precision (the same failure mode as 0317/0358).
+            // Two-component mesh: a clean box plus a 36-triangle non-degenerate strip scaling from 1e-10
+            // to 1e8 along one boundary loop. BFF, LSCM and SLIM all return SolverFailed and Tutte
+            // collapses the tiny boundary edges in double precision (1e8 + 1e-10 == 1e8), so
+            // makeInjective() returns null inside splitCharts (the exact same path hit by 0317/0358).
+            // Pack = false guarantees assemble()'s packed-float repair cannot mask this path.
             DMesh3 mesh = ScaledBox(1, 1, 1, 2);
-            int sides = 6;
-            int rings = 60;
-            double radius = 0.15;
-            double height = 12.0;
-            double cx = 4.0;
-            var ringVerts = new int[rings + 1, sides];
-            for (int r = 0; r <= rings; ++r) {
-                double y = height * r / rings;
-                for (int s = 0; s < sides; ++s) {
-                    double a = 2.0 * Math.PI * s / sides;
-                    ringVerts[r, s] = mesh.AppendVertex(new Vector3d(cx + radius * Math.Cos(a), y, radius * Math.Sin(a)));
-                }
-            }
-            for (int r = 0; r < rings; ++r) {
-                for (int s = 0; s < sides; ++s) {
-                    int s2 = (s + 1) % sides;
-                    mesh.AppendTriangle(ringVerts[r, s], ringVerts[r, s2], ringVerts[r + 1, s2]);
-                    mesh.AppendTriangle(ringVerts[r, s], ringVerts[r + 1, s2], ringVerts[r + 1, s]);
-                }
-            }
-            int apex = mesh.AppendVertex(new Vector3d(cx, height + 0.05, 0.0));
-            for (int s = 0; s < sides; ++s) {
-                int s2 = (s + 1) % sides;
-                mesh.AppendTriangle(ringVerts[rings, s], ringVerts[rings, s2], apex);
+            double s = 1e-10;
+            double ox = 10.0;
+            int a = mesh.AppendVertex(new Vector3d(ox, 0, 0));
+            int b = mesh.AppendVertex(new Vector3d(ox + s, 0, 0));
+            for (int k = 0; k < 18; ++k) {
+                double sNext = s * 10.0;
+                int c = mesh.AppendVertex(new Vector3d(ox, sNext, 0));
+                mesh.AppendTriangle(a, b, c);
+                int d = mesh.AppendVertex(new Vector3d(ox + sNext, sNext, 0));
+                mesh.AppendTriangle(b, d, c);
+                a = c; b = d; s = sNext;
             }
 
-            var atlas = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 2 };
+            var atlas = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 2, Pack = false };
             atlas.Compute();
             Assert.NotEqual(UVAtlasStatus.Failed, atlas.Status);
             Assert.NotNull(atlas.AtlasMesh);
