@@ -1,4 +1,4 @@
-name: UV PR 4744 80-model comparison (2map vs master vs xatlas)
+name: UV concept against xatlas (issue 4727, measurement only)
 
 on:
   workflow_dispatch:
@@ -13,69 +13,35 @@ env:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        shard: [thingi_a, thingi_b, web_a, web_b]
+        shard: ['thingi 6530 6800', 'thingi 6800 7100', 'web 1500 1600', 'web 1748 1800']
     steps:
-      - name: Check out PR 4744 bench branch
-        uses: actions/checkout@v4
-        with:
-          path: new_repo
-          persist-credentials: false
-
-      - name: Check out master (0f67354d)
-        uses: actions/checkout@v4
-        with:
-          ref: 0f67354d6880c4e84505420e344dda5a7f545768
-          path: master_repo
-          persist-credentials: false
-
-      - name: Set up .NET 10
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Build identical benchmark harness against master and PR 4744
+      - uses: actions/checkout@v4
+        with: { path: new_repo, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { ref: fb4c3d8737df4aac258df446ba42a7de9167c381, path: master_repo, persist-credentials: false }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '10.0.x' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Build
         run: |
-          cp new_repo/benchmarks/UVAtlasBenchmark/Program.cs master_repo/benchmarks/UVAtlasBenchmark/Program.cs
-          cp new_repo/benchmarks/UVAtlasBenchmark/UvQualityMeasures.cs master_repo/benchmarks/UVAtlasBenchmark/UvQualityMeasures.cs
-          cp new_repo/benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj master_repo/benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj
-          dotnet build master_repo/benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj -c Release -v q
-          dotnet build new_repo/benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj -c Release -v q
-
-      - name: Build xatlas (black box, pinned commit) and driver
+          pip install -q numpy
+          git -C new_repo log -1 --format=%H; git -C master_repo log -1 --format=%H
+          for f in Program.cs UvQualityMeasures.cs UVAtlasBenchmark.csproj; do cp new_repo/benchmarks/UVAtlasBenchmark/$f master_repo/benchmarks/UVAtlasBenchmark/; done
+          sed -i 's/ r\["ct"\] = UVAtlasGenerator.CT; r\["maperr"\] = gen.Error;//' master_repo/benchmarks/UVAtlasBenchmark/Program.cs
+          mkdir -p /tmp/b
+          dotnet build master_repo/benchmarks/UVAtlasBenchmark -c Release -v q -o /tmp/b/master
+          dotnet build new_repo/benchmarks/UVAtlasBenchmark -c Release -v q -o /tmp/b/exp
+          cp -r /tmp/b/exp /tmp/b/new
+          git clone -q https://github.com/jpcy/xatlas.git x && git -C x checkout -q f700c7790aaa030e794b52ba7791a05c085faf0c
+          S=$(find x -name xatlas.cpp -not -path '*/example*' | head -n 1)
+          g++ -std=c++17 -O2 -pthread -I "$(dirname "$S")" new_repo/benchmarks/UVAtlasBenchmark/xatlas/xatlas_driver.cpp "$S" -o /tmp/b/xatlas_driver
+      - name: Run ${{ matrix.shard }}
         run: |
-          git clone -q https://github.com/jpcy/xatlas.git "$RUNNER_TEMP/xatlas"
-          git -C "$RUNNER_TEMP/xatlas" checkout -q f700c7790aaa030e794b52ba7791a05c085faf0c
-          SRC=$(find "$RUNNER_TEMP/xatlas" -name xatlas.cpp -not -path '*/example*' | head -n 1)
-          test -n "$SRC"
-          g++ -std=c++17 -O2 -pthread -I "$(dirname "$SRC")" \
-            new_repo/benchmarks/UVAtlasBenchmark/xatlas/xatlas_driver.cpp "$SRC" -o "$RUNNER_TEMP/xatlas_driver"
-
-      - name: Run shard ${{ matrix.shard }}
-        working-directory: new_repo
-        run: |
-          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/data"
-          python3 benchmarks/UVAtlasBenchmark/run_2map_shard.py "${{ matrix.shard }}" \
-            "$GITHUB_WORKSPACE/master_repo/benchmarks/UVAtlasBenchmark/bin/Release/net10.0/UVAtlasBenchmark.dll" \
-            "$GITHUB_WORKSPACE/new_repo/benchmarks/UVAtlasBenchmark/bin/Release/net10.0/UVAtlasBenchmark.dll" \
-            "$RUNNER_TEMP/xatlas_driver" \
-            "$RUNNER_TEMP/data" \
-            "$RUNNER_TEMP/results/${{ matrix.shard }}.jsonl"
-          rm -rf "$RUNNER_TEMP/data"
-
-      - name: Upload JSONL metrics only (no meshes)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: uv4744-${{ matrix.shard }}
-          path: ${{ runner.temp }}/results/${{ matrix.shard }}.jsonl
-          if-no-files-found: warn
+          set -- ${{ matrix.shard }}
+          G3=$GITHUB_WORKSPACE/new_repo python3 new_repo/benchmarks/UVAtlasBenchmark/concept/shard.py $1 $2 $3 15 /tmp/out.jsonl

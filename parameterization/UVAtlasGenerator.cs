@@ -392,6 +392,7 @@ namespace g3
             foreach (int tid in work.TriangleIndices())
                 totalWorkArea += work.GetTriArea(tid);
 
+            if (CMode != null) return runConcept(components, totalWorkArea);
             if (Pack && UseTwoMapSelection && UseChartMerge && (Method == Methods.Auto || Method == Methods.Charts)) {
                 return runWithTwoMapSelection(components, localFrom, totalWorkArea);
             }

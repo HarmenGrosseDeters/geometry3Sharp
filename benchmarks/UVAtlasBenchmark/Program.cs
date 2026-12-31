@@ -181,6 +181,7 @@ static class Program
             gen.Compute();
             r["ms"] = sw.Elapsed.TotalMilliseconds;
             r["status"] = gen.Status.ToString();
+            r["ct"] = UVAtlasGenerator.CT; r["maperr"] = gen.Error;
             r["float_defects"] = gen.FloatRoundingDefects;
             r["padding"] = gen.Padding;
             r["charts"] = gen.ChartCount;
