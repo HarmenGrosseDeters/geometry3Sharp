@@ -282,9 +282,9 @@ namespace geometry3Sharp.Tests
         {
             // Tiny seed T0 (edge ~0.01 => cellH ~0.023), bridge T1 and fat large T2 (normal +Z, spans > 400
             // grid cells so T2 enters TriGrid.large and covers [0.05..0.45] x [0.05..0.35]).
-            // A tiny planar strip attached to (v0, v1) is hinged by 60 deg into plane P (cost = 0.5 > T1/T2 cost),
-            // so T1 and T2 are inserted into TriGrid.large first; the strip then stays coplanar in P and curves
-            // from (0,0) -> (0,-0.04) -> (0.25,-0.04) -> (0.25,+0.20) straight into the interior of T2.
+            // A tiny planar C-strip attached to (v0, v1) is hinged by 60 deg into plane P (cost = 0.5 > T1/T2 cost),
+            // so T1 and T2 are inserted into TriGrid.large first; the smooth non-twisting strip stays coplanar in P
+            // and curves from (0,0) -> (0,-0.06) -> (0.27,-0.06) -> (0.27,+0.21) strictly inside T2.
             var m = new DMesh3();
             int v0 = m.AppendVertex(new Vector3d(0.0, 0.0, 0.0));
             int v1 = m.AppendVertex(new Vector3d(0.01, 0.0, 0.0));
@@ -302,21 +302,26 @@ namespace geometry3Sharp.Tests
 
             double c60 = 0.5, s60 = Math.Sqrt(3.0) * 0.5;
             Func<double, double, Vector3d> inPlane = (x, s) => new Vector3d(x, -s * c60, s * s60);
-            int pA = v0, pB = v1; // edge on y = 0 from x=0 to x=0.01; strip leaves toward s > 0 (unfolds to v < 0)
-            (double x0, double s0, double x1, double s1)[] rungs = {
-                (0.0, 0.02, 0.01, 0.02),
-                (0.0, 0.04, 0.02, 0.04),
-                (0.06, 0.04, 0.06, 0.02),
-                (0.14, 0.04, 0.14, 0.02),
-                (0.24, 0.04, 0.26, 0.02),
-                (0.24, -0.02, 0.26, -0.02),
-                (0.24, -0.08, 0.26, -0.08),
-                (0.24, -0.14, 0.26, -0.14),
-                (0.24, -0.20, 0.26, -0.20),
-            };
-            foreach (var r in rungs) {
-                int nA = m.AppendVertex(inPlane(r.x0, r.s0));
-                int nB = m.AppendVertex(inPlane(r.x1, r.s1));
+            var left = new List<Vector2d> { new Vector2d(0.0, 0.0) };
+            var right = new List<Vector2d> { new Vector2d(0.01, 0.0) };
+            for (int i = 1; i <= 4; ++i) { left.Add(new Vector2d(0.0, 0.01 * i)); right.Add(new Vector2d(0.01, 0.01 * i)); }
+            for (int i = 1; i <= 6; ++i) {
+                double a = i * Math.PI / 12.0;
+                left.Add(new Vector2d(0.03 - 0.03 * Math.Cos(a), 0.04 + 0.03 * Math.Sin(a)));
+                right.Add(new Vector2d(0.03 - 0.02 * Math.Cos(a), 0.04 + 0.02 * Math.Sin(a)));
+            }
+            for (int i = 1; i <= 10; ++i) { double x = 0.03 + 0.022 * i; left.Add(new Vector2d(x, 0.07)); right.Add(new Vector2d(x, 0.06)); }
+            for (int i = 1; i <= 6; ++i) {
+                double a = i * Math.PI / 12.0;
+                left.Add(new Vector2d(0.25 + 0.03 * Math.Sin(a), 0.04 + 0.03 * Math.Cos(a)));
+                right.Add(new Vector2d(0.25 + 0.02 * Math.Sin(a), 0.04 + 0.02 * Math.Cos(a)));
+            }
+            for (int i = 1; i <= 25; ++i) { double s = 0.04 - 0.01 * i; left.Add(new Vector2d(0.28, s)); right.Add(new Vector2d(0.27, s)); }
+
+            int pA = v0, pB = v1;
+            for (int i = 1; i < left.Count; ++i) {
+                int nA = m.AppendVertex(inPlane(left[i].x, left[i].y));
+                int nB = m.AppendVertex(inPlane(right[i].x, right[i].y));
                 m.AppendTriangle(pA, nA, pB);
                 m.AppendTriangle(pB, nA, nB);
                 pA = nA; pB = nB;
@@ -529,6 +534,29 @@ namespace geometry3Sharp.Tests
                 Assert.Contains(atlas.FloatRoundingDefects.ToString(), atlas.Error);
                 Assert.Contains("rounding defect", atlas.Error);
             }
+
+            // PureOverlapNotch solo at Padding=0.08: repairing its 3 stored-float defects succeeds cleanly in
+            // double precision (frd -> 0, no padding regression) but drops coverage from 0.6921 to 0.2995
+            // (ratio 0.43 < 0.95), so the coverage gate alone rejects it and restores the original chart.
+            DMesh3 notch = PureOverlapNotch(0);
+            var notchBase = new UVAtlasGenerator(notch) { Method = UVAtlasGenerator.Methods.Charts, Padding = 0.08, MaxFloatRepairPasses = 0 };
+            Assert.True(notchBase.Compute(), notchBase.Status + ": " + notchBase.Error);
+            Assert.Equal(3, notchBase.FloatRoundingDefects);
+            Assert.False(notchBase.PaddingLowered);
+            double notchPreCov = notchBase.Coverage;
+
+            var notchAtlas = new UVAtlasGenerator(notch) { Method = UVAtlasGenerator.Methods.Charts, Padding = 0.08 };
+            Assert.True(notchAtlas.Compute(), notchAtlas.Status + ": " + notchAtlas.Error);
+            Assert.Equal(UVAtlasStatus.Success, notchAtlas.Status);
+            Assert.True(notchAtlas.RepairPasses > 0);
+            Assert.True(notchAtlas.Coverage >= UVAtlasGenerator.MinFloatRepairCoverageRatio * notchPreCov,
+                $"notch coverage dropped below 95%: {notchAtlas.Coverage:F4} < {0.95 * notchPreCov:F4}");
+            Assert.Equal(notchBase.ChartCount, notchAtlas.ChartCount);
+            Assert.Equal(0, notchAtlas.UnfoldedChartCount);
+            Assert.Equal(3, notchAtlas.FloatRoundingDefects);
+            Assert.NotNull(notchAtlas.Error);
+            Assert.Contains("3", notchAtlas.Error);
+            Assert.Contains("rounding defect", notchAtlas.Error);
         }
 
         [Fact]
@@ -539,19 +567,27 @@ namespace geometry3Sharp.Tests
             atlas1.Compute();
             Assert.Equal(1, atlas1.RepairPasses);
 
-            // On a mesh that repairs cleanly across passes, MaxFloatRepairPasses = 2 caps total passes.
-            var two = CubeWithCaps(4);
-            var second = CubeWithCaps(4);
-            foreach (int v in second.VertexIndices()) second.SetVertex(v, second.GetVertex(v) + new Vector3d(3, 0, 0));
-            MeshEditor.Append(two, second);
-            var atlas2 = new UVAtlasGenerator(two) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 64, MaxFloatRepairPasses = 2 };
-            atlas2.Compute();
-            Assert.True(atlas2.RepairPasses <= 2, $"expected <= 2 float repair passes, got {atlas2.RepairPasses}");
+            // 10 scaled PureOverlapNotch components at Padding=0.010 perform 3 accepted float-repair passes
+            // when uncapped (MaxFloatRepairPasses=5) but must stop at 2 under the default cap.
+            DMesh3 chain = PureOverlapNotch(0, 1.58e-10);
+            for (int i = 1; i < 10; ++i) {
+                double sc = 1.0 + 0.17 * i;
+                DMesh3 nm = PureOverlapNotch(0, 1.58e-10 * Math.Pow(10, i % 3));
+                foreach (int v in nm.VertexIndices()) nm.SetVertex(v, nm.GetVertex(v) * sc + new Vector3d(i * 4.0, 0, 0));
+                MeshEditor.Append(chain, nm);
+            }
+            var capped = new UVAtlasGenerator(chain) { Method = UVAtlasGenerator.Methods.Charts, Padding = 0.010 };
+            capped.Compute();
+            Assert.Equal(2, capped.RepairPasses);
+
+            var higher = new UVAtlasGenerator(chain) { Method = UVAtlasGenerator.Methods.Charts, Padding = 0.010, MaxFloatRepairPasses = 5 };
+            higher.Compute();
+            Assert.True(higher.RepairPasses >= 3, $"expected >= 3 passes with cap 5, got {higher.RepairPasses}");
         }
 
-        static DMesh3 PureOverlapNotch(double ox)
+        static DMesh3 PureOverlapNotch(double ox, double gap = 1.581208403879458E-10)
         {
-            double y0 = 0.4224079261638261, slope = -0.05039427845058696, xMid = 0.3347791351539917, gap = 1.581208403879458E-10;
+            double y0 = 0.4224079261638261, slope = -0.05039427845058696, xMid = 0.3347791351539917;
             var m = new DMesh3();
             int v0 = m.AppendVertex(new Vector3d(ox + 0, 0, 0));
             int v1 = m.AppendVertex(new Vector3d(ox + 1, 0, 0));
