@@ -645,6 +645,7 @@ namespace gs
                 }
             }
             var reducer = new CountingReducer(mesh) {
+                KeepShape = false,
                 PreventSelfIntersections = PreventSelfIntersections,
                 MaxDeviation = MaxDeviation,
                 MaxDeviationTwoSided = MaxDeviation > 0 && MaxDeviationTwoSided,

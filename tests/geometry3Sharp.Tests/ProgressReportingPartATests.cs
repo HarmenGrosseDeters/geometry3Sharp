@@ -185,7 +185,7 @@ namespace geometry3Sharp.Tests
             DMesh3 Reduce(ProgressCancel progress)
             {
                 DMesh3 m = new DMesh3(src);
-                new Reducer(m) { Progress = progress, CheckSelfIntersections = false }.ReduceToTriangleCount(120);     // (the check allocates in parallel)
+                new Reducer(m) { Progress = progress, CheckSelfIntersections = false, KeepShape = false }.ReduceToTriangleCount(120);     // (the checks allocate in parallel)
                 return m;
             }
             long rAllocNull = LeastBytes(() => mNull = Reduce(null));

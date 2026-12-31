@@ -172,8 +172,9 @@ g3cli simplify big.ply big_small.ply --max-error 1e-6 --partitioned --threads 4
 
 - `--partitioned` requires `--max-error` (squared distance) and reduces 8 fixed slabs in parallel deterministically across `--threads` (`used_partition: true`; falls back to serial with a warning below 20,000 triangles; boundaries stay near their place, but their vertices move).
 - From 500,000 triangles on, `--triangles`, `--ratio` and `--max-error` work on all cores, with the same result on any number of cores (`Reducer.PatchMode`).
+- **The shape comes before the count (`--keep-shape`, default true):** with `--triangles` and `--ratio`, a result that would be more than 2 % of the model's size off, or 5 % of its volume, gets more triangles instead, with a warning. `--keep-shape false` keeps to the count. `shape_check` says `Kept`, `KeptByRepeat`, `Lost` or `NotChecked`.
 - **Self-intersection check:** if the reduced mesh has more crossings than the input, the input is reduced again with the guard (`Reducer.CheckSelfIntersections`); `self_intersection_check` says `Clean`, `Repeated`, `CrossingsLeft` or `NotChecked`. Not with `--partitioned`.
-- **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above the `--triangles` or `--ratio` target, or a point of one mesh is found more than 2 % of the model's size away from the other, `warnings` says so (exit code unchanged, 0).
+- **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above the `--triangles` or `--ratio` target, or it has lost its shape (2 % of the model's size, 5 % of a closed volume), `warnings` says so (exit code unchanged, 0).
 
 ---
 

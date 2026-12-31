@@ -82,7 +82,7 @@ namespace geometry3Sharp.Tests
 
         static Reducer Reduce(DMesh3 m, MeshConstraints cons, double share, bool old = false)
         {
-            var r = new Reducer(m) { CostConstrainedPoint = !old };
+            var r = new Reducer(m) { CostConstrainedPoint = !old, KeepShape = false };
             if (cons != null)
                 r.SetExternalConstraints(cons);
             r.ReduceToTriangleCount((int)(share * m.TriangleCount));

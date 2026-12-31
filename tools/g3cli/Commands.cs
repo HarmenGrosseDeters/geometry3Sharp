@@ -1188,6 +1188,7 @@ namespace g3cli
             c.Params.Add(new Param("edge_length", ParamType.Number, "collapse edges shorter than this"));
             c.Params.Add(new Param("preserve_boundary", ParamType.Boolean, "keep the shape of boundary loops") { Default = true });
             c.Params.Add(new Param("crease_angle", ParamType.Number, "keep edges whose dihedral angle exceeds this (degrees, 0 = off)") { Default = 0.0 });
+            c.Params.Add(new Param("keep_shape", ParamType.Boolean, "triangles, ratio: the shape comes before the count, and the result has more triangles, with a warning, if the count is too small for it; false: the count comes first") { Default = true });
             c.Params.Add(new Param("partitioned", ParamType.Boolean, "use PartitionedReducer: the mesh is cut into 8 slabs that are reduced in parallel and then stitched; the result is deterministic and independent of 'threads', but not the result of one serial run. Needs the target max_error; boundaries stay near their place, but their vertices are not kept, and normals, colours, UVs and groups are dropped. Meshes below 20000 triangles run serially") { Default = false });
             c.Params.Add(new Param("threads", ParamType.Integer, "partitioned: threads for the slabs (0 = platform default, 1 = serial); never changes the result") { Default = 0 });
             c.Params.Add(Deviation());
@@ -1212,6 +1213,7 @@ namespace g3cli
                 var r = new Reducer(mesh) {
                     PreserveBoundaryShape = args.Bool("preserve_boundary"),
                     FeatureAngle = Math.Max(0, args.Number("crease_angle")),
+                    KeepShape = args.Bool("keep_shape"),
                 };
                 bool usedPartition = false;
                 if (partitioned) {
@@ -1269,8 +1271,9 @@ namespace g3cli
                 else {
                     o["self_intersection_check"] = r.CheckStatus.ToString();     // (Repeated: reduced again with the guard)
                     o["largest_error_estimate"] = r.LargestErrorEstimate;
-                    if (SimplifiedShape.Warning(input, mesh) is string lost)
-                        warnings.Add(lost);
+                    if (SolidOps.ShapeHint(r, input, mesh) is string hint)
+                        warnings.Add(hint);
+                    o["shape_check"] = r.ShapeStatus.ToString();     // (KeptByRepeat: reduced again with a limit on the distance)
                 }
                 if (args.Bool("deviation"))
                     o["hausdorff"] = Hausdorff(input, mesh);
