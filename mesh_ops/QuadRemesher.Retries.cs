@@ -590,6 +590,92 @@ namespace gs
             return null;
         }
 
+        /// <summary> True if mesh has at least one interior edge whose incident triangle normals meet at more than angleDegrees. </summary>
+        internal static bool HasCreaseEdge(DMesh3 mesh, double angleDegrees)
+        {
+            double cosThresh = CoreMath.Cos(angleDegrees * Math.PI / 180.0);
+            foreach (int eid in mesh.EdgeIndices()) {
+                Index4i ei = mesh.GetEdge(eid);
+                if (ei.d < 0) continue;
+                Vector3d n0 = mesh.GetTriNormal(ei.c), n1 = mesh.GetTriNormal(ei.d);
+                if (n0.LengthSquared > 0 && n1.LengthSquared > 0 && n0.Dot(n1) < cosThresh)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Failure-only fallback on closed inputs whose default run did not produce a clean result: builds one feature-preserving
+        /// wall-keeping remeshed copy (45 deg) and runs once with AlignCreases = true at the exact requested TargetEdgeLength.
+        /// Accepted only if closed, topology-exact, covering enough area, and clean (NotCleanReason == null).
+        /// </summary>
+        bool TryCreaseAlignedCopyClean()
+        {
+            const double CreaseAngle = 45.0;
+            if (Cancellation.IsCancellationRequested) return false;
+            if (!RemeshedCopyKeepsWalls || !RetryNotClean || ResultCheck == QuadResultCheckMode.Off || !ClosedOutputGuard || Field != null || Frames != null || Mesh == null || !Mesh.IsClosed()) return false;
+            if (AlignCreases || PreserveCreases) return false;
+            if (Status == QuadRemeshStatus.Success && NotCleanReason == null) return false;
+            if (PureQuads && PureQuadStatus == PureQuadStatus.Success) return false;
+            if (!HasCreaseEdge(Mesh, CreaseAngle)) return false;
+
+            progressReporter?.BeginStage("retry_crease_copy", 0);
+            if (Cancellation.IsCancellationRequested) return false;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            DMesh3 copy = RemeshedCopy(Mesh, 0.5 * TargetEdgeLength, CreaseAngle, keepWalls: true, parallel: Parallel, cancel: default(CancellationToken), userCancel: Cancellation);
+            double copySec = sw.Elapsed.TotalSeconds;
+            if (copy == null || Cancellation.IsCancellationRequested) return false;
+
+            QuadResultCheckMode ownCheck = ResultCheck;
+            bool ownRetryNotClean = RetryNotClean;
+            double ownMaxDist = MaxResultDistance;
+            Func<Vector3d, double> ownSize = SizeFunction;
+
+            var second = (QuadRemesher)MemberwiseClone();
+            second.Mesh = copy;
+            second.AlignCreases = true;
+            second.CreaseAngleDegrees = CreaseAngle;
+            second.RemeshRetry = false;
+            second.RetryFinerScales = false;
+            second.RetryAdaptedEdge = false;
+            second.RetryAlignCreases = false;
+            second.RetryNotClean = false;
+            second.ResultCheck = QuadResultCheckMode.Off;
+            second.Progress = null;
+            second.progressReporter = null;
+            second.shared = null;
+            second.sharedScale = double.NaN;
+            second.wallRunsTaken = null;
+            second.RemeshedCopyProbe = null;
+            second.RemeshedRunProbe = null;
+            second.RemeshedCopyAngleProbe = null;
+            second.ComputeCore();
+            if (second.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) {
+                ResetResults();
+                Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                return false;
+            }
+            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, Mesh, OpenReason(second.Result)) != null)
+                return false;
+
+            second.Mesh = Mesh;
+            second.ResultCheck = ownCheck;
+            second.MaxResultDistance = ownMaxDist;
+            second.MeasureResult();
+            if (second.NotCleanReason != null) return false;
+            if (PureQuads && PureQuadStatus == PureQuadStatus.Success && second.PureQuadStatus != PureQuadStatus.Success) return false;
+
+            Adopt(second, Mesh, copySec);
+            ResultCheck = ownCheck;
+            RetryNotClean = ownRetryNotClean;
+            MaxResultDistance = ownMaxDist;
+            SizeFunction = ownSize;
+            RemeshedRun = true;
+            Status = QuadRemeshStatus.Success;
+            Error = null;
+            return true;
+        }
+
         /// <summary>
         /// A closed manifold copy of the mesh remeshed to isotropic triangles of edge length maxEdge (Remesher, 20 passes, smoothing 0.5, normal
         /// flips prevented, projected onto the input: the input the stage 2 gates always had), or null if the mesh is not closed, the copy would

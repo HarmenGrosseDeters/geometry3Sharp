@@ -410,36 +410,50 @@ namespace gs
             if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             CheckOwnResult();
             if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
-            if (!RemeshedCopyKeepsWalls || ResultCheck == QuadResultCheckMode.Off || wallRunsTaken == null || wallRunsTaken[0] == 0) return Status;
-            bool clean = Status == QuadRemeshStatus.Success && NotCleanReason == null, pure = !PureQuads || PureQuadStatus == PureQuadStatus.Success;
-            if (clean && pure) return Status;
-            // (RemeshedCopyKeepsWalls: a run on the copy that keeps walls was taken, but the end is not clean, or not of quads only as asked for: the whole run without
-            // the option decides. So with the option the result is clean, or nearer to the input than the one without it, or the one without it; and quads only if that one is)
-            progressReporter?.BeginStage("retry_plain", 0);
-            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
-            var plain = (QuadRemesher)MemberwiseClone();
-            plain.Progress = null;
-            plain.progressReporter = null;
-            plain.RemeshedCopyKeepsWalls = false;
-            try {
-                plain.ComputeCore();
-                if (plain.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
-                plain.CheckOwnResult();
-                if (plain.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
-            } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
-                ResetResults();
-                return Fail(QuadRemeshStatus.Cancelled, "cancelled");
-            } catch {
-                ResetResults();   // (no result after a throw, #1786)
-                throw;
+            if (RemeshedCopyKeepsWalls && ResultCheck != QuadResultCheckMode.Off && wallRunsTaken != null && wallRunsTaken[0] != 0) {
+                bool clean = Status == QuadRemeshStatus.Success && NotCleanReason == null, pure = !PureQuads || PureQuadStatus == PureQuadStatus.Success;
+                if (!(clean && pure)) {
+                    // (RemeshedCopyKeepsWalls: a run on the copy that keeps walls was taken, but the end is not clean, or not of quads only as asked for: the whole run without
+                    // the option decides. So with the option the result is clean, or nearer to the input than the one without it, or the one without it; and quads only if that one is)
+                    progressReporter?.BeginStage("retry_plain", 0);
+                    if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                    var plain = (QuadRemesher)MemberwiseClone();
+                    plain.Progress = null;
+                    plain.progressReporter = null;
+                    plain.RemeshedCopyKeepsWalls = false;
+                    try {
+                        plain.ComputeCore();
+                        if (plain.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                        plain.CheckOwnResult();
+                        if (plain.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                    } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
+                        ResetResults();
+                        return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                    } catch {
+                        ResetResults();   // (no result after a throw, #1786)
+                        throw;
+                    }
+                    bool plainSuccess = plain.Status == QuadRemeshStatus.Success;
+                    bool losesQuads = !pure && plainSuccess && plain.PureQuadStatus == PureQuadStatus.Success;   // (a mesh of quads only is not given up)
+                    bool keep = Status == QuadRemeshStatus.Success && !losesQuads && (clean || plainSuccess && !folded && ResultDistance < plain.ResultDistance);
+                    if (!keep) {
+                        Adopt(plain, Mesh, plain.RefinementSeconds);
+                    } else {
+                        FieldSeconds += plain.FieldSeconds; PositionSeconds += plain.PositionSeconds; ExtractSeconds += plain.ExtractSeconds; RefinementSeconds += plain.RefinementSeconds;
+                    }
+                }
             }
-            bool plainSuccess = plain.Status == QuadRemeshStatus.Success;
-            bool losesQuads = !pure && plainSuccess && plain.PureQuadStatus == PureQuadStatus.Success;   // (a mesh of quads only is not given up)
-            bool keep = Status == QuadRemeshStatus.Success && !losesQuads && (clean || plainSuccess && !folded && ResultDistance < plain.ResultDistance);
-            if (!keep) {
-                Adopt(plain, Mesh, plain.RefinementSeconds);
-            } else {
-                FieldSeconds += plain.FieldSeconds; PositionSeconds += plain.PositionSeconds; ExtractSeconds += plain.ExtractSeconds; RefinementSeconds += plain.RefinementSeconds;
+            if (!(Status == QuadRemeshStatus.Success && NotCleanReason == null)) {
+                try {
+                    TryCreaseAlignedCopyClean();
+                    if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
+                    ResetResults();
+                    return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                } catch {
+                    ResetResults();   // (no result after a throw, #1786)
+                    throw;
+                }
             }
             return Status;
         }
