@@ -23,16 +23,23 @@ namespace gs
             limit = false;
             if (kind.Length == 0) return true;
             // (na, nb, nc: the primitive nearest to each corner, found once per vertex, -1: not yet)
-            if (na < 0) nearest_primitive(a, ref na);
-            if (nb < 0) nearest_primitive(b, ref nb);
-            if (nc < 0) nearest_primitive(c, ref nc);
-            int ia = na, ib = nb, ic = nc;
+            int ia = corner_primitive(a, ref na), ib = corner_primitive(b, ref nb), ic = corner_primitive(c, ref nc);
             if (within_of_primitive(ia, a, b, c, d) || (ib != ia && within_of_primitive(ib, a, b, c, d)) || (ic != ia && ic != ib && within_of_primitive(ic, a, b, c, d))) return false;
             int hint = ia, work = 0;
             if (nearest_primitive((a + b + c) / 3.0, ref hint) > d) return true;
             if (hint != ia && hint != ib && hint != ic && within_of_primitive(hint, a, b, c, d)) return false;
             double da = closest_on_primitive(ia, a).Distance(a), db = closest_on_primitive(ib, b).Distance(b), dc = closest_on_primitive(ic, c).Distance(c);
             return reaches_beyond(a, b, c, da, db, dc, ia, ib, ic, d, ref work, ref limit);
+        }
+        // known is shared by the threads: read once, and written once with the final value. (The search must not run on known itself:
+        // another thread would take a best-so-far for the nearest primitive.)
+        int corner_primitive(Vector3d p, ref int known)
+        {
+            int i = System.Threading.Volatile.Read(ref known);
+            if (i >= 0) return i;
+            nearest_primitive(p, ref i);
+            System.Threading.Volatile.Write(ref known, i);
+            return i;
         }
         bool reaches_beyond(Vector3d a, Vector3d b, Vector3d c, double da, double db, double dc, int ia, int ib, int ic, double d, ref int work, ref bool limit)
         {

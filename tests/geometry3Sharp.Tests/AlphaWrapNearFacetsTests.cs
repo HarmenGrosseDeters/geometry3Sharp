@@ -13,9 +13,9 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class AlphaWrapNearFacetsTests
     {
-        static MeshAlphaWrap Wrap(DMesh3 input, double alpha, double offset, bool near, int threads = 0, double angle = 0)
+        static MeshAlphaWrap Wrap(DMesh3 input, double alpha, double offset, bool near, int threads = 0)
         {
-            var w = new MeshAlphaWrap(input) { Alpha = alpha, Offset = offset, SkipNearFacets = near, RefineMinAngleDegrees = near ? angle : 15, MaxThreads = threads };
+            var w = new MeshAlphaWrap(input) { Alpha = alpha, Offset = offset, SkipNearFacets = near, MaxThreads = threads };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
             return w;
@@ -106,6 +106,7 @@ namespace geometry3Sharp.Tests
                         tree.FindNearestTriangle(p, out double sq);
                         double d = Math.Sqrt(sq);
                         Assert.True(d <= reach * (1 + 1e-9), $"a point of the wrap is {d / w.UsedAlpha} alpha from the input");
+                        Assert.True(d <= w.ResultDistanceBound * (1 + 1e-9), $"a point of the wrap is {d} from the input, the bound is {w.ResultDistanceBound}");
                     }
             }
         }
@@ -118,7 +119,7 @@ namespace geometry3Sharp.Tests
         public void Soups_NoBridgeOverAGap(int seed)
         {
             DMesh3 m = AlphaWrapTests.RandomSoup(seed);
-            MeshAlphaWrap w = Wrap(m, 0.02, 0.002, true, 0, 15);
+            MeshAlphaWrap w = Wrap(m, 0.02, 0.002, true);
             Assert.True(Count(w, "near_full_rule_rounds") > 0);
             AlphaWrapTests.CheckWrap(w, AlphaWrapTests.Vertices(m));
             AssertNoPlaceOutOfReach(m, w);
@@ -189,12 +190,28 @@ namespace geometry3Sharp.Tests
             DMesh3 pinched = AlphaWrapTests.RandomSoup(28), small = new DMesh3();
             small.AppendTriangle(small.AppendVertex(new Vector3d(0, 0, 0)), small.AppendVertex(new Vector3d(1, 0, 0)), small.AppendVertex(new Vector3d(0, 1, 0.1)));
             foreach (DMesh3 next in new[] { m, small }) {
-                var used = Wrap(pinched, 0.02, 0.002, true, 0, 15);
+                var used = Wrap(pinched, 0.02, 0.002, true);
                 Assert.True(Count(used, "near_full_rule_rounds") > 0);
                 used.Mesh = next;
                 Assert.True(used.Compute(), used.Error);
-                Assert.Equal("", Invariance.Difference(Wrap(next, 0.02, 0.002, true, 0, 15).Result, used.Result));
+                Assert.Equal("", Invariance.Difference(Wrap(next, 0.02, 0.002, true).Result, used.Result));
             }
+        }
+
+        // many input triangles in reach of each vertex: the search for its nearest one takes long, so threads meet in it. (A search that
+        // ran on the shared entry itself gave another wrap in most runs on real files, never on the soups above)
+        [Fact]
+        public void ThreadsMeetInOneVertex_SameWrap()
+        {
+            var gen = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 45 };
+            DMesh3 m = gen.Generate().MakeDMesh();
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                m.SetVertex(v, p * (1 + 0.1 * Math.Sin(5 * p.x) * Math.Sin(6 * p.y) * Math.Sin(7 * p.z)));
+            }
+            DMesh3 one = Wrap(m, 0.05, 0.002, true, 1).Result;
+            for (int k = 0; k < 3; ++k)
+                Assert.Equal("", Invariance.Difference(one, Wrap(m, 0.05, 0.002, true, 4).Result));
         }
 
         [Theory]
@@ -213,15 +230,69 @@ namespace geometry3Sharp.Tests
         }
 
         // an offset of about alpha or more: a near facet could be one the ball goes through, so the option does nothing
-        [Fact]
-        public void LargeOffset_SameAsWithout()
+        // alpha not well above the offset: the option has no effect. (A ball of radius alpha would then pass facets within two offsets of the
+        // input everywhere: at alpha = offset / 2 a prototype without this limit closed 39 of 40 passages)
+        [Theory]
+        [InlineData(0.1, 0.05)]
+        [InlineData(0.05, 0.05)]
+        [InlineData(0.05, 0.1)]
+        public void AlphaNearOrBelowTheOffset_SameAsWithout(double alpha, double offset)
         {
             DMesh3 m = AlphaWrapTests.RandomSoup(3);
-            var a = new MeshAlphaWrap(m) { Alpha = 0.1, Offset = 0.05, SkipNearFacets = false };
-            var b = new MeshAlphaWrap(m) { Alpha = 0.1, Offset = 0.05, SkipNearFacets = true };
-            Assert.True(a.Compute() && b.Compute());
+            MeshAlphaWrap a = Wrap(m, alpha, offset, false), b = Wrap(m, alpha, offset, true);
             Assert.Equal(0, Count(b, "gates_near"));
-            Assert.Equal(a.Result.TriangleCount, b.Result.TriangleCount);
+            Assert.Equal("", Invariance.Difference(a.Result, b.Result));
+        }
+
+        // the bound of the class: large triangles near the input don't raise it
+        [Fact]
+        public void ResultDistanceBound_IsNotRaisedByLargeNearTriangles()
+        {
+            double[] widths = { 1, 5 };
+            DMesh3 m = Slotted(widths);
+            MeshAlphaWrap w = Wrap(m, 2, 0.07, true);
+            Assert.True(w.Result.TriangleIndices().Max(t => { Index3i v = w.Result.GetTriangle(t);
+                return MeshAlphaWrap.EnclosingRadius(w.Result.GetVertex(v.a), w.Result.GetVertex(v.b), w.Result.GetVertex(v.c)); }) > 4);
+            AssertNoPlaceOutOfReach(m, w);
+            Assert.True(w.ResultDistanceBound <= 1.1 * (2 + 0.07), $"bound {w.ResultDistanceBound}");
+        }
+
+        // FitToInput: without the check, a flip takes a large triangle off the end of the sheet it covers, a place of the input is left more than
+        // 8 offsets away, and the comparison at the end returns the plain wrap
+        [Theory]
+        [InlineData(218, 2)]
+        [InlineData(293, 6)]
+        public void Fit_LeavesNoPlaceOfTheInputUncovered(int seed, int count)
+        {
+            var r = new Random(seed);
+            var m = new DMesh3();
+            for (int k = 0; k < count; ++k) {
+                var c = new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble());
+                double size = 0.3 + 0.7 * r.NextDouble();
+                Func<int> corner = () => m.AppendVertex(c + size * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5));
+                m.AppendTriangle(corner(), corner(), corner());
+            }
+            foreach (bool check in new[] { true, false }) {
+                var w = new MeshAlphaWrap(m) { Alpha = 0.1, Offset = 0.1 / 30, SkipNearFacets = true, FitToInput = true };
+                if (!check) w.ConfigureFit = p => p.CheckUncovered = false;
+                Assert.True(w.Compute(), w.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
+                Assert.Equal(!check, w.FitReport.KeptPlainWrap);
+                Assert.Equal(check, w.FitReport.InputToFittedMax < 2 * w.UsedOffset);
+            }
+        }
+
+        // the angle pass goes on where the facets are far from the input, and leaves the near ones: with it on all of them the slotted block gets
+        // more than a third of the triangles it has without the option
+        [Fact]
+        public void AnglePass_WorksOnFarFacetsOnly()
+        {
+            DMesh3 m = Slotted(new double[] { 1, 2, 3, 5, 6, 8 });
+            MeshAlphaWrap w = Wrap(m, 2, 0.07, true);
+            Assert.True(Count(w, "quality_points") > 0);
+            var off = new MeshAlphaWrap(m) { Alpha = 2, Offset = 0.07, SkipNearFacets = true, RefineMinAngleDegrees = 0 };
+            Assert.True(off.Compute(), off.Error);
+            Assert.True(w.Result.TriangleCount < 1.25 * off.Result.TriangleCount, $"{w.Result.TriangleCount} with the angle pass, {off.Result.TriangleCount} without");
         }
     }
 }

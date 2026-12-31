@@ -596,12 +596,16 @@ namespace gs
                 if (!oracle.IsCloserThan(p, farthest))
                     farthest = Math.Max(farthest, oracle.Distance(p));
             }
-            double radius = 0;
+            double bound = farthest;
             foreach (int t in m.TriangleIndices()) {
                 Index3i tv = m.GetTriangle(t);
-                radius = Math.Max(radius, EnclosingRadius(m.GetVertex(tv.a), m.GetVertex(tv.b), m.GetVertex(tv.c)));
+                Vector3d a = m.GetVertex(tv.a), b = m.GetVertex(tv.b), c = m.GetVertex(tv.c);
+                double d = farthest + EnclosingRadius(a, b, c);
+                if (d > bound && SkipNearFacets && d > NearFacetOffsets * offset && within_near_distance(a - shift, b - shift, c - shift))
+                    d = NearFacetOffsets * offset;
+                bound = Math.Max(bound, d);
             }
-            return farthest + radius;
+            return bound;
         }
 
         // radius of the smallest circle enclosing the triangle: half the longest edge, or the circumradius if it is acute
@@ -938,7 +942,7 @@ namespace gs
             DMesh3 plain = Result;
             var report = new FitToInputReport { Tolerance = 0.5 * UsedOffset, WrapTriangles = plain.TriangleCount };
             var fit = new AlphaWrapFitPass(mesh, Mesh) { Tolerance = report.Tolerance, MinEdgeLength = report.Tolerance, CancelF = cancel,
-                MaxThreads = MaxThreads, Team = team, InputTree = inputTree };
+                MaxThreads = MaxThreads, Team = team, InputTree = inputTree, CheckUncovered = SkipNearFacets };
             ConfigureFit?.Invoke(fit);
             if (!fit.Compute()) return false;
             ChangeFittedForTests?.Invoke(mesh);

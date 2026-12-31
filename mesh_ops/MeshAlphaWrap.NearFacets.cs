@@ -18,7 +18,8 @@ namespace gs
         ///   crosses. A facet found near stays near: the test reads only its three vertices, so a dropped gate need not be
         ///   tested again when a neighbouring cell changes.
         /// Termination is unchanged: every gate that is processed is processed as before. The test errs only towards refining.
-        /// The triangles get thinner; RefineMinAngleDegrees can't reach its target with it and only adds triangles.
+        /// The triangles get thinner. RefineMinAngleDegrees leaves near facets as they are (refining them only added triangles, and made
+        /// their angles worse); it still works on the others, where its points carve inner corners.
         /// Only with TraverseByEmptyBall.
         /// </summary>
         internal bool SkipNearFacets = false;
@@ -39,8 +40,15 @@ namespace gs
             Vector3d v0 = dt.GetVertex(f.a), v1 = dt.GetVertex(f.b), v2 = dt.GetVertex(f.c);
             if (fullRule.Count > 0 && fullRule.Contains(full_rule_key(v0, v1, v2)))
                 return false;
-            // (threads can find the nearest primitive of one vertex at the same time: they write the same value)
+            // (threads can find the nearest primitive of one vertex at the same time: each writes only its final value, and that is the same)
             return !oracle.FacetReachesBeyond(v0, v1, v2, d, out _, ref nearestPrimitive[f.a], ref nearestPrimitive[f.b], ref nearestPrimitive[f.c]);
+        }
+
+        // (for ResultDistanceBound) is the whole triangle within the near distance? Then its size does not matter
+        bool within_near_distance(Vector3d a, Vector3d b, Vector3d c)
+        {
+            int na = -1, nb = -1, nc = -1;
+            return !oracle.FacetReachesBeyond(a, b, c, NearFacetOffsets * offset, out _, ref na, ref nb, ref nc);
         }
 
         // per vertex: the input primitive nearest to it, -1: not known yet

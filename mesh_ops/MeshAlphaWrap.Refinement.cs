@@ -153,7 +153,7 @@ namespace gs
             // once, in the order first reached)
             var seen = new HashSet<long>(EdgeKeyComparer.Instance);
             Action<int, int> add = (m, i) => {
-                if (seen.Add(4L * m + i) && poor_facet(m, i, sinMin)) { outCells.Add(m); outFacets.Add(i); }
+                if (seen.Add(4L * m + i) && poor_facet(m, i, sinMin) && !stays_near(m, i)) { outCells.Add(m); outFacets.Add(i); }
             };
             Action<int> visit = (c) => {
                 if (!dt.IsCell(c)) return;
