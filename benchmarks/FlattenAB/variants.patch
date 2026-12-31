@@ -1,0 +1,100 @@
+diff --git a/parameterization/BoundaryFirstFlattening.cs b/parameterization/BoundaryFirstFlattening.cs
+index 1f86f836..298ce43f 100644
+--- a/parameterization/BoundaryFirstFlattening.cs
++++ b/parameterization/BoundaryFirstFlattening.cs
+@@ -137,8 +137,7 @@ namespace g3
+             bool[] nFixed = new bool[N];
+             nFixed[loop[0]] = true;
+             ConstrainedQuadratic neu = new ConstrainedQuadratic(N, nFixed, new double[N]);
+-            dir.Reserve(9 * nt);
+-            neu.Reserve(9 * nt);
++            if (!G3Var.Is(2)) { dir.Reserve(9 * nt); neu.Reserve(9 * nt); }
+             for (int ti = 0; ti < nt; ++ti) {
+                 if (!cotOk[ti]) continue;
+                 Vector3d cot = cotVals[ti];
+@@ -151,7 +150,7 @@ namespace g3
+                 }
+             }
+             bool dirOk = false, neuOk = false;
+-            if (N >= 2048) {
++            if (N >= 2048 && !G3Var.Is(1)) {
+                 gParallel.ForRange(2, which => {
+                     if (which == 0) dirOk = dir.Factorize();
+                     else neuOk = neu.Factorize();
+diff --git a/parameterization/G3Var.cs b/parameterization/G3Var.cs
+new file mode 100644
+index 00000000..5f91ff4b
+--- /dev/null
++++ b/parameterization/G3Var.cs
+@@ -0,0 +1 @@
++namespace g3 { internal static class G3Var { static readonly int M = int.Parse(System.Environment.GetEnvironmentVariable("G3VAR") ?? "0"); internal static bool Is(int bit) => (M & bit) != 0; } }
+diff --git a/parameterization/MeshParameterization.cs b/parameterization/MeshParameterization.cs
+index 572469f0..d9907114 100644
+--- a/parameterization/MeshParameterization.cs
++++ b/parameterization/MeshParameterization.cs
+@@ -187,7 +187,7 @@ namespace g3
+             var sv = new List<Vector2d>(nt);
+             double angleSum = 0;
+ 
+-            if (nt >= ParallelTriangleThreshold) {
++            if (nt >= ParallelTriangleThreshold && !G3Var.Is(32)) {
+                 var buf = new TriDist[nt];
+                 int nBlocks = Math.Min(32, Math.Max(2, nt / 1024));
+                 gParallel.ForRange(nBlocks, bi => {
+diff --git a/parameterization/SLIMParameterization.cs b/parameterization/SLIMParameterization.cs
+index f77a21e3..09cf4e98 100644
+--- a/parameterization/SLIMParameterization.cs
++++ b/parameterization/SLIMParameterization.cs
+@@ -313,7 +313,7 @@ namespace g3
+                     }
+                     if (proxyPlan == null) {
+                         q.Clear();
+-                        if (firstFactor) q.Reserve(21 * T);
++                        if (firstFactor && !G3Var.Is(2)) q.Reserve(21 * T);
+                         assembleProxy(pm, u, v, q);
+                         bool neededDamp = false;
+                         // very uneven weights (triangles near collapse) can round the matrix indefinite: damp the step, only then
+@@ -327,7 +327,7 @@ namespace g3
+                             damped = true;
+                             neededDamp = true;
+                         }
+-                        if (usePar && ReuseFactorization && !neededDamp && proxyPlan == null)
++                        if (usePar && ReuseFactorization && !neededDamp && proxyPlan == null && !G3Var.Is(4))
+                             proxyPlan = ProxyPlan.TryBuild(pm, q);
+                         factored = ReuseFactorization;
+                     }
+diff --git a/parameterization/UVOverlap.cs b/parameterization/UVOverlap.cs
+index f2eb8bb3..140609ec 100644
+--- a/parameterization/UVOverlap.cs
++++ b/parameterization/UVOverlap.cs
+@@ -87,7 +87,7 @@ namespace g3
+             Tri[] tris;
+             int triCount = 0;
+             AxisAlignedBox2d all = AxisAlignedBox2d.Empty;
+-            if (nt >= ParallelTriangleThreshold) {
++            if (nt >= ParallelTriangleThreshold && !G3Var.Is(32)) {
+                 var status = new byte[nt]; // 0 = valid, 1 = degen, 2 = inverted
+                 tris = new Tri[nt];
+                 int nBlocks = Math.Min(32, Math.Max(2, nt / 1024));
+@@ -150,7 +150,7 @@ namespace g3
+                 remaining = level.Rest;
+             }
+ 
+-            bool parallel = triCount >= ParallelTriangleThreshold && pairFilter == null;
++            bool parallel = triCount >= ParallelTriangleThreshold && pairFilter == null && !G3Var.Is(32);
+             int maxPairs = MaxReportedPairs;
+             int maxBlocks = Math.Max(8, 8 * Environment.ProcessorCount);
+ 
+diff --git a/solvers/SparseCholesky.cs b/solvers/SparseCholesky.cs
+index 2730f1af..0b792157 100644
+--- a/solvers/SparseCholesky.cs
++++ b/solvers/SparseCholesky.cs
+@@ -510,7 +510,7 @@ namespace g3
+                 rows[next[c]] = tRow[e]; ids[next[c]] = e; next[c]++;
+             }
+ 
+-            if (N >= ParallelCompressMinN && m >= ParallelCompressMinM) {
++            if (N >= ParallelCompressMinN && m >= ParallelCompressMinM && !G3Var.Is(8)) {
+                 int nBlocks = Math.Min(32, Math.Max(2, N / 512));
+                 int[] uniqCount = new int[N];
+                 // Pass 1: sort each column by (row, id) so duplicate accumulation sums in exact ascending entry order

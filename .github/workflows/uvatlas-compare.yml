@@ -67,6 +67,7 @@ jobs:
       - name: Build both arms
         run: |
           echo "base $(git -C ab-base rev-parse HEAD)"; echo "pr $(git -C ab-pr rev-parse HEAD)"; echo "harness $(git rev-parse HEAD)"; lscpu | grep -E "Model name|^CPU\(s\)|Thread"
+          git -C ab-pr apply "$GITHUB_WORKSPACE/benchmarks/FlattenAB/variants.patch"   # switches by G3VAR, 0 = unchanged
           for arm in base pr; do
             cp -r benchmarks/FlattenAB "$RUNNER_TEMP/h-$arm"
             dotnet build "$RUNNER_TEMP/h-$arm/FlattenAB.csproj" -c Release -p:G3="$GITHUB_WORKSPACE/ab-$arm" -p:RunAnalyzers=false -o "$RUNNER_TEMP/out-$arm" -v q
@@ -80,4 +81,8 @@ jobs:
           RUN_TIMEOUT: ${{ inputs.run_timeout }}
           MODEL: ${{ matrix.model }}
           ARMS: ${{ inputs.arms }}
-        run: benchmarks/FlattenAB/run.sh "$MODEL" "$RUNNER_TEMP/out-base" "$RUNNER_TEMP/out-pr"
+        run: |
+          IFS=: read -r row arm var rep <<< "$MODEL"
+          if [ -n "$arm" ]; then export ARMS="$arm" G3VAR="$var"; fi
+          echo "cell=$MODEL"
+          benchmarks/FlattenAB/run.sh "$row" "$RUNNER_TEMP/out-base" "$RUNNER_TEMP/out-pr"

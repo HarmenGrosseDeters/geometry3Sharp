@@ -19,7 +19,7 @@ for t in $THREADS; do
     for arm in $order; do
       dll=$([ $arm = A ] && echo "$A" || echo "$B")/FlattenAB.dll
       out=$(/usr/bin/time -f "rss_kb=%M" timeout "$RUN_TIMEOUT" taskset -c $cpus dotnet "$dll" "$target" "$WARM" "$RUNS" 2>&1); rc=$?
-      echo "ROW model=$model threads=$t pair=$pair arm=$arm rc=$rc $(echo "$out" | grep -E 'RESULT|NOT REPEATABLE|Exception' | head -1 | sed 's/RESULT //') $(echo "$out" | grep rss_kb)"
+      echo "ROW model=$model var=${G3VAR:-0} threads=$t pair=$pair arm=$arm rc=$rc $(echo "$out" | grep -E 'RESULT|NOT REPEATABLE|Exception' | head -1 | sed 's/RESULT //') $(echo "$out" | grep rss_kb)"
     done
   done
 done
