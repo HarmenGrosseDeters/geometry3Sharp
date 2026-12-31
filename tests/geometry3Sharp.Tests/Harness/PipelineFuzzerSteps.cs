@@ -56,10 +56,11 @@ namespace geometry3Sharp.Tests
         {
             double sign = rng.Next(2) == 0 ? 1 : -1, d = sign * Extent(m) * (0.02 + 0.06 * rng.NextDouble());
             if (!IsClosedMesh(m) || MeshRobustRepair.NotCleanReason(m) != "") return FuzzStepResult.Skip();
-            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5, RefineMissingSurface = RefineMissingSurface };
+            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5, RefineMissingSurface = RefineMissingSurface, FallbackToFinerCell = RefineMissingSurface };
             o.Compute();
             switch (o.ResultStatus) {
                 case MeshOffset.Status.Success:
+                case MeshOffset.Status.LargePartMissing:            // (a part too thin for the finest cells within the limits; the mesh keeps the promises of Success)
                     // Success promises a closed, manifold mesh; a clean solid only where it says so (SelfIntersectionFree: false in some frames, eg
                     // a far translation, with the same mesh otherwise), and then NotCleanReason must agree with the flag
                     return new FuzzStepResult { Mesh = o.Result, Keeps = true, Solid = o.SelfIntersectionFree, UnorderedIds = true };
