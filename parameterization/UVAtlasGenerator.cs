@@ -117,8 +117,10 @@ namespace g3
         public int ChartsOverLimit;
         /// <summary> cone singularities used (Cones and Auto) </summary>
         public int ConeCount;
-        /// <summary> connected components (through edges, after splitting bowtie vertices) </summary>
+        /// <summary> connected components (through edges, after splitting bowtie vertices and inconsistently wound interior edges) </summary>
         public int ComponentCount;
+        /// <summary> interior edges of the input whose two incident triangles traverse the edge in the same direction (split into seams before component and chart splitting) </summary>
+        public int InconsistentWindingEdges { get; private set; }
         /// <summary> components flattened with cones </summary>
         public int ConeComponents;
         /// <summary> total length of the seams (input edges that became boundary edges); infinity if out of the double range </summary>
@@ -262,6 +264,7 @@ namespace g3
             AtlasToInputVertex = other.AtlasToInputVertex; AtlasToInputTriangle = other.AtlasToInputTriangle;
             TriangleChart = other.TriangleChart; ChartCount = other.ChartCount; ChartsOverLimit = other.ChartsOverLimit;
             ChartLimit = other.ChartLimit; ConeCount = other.ConeCount; ComponentCount = other.ComponentCount;
+            InconsistentWindingEdges = other.InconsistentWindingEdges;
             ConeComponents = other.ConeComponents; SeamLength = other.SeamLength;
             CollapsedTriangleCount = other.CollapsedTriangleCount; ZeroAreaInputTriangles = other.ZeroAreaInputTriangles; StoredOverlap = other.StoredOverlap;
             FloatRoundingDefects = other.FloatRoundingDefects; Overlap = other.Overlap; Distortion = other.Distortion;
@@ -297,7 +300,7 @@ namespace g3
         {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
             UsedOutlinePacking = false;
-            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = ZeroAreaInputTriangles = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
+            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = InconsistentWindingEdges = CollapsedTriangleCount = ZeroAreaInputTriangles = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
             AtlasToInputVertex = AtlasToInputTriangle = TriangleChart = null;
@@ -324,7 +327,14 @@ namespace g3
             }
             if (maxCoord > 0)
                 scaleExp = Math.Max(scaleExp, MathUtil.FloorLog2(maxCoord) - 500);
-            work = MeshDiscCut.SplitAlongEdges(Mesh, null, out workToV, out workToT);
+            bool[] inconsistent = new bool[Mesh.MaxEdgeID];
+            foreach (int eid in Mesh.EdgeIndices()) {
+                if (MeshDiscCut.HasInconsistentWinding(Mesh, eid)) {
+                    inconsistent[eid] = true;
+                    InconsistentWindingEdges++;
+                }
+            }
+            work = MeshDiscCut.SplitAlongEdges(Mesh, eid => inconsistent[eid], out workToV, out workToT);
             if (work == null)
                 return fail(UVAtlasStatus.InvalidMesh, "could not split the bowtie vertices");
             if (scaleExp != 0)
