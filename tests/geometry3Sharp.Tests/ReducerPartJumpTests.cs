@@ -130,7 +130,7 @@ namespace geometry3Sharp.Tests
             string before = Sides(m);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
             if (mode == "count")
-                new Reducer(m) { PreventSelfIntersections = true }.ReduceToTriangleCount(m.TriangleCount / 12);
+                new Reducer(m) { PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(m.TriangleCount / 12);      // (a repeat would hide a part that is passed)
             else if (mode == "error")
                 new Reducer(m) { PreventSelfIntersections = true, AreaWeightedQuadrics = false }.ReduceToMaxQuadricError(0.2);
             else if (mode == "fast")
