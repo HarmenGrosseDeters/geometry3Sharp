@@ -160,7 +160,7 @@ jobs:
           case "$WHAT" in
             repair)
               # (this branch only: #3248, wide_two.py; both versions of the repair on places FIRST to FIRST + COUNT of wide_web.csv)
-              B=benchmarks/MeshAutoRepairThingi; W=$B/gentle_web.csv; M="--minutes 22 --jobs 3"
+              B=benchmarks/MeshAutoRepairThingi; W=$B/gentle_web.csv; M="--minutes 22 --jobs 3"; export G3_ADDED=1
               if [ "$LIST" = thingi ]; then W=$B/wide_open.csv; fi      # (today's repair and its new surface, #4785: files with an opening whose result has no mark, and 150 closed ones)
               python3 $B/wide_two.py run "$W" "$R" --data "$D" --judge $B/bin/Release/judge_autorepair --shard "$SHARD" --shards "$SHARDS" --first "$FIRST" --files "$COUNT" $M ;;
             read)
