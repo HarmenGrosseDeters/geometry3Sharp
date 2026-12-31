@@ -58,7 +58,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Reduce(DMesh3 input, int target, double rel, bool psi = false)
         {
             var m = new DMesh3(input);
-            var r = new Reducer(m) { MinComponentVolumeRelative = rel, PreventSelfIntersections = psi, MinCollapseTriangleQuality = 0.05 };
+            var r = new Reducer(m) { MinComponentVolumeRelative = rel, PreventSelfIntersections = psi, MinCollapseTriangleQuality = 0.05, KeepShape = false };
             r.ReduceToTriangleCount(target);
             return m;
         }

@@ -2953,5 +2953,237 @@ namespace geometry3Sharp.Tests
             Assert.True(baker.UncertainMask[idx12], "1.2e-3*matchScale quad must be uncertain under 1e-3 floor.");
             Assert.False(baker.UnmatchedMask[idx12]);
         }
+
+        static DMesh3 MakeUnitQuadYRange(double yMax, double z, double scale = 1.0)
+        {
+            var m = new DMesh3(MeshComponents.VertexUVs);
+            int v0 = m.AppendVertex(new NewVertexInfo(new Vector3d(0.0, 0.0, z) * scale) { bHaveUV = true, uv = new Vector2f(0, 0) });
+            int v1 = m.AppendVertex(new NewVertexInfo(new Vector3d(1.0, 0.0, z) * scale) { bHaveUV = true, uv = new Vector2f(1, 0) });
+            int v2 = m.AppendVertex(new NewVertexInfo(new Vector3d(1.0, yMax, z) * scale) { bHaveUV = true, uv = new Vector2f(1, (float)yMax) });
+            int v3 = m.AppendVertex(new NewVertexInfo(new Vector3d(0.0, yMax, z) * scale) { bHaveUV = true, uv = new Vector2f(0, (float)yMax) });
+            m.AppendTriangle(v0, v1, v2);
+            m.AppendTriangle(v0, v2, v3);
+            return m;
+        }
+
+        [Fact]
+        public void Pbr_PartialSuccess_FullMatch_ReturnsSuccess()
+        {
+            DMesh3 hi = MakeUnitQuadYRange(1.0, 0.0);
+            DMesh3 lo = MakeUnitQuadYRange(1.0, 0.0);
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 100, Height = 100, DilationPixels = 0,
+                MaxRayDistance = 0.001,
+                SourceMaterials = new[] { new BakeMaterial { BaseColorFactor = new Vector4f(0.2f, 0.6f, 0.9f, 1.0f) } }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(MeshAttributeBakerStatus.Success, baker.Status);
+            Assert.Equal(string.Empty, baker.Error);
+            Assert.Equal(0, baker.UnmatchedTexelCount);
+            Assert.Equal(10000, baker.CoveredTexelCount);
+            byte[] rgba = baker.EncodeBaseColorRgba8();
+            Assert.Equal(100 * 100 * 4, rgba.Length);
+            Assert.Equal(255, rgba[3]);
+        }
+
+        [Fact]
+        public void Pbr_PartialSuccess_JustBelowLimit_ReturnsSuccess()
+        {
+            // 5 uncovered rows out of 101 -> 500 / 10,100 = 4.95% < 5.0%
+            DMesh3 hi = MakeUnitQuadYRange(96.0 / 101.0, 0.0);
+            DMesh3 lo = MakeUnitQuadYRange(1.0, 0.0);
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 100, Height = 101, DilationPixels = 0,
+                MaxRayDistance = 0.001,
+                SourceMaterials = new[] { new BakeMaterial { BaseColorFactor = new Vector4f(0.8f, 0.3f, 0.1f, 1.0f) } }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(500, baker.UnmatchedTexelCount);
+            Assert.Equal(9600, baker.CoveredTexelCount + baker.UncertainTexelCount);
+            Assert.Equal(MeshAttributeBakerStatus.Success, baker.Status);
+            Assert.Equal(string.Empty, baker.Error);
+            byte[] rgba = baker.EncodeBaseColorRgba8();
+            Assert.Equal(100 * 101 * 4, rgba.Length);
+        }
+
+        [Fact]
+        public void Pbr_PartialSuccess_JustAboveLimit_ReturnsPartialSuccessAndKeepsImage()
+        {
+            // 5 uncovered rows out of 99 -> 500 / 9,900 = 5.05% >= 5.0%
+            DMesh3 hi = MakeUnitQuadYRange(94.0 / 99.0, 0.0);
+            DMesh3 lo = MakeUnitQuadYRange(1.0, 0.0);
+            var mat = new[] { new BakeMaterial { BaseColorFactor = new Vector4f(0.25f, 0.75f, 0.5f, 1.0f) } };
+
+            var ser = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 100, Height = 99, DilationPixels = 0,
+                MaxRayDistance = 0.001, Parallel = false,
+                SourceMaterials = mat
+            };
+            Assert.True(ser.Compute(), ser.Error);
+            Assert.Equal(500, ser.UnmatchedTexelCount);
+            Assert.Equal(9400, ser.CoveredTexelCount + ser.UncertainTexelCount);
+            Assert.Equal(MeshAttributeBakerStatus.PartialSuccess, ser.Status);
+            Assert.Contains("500 of 9900", ser.Error);
+            Assert.Contains("5.1%", ser.Error);
+            byte[] rgba = ser.EncodeBaseColorRgba8();
+            Assert.Equal(100 * 99 * 4, rgba.Length);
+            Assert.Equal(255, rgba[3]);
+            int topIdx = 98 * 100 + 50;
+            Assert.True(ser.UnmatchedMask[topIdx]);
+            Assert.Equal(0, rgba[4 * topIdx + 3]);
+
+            // Serial == Parallel determinism
+            var par = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 100, Height = 99, DilationPixels = 0,
+                MaxRayDistance = 0.001, Parallel = true,
+                SourceMaterials = mat
+            };
+            Assert.True(par.Compute(), par.Error);
+            Assert.Equal(ser.Status, par.Status);
+            Assert.Equal(ser.Error, par.Error);
+            Assert.Equal(ser.BaseColor, par.BaseColor);
+
+            // Power-of-two scale invariance
+            DMesh3 hiScaled = MakeUnitQuadYRange(94.0 / 99.0, 0.0, scale: 8.0);
+            DMesh3 loScaled = MakeUnitQuadYRange(1.0, 0.0, scale: 8.0);
+            var scaled = new MeshAttributeBaker(hiScaled, loScaled)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 100, Height = 99, DilationPixels = 0,
+                MaxRayDistance = 0.001, Parallel = true,
+                SourceMaterials = mat
+            };
+            Assert.True(scaled.Compute(), scaled.Error);
+            Assert.Equal(MeshAttributeBakerStatus.PartialSuccess, scaled.Status);
+            Assert.Equal(ser.Error, scaled.Error);
+            Assert.Equal(ser.BaseColor, scaled.BaseColor);
+
+            // Reuse: PartialSuccess -> Success clears Status/Error -> PartialSuccess restores them
+            ser.HighPoly = MakeUnitQuadYRange(1.0, 0.0);
+            Assert.True(ser.Compute(), ser.Error);
+            Assert.Equal(MeshAttributeBakerStatus.Success, ser.Status);
+            Assert.Equal(string.Empty, ser.Error);
+            Assert.Equal(0, ser.UnmatchedTexelCount);
+
+            ser.HighPoly = hi;
+            Assert.True(ser.Compute(), ser.Error);
+            Assert.Equal(MeshAttributeBakerStatus.PartialSuccess, ser.Status);
+            Assert.Contains("500 of 9900", ser.Error);
+        }
+
+        [Fact]
+        public void Pbr_PartialSuccess_NoSourceAtAll_ReturnsPartialSuccessAndKeepsImage()
+        {
+            DMesh3 hi = MakeUnitQuadYRange(1.0, 10.0);
+            DMesh3 lo = MakeUnitQuadYRange(1.0, 0.0);
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 100, Height = 100, DilationPixels = 0,
+                MaxRayDistance = 0.001,
+                SourceMaterials = new[] { new BakeMaterial { BaseColorFactor = new Vector4f(1.0f, 0.0f, 0.0f, 1.0f) } }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(MeshAttributeBakerStatus.PartialSuccess, baker.Status);
+            Assert.Contains("10000 of 10000", baker.Error);
+            Assert.Contains("100.0%", baker.Error);
+            Assert.Equal(0, baker.CoveredTexelCount);
+            Assert.Equal(10000, baker.UnmatchedTexelCount);
+            byte[] rgba = baker.EncodeBaseColorRgba8();
+            Assert.Equal(100 * 100 * 4, rgba.Length);
+            for (int i = 0; i < 10000; ++i) {
+                Assert.True(baker.UnmatchedMask[i]);
+                Assert.Equal(0, rgba[4 * i + 3]);
+            }
+
+            // Legacy geometric-only bake stays Success with empty Error
+            var geom = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.All,
+                Width = 16, Height = 16, DilationPixels = 0,
+                MaxRayDistance = 0.001
+            };
+            Assert.True(geom.Compute(), geom.Error);
+            Assert.Equal(MeshAttributeBakerStatus.Success, geom.Status);
+            Assert.Equal(string.Empty, geom.Error);
+        }
+
+        [Fact]
+        public void Pbr_PartialSuccess_ExactLimit_ReturnsPartialSuccess()
+        {
+            // Exactly 5 uncovered rows out of 100 -> 500 / 10,000 = 5.0% exact boundary (>= triggers PartialSuccess).
+            DMesh3 hi = MakeUnitQuadYRange(0.95, 0.0);
+            DMesh3 lo = MakeUnitQuadYRange(1.0, 0.0);
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 100, Height = 100, DilationPixels = 0,
+                MaxRayDistance = 0.001,
+                SourceMaterials = new[] { new BakeMaterial { BaseColorFactor = new Vector4f(0.3f, 0.6f, 0.9f, 1.0f) } }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(500, baker.UnmatchedTexelCount);
+            Assert.Equal(9500, baker.CoveredTexelCount + baker.UncertainTexelCount);
+            Assert.Equal(10000L * MeshAttributeBaker.PartialSuccessUnmatchedPercent, (long)baker.UnmatchedTexelCount * 100L);
+            Assert.Equal(MeshAttributeBakerStatus.PartialSuccess, baker.Status);
+            Assert.Contains("500 of 10000", baker.Error);
+            Assert.Contains("5.0%", baker.Error);
+            Assert.Contains("MaxRayDistance", baker.Error);
+        }
+
+        [Fact]
+        public void Pbr_PartialSuccess_HighUncertainLowUnmatched_ReturnsSuccess()
+        {
+            // Coplanar differing layers on y in [0, 0.50] mark ~5,000 texels uncertain (kills M1: uncertain counted as missing).
+            // Single layer on y in [0.50, 0.96] covers ~4,600 texels; y in (0.96, 1.0] leaves 400 texels unmatched:
+            //   400 / 10,000 = 4.0% < 5% (Success), while 400 / (4,600 + 400) = 8.0% >= 5% (kills M2: uncertain dropped from denominator).
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            var matIds = new List<int>();
+            static void AddRect(DMesh3 dst, List<int> ids, double y0, double y1, double z, int matId)
+            {
+                int v0 = dst.AppendVertex(new NewVertexInfo(new Vector3d(0.0, y0, z)) { bHaveUV = true, uv = new Vector2f(0, (float)y0) });
+                int v1 = dst.AppendVertex(new NewVertexInfo(new Vector3d(1.0, y0, z)) { bHaveUV = true, uv = new Vector2f(1, (float)y0) });
+                int v2 = dst.AppendVertex(new NewVertexInfo(new Vector3d(1.0, y1, z)) { bHaveUV = true, uv = new Vector2f(1, (float)y1) });
+                int v3 = dst.AppendVertex(new NewVertexInfo(new Vector3d(0.0, y1, z)) { bHaveUV = true, uv = new Vector2f(0, (float)y1) });
+                dst.AppendTriangle(v0, v1, v2); ids.Add(matId);
+                dst.AppendTriangle(v0, v2, v3); ids.Add(matId);
+            }
+            AddRect(hi, matIds, 0.0, 0.50, 0.0, 0);
+            AddRect(hi, matIds, 0.0, 0.50, 0.0, 1);
+            AddRect(hi, matIds, 0.50, 0.96, 0.0, 0);
+            DMesh3 lo = MakeUnitQuadYRange(1.0, 0.0);
+
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 100, Height = 100, DilationPixels = 0,
+                MaxRayDistance = 0.001,
+                SourceMaterials = new[]
+                {
+                    new BakeMaterial { BaseColorFactor = new Vector4f(1.0f, 0.0f, 0.0f, 1.0f) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0.0f, 0.0f, 1.0f, 1.0f) }
+                },
+                HighPolyTriangleMaterialIds = matIds.ToArray()
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            long total = baker.CoveredTexelCount + baker.UncertainTexelCount + baker.UnmatchedTexelCount;
+            Assert.Equal(10000L, total);
+            Assert.Equal(400, baker.UnmatchedTexelCount);
+            Assert.Equal(5000, baker.UncertainTexelCount);
+            Assert.Equal(4600, baker.CoveredTexelCount);
+            Assert.True((long)baker.UnmatchedTexelCount * 100L < total * MeshAttributeBaker.PartialSuccessUnmatchedPercent);
+            Assert.True((long)(baker.UnmatchedTexelCount + baker.UncertainTexelCount) * 100L >= total * MeshAttributeBaker.PartialSuccessUnmatchedPercent);
+            Assert.True((long)baker.UnmatchedTexelCount * 100L >= (long)(baker.CoveredTexelCount + baker.UnmatchedTexelCount) * MeshAttributeBaker.PartialSuccessUnmatchedPercent);
+            Assert.Equal(MeshAttributeBakerStatus.Success, baker.Status);
+            Assert.Equal(string.Empty, baker.Error);
+        }
     }
 }

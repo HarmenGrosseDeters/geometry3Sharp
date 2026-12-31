@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
 using g3;
 using gs;
 using Xunit;
@@ -19,28 +18,6 @@ namespace geometry3Sharp.Tests
         {
             public Func<Vector3d, double> F;
             public double Value(ref Vector3d pt) { return F(pt); }
-        }
-
-        static string MeshHash(DMesh3 mesh)
-        {
-            using (var sha = SHA256.Create()) {
-                var buf = new List<byte>(mesh.VertexCount * 24 + mesh.TriangleCount * 12 + 16);
-                buf.AddRange(BitConverter.GetBytes(mesh.VertexCount));
-                buf.AddRange(BitConverter.GetBytes(mesh.TriangleCount));
-                foreach (int vid in mesh.VertexIndices()) {
-                    Vector3d v = mesh.GetVertex(vid);
-                    buf.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.x)));
-                    buf.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.y)));
-                    buf.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.z)));
-                }
-                foreach (int tid in mesh.TriangleIndices()) {
-                    Index3i t = mesh.GetTriangle(tid);
-                    buf.AddRange(BitConverter.GetBytes(t.a));
-                    buf.AddRange(BitConverter.GetBytes(t.b));
-                    buf.AddRange(BitConverter.GetBytes(t.c));
-                }
-                return BitConverter.ToString(sha.ComputeHash(buf.ToArray())).Replace("-", "");
-            }
         }
 
         static (List<Vector3i> candidates, AxisAlignedBox3d bounds, Func<Vector3d, double> field) SubCellBumpsScene(double cell, int seed)
@@ -199,7 +176,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(dcFresh.HiddenGapEdges, dcGrow.HiddenGapEdges);
             Assert.Equal(dcFresh.HiddenWallEdges, dcGrow.HiddenWallEdges);
             Assert.Equal(dcFresh.HiddenEdges.Count, dcGrow.HiddenEdges.Count);
-            Assert.Equal(MeshHash(dcFresh.Mesh), MeshHash(dcGrow.Mesh));
+            Assert.Equal(MeshFingerprint.Sha256(dcFresh.Mesh), MeshFingerprint.Sha256(dcGrow.Mesh));
         }
 
         // Reuse (re-running FindCrossings + Generate on the same instance) and Determinism (parallel == serial, repeated runs)
@@ -215,7 +192,7 @@ namespace geometry3Sharp.Tests
             Func<Vector3d, Vector3d, bool> gapF = (a, b) => f(0.5 * (a + b)) > -0.02;
             Func<Vector3d, Vector3d, bool> wallF = (a, b) => f(0.5 * (a + b)) < 0.02;
 
-            Func<bool, (int gap, int wall, string hash, DualContouring dc)> run = (parallel) => {
+            Func<bool, (int gap, int wall, byte[] hash, DualContouring dc)> run = (parallel) => {
                 var region = new HashSet<Vector3i>(candidates.Where(LocalRefinementTests.RandomRegion(11, 0.35)));
                 var dc = new DualContouring() {
                     Implicit = new LambdaImplicit() { F = f }, IsoValue = 0, InsideIsLess = true,
@@ -229,7 +206,7 @@ namespace geometry3Sharp.Tests
                 dc.SetRefinement(factor, region, FineCandidatesFor(bounds, cell, factor, region, f), fineVal);
                 dc.FindCrossings();
                 dc.Generate();
-                return (dc.HiddenGapEdges, dc.HiddenWallEdges, MeshHash(dc.Mesh), dc);
+                return (dc.HiddenGapEdges, dc.HiddenWallEdges, MeshFingerprint.Sha256(dc.Mesh), dc);
             };
 
             var s = run(false);
@@ -249,7 +226,7 @@ namespace geometry3Sharp.Tests
             p1.dc.Generate();
             Assert.Equal(s.gap, p1.dc.HiddenGapEdges);
             Assert.Equal(s.wall, p1.dc.HiddenWallEdges);
-            Assert.Equal(s.hash, MeshHash(p1.dc.Mesh));
+            Assert.Equal(s.hash, MeshFingerprint.Sha256(p1.dc.Mesh));
         }
 
         // Similarity.All invariance across all axis-aligned frames (Identity, Utm, Pow2Small, Pow2Large, Millimetre, Kilometre):

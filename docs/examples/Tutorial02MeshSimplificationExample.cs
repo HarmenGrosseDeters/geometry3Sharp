@@ -248,7 +248,8 @@ namespace g3.Examples
             int plateInTris = plateNoGuard.TriangleCount;
             var rNoGuard = new Reducer(plateNoGuard) {
                 PreserveBoundaryShape = false,
-                PreventFoldOver = false
+                PreventFoldOver = false,
+                KeepShape = false
             };
             rNoGuard.ReduceToTriangleCount(32);
 
@@ -357,13 +358,13 @@ namespace g3.Examples
 
             DMesh3 unsafeMesh = new DMesh3(input);
             new Reducer(unsafeMesh) {
-                PreventSelfIntersections = false, CheckSelfIntersections = false,
+                PreventSelfIntersections = false, CheckSelfIntersections = false, KeepShape = false,
                 PreventFoldOver = false
             }.ReduceToTriangleCount(36);
 
             DMesh3 safeMesh = new DMesh3(input);
             new Reducer(safeMesh) {
-                PreventSelfIntersections = true
+                PreventSelfIntersections = true, KeepShape = false
             }.ReduceToTriangleCount(36);
             // </snippet:self-intersection-guard>
 

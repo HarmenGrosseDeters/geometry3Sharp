@@ -197,6 +197,8 @@ namespace geometry3Sharp.Tests
         // - ExactMeshBoolean keeps open input open (not closed); see DefectInputTests for "random edits 6".
         // - Remesher and Reducer run on the defect input as it is, so most outcomes are the input's own defects; the
         //   table guards the closed cases, and the defects they must not add.
+        // - reduce, "touching boxes" (volume 2): half of the triangles are only reached by losing two thirds of the volume ("clean 0.6667"
+        //   until 2026-12). Reducer.KeepShape keeps both boxes, and with them the shared face of the input.
         static readonly Dictionary<string, Dictionary<string, string>> Expected = new Dictionary<string, Dictionary<string, string>>() {
             ["auto repair"] = new Dictionary<string, string>() {
                 ["clean sphere"] = "clean 4.012",
@@ -537,7 +539,7 @@ namespace geometry3Sharp.Tests
                 ["T-junction"] = "not closed",
                 ["triangle soup"] = "not closed",
                 ["interior bowtie"] = "bowties",
-                ["touching boxes"] = "clean 0.6667",
+                ["touching boxes"] = "self-intersections",
                 ["overlapping spheres"] = "self-intersections",
                 ["nested and tiny"] = "clean 4.24",
                 ["unused far vertex"] = "clean 3.953",
@@ -569,7 +571,7 @@ namespace geometry3Sharp.Tests
                 ["T-junction @ utm"] = "not closed",
                 ["triangle soup @ utm"] = "not closed",
                 ["interior bowtie @ utm"] = "bowties",
-                ["touching boxes @ utm"] = "clean 0.6667",
+                ["touching boxes @ utm"] = "self-intersections",
                 ["overlapping spheres @ utm"] = "self-intersections",
                 ["nested and tiny @ utm"] = "clean 4.237",
                 ["unused far vertex @ utm"] = "clean 3.949",
