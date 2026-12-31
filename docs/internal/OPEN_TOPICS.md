@@ -92,7 +92,7 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #3714 Automatic bones and skin weights for humanoid figures (pre-registration)
 - #3248 PrintPrep: more than 90 % of Thingi10K printable
 - #3130 MeshConvexDecomposition: diagnose 35/100 Thingi10K models exceeding 20 s (profile before fixing)
-- #3128 ExactMeshSweptVolume with a turning tool (`Poses`, experimental): success rate on a random sample of real tools; tools above 6,000 triangles over 20 s
+- #3128 ExactMeshSweptVolume with a turning tool (`Poses`, experimental): success rate on a random sample of real tools (9 web models on 2026-12-31: 7 work, 1 cannot be repaired, 1 is above the hull limit); tools above 6,000 triangles over 20 s
 - #4136 MeshSheetExtension: a sheet curved towards its rim is treated as flat (grazing exits accepted)
 - #4205 UV atlas takes 340 s on a 77,000-triangle model: SLIM on every folded chart in every split round
 - #4351 Data layout and allocations: where the time goes

@@ -159,7 +159,7 @@ namespace g3
 
         // -----------------------------------------------------------------------------------------------------------------
         // Stage 3A (4A-1, docs/internal/design/EXACT_MESH_PARTITION.md §2): Patch-Level Cell-Graph DFS for dense closed-solid
-        // arrangements. Populates patchWinding[find_const(parent, r)] for every join_pieces root r in firsts with the exact
+        // arrangements. Populates patchWinding[k] for every join_pieces patch k (firsts[k]) with the exact
         // same sparse [m0, w0, ...] contents as patch_winding(r, ...), using 1 exact anchor ray per connected cell-graph
         // component instead of O(Patches) rays.
         // -----------------------------------------------------------------------------------------------------------------
@@ -470,13 +470,12 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static void cg_apply_delta(List<ExactMeshArrangement.OutputTriangle> output, int[] firstPiece, int[][] deltas,
+        static void cg_apply_delta(List<ExactMeshArrangement.OutputTriangle> output, int[] firstPiece, int[][] patchDeltas,
             int[] w, ref int nonZeroCount, int pid, int sign)
         {
-            int fp = firstPiece[pid];
-            int[] d = deltas[fp];
+            int[] d = patchDeltas[pid];
             if (d == null) {
-                int m = output[fp].Mesh;
+                int m = output[firstPiece[pid]].Mesh;
                 int oldV = w[m];
                 int newV = oldV + sign;
                 w[m] = newV;
@@ -522,7 +521,7 @@ namespace g3
 
         [MethodImpl(JitHints.Optimize)]
         void classify_cell_graph(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative,
-            long[] edgeKeys, int[] edgeTri, int[] parent, List<int> firsts, int[][] patchWinding,
+            long[] edgeKeys, int[] edgeTri, List<int> firsts, int[][] patchWinding,
             TriangleBoxTree closedTree, List<int> noOpen, int nm)
         {
             int n = output.Count;
@@ -630,6 +629,10 @@ namespace g3
             int numCgPatches = firstPieceList.Count;
             CellGraphPatches = numCgPatches;
             int[] firstPiece = firstPieceList.ToArray();
+            var patchDeltas = new int[numCgPatches][];
+            for (int pid = 0; pid < numCgPatches; ++pid)
+                patchDeltas[pid] = deltas[firstPiece[pid]];
+            deltas = null;
 
             // 3. Patch-boundary radial sort, connected-chain dedup, and cell union-find (§2.4, §2.6).
             var cellParent = new int[2 * numCgPatches];
@@ -909,7 +912,7 @@ namespace g3
             for (int k = 0; k < firsts.Count; ++k) {
                 int r = firsts[k];
                 int c = sideCell[2 * cgPatch[r]];
-                cellRootIds[cellRootWrite[c]++] = find_const(parent, r);
+                cellRootIds[cellRootWrite[c]++] = k;
             }
 
             // 6. Exact per-component anchoring (1 patch_winding ray per connected cell-graph component) + iterative DFS (§2.6).
@@ -980,7 +983,7 @@ namespace g3
                             continue;
                         int crossPatch = adjPatch[pos];
                         int crossSign = adjSign[pos];
-                        cg_apply_delta(output, firstPiece, deltas, w, ref nonZeroCount, crossPatch, crossSign);
+                        cg_apply_delta(output, firstPiece, patchDeltas, w, ref nonZeroCount, crossPatch, crossSign);
                         visited[nextCell] = true;
                         cg_emit_cell(nextCell, w, nonZeroCount, nm, cellRootOff, cellRootIds, patchWinding);
                         dfsStack[sp++] = new CellDfsFrame {
@@ -992,7 +995,7 @@ namespace g3
                     } else {
                         int undoP = dfsStack[idx].UndoPatch;
                         if (undoP >= 0)
-                            cg_apply_delta(output, firstPiece, deltas, w, ref nonZeroCount, undoP, dfsStack[idx].UndoSign);
+                            cg_apply_delta(output, firstPiece, patchDeltas, w, ref nonZeroCount, undoP, dfsStack[idx].UndoSign);
                         sp--;
                     }
                 }

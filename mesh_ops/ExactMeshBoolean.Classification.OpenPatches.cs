@@ -116,7 +116,7 @@ namespace g3
         /// by piece index); the first piece's values are those open_winding computes for it.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        PatchOpen open_winding_per_patch(List<int> firsts, List<int>[] stack, List<int> openMeshes, int[] parent, bool[] representative, List<long> joins)
+        PatchOpen open_winding_per_patch(List<int> firsts, List<int>[] stack, List<int> openMeshes, int[] piecePatch, bool[] representative, List<long> joins)
         {
             List<ExactMeshArrangement.OutputTriangle> output = arr.Output;
             int n = output.Count, np = firsts.Count, no = openMeshes.Count;
@@ -129,13 +129,8 @@ namespace g3
                     bb[j] = boundary_bound(antipodalSegments[openMeshes[j]]);
                 }
             }
-            var index = new Dictionary<int, int>(np);
-            for (int k = 0; k < np; ++k)
-                index[find_const(parent, firsts[k])] = k;
-            for (int i = 0; i < n; ++i) {
-                int k;
-                po.Patch[i] = (representative[i] && stack[i] == null && index.TryGetValue(find_const(parent, i), out k)) ? k : -1;
-            }
+            for (int i = 0; i < n; ++i)
+                po.Patch[i] = (representative[i] && stack[i] == null) ? piecePatch[i] : -1;
             // the adjacency of the pieces (both directions, in the order of joins)
             var start = new int[n + 1];
             if (joins != null)
