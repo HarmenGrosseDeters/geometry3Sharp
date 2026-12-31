@@ -71,6 +71,7 @@ namespace g3
             }
             // uniform graph Laplacian over the edges; u and v share it (one factorization, the boundary values
             // are set before each solve)
+            long tt0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             var edges = new HashSet<long>(EdgeKeyComparer.Instance);
             double[] fixedValue = new double[N];
             ConstrainedQuadratic q = new ConstrainedQuadratic(N, isFixed, fixedValue);
@@ -81,19 +82,33 @@ namespace g3
                         continue;
                     q.Add(a, a, 1); q.Add(b, b, 1); q.Add(a, b, -1);
                 }
-            if (!q.Factorize()) {
-                error = "Tutte system: " + q.Error;
-                return false;
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_tutte_assemble", FlattenDiag.ElapsedMs(tt0));
+            string prevTag = FlattenDiag.CurrentCholTag;
+            try {
+                FlattenDiag.CurrentCholTag = "tutte";
+                tt0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+                if (!q.Factorize()) {
+                    if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_tutte_factor", FlattenDiag.ElapsedMs(tt0));
+                    error = "Tutte system: " + q.Error;
+                    return false;
+                }
+                if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_tutte_factor", FlattenDiag.ElapsedMs(tt0));
+                tt0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+                Array.Copy(fu, fixedValue, N);
+                q.Solve(null, u);
+                Array.Copy(fv, fixedValue, N);
+                q.Solve(null, v);
+                if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_tutte_solve", FlattenDiag.ElapsedMs(tt0));
+            } finally {
+                FlattenDiag.CurrentCholTag = prevTag;
             }
-            Array.Copy(fu, fixedValue, N);
-            q.Solve(null, u);
-            Array.Copy(fv, fixedValue, N);
-            q.Solve(null, v);
             if (!pm.AllFinite(u, v)) {
                 error = "Tutte solution is not finite";
                 return false;
             }
+            tt0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             untangle(pm, u, v);
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_tutte_untangle", FlattenDiag.ElapsedMs(tt0));
             return true;
         }
     }
@@ -175,7 +190,9 @@ namespace g3
         {
             Factorizations = 0;
             StartedFromLSCM = false;
+            long t0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             ParamMesh pm = new ParamMesh(Mesh);
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_param_mesh", FlattenDiag.ElapsedMs(t0));
             int N = pm.N;
             double[] u, v;
             if (InitialUV != null) {
@@ -226,7 +243,10 @@ namespace g3
             if (damped && stuck)
                 return Result = ParameterizationResult.Failure(ParameterizationStatus.SolverFailed,
                     "SLIM proxy system is too uneven: the damped steps lower the energy no further");
-            Result = ParameterizationResult.RejectFlipped(pm.MakeResult(u, v), "SLIM");
+            t0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+            ParameterizationResult made = pm.MakeResult(u, v);
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_make_result", FlattenDiag.ElapsedMs(t0));
+            Result = ParameterizationResult.RejectFlipped(made, "SLIM");
             Result.Iterations = iter;
             Result.Converged = converged;
             Result.Energy = energy;
@@ -264,81 +284,105 @@ namespace g3
             iter = iter0;
             converged = stuck = false;
             bool factored = false;
+            bool firstFactor = true;
             // steps and energy decrease since the last factorization
             int sinceFactor = 0;
             double sinceDecrease = 0;
             double[] g = new double[2 * N], d = new double[2 * N];
             double[] du = new double[N], dv = new double[N], tu = new double[N], tv = new double[N];
             damped = false;    // a factorization of this run had a multiple of the identity added
-            while (iter < MaxIterations) {
-                iter++;
-                bool fresh = !factored;
-                if (fresh) {
-                    q.Clear();
-                    assembleProxy(pm, u, v, q);
-                    Factorizations++;
-                    // very uneven weights (triangles near collapse) can round the matrix indefinite: damp the step, only then
-                    for (double share = 1e-14; !q.Factorize(); share *= 100) {
-                        if (share > 1e-2)
-                            return "SLIM proxy system: " + q.Error;
+            string prevTag = FlattenDiag.CurrentCholTag;
+            try {
+                FlattenDiag.CurrentCholTag = "slim";
+                while (iter < MaxIterations) {
+                    iter++;
+                    bool fresh = !factored;
+                    if (fresh) {
+                        long t0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
                         q.Clear();
                         assembleProxy(pm, u, v, q);
-                        double add = share * q.MaxDiagonal;
-                        for (int i = 0; i < 2 * N; ++i) q.Add(i, i, add);
-                        damped = true;
+                        if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_assemble_proxy", FlattenDiag.ElapsedMs(t0));
+                        Factorizations++;
+                        // very uneven weights (triangles near collapse) can round the matrix indefinite: damp the step, only then
+                        for (double share = 1e-14; ; share *= 100) {
+                            t0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+                            bool ok = q.Factorize();
+                            if (FlattenDiag.Enabled) {
+                                FlattenDiag.RecordStep(firstFactor ? "slim_factor_first" : "slim_factor_reuse", FlattenDiag.ElapsedMs(t0));
+                                firstFactor = false;
+                            }
+                            if (ok) break;
+                            if (share > 1e-2)
+                                return "SLIM proxy system: " + q.Error;
+                            t0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+                            q.Clear();
+                            assembleProxy(pm, u, v, q);
+                            double add = share * q.MaxDiagonal;
+                            for (int i = 0; i < 2 * N; ++i) q.Add(i, i, add);
+                            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_assemble_proxy", FlattenDiag.ElapsedMs(t0));
+                            damped = true;
+                        }
+                        factored = ReuseFactorization;
                     }
-                    factored = ReuseFactorization;
-                }
-                // the minimizer of the quadratic model 1/2 d^T H d + g^T d (q holds H / 2 and gets g / 2)
-                HalfGradient(pm, u, v, g);
-                for (int i = 0; i < 2 * N; ++i) g[i] = -g[i];
-                q.Solve(g, d);
-                double slope = 0;   // -grad E . d, per unit area: twice the decrease the model predicts
-                for (int i = 0; i < 2 * N; ++i) slope += g[i] * d[i];
-                slope *= 2 / pm.SurfaceArea;
-                for (int i = 0; i < N; ++i) { du[i] = d[2 * i]; dv[i] = d[2 * i + 1]; }
-                if (!(0.5 * slope > ConvergenceTolerance * energy)) {
-                    // the model predicts (almost) no decrease: converged, or check with a new factorization (a pass
-                    // that only refactorizes is not counted as an iteration)
-                    if (fresh) {
-                        converged = !damped;
-                        stuck = damped;
-                        break;
-                    }
-                    factored = false;
-                    iter--;
-                    continue;
-                }
-
-                double e1 = LineSearch(pm, u, v, du, dv, energy, tu, tv);
-                if (!(e1 < energy)) {
-                    // no step lowers the energy: with an old factorization try a new one; else converged if the
-                    // step itself is negligible (at a minimum the proxy reproduces the current UVs), else stuck
-                    if (!fresh) {
+                    // the minimizer of the quadratic model 1/2 d^T H d + g^T d (q holds H / 2 and gets g / 2)
+                    long tg = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+                    HalfGradient(pm, u, v, g);
+                    for (int i = 0; i < 2 * N; ++i) g[i] = -g[i];
+                    if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_half_gradient", FlattenDiag.ElapsedMs(tg));
+                    long ts = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+                    q.Solve(g, d);
+                    if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_solve", FlattenDiag.ElapsedMs(ts));
+                    double slope = 0;   // -grad E . d, per unit area: twice the decrease the model predicts
+                    for (int i = 0; i < 2 * N; ++i) slope += g[i] * d[i];
+                    slope *= 2 / pm.SurfaceArea;
+                    for (int i = 0; i < N; ++i) { du[i] = d[2 * i]; dv[i] = d[2 * i + 1]; }
+                    if (!(0.5 * slope > ConvergenceTolerance * energy)) {
+                        // the model predicts (almost) no decrease: converged, or check with a new factorization (a pass
+                        // that only refactorizes is not counted as an iteration)
+                        if (fresh) {
+                            converged = !damped;
+                            stuck = damped;
+                            break;
+                        }
                         factored = false;
                         iter--;
                         continue;
                     }
-                    double step = 0;
-                    for (int i = 0; i < N; ++i) step = Math.Max(step, Math.Max(Math.Abs(du[i]), Math.Abs(dv[i])));
-                    converged = !damped && step <= 1e-6 * Math.Sqrt(pm.SurfaceArea);
-                    stuck = !converged;
-                    break;
+
+                    long tl = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+                    double e1 = LineSearch(pm, u, v, du, dv, energy, tu, tv);
+                    if (FlattenDiag.Enabled) FlattenDiag.RecordStep("slim_line_search", FlattenDiag.ElapsedMs(tl));
+                    if (!(e1 < energy)) {
+                        // no step lowers the energy: with an old factorization try a new one; else converged if the
+                        // step itself is negligible (at a minimum the proxy reproduces the current UVs), else stuck
+                        if (!fresh) {
+                            factored = false;
+                            iter--;
+                            continue;
+                        }
+                        double step = 0;
+                        for (int i = 0; i < N; ++i) step = Math.Max(step, Math.Max(Math.Abs(du[i]), Math.Abs(dv[i])));
+                        converged = !damped && step <= 1e-6 * Math.Sqrt(pm.SurfaceArea);
+                        stuck = !converged;
+                        break;
+                    }
+                    Array.Copy(tu, u, N); Array.Copy(tv, v, N);
+                    // keep the factorization while its steps decrease the energy at least at the average rate since
+                    // it was made, counting the factorization as FactorCost steps (the marginal value rule)
+                    double decrease = energy - e1;
+                    if (fresh) {
+                        sinceFactor = 0;
+                        sinceDecrease = 0;
+                    }
+                    sinceFactor++;
+                    sinceDecrease += decrease;
+                    if (!fresh && decrease < sinceDecrease / (FactorCost + sinceFactor))
+                        factored = false;
+                    energy = e1;
+                    IterationCompleted?.Invoke(iter, energy);
                 }
-                Array.Copy(tu, u, N); Array.Copy(tv, v, N);
-                // keep the factorization while its steps decrease the energy at least at the average rate since
-                // it was made, counting the factorization as FactorCost steps (the marginal value rule)
-                double decrease = energy - e1;
-                if (fresh) {
-                    sinceFactor = 0;
-                    sinceDecrease = 0;
-                }
-                sinceFactor++;
-                sinceDecrease += decrease;
-                if (!fresh && decrease < sinceDecrease / (FactorCost + sinceFactor))
-                    factored = false;
-                energy = e1;
-                IterationCompleted?.Invoke(iter, energy);
+            } finally {
+                FlattenDiag.CurrentCholTag = prevTag;
             }
             return null;
         }

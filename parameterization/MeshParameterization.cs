@@ -350,6 +350,8 @@ namespace g3
 
         public ParamMesh(DMesh3 mesh)
         {
+            long pmT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+            double pmSub = 0;
             Mesh = mesh;
             ToIndex = new int[mesh.MaxVertexID];
             for (int i = 0; i < ToIndex.Length; ++i) ToIndex[i] = -1;
@@ -372,6 +374,7 @@ namespace g3
                 Pos[i] = mesh.GetVertex(ToVertex[i]) - center;
             // each frame depends on its own triangle only: parallel, each into its own slot; the area is summed
             // serially in triangle order (the same bits as a serial loop)
+            long tf = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             var frames = new TriangleFrame[Tris.Count];
             gParallel.ForRange(frames.Length, ti => {
                 Index3i t = Tris[ti];
@@ -381,12 +384,14 @@ namespace g3
             foreach (TriangleFrame f in frames)
                 if (!f.Degenerate)
                     SurfaceArea += f.Area;
+            if (FlattenDiag.Enabled) { double dt = FlattenDiag.ElapsedMs(tf); pmSub += dt; FlattenDiag.RecordStep("pm_frames", dt); }
             if (!(SurfaceArea > 0)) {
                 Status = ParameterizationStatus.InvalidMesh; Error = "all triangles are degenerate";
                 return;
             }
 
             // edges and boundary half-edges
+            long te = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             var edges = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             for (int ti = 0; ti < Tris.Count; ++ti) {
                 Index3i t = Tris[ti];
@@ -399,9 +404,11 @@ namespace g3
                 }
             }
             EulerCharacteristic = N - edges.Count + Tris.Count;
+            if (FlattenDiag.Enabled) { double dt = FlattenDiag.ElapsedMs(te); pmSub += dt; FlattenDiag.RecordStep("pm_edges_dict", dt); }
 
             // union-find over the vertices of the triangles -> components. Triangles that only share a vertex count
             // as connected; such a vertex is a bowtie, which is rejected below
+            long tu = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             int[] parent = new int[N];
             for (int i = 0; i < N; ++i) parent[i] = i;
             Func<int, int> find = null;
@@ -413,7 +420,9 @@ namespace g3
             var roots = new HashSet<int>();
             for (int i = 0; i < N; ++i) roots.Add(find(i));
             Components = roots.Count;
+            if (FlattenDiag.Enabled) { double dt = FlattenDiag.ElapsedMs(tu); pmSub += dt; FlattenDiag.RecordStep("pm_union_find", dt); }
 
+            long tb = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             int[] nextBoundary = new int[N];
             for (int i = 0; i < N; ++i) nextBoundary[i] = -1;
             IsBoundary = new bool[N];
@@ -454,9 +463,11 @@ namespace g3
                 }
                 BoundaryLoops.Add(loop.ToArray());
             }
+            if (FlattenDiag.Enabled) { double dt = FlattenDiag.ElapsedMs(tb); pmSub += dt; FlattenDiag.RecordStep("pm_boundary_loops", dt); }
             // interior bowties (fans that only share the vertex) have no boundary half-edges at the vertex;
             // a chart joined to the rest only through such a vertex is not held by the pins (LSCM collapses it)
             // (read-only per vertex: flags in parallel, then the first flagged vertex in index order, as the serial loop)
+            long tbt = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             var bowtie = new bool[N];
             gParallel.ForRange(N, i => { bowtie[i] = mesh.IsBowtieVertex(ToVertex[i]); });
             for (int i = 0; i < N; ++i)
@@ -465,6 +476,11 @@ namespace g3
                     Error = "vertex " + ToVertex[i] + " is a bowtie (non-manifold vertex); split bowtie vertices first";
                     return;
                 }
+            if (FlattenDiag.Enabled) {
+                double dt = FlattenDiag.ElapsedMs(tbt); pmSub += dt; FlattenDiag.RecordStep("pm_bowtie", dt);
+                double other = FlattenDiag.ElapsedMs(pmT0) - pmSub;
+                if (other > 0) FlattenDiag.RecordStep("pm_other", other);
+            }
         }
 
         public bool Valid { get { return Status == ParameterizationStatus.Success; } }

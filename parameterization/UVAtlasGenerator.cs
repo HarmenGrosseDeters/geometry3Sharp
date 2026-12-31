@@ -229,24 +229,29 @@ namespace g3
 
         public bool Compute()
         {
-            Retries = 0;
-            bool limitReached;
-            if (computeAtMaxCharts(out limitReached))
+            if (FlattenDiag.Enabled) FlattenDiag.Reset();
+            try {
+                Retries = 0;
+                bool limitReached;
+                if (computeAtMaxCharts(out limitReached))
+                    return true;
+                // Where most charts are over the limits, four times as many do not cure them either, and the try costs a
+                // multiple of the time already spent (#4205). Where the component count already meets or exceeds RetryLimit,
+                // every component would still get budget = 1 so retrying cannot split anything (#4727).
+                if (Status != UVAtlasStatus.DistortionLimitExceeded || MaxCharts != RetryLimitFrom || Method == Methods.SingleChart
+                    || !limitReached || 4L * ChartsOverLimit > ChartCount || ComponentCount >= RetryLimit)
+                    return false;
+                // a copy computes, so that a failure leaves the result at MaxCharts
+                Retries++;
+                var more = (UVAtlasGenerator)MemberwiseClone();
+                more.MaxCharts = RetryLimit;
+                if (!more.compute(LocalFrom))
+                    return false;
+                take(more);
                 return true;
-            // Where most charts are over the limits, four times as many do not cure them either, and the try costs a
-            // multiple of the time already spent (#4205). Where the component count already meets or exceeds RetryLimit,
-            // every component would still get budget = 1 so retrying cannot split anything (#4727).
-            if (Status != UVAtlasStatus.DistortionLimitExceeded || MaxCharts != RetryLimitFrom || Method == Methods.SingleChart
-                || !limitReached || 4L * ChartsOverLimit > ChartCount || ComponentCount >= RetryLimit)
-                return false;
-            // a copy computes, so that a failure leaves the result at MaxCharts
-            Retries++;
-            var more = (UVAtlasGenerator)MemberwiseClone();
-            more.MaxCharts = RetryLimit;
-            if (!more.compute(LocalFrom))
-                return false;
-            take(more);
-            return true;
+            } finally {
+                if (FlattenDiag.Enabled) FlattenDiag.EndCompute();
+            }
         }
 
         bool limitStopped;          // a component had charts over the limits with its share of MaxCharts used up
@@ -351,6 +356,7 @@ namespace g3
             int firstPassCharts = 0;
             for (int ci = 0; ci < components.Count; ++ci) {
                 List<int> comp = components[ci];
+                if (FlattenDiag.Enabled) FlattenDiag.StartComponent(ci, comp.Count);
                 int budget = Math.Max(1, MaxCharts - firstPassCharts - (components.Count - ci - 1));
                 if (Method == Methods.SingleChart) {
                     string cutError;
@@ -374,6 +380,7 @@ namespace g3
                         var coneWatch = System.Diagnostics.Stopwatch.StartNew();
                         Chart c = flattenCones(comp, attempt);
                         attempt.Milliseconds = coneWatch.Elapsed.TotalMilliseconds;
+                        if (FlattenDiag.Enabled) FlattenDiag.AddConeMs(attempt.Milliseconds);
                         ConeAttempts.Add(attempt);
                         if (c != null) { attempt.Injective = c.Injective; attempt.WithinLimits = c.Info.WithinLimits; }
                         if (c != null && c.Injective && (Method == Methods.Cones || c.Info.WithinLimits)) {
@@ -472,8 +479,10 @@ namespace g3
             // the segmentation of the second pass is the first one stopped at half: it is resumed from there
             MeshChartSegmentation.State half0 = null;
             int[] labels;
+            long tg0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             int n = ahead != null ? ahead.Take(out labels, out half0) : firstSegmentation(comp, budget, localFrom, null, out labels, out half0);
-            List<Chart> result = splitCharts(comp, budget, false, n, labels);
+            if (FlattenDiag.Enabled) FlattenDiag.AddGrowSegMs(FlattenDiag.ElapsedMs(tg0));
+            List<Chart> result = splitCharts(comp, budget, false, n, labels, 0);
             used = 0;
             if (result == null)
                 return false;
@@ -486,11 +495,14 @@ namespace g3
             // surface is over the limits it cannot close the gap, at several times the work of the first
             if (over > 0 && used >= budget && budget > 1 && over <= SecondPassShare * areaOf(comp)) {
                 string error = Error;
+                if (FlattenDiag.Enabled) FlattenDiag.StartPass(1);
                 MeshChartSegmentation.State unused;
                 double maxAngle;
+                long tg1 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
                 int m = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, budget - budget / 2, 0.1, 4, 1, out labels, out maxAngle,
                     half0, 0, out unused, localFrom);
-                List<Chart> half = splitCharts(comp, budget, true, m, labels);
+                if (FlattenDiag.Enabled) FlattenDiag.AddGrowSegMs(FlattenDiag.ElapsedMs(tg1));
+                List<Chart> half = splitCharts(comp, budget, true, m, labels, 1);
                 if (half != null && areaOverLimits(half) < over)
                     result = half;
                 Error = error;
@@ -510,7 +522,7 @@ namespace g3
 
         // the n charts of a segmentation, each flattened; then charts over the limits split while there are fewer than
         // budget, the worst first or breadth first. null if a chart has no injective flattening
-        List<Chart> splitCharts(List<int> comp, int budget, bool worstFirst, int n, int[] labels)
+        List<Chart> splitCharts(List<int> comp, int budget, bool worstFirst, int n, int[] labels, int passIndex = 0)
         {
             var regions = new List<int>[n];
             for (int k = 0; k < n; ++k) regions[k] = new List<int>();
@@ -531,7 +543,7 @@ namespace g3
             foreach (var r in regions)
                 if (r.Count > 0)
                     initial.Add(r);
-            Chart[] flat = flattenAll(initial);
+            Chart[] flat = flattenAll(initial, null, passIndex);
             for (int k = 0; k < flat.Length; ++k)
                 add(initial[k], flat[k], k.ToString("D10", System.Globalization.CultureInfo.InvariantCulture), k);
 
@@ -542,21 +554,26 @@ namespace g3
                 if (region.Count <= 1)
                     continue;
                 int[] split;
-                if (MeshChartSegmentation.SplitInTwo(work, region, 0.1, out split) != 2)
+                long ts = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+                int parts = MeshChartSegmentation.SplitInTwo(work, region, 0.1, out split);
+                if (FlattenDiag.Enabled) FlattenDiag.AddSplitInTwoMs(FlattenDiag.ElapsedMs(ts));
+                if (parts != 2)
                     continue;
                 var a = new List<int>(); var b = new List<int>();
                 for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
                 Chart parent = leaves[next.Index].Chart;
-                Chart[] halves = flattenAll(new List<List<int>> { a, b }, parent);
+                Chart[] halves = flattenAll(new List<List<int>> { a, b }, parent, passIndex);
                 // The normals of a chart that only overlaps itself can differ on a few triangles only. Where taking
                 // those off does not cure the large rest, split after split takes a few more off it: cut the chart
                 // into two parts far apart instead (#4205)
                 Chart rest = halves[a.Count > b.Count ? 0 : 1];
                 if (parent != null && !parent.Injective && overlapsOnly(parent) && (rest == null || !rest.Injective)
                     && splitByDistanceInstead(region.Count, Math.Min(a.Count, b.Count), leaves.Count, budget)) {
+                    long td = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
                     splitByDistance(region, out a, out b);
+                    if (FlattenDiag.Enabled) FlattenDiag.AddSplitByDistMs(FlattenDiag.ElapsedMs(td));
                     ++DistanceSplits;
-                    halves = flattenAll(new List<List<int>> { a, b }, parent);
+                    halves = flattenAll(new List<List<int>> { a, b }, parent, passIndex);
                 }
                 add(a, halves[0], next.Path + "0", next.Index);
                 add(b, halves[1], next.Path + "1", leaves.Count);
@@ -567,8 +584,11 @@ namespace g3
             var result = new List<Chart>(leaves.Count);
             foreach (var leaf in leaves) {
                 Chart c = leaf.Chart;
-                if (c == null || !c.Injective)
+                if (c == null || !c.Injective) {
+                    long tm = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
                     c = makeInjective(leaf.Region, c);
+                    if (FlattenDiag.Enabled) FlattenDiag.AddMakeInjMs(FlattenDiag.ElapsedMs(tm));
+                }
                 if (c == null)
                     return null;
                 result.Add(c);
@@ -677,32 +697,75 @@ namespace g3
 
         // the regions flattened side by side (each on its own copy of the triangles; the mesh is only read). The charts,
         // and Error where a cut fails, are those of one region after the other
-        Chart[] flattenAll(List<List<int>> regions, Chart split = null)
+        Chart[] flattenAll(List<List<int>> regions, Chart split = null, int passIndex = 0)
         {
             var result = new Chart[regions.Count];
             var errors = new string[regions.Count];
+            var recs = FlattenDiag.Enabled ? new FlattenDiag.RegionRec[regions.Count] : null;
+            string kind = regions.Count > 2 ? "initial" : (regions.Count == 2 ? "split" : "single");
+            long batchT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+            double batchCpu0 = FlattenDiag.Enabled ? FlattenDiag.ProcCpuMs() : 0;
+            if (FlattenDiag.Enabled) FlattenDiag.ResetActiveClock();
             gParallel.ForRange(regions.Count, k => {
-                Chart c = flattenDisc(regions[k], out errors[k]);
-                // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
-                // SLIM keeps triangles from folding, not parts apart. Where it has failed several times on a chart that
-                // overlaps itself without a folded triangle, a large rest is tried again only once the splits have
-                // halved the last chart it failed on: a split often takes only a few triangles off, and there the retry
-                // costs seconds each time (#4205)
-                int failedAt = split == null ? 0 : split.SlimFailedAt, failures = split == null ? 0 : split.SlimFailures;
-                if (c != null && !c.Injective) {
-                    bool noFold = overlapsOnly(c);
-                    int n = regions[k].Count;
-                    if (skipSlimRetry(noFold, n, failedAt, failures))
-                        System.Threading.Interlocked.Increment(ref SlimSkipped);
-                    else {
-                        Chart s = slim(c);
-                        if (s != null && s.Info.WithinLimits) c = s;
-                        else if (noFold) { failedAt = n; ++failures; }
+                FlattenDiag.RegionRec rec = null;
+                FlattenDiag.RegionRec prevRec = FlattenDiag.CurrentRegion;
+                long rt0 = 0;
+                if (FlattenDiag.Enabled) {
+                    rec = new FlattenDiag.RegionRec { CompIndex = 0, PassIndex = passIndex, Kind = kind, Tris = regions[k].Count };
+                    recs[k] = rec;
+                    FlattenDiag.CurrentRegion = rec;
+                    FlattenDiag.EnterActiveRegion();
+                    rt0 = FlattenDiag.Now();
+                }
+                try {
+                    Chart c = flattenDisc(regions[k], out errors[k]);
+                    if (rec != null && c != null && c.Disc != null) rec.Verts = c.Disc.VertexCount;
+                    // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
+                    // SLIM keeps triangles from folding, not parts apart. Where it has failed several times on a chart that
+                    // overlaps itself without a folded triangle, a large rest is tried again only once the splits have
+                    // halved the last chart it failed on: a split often takes only a few triangles off, and there the retry
+                    // costs seconds each time (#4205)
+                    int failedAt = split == null ? 0 : split.SlimFailedAt, failures = split == null ? 0 : split.SlimFailures;
+                    if (c != null && !c.Injective) {
+                        bool noFold = overlapsOnly(c);
+                        int n = regions[k].Count;
+                        if (skipSlimRetry(noFold, n, failedAt, failures)) {
+                            System.Threading.Interlocked.Increment(ref SlimSkipped);
+                            if (FlattenDiag.Enabled) FlattenDiag.AddSlimSkipped();
+                        } else {
+                            long st0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+                            Chart s = slim(c, out int sIters, out int sFactors);
+                            if (FlattenDiag.Enabled) {
+                                rec.AddStep("slim_total", FlattenDiag.ElapsedMs(st0));
+                                rec.IsSlim = true;
+                                rec.SlimIters = sIters;
+                                rec.SlimFactors = sFactors;
+                                FlattenDiag.RecordSlimOutcome(s != null, s != null && s.Info.WithinLimits, sIters, sFactors);
+                            }
+                            if (s != null && s.Info.WithinLimits) c = s;
+                            else if (noFold) { failedAt = n; ++failures; }
+                        }
+                    }
+                    if (c != null) { c.SlimFailedAt = failedAt; c.SlimFailures = failures; }
+                    if (rec != null && c != null) {
+                        rec.Method = c.Info.Method;
+                        rec.Injective = c.Injective;
+                        rec.WithinLimits = c.Info.WithinLimits;
+                    }
+                    result[k] = c;
+                } finally {
+                    if (FlattenDiag.Enabled) {
+                        rec.TotalMs = FlattenDiag.ElapsedMs(rt0);
+                        FlattenDiag.ExitActiveRegion();
+                        FlattenDiag.CurrentRegion = prevRec;
                     }
                 }
-                if (c != null) { c.SlimFailedAt = failedAt; c.SlimFailures = failures; }
-                result[k] = c;
             });
+            if (FlattenDiag.Enabled) {
+                double wallMs = FlattenDiag.ElapsedMs(batchT0);
+                double cpuMs = FlattenDiag.ProcCpuMs() - batchCpu0;
+                FlattenDiag.RecordFlattenAllBatch(regions.Count, wallMs, cpuMs, recs);
+            }
             foreach (string error in errors)
                 if (error != null)
                     Error = error;
@@ -734,14 +797,19 @@ namespace g3
         {
             error = null;
             int[] subToWorkV, subToWorkT;
+            long te0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("extract", FlattenDiag.ElapsedMs(te0));
             var cut = new MeshDiscCut(sub) { FeatureWeight = FeatureWeight };
             if (!cut.Compute()) {
                 error = "cutting a chart into a disc failed: " + cut.Error;
                 return null;
             }
             DMesh3 disc = cut.CutMesh;
-            if (allDegenerate(disc)) {
+            long td0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+            bool allDeg = allDegenerate(disc);
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("all_degenerate", FlattenDiag.ElapsedMs(td0));
+            if (allDeg) {
                 // nothing to flatten (eg a stray collinear triangle): the vertices at one point, which the final
                 // checks accept because the surface triangles are degenerate too
                 Chart lc = makeChart(disc, cut.CutToInputVertex, cut.CutToInputTriangle, subToWorkV, subToWorkT);
@@ -752,7 +820,9 @@ namespace g3
             string method = "bff";
             bool mapped = hasMap(r);        // a folded BFF map is kept: the overlap test judges it
             if (!mapped) {
+                long tl0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
                 r = new LSCMParameterization(disc).Compute();
+                if (FlattenDiag.Enabled) FlattenDiag.RecordStep("lscm_total", FlattenDiag.ElapsedMs(tl0));
                 method = "lscm";
                 mapped = r.Succeeded;
             }
@@ -802,9 +872,12 @@ namespace g3
         }
 
         // the chart's disc flattened with SLIM (from the Tutte embedding), null if SLIM fails
-        Chart slim(Chart c)
+        Chart slim(Chart c, out int iters, out int factors)
         {
-            ParameterizationResult r = new SLIMParameterization(c.Disc) { StartMap = SLIMParameterization.StartMaps.Tutte }.Compute();
+            var sl = new SLIMParameterization(c.Disc) { StartMap = SLIMParameterization.StartMaps.Tutte };
+            ParameterizationResult r = sl.Compute();
+            iters = r.Iterations;
+            factors = sl.Factorizations;
             if (!r.Succeeded) return null;
             var s = new Chart() { Disc = c.Disc, ToWorkV = c.ToWorkV, ToWorkT = c.ToWorkT };
             s.Info.Triangles = c.Info.Triangles;
@@ -860,9 +933,16 @@ namespace g3
             c.UV = r.UV;
             c.Info.Method = method;
             c.Info.Distortion = r.Distortion;
+            long tov = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             UVOverlap ov = UVOverlap.Compute(c.Disc, r.UV);
+            if (FlattenDiag.Enabled)
+                FlattenDiag.RecordStep(method == "slim" ? "slim_eval_uvoverlap" : "eval_bff_uvoverlap", FlattenDiag.ElapsedMs(tov));
             // UV triangles may be degenerate only where the surface triangle is
-            c.Injective = ov.OverlappingPairs == 0 && ov.InvertedTriangles == 0 && CollapsedTriangles(c.Disc, ov) == 0;
+            long tcl = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+            int col = CollapsedTriangles(c.Disc, ov);
+            if (FlattenDiag.Enabled)
+                FlattenDiag.RecordStep("eval_bff_collapsed", FlattenDiag.ElapsedMs(tcl));
+            c.Injective = ov.OverlappingPairs == 0 && ov.InvertedTriangles == 0 && col == 0;
             c.Info.WithinLimits = c.Injective && r.Distortion.Triangles > 0
                 ? r.Distortion.MeanAreaDistortion <= MaxAreaDistortion && r.Distortion.MeanConformal <= MaxConformalDistortion
                 : c.Injective;
@@ -1458,6 +1538,7 @@ namespace g3
 
         void assemble()
         {
+            long ta0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             DMesh3 atlas; Vector2d[] uvArr; int[] toVArr, toTArr, chartOfArr; List<int[]> discToT; List<ChartInfo> infos; int overLimit;
             buildAtlas(charts, out atlas, out uvArr, out toVArr, out toTArr, out chartOfArr, out discToT, out infos, out overLimit);
             discToAtlasT = discToT;
@@ -1469,6 +1550,7 @@ namespace g3
             TriangleChart = chartOfArr;
             ChartCount = charts.Count;
             UV = uvArr;
+            if (FlattenDiag.Enabled) FlattenDiag.AddAssembleMs(FlattenDiag.ElapsedMs(ta0));
 
             string packError = null;
             UVOverlap precomputedOverlap = null;
@@ -1478,6 +1560,7 @@ namespace g3
             int? packZeroArea = null;
             ParameterizationDistortion preDistortion = null;
             if (Pack) {
+                long tp0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
                 var packer = new UVPacker(atlas) { UV = UV, Padding = Padding, ScaleChartsToSurfaceArea = true };
                 ParameterizationResult pr = packer.Compute();
                 if (pr.Succeeded) {
@@ -1530,6 +1613,7 @@ namespace g3
                     }
                 } else
                     packError = "packing failed (" + pr.Status + "): " + pr.Error;   // fails closed below: the UVs are unpacked
+                if (FlattenDiag.Enabled) FlattenDiag.AddPackMs(FlattenDiag.ElapsedMs(tp0));
             }
             if (!Pack && scaleExp != 0) {
                 // unpacked UVs are in surface lengths: back to the input's scale (the per-chart tests below use the unit-scale
@@ -1551,7 +1635,10 @@ namespace g3
                     SeamLength += 0.5 * atlas.GetVertex(ev.a).Distance(atlas.GetVertex(ev.b));
             }
 
+            long td0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             Distortion = preDistortion ?? ParameterizationDistortion.Compute(atlas, unitUV ?? UV);
+            if (FlattenDiag.Enabled) FlattenDiag.AddFinalDistortionMs(FlattenDiag.ElapsedMs(td0));
+            long tov0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             if (Pack) {
                 Overlap = preOverlap ?? precomputedOverlap ?? UVOverlap.Compute(atlas, UV);
                 StoredOverlap = UVOverlap.Compute(atlas, storedUV(UV));
@@ -1565,6 +1652,7 @@ namespace g3
                     merge(StoredOverlap, UVOverlap.Compute(c.Disc, storedUV(c.UV)), discToAtlasT[ci]);
                 }
             }
+            if (FlattenDiag.Enabled) FlattenDiag.AddFinalOverlapMs(FlattenDiag.ElapsedMs(tov0));
             CollapsedTriangleCount = preOverlap != null ? preCollapsed : CollapsedTriangles(atlas, Overlap);
             ZeroAreaInputTriangles = Pack ? (packZeroArea ?? 0) : Overlap.DegenerateTriangles - CollapsedTriangleCount;
             FloatRoundingDefects = StoredOverlap.OverlappingPairs + StoredOverlap.InvertedTriangles + CollapsedTriangles(atlas, StoredOverlap);

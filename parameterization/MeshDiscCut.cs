@@ -66,6 +66,8 @@ namespace g3
 
         public bool Compute()
         {
+            long dcT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+            double dcSub = 0;
             Status = ParameterizationStatus.Success; Error = null; CutMesh = null;
             SeamEdges.Clear(); SeamLength = 0; InconsistentWindingEdges = 0; Components = 0; Genus = 0; InputBoundaryLoops = 0;
             if (Mesh.TriangleCount == 0)
@@ -86,7 +88,9 @@ namespace g3
                 }
             }
             int[] wToV, wToT;
+            long ts1 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             DMesh3 work = SplitAlongEdges(Mesh, eid => inconsistent[eid], out wToV, out wToT);
+            if (FlattenDiag.Enabled) { double dt = FlattenDiag.ElapsedMs(ts1); dcSub += dt; FlattenDiag.RecordStep("disc_cut_split1", dt); }
             if (work == null)
                 return fail(ParameterizationStatus.InvalidMesh, "could not split the bowtie vertices");
             for (int eid = 0; eid < inconsistent.Length; ++eid) {
@@ -160,9 +164,11 @@ namespace g3
                 if (isBoundary[v] && root[comp[v]] < 0) root[comp[v]] = v;
             foreach (int v in requiredOrder)
                 if (root[comp[v]] < 0) root[comp[v]] = v;
+            long tad = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             double[] defect = new double[NV];
             foreach (int v in work.VertexIndices())
                 defect[v] = 2 * Math.PI - angleSum(work, v);
+            if (FlattenDiag.Enabled) { double dt = FlattenDiag.ElapsedMs(tad); dcSub += dt; FlattenDiag.RecordStep("disc_cut_angle_defect", dt); }
             foreach (int v in work.VertexIndices()) {
                 int c = comp[v];
                 if (root[c] < 0 || (!compHasBoundary[c] && !required[root[c]] && defect[v] > defect[root[c]]))
@@ -170,9 +176,11 @@ namespace g3
             }
 
             // shortest path tree from the roots
+            long tdj = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             double[] dist = new double[NV];
             int[] parentEdge = new int[NV];
             dijkstra(work, cost, root, dist, parentEdge);
+            if (FlattenDiag.Enabled) { double dt = FlattenDiag.ElapsedMs(tdj); dcSub += dt; FlattenDiag.RecordStep("disc_cut_dijkstra", dt); }
             bool[] inTree = new bool[NE];
             foreach (int v in work.VertexIndices())
                 if (parentEdge[v] >= 0) inTree[parentEdge[v]] = true;
@@ -186,6 +194,7 @@ namespace g3
                 Index2i ev = work.GetEdgeV(eid);
                 loopLength[eid] = dist[ev.a] + dist[ev.b] + cost[eid];
             }
+            long tsd = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             interior.Sort((x, y) => {
                 if (inTree[x] != inTree[y]) return inTree[x] ? 1 : -1;
                 int k = loopLength[y].CompareTo(loopLength[x]);
@@ -200,6 +209,7 @@ namespace g3
                 else
                     cut[eid] = true;
             }
+            if (FlattenDiag.Enabled) { double dt = FlattenDiag.ElapsedMs(tsd); dcSub += dt; FlattenDiag.RecordStep("disc_cut_sort_dual", dt); }
 
             // remove dangling branches: interior, not required vertices with one cut edge
             int[] deg = new int[NV];
@@ -294,7 +304,9 @@ namespace g3
 
             // cut the mesh
             int[] cToW, cToWT;
+            long ts2 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             DMesh3 cutMesh = SplitAlongEdges(work, (eid) => cut[eid], out cToW, out cToWT);
+            if (FlattenDiag.Enabled) { double dt = FlattenDiag.ElapsedMs(ts2); dcSub += dt; FlattenDiag.RecordStep("disc_cut_split2", dt); }
             if (cutMesh == null)
                 return fail(ParameterizationStatus.InvalidTopology, "cutting along the seams gave a non-manifold mesh");
             CutToInputVertex = new int[cToW.Length];
@@ -307,8 +319,16 @@ namespace g3
                 SeamEdges.Add(new Index2i(wToV[ev.a], wToV[ev.b]));
                 SeamLength += work.GetVertex(ev.a).Distance(work.GetVertex(ev.b));
             }
+            long tid = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             string why;
-            if (!IsDiscs(cutMesh, out why))
+            bool ok = IsDiscs(cutMesh, out why);
+            if (FlattenDiag.Enabled) {
+                double dt = FlattenDiag.ElapsedMs(tid); dcSub += dt; FlattenDiag.RecordStep("disc_cut_isdiscs", dt);
+                double total = FlattenDiag.ElapsedMs(dcT0);
+                FlattenDiag.RecordStep("disc_cut_total", total);
+                if (total - dcSub > 0) FlattenDiag.RecordStep("disc_cut_other", total - dcSub);
+            }
+            if (!ok)
                 return fail(ParameterizationStatus.InvalidTopology, "the cut mesh is not a set of discs: " + why);
             CutMesh = cutMesh;
             return true;

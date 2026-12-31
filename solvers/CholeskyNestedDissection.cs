@@ -227,7 +227,9 @@ namespace g3
             if (nb == 0) return blockOrder;
             if (nb == 1) { blockOrder[0] = 0; return blockOrder; }
 
+            long ndT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             BuildBlockCsr(n, blockSize, aColPtr, aRow, out int[] xadj, out int[] adjncy);
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("nd_build_csr", FlattenDiag.ElapsedMs(ndT0));
 
             if (nb <= LeafThreshold) {
                 int[] allVerts = new int[nb];
@@ -286,8 +288,11 @@ namespace g3
                 int maxComp = 0;
                 for (int i = 0; i < frontier.Count; ++i)
                     if (frontier[i].Verts.Length > maxComp) maxComp = frontier[i].Verts.Length;
-                if (maxComp >= PatchUseThreshold)
+                if (maxComp >= PatchUseThreshold) {
+                    long tp = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
                     patchOf = BuildGreedyPatches(nb, xadj, adjncy, PatchSize, out numGlobalPatches);
+                    if (FlattenDiag.Enabled) FlattenDiag.RecordStep("nd_patch_build", FlattenDiag.ElapsedMs(tp));
+                }
             }
 
             int[] subIdMap = new int[nb];
@@ -296,6 +301,7 @@ namespace g3
 
             while (frontier.Count > 0) {
                 int fCount = frontier.Count;
+                long tf = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
                 if (fCount == 1) {
                     StampSubproblem(frontier[0], subIdMap, localIdMap);
                 } else {
@@ -305,10 +311,12 @@ namespace g3
                 var results = new LevelResult[fCount];
                 if (fCount == 1) {
                     results[0] = BisectSubproblem(xadj, adjncy, patchOf, numGlobalPatches, subIdMap, localIdMap, frontier[0], blockOrder, singleWs);
+                    if (FlattenDiag.Enabled) FlattenDiag.RecordStep("nd_top_serial", FlattenDiag.ElapsedMs(tf));
                 } else {
                     gParallel.ForRange(fCount, () => new BisectWorkspace(), (i, ws) => {
                         results[i] = BisectSubproblem(xadj, adjncy, patchOf, numGlobalPatches, subIdMap, localIdMap, frontier[i], blockOrder, ws);
                     });
+                    if (FlattenDiag.Enabled) FlattenDiag.RecordStep("nd_par_frontier", FlattenDiag.ElapsedMs(tf));
                 }
 
                 var nextFrontier = new List<Subproblem>();
@@ -334,6 +342,7 @@ namespace g3
             singleWs = null;
 
             if (leaves.Count > 0) {
+                long tl = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
                 int lCount = leaves.Count;
                 if (lCount == 1) {
                     StampSubproblem(leaves[0], subIdMap, localIdMap);
@@ -345,6 +354,7 @@ namespace g3
                         OrderLeafHaloAmd(xadj, adjncy, subIdMap, localIdMap, leaf.Id, leaf.Verts, blockOrder, leaf.OutPos, ws);
                     });
                 }
+                if (FlattenDiag.Enabled) FlattenDiag.RecordStep("nd_par_leaves", FlattenDiag.ElapsedMs(tl));
             }
 
             return blockOrder;

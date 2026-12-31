@@ -139,6 +139,9 @@ namespace g3
         /// </summary>
         public bool Factorize()
         {
+            long fT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
+            bool didAnalyze = false;
+            bool usedPar = false;
             Error = null;
             factored = false;
             colCopyBuilt = false; colOff = null; colVal = null;
@@ -146,11 +149,14 @@ namespace g3
             for (int e = 0; e < tRow.Count; ++e)
                 if (!MathUtil.IsFinite(tVal[e])) { Error = "entry (" + tRow[e] + "," + tCol[e] + ") is not finite"; return false; }
             int[] colPtr, row; double[] val;
+            long cT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             compress(out colPtr, out row, out val);
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_compress", FlattenDiag.ElapsedMs(cT0));
             if (Error != null)
                 return false;
             if (aColPtr == null || analyzedOrdering != Ordering || !samePattern(colPtr, row)) {
                 aColPtr = colPtr; aRow = row;
+                didAnalyze = true;
                 analyze();
             }
             // checked on every call: the limit can change between two calls with the same pattern (an analysis that was
@@ -161,20 +167,31 @@ namespace g3
             if (FactorTooLarge) { Error = "the factor exceeds MaxFactorValues"; return false; }
             aVal = val;
             logAbsL = null;
-            factored = numeric();
+            factored = numeric(out usedPar);
+            if (FlattenDiag.Enabled) {
+                string tag = FlattenDiag.CurrentCholTag ?? "other";
+                if (tag == "slim") tag = didAnalyze ? "slim1" : "slimR";
+                FlattenDiag.RecordCholFactor(tag, analyzedOrdering == CholeskyOrdering.NestedDissection, usedPar, N, FactorNonZeros, ParallelUpdateCalls, ParallelPanelCalls, FlattenDiag.ElapsedMs(fT0));
+            }
             return factored;
         }
 
         /// <summary> solve A x = b (b is not modified; x and b may be the same array) </summary>
         public void Solve(double[] b, double[] x)
         {
+            long sT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             if (!factored)
                 throw new InvalidOperationException("SparseCholesky.Solve: matrix is not factorized");
             double[] y = new double[N];
             for (int k = 0; k < N; ++k)
                 y[k] = b[perm[k]];
+            long ccT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             ensureColumnCopy();
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_colcopy", FlattenDiag.ElapsedMs(ccT0));
+            long schT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             CholeskySolveSchedule sch = ForceSerialSolve ? null : getSolveSchedule();
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_solve_sched", FlattenDiag.ElapsedMs(schT0));
+            long spT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             if (sch == null) {
                 // L y = Pb
                 for (int J = 0; J < snCount; ++J)
@@ -182,6 +199,7 @@ namespace g3
                 // L^T z = y
                 for (int J = snCount - 1; J >= 0; --J)
                     backwardStep(J, y);
+                if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_solve_serial", FlattenDiag.ElapsedMs(spT0));
             } else {
                 // the same operations in the same order for every entry, see CholeskySolveSchedule
                 double[] buf = new double[sch.BufSize];
@@ -204,9 +222,12 @@ namespace g3
                     for (int J = sch.TaskEnd[t] - 1; J >= sch.TaskFirst[t]; --J)
                         backwardStep(J, y);
                 });
+                if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_solve_par", FlattenDiag.ElapsedMs(spT0));
             }
             for (int k = 0; k < N; ++k)
                 x[perm[k]] = y[k];
+            if (FlattenDiag.Enabled)
+                FlattenDiag.RecordCholSolve(FlattenDiag.CurrentCholTag ?? "other", sch != null, FlattenDiag.ElapsedMs(sT0));
         }
 
         // test switch: the serial solve even where the schedule of parallel tasks applies (the results are the same bits)
@@ -502,12 +523,16 @@ namespace g3
 
         // left-looking supernodal Cholesky (E. Ng, B. Peyton, Block sparse Cholesky algorithms on advanced
         // uniprocessor computers, SIAM J. Sci. Comput. 1993) on the structure from analyze()
-        bool numeric()
+        bool numeric(out bool usedPar)
         {
+            usedPar = false;
             if (!ForceSerialNumeric) {
+                long npT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
                 CholeskyNumericPlan plan = getNumericPlan();
-                if (plan != null) return numericParallel(plan);
+                if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_numeric_plan", FlattenDiag.ElapsedMs(npT0));
+                if (plan != null) { usedPar = true; return numericParallel(plan); }
             }
+            long nsT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             int[] relmap = new int[N];
             int[] head = new int[snCount], link = new int[snCount], pos = new int[snCount];
             for (int J = 0; J < snCount; ++J)
@@ -543,13 +568,14 @@ namespace g3
                     K = knext;
                 }
                 string ferr;
-                if (!factorBlock(J, diagA, out ferr)) { Error = ferr; return false; }
+                if (!factorBlock(J, diagA, out ferr)) { Error = ferr; if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_numeric_serial", FlattenDiag.ElapsedMs(nsT0)); return false; }
                 pos[J] = w;
                 if (w < h) {
                     int JS = colSnode[snRows[rp + w]];
                     link[J] = head[JS]; head[JS] = J;
                 }
             }
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_numeric_serial", FlattenDiag.ElapsedMs(nsT0));
             return true;
         }
 
@@ -668,22 +694,26 @@ namespace g3
             int nt = plan.TaskFirst.Length;
             var failJ = new int[nt]; var failMsg = new string[nt];
             for (int t = 0; t < nt; ++t) failJ[t] = -1;
+            long npt0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             gParallel.ForRange<int[]>(nt, () => new int[N], (t, relmap) => {
                 for (int J = plan.TaskFirst[t]; J < plan.TaskEnd[t]; ++J) {
                     string err;
                     if (!supernodeNumeric(plan, J, relmap, diagA, false, out err)) { failJ[t] = J; failMsg[t] = err; break; }
                 }
             });
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_numeric_par_tasks", FlattenDiag.ElapsedMs(npt0));
             // the serial loop stops at the first failing supernode: report that one
             int minFail = -1; string minMsg = null;
             for (int t = 0; t < nt; ++t)
                 if (failJ[t] >= 0 && (minFail < 0 || failJ[t] < minFail)) { minFail = failJ[t]; minMsg = failMsg[t]; }
+            long npt1 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             int[] topMap = new int[N];
             foreach (int T in plan.Top) {
                 if (minFail >= 0 && minFail < T) break;
                 string err;
-                if (!supernodeNumeric(plan, T, topMap, diagA, true, out err)) { Error = err; return false; }
+                if (!supernodeNumeric(plan, T, topMap, diagA, true, out err)) { Error = err; if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_numeric_par_top", FlattenDiag.ElapsedMs(npt1)); return false; }
             }
+            if (FlattenDiag.Enabled) FlattenDiag.RecordStep("chol_numeric_par_top", FlattenDiag.ElapsedMs(npt1));
             if (minFail >= 0) { Error = minMsg; return false; }
             return true;
         }

@@ -56,7 +56,11 @@ namespace g3
         {
             this.maxValues = maxValues;
             N = n; B = blockSize; this.aColPtr = aColPtr; this.aRow = aRow; conj = conjugateFlag; this.ordering = ordering;
+            long anT0 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             order();
+            if (FlattenDiag.Enabled)
+                FlattenDiag.RecordStep(ordering == CholeskyOrdering.NestedDissection ? "chol_analyze_order_nd" : "chol_analyze_order_md", FlattenDiag.ElapsedMs(anT0));
+            long anT1 = FlattenDiag.Enabled ? FlattenDiag.Now() : 0;
             permutedPattern();
             // postorder the elimination tree: same fill, but the columns of each subtree (and chains) are
             // consecutive, which gives large supernodes. The tree is found from the pattern of A alone (J. Liu 1990:
@@ -71,6 +75,8 @@ namespace g3
             permutedPattern();
             symbolic();
             if (!TooLarge) supernodes();
+            if (FlattenDiag.Enabled)
+                FlattenDiag.RecordStep("chol_analyze_rest", FlattenDiag.ElapsedMs(anT1));
         }
 
         // fill-reducing ordering of the block graph
