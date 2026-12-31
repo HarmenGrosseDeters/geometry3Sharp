@@ -1250,10 +1250,20 @@ boxes are assumed to enclose each triangle's exact geometry.
   box, an enclosing node box keeps an overlapping child) hold under the stated premise that the boxes enclose the
   exact triangle. The geometric bridge uses local constancy of winding off the closed operand surface; the exact winding
   at the chosen representative remains the premise of the final classification.
-* **Cancellation and result slots.** `ok_status_means_every_block_wrote_its_slots` models three serial blocks of
-  `Execute` with the token state seen at each block entry (a cancelled token stays cancelled): the early return, the
-  skip and the status flag are read from the text, and the control drops the `Volatile.Write(ref cancelled, 1)`.
-  The row has no premise on the token over time, so it also covers the parallel path's per-block read; races between blocks and the parallel scheduler are not modelled. Two reachability rows show the 1,024-query `Ok` and the 1,025-query `Cancelled` shapes; the committed test `MeshBatchQueriesTests.Cancellation_FromTheFirstCallback_IsSeenAtTheNextBlockEntry` runs them (a cancel from the first callback gives `Ok` with 1,024 queries and `Cancelled` with 1,025, with exactly the last slot unwritten). `lemma_distinct_indices_write_distinct_slots_under_a_permutation` holds under the
+* **Cancellation and result slots.** The model of `Execute` is rebuilt from its text: the four cancel conditions (before the
+  call, after the sort, at a block entry, every 64 queries inside a block), what each of them does (set the shared flag, return)
+  and the status at the end. Any other statement, order or condition is refused instead of modelled. The rows are about an
+  arbitrary block of an arbitrary call; the other blocks only appear as the flag they may set, so the thread order and the
+  number of blocks do not matter. Every reading of the token, the callback and the flag is free, so a callback that says yes
+  only once is covered. `ok_status_means_every_block_wrote_its_slots`: with `Ok` every query was answered.
+  `a_cancel_that_a_check_saw_is_never_reported_as_ok`, `no_query_is_answered_after_its_block_saw_a_cancel`,
+  `the_flag_is_first_set_only_after_a_yes` (without a cancel the status is `Ok`) and `a_missing_callback_is_never_called` say what
+  their names say. The controls drop the flag write at the block entry or inside the block, drop the return inside the block,
+  return `Ok` after the sort, ignore the flag in the status, turn the flag test round and drop a null test.
+  Three reachability rows show an `Ok` call, a skipped second block with the first one written (the test
+  `MeshBatchQueriesTests.Cancellation_FromTheFirstCallback_IsSeenAtTheNextBlockEntry` runs both shapes), and a block
+  left half written by a single yes. Assumed: `gParallel.ForRange` runs every block once and returns after the last one
+  has ended. `lemma_distinct_indices_write_distinct_slots_under_a_permutation` holds under the
   permutation premise on `SortedOrder`.
 
 ```sh

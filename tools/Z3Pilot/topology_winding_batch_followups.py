@@ -14,14 +14,14 @@ What is checked, by kind:
 
 Assumptions not shown here: a stored vertex count is a ``short`` that FlipEdge increments once per receiving vertex
 (the pinned FlipEdge text is the only link); the culling boxes enclose each triangle's exact geometry; ``SortedOrder``
-returns a permutation; ``CancellationToken`` never goes from cancelled back to running. The obligations are over the
+returns a permutation. The cancel rows need nothing about the token or the callback over time (a yes may be followed by a no). The obligations are over the
 integers and reals, the winding classification itself and the exactness of the boxes are outside the proof.
 """
 import re
 
 import z3
 
-from check_pilot_obligations import ROOT, check_expr, read_source, report, source
+from check_pilot_obligations import ROOT, check_expr, normalize, read_source, report, source
 
 SHORT_MAX = 2**15 - 1
 
@@ -41,7 +41,7 @@ ANCHORS = [
     ('spatial/MeshBatchQueries.cs', 'const int BlockSize =', 'public static BatchStatus IntersectBatch',
      '5837ed9d4679e7653d90d27a708d762cb68d3235e2dec3b03f78808e70773630'),
     ('spatial/MeshBatchQueries.cs', 'static BatchStatus Execute(', 'internal static int[] RayOrder(',
-     '84084e6c2e38acef84766ca0f75c1a7b86a2b8b060c5484d42013e656e79a504'),
+     'd9670fa8bc452e3b10175cab742d40c8e26e8c157d69d88588aea699efe6ef54'),
     ('spatial/MeshBatchQueries.cs', 'static int[] SortedOrder(', 'static double HitParameter(',
      'ad799dbb5a99231ad036db2a1052ecd3d6f311f32b5ed98cbbe57e62c1ad3640'),
 ]
@@ -282,48 +282,227 @@ def winding_obligations(timeout_ms):
 
 # ---------------------------------------------------------------- cancellation and result slots
 
-def cancellation_model(execute_text=None):
-    """Three serial blocks of Execute: the token state seen at each block entry, and what the block and the status do."""
-    execute_text = execute_text or span('spatial/MeshBatchQueries.cs', 'static BatchStatus Execute(')
-    early = re.search(r'if \(options\.Cancel\.IsCancellationRequested\)\s*return BatchStatus\.Cancelled;', execute_text)
-    skips = re.search(r'if \(cancel\.IsCancellationRequested\) \{[^}]*?return;', execute_text)
-    records = re.search(r'if \(cancel\.IsCancellationRequested\) \{\s*Volatile\.Write\(ref cancelled, 1\);', execute_text)
-    blocks = 3
-    pre = z3.Bool('cancelled_before_the_call')
-    seen = [z3.Bool(f'token_cancelled_at_entry_of_block_{b}') for b in range(blocks)]
-    # a cancelled token stays cancelled
-    monotone = [z3.Implies(seen[b], seen[b + 1]) for b in range(blocks - 1)] + [z3.Implies(pre, seen[0])]
-    runs = [z3.Not(seen[b]) if skips else z3.BoolVal(True) for b in range(blocks)]
-    admitted = [z3.And(z3.Not(pre), runs[b]) if early else runs[b] for b in range(blocks)]
-    status_cancelled = z3.Or(pre if early else z3.BoolVal(False),
-                             *[seen[b] if records else z3.BoolVal(False) for b in range(blocks)])
-    return pre, seen, monotone, admitted, status_cancelled
+EXECUTE_FORM = re.compile(
+    r'staticBatchStatusExecute\(intn,BatchOptionsoptions,Func<ulong\[\]>makeKeys,Action<int>one\)\{'
+    r'Func<bool>cancelF=options\.CancelF;CancellationTokencancel=options\.Cancel;'
+    r'if\((?P<pre>[^;{}]*)\)returnBatchStatus\.(?P<pre_status>\w+);'
+    r'int\[\]order=null;'
+    r'if\(options\.SortForCoherence&&n>=MinSortCount\)\{order=SortedOrder\(n,makeKeys\);'
+    r'if\((?P<post>[^;{}]*)\)returnBatchStatus\.(?P<post_status>\w+);\}'
+    r'intblocks=\(int\)\(\(\(long\)n\+BlockSize-1\)/BlockSize\);intcancelled=0;'
+    r'Action<int,int>block=\(b,unused\)=>\{'
+    r'if\((?P<entry>[^;{}]*)\)\{(?P<entry_body>[^{}]*)\}'
+    r'intstart=b\*BlockSize;intend=\(int\)Math\.Min\(\(long\)n,\(\(long\)b\+1\)\*BlockSize\);'
+    r'for\(inti=start;i<end;\+\+i\)\{'
+    r'if\((?P<inner>[^;{}]*)\)\{(?P<inner_body>[^{}]*)\}'
+    r'one\(order!=null\?order\[i\]:i\);\}\};'
+    r'if\(options\.Parallel&&blocks>1\)gParallel\.ForRange\(blocks,\(\)=>0,\(b,local\)=>block\(b,local\)\);'
+    r'elsefor\(intb=0;b<blocks;\+\+b\)block\(b,0\);'
+    r'return(?P<final>[^;{}?]*)\?BatchStatus\.(?P<final_yes>\w+):BatchStatus\.(?P<final_no>\w+);\}')
+EXIT_BODIES = {'Volatile.Write(refcancelled,1);return;': (True, True), 'return;': (False, True),
+               'Volatile.Write(refcancelled,1);': (True, False)}
+CONDITION_TOKENS = re.compile(r'\(i&(\d+)\)==0|Volatile\.Read\(refcancelled\)(!=|==)0|cancel\.IsCancellationRequested'
+                              r'|cancelF!=null|cancelF\(\)|i>start|&&|\|\||\(|\)')
 
 
-def cancellation_rows(timeout_ms, execute_text=None, prefix=''):
-    pre, seen, monotone, admitted, status_cancelled = cancellation_model(execute_text)
-    ok_but_skipped = z3.And(z3.Not(status_cancelled), z3.Or([z3.Not(a) for a in admitted]))
-    # no premise on the token over time: each block's check is read on its own, so the row also covers the parallel path's per-block read
-    return [row(prefix + 'ok_status_means_every_block_wrote_its_slots', [z3.BoolVal(True)], ok_but_skipped, 'unsat', timeout_ms)]
+def parse_execute(text):
+    """The checks of Execute, what they do and what they return. Any other statement or order is refused."""
+    m = EXECUTE_FORM.fullmatch(normalize(text))
+    if not m:
+        raise ValueError('Execute: unknown form, review the model')
+    form = m.groupdict()
+    for body in ('entry_body', 'inner_body'):
+        if form[body] not in EXIT_BODIES:
+            raise ValueError(f'Execute: unknown {body}, review the model')
+    for status in ('pre_status', 'post_status', 'final_yes', 'final_no'):
+        if form[status] not in ('Ok', 'Cancelled'):
+            raise ValueError(f'Execute: unknown {status}, review the model')
+    return form
+
+
+class Check:
+    """One evaluation of a cancel condition, built from its C# text. What it reads is free: the token, the callback's answer and the
+    shared flag are fresh for each evaluation, so a callback that says yes only once and any order of the threads are covered."""
+
+    def __init__(self, text, name, has_callback, flag=None, i=None, start=None):
+        self.token = z3.Bool(name + '_token_is_cancelled')
+        self.answer = z3.Bool(name + '_callback_says_yes')
+        self.flag = z3.Bool(name + '_flag_is_set') if flag is None else flag
+        self.has_callback, self.i, self.start = has_callback, i, start
+        self.null_calls = []        # when the callback is called although there is none
+        self.tokens, at = [], 0
+        while at < len(text):
+            m = CONDITION_TOKENS.match(text, at)
+            if not m:
+                raise ValueError(f'Execute: unknown cancel condition {text[at:]!r}, review the model')
+            self.tokens.append(m)
+            at = m.end()
+        self.at = 0
+        self.true = self.either(z3.BoolVal(True))
+        if self.at != len(self.tokens):
+            raise ValueError(f'Execute: unknown cancel condition {text!r}, review the model')
+        self.asked_yes = z3.Or(self.token, z3.And(has_callback, self.answer))
+
+    def next_is(self, symbol):
+        if self.at < len(self.tokens) and self.tokens[self.at].group() == symbol:
+            self.at += 1
+            return True
+        return False
+
+    # reached: when C# evaluates this operand (&& and || stop early)
+    def either(self, reached):
+        value = self.both(reached)
+        while self.next_is('||'):
+            value = z3.Or(value, self.both(z3.And(reached, z3.Not(value))))
+        return value
+
+    def both(self, reached):
+        value = self.atom(reached)
+        while self.next_is('&&'):
+            value = z3.And(value, self.atom(z3.And(reached, value)))
+        return value
+
+    def atom(self, reached):
+        if self.next_is('('):
+            value = self.either(reached)
+            if not self.next_is(')'):
+                raise ValueError('Execute: unknown cancel condition, review the model')
+            return value
+        m = self.tokens[self.at] if self.at < len(self.tokens) else None
+        self.at += 1
+        text = m.group() if m else ''
+        if text == 'cancel.IsCancellationRequested':
+            return self.token
+        if text == 'cancelF!=null':
+            return self.has_callback
+        if text == 'cancelF()':
+            self.null_calls.append(z3.And(reached, z3.Not(self.has_callback)))
+            return self.answer
+        if text.startswith('Volatile.Read'):
+            return self.flag if m.group(2) == '!=' else z3.Not(self.flag)
+        if self.i is not None and text == 'i>start':
+            return self.i > self.start
+        if self.i is not None and m and m.group(1):
+            mask = int(m.group(1))
+            if mask & (mask + 1):
+                raise ValueError(f'Execute: the mask {mask} is not 2^k - 1, review the model')
+            return self.i % (mask + 1) == 0
+        raise ValueError(f'Execute: unknown cancel condition at {text!r}, review the model')
+
+
+class BlockRun:
+    """An arbitrary block [start, end) of Execute. stop_at is the first index of the loop whose check says yes, if any does (stops)."""
+
+    def __init__(self, form, name, has_callback):
+        self.start, self.end, self.stop_at = z3.Ints(f'{name}_start {name}_end {name}_stop_at')
+        self.stops = z3.Bool(name + '_loop_check_says_yes')
+        self.entry = Check(form['entry'], name + '_entry', has_callback)
+        self.inner = Check(form['inner'], name + '_loop', has_callback, i=self.stop_at, start=self.start)
+        entry_writes, entry_returns = EXIT_BODIES[form['entry_body']]
+        inner_writes, inner_returns = EXIT_BODIES[form['inner_body']]
+        self.enters = z3.Not(z3.And(self.entry.true, entry_returns))
+        self.premises = [0 <= self.start, self.start < self.end,
+                         z3.Implies(self.stops, z3.And(self.enters, self.start <= self.stop_at, self.stop_at < self.end, self.inner.true))]
+        self.writes_flag = z3.Or(z3.And(self.entry.true, entry_writes), z3.And(self.stops, inner_writes))
+        self.saw_cancel = z3.Or(self.entry.true, self.stops)
+        self.returns_at_stop = inner_returns
+
+    def answers(self, i):
+        return z3.And(self.enters, self.start <= i, i < self.end, z3.Not(z3.And(self.stops, self.returns_at_stop, self.stop_at <= i)))
+
+
+class ExecuteRun:
+    """A call of Execute with the given blocks written out; all other blocks only appear as the flag that they may set."""
+
+    def __init__(self, form, names=('block',)):
+        self.has_callback, sorts, others = z3.Bools('callback_given queries_are_sorted another_block_sets_the_flag')
+        self.pre = Check(form['pre'], 'before_the_sort', self.has_callback)
+        self.post = Check(form['post'], 'after_the_sort', self.has_callback)
+        self.blocks = [BlockRun(form, name, self.has_callback) for name in names]
+        post_stops = z3.And(sorts, self.post.true)
+        self.starts = z3.Not(z3.Or(self.pre.true, post_stops))
+        # read after all blocks have ended, so it sees every write
+        flag = z3.Or(others, *[b.writes_flag for b in self.blocks])
+        self.final = Check(form['final'], 'final', self.has_callback, flag=flag)
+
+        def says_ok(status):
+            return z3.BoolVal(form[status] == 'Ok')
+        self.ok = z3.If(self.pre.true, says_ok('pre_status'), z3.If(post_stops, says_ok('post_status'),
+                        z3.If(self.final.true, says_ok('final_yes'), says_ok('final_no'))))
+        self.saw_cancel = z3.Or(self.pre.true, post_stops, z3.And(self.starts, z3.Or(*[b.saw_cancel for b in self.blocks])))
+        self.premises = [p for b in self.blocks for p in b.premises]
+
+    def answers(self, block, i):
+        return z3.And(self.starts, block.answers(i))
+
+
+def cancellation_rows(timeout_ms, execute_text=None):
+    """The obligations for an arbitrary block of an arbitrary call. No premise on the token or the callback over time."""
+    run = ExecuteRun(parse_execute(execute_text or span('spatial/MeshBatchQueries.cs', 'static BatchStatus Execute(')))
+    block, i = run.blocks[0], z3.Int('query')
+    checks = [run.pre, run.post, block.entry, block.inner]
+    in_block = run.premises + [block.start <= i, i < block.end]
+    return {r['name']: r for r in (
+        row('ok_status_means_every_block_wrote_its_slots', in_block, z3.And(run.ok, z3.Not(run.answers(block, i))), 'unsat', timeout_ms),
+        row('a_cancel_that_a_check_saw_is_never_reported_as_ok', run.premises, z3.And(run.ok, run.saw_cancel), 'unsat', timeout_ms),
+        row('no_query_is_answered_after_its_block_saw_a_cancel', in_block,
+            z3.And(run.answers(block, i), z3.Or(block.entry.true, z3.And(block.stops, block.stop_at <= i))), 'unsat', timeout_ms),
+        # the first write finds the flag unset, so it needs a yes: without one no block sets the flag, and the status is Ok
+        row('the_flag_is_first_set_only_after_a_yes',
+            run.premises + [z3.Not(c.flag) for c in checks] + [z3.Not(c.asked_yes) for c in checks], block.writes_flag, 'unsat', timeout_ms),
+        row('a_missing_callback_is_never_called', run.premises, z3.Or(*[call for c in checks for call in c.null_calls]), 'unsat', timeout_ms))}
+
+
+# one change of the text each, and the obligation that must then have a counterexample
+EXECUTE_CONTROLS = [
+    ('ok_status_means_every_block_wrote_its_slots', 'entry_skip_not_recorded',
+     ' {\n                    Volatile.Write(ref cancelled, 1);\n                    return;', ' {\n                    return;'),
+    ('ok_status_means_every_block_wrote_its_slots', 'loop_stop_not_recorded',
+     ' {\n                        Volatile.Write(ref cancelled, 1);\n                        return;', ' {\n                        return;'),
+    ('ok_status_means_every_block_wrote_its_slots', 'cancel_after_the_sort_returns_ok',
+     'order = SortedOrder(n, makeKeys);\n                if (cancel.IsCancellationRequested || (cancelF != null && cancelF()))\n'
+     '                    return BatchStatus.Cancelled;',
+     'order = SortedOrder(n, makeKeys);\n                if (cancel.IsCancellationRequested || (cancelF != null && cancelF()))\n'
+     '                    return BatchStatus.Ok;'),
+    ('ok_status_means_every_block_wrote_its_slots', 'status_ignores_the_flag',
+     '? BatchStatus.Cancelled : BatchStatus.Ok', '? BatchStatus.Ok : BatchStatus.Ok'),
+    ('a_cancel_that_a_check_saw_is_never_reported_as_ok', 'loop_stop_not_recorded',
+     ' {\n                        Volatile.Write(ref cancelled, 1);\n                        return;', ' {\n                        return;'),
+    ('no_query_is_answered_after_its_block_saw_a_cancel', 'loop_goes_on',
+     ' {\n                        Volatile.Write(ref cancelled, 1);\n                        return;',
+     ' {\n                        Volatile.Write(ref cancelled, 1);'),
+    ('the_flag_is_first_set_only_after_a_yes', 'loop_stops_while_the_flag_is_unset',
+     'cancelF != null && (Volatile.Read(ref cancelled) != 0', 'cancelF != null && (Volatile.Read(ref cancelled) == 0'),
+    ('a_missing_callback_is_never_called', 'loop_does_not_ask_for_null',
+     '(i & 63) == 0 && cancelF != null && (', '(i & 63) == 0 && ('),
+]
 
 
 def cancellation_obligations(timeout_ms):
-    rows = cancellation_rows(timeout_ms)
     execute = span('spatial/MeshBatchQueries.cs', 'static BatchStatus Execute(')
-    base = 'ok_status_means_every_block_wrote_its_slots'
-    unrecorded = execute.replace('Volatile.Write(ref cancelled, 1);', '', 1)
-    assert unrecorded != execute
-    control = cancellation_rows(timeout_ms, execute_text=unrecorded)[0]
-    control['name'] = base + '_control_skip_not_recorded_in_the_status'
-    control['expected'] = 'sat'
-    rows.append(control)
-    # Reachability in the same model: a late token (after the last block entry) leaves Ok with every slot written; a
-    # token seen at the second block entry gives Cancelled with the first block written (the 1,025-query replay).
-    pre, seen, monotone, admitted, status_cancelled = cancellation_model()
-    rows.append(row('reachable_ok_status_with_every_block_admitted',
-                    monotone + [z3.Not(status_cancelled)] + admitted, z3.Not(pre), 'sat', timeout_ms))
+    rows = list(cancellation_rows(timeout_ms).values())
+    for base, label, before, after in EXECUTE_CONTROLS:
+        if execute.count(before) != 1:
+            raise ValueError(f'Execute: control {label} does not fit the text, review the model')
+        control = cancellation_rows(timeout_ms, execute_text=execute.replace(before, after))[base]
+        control['name'] = f'{base}_control_{label}'
+        control['expected'] = 'sat'
+        rows.append(control)
+    # Reachability in the same model, with two blocks written out.
+    run = ExecuteRun(parse_execute(execute), ('first_block', 'second_block'))
+    first, second = run.blocks
+    i, j = z3.Ints('query other_query')
+    size = int(re.search(r'const int BlockSize = (\d+);', span('spatial/MeshBatchQueries.cs', 'const int BlockSize =')).group(1))
+    two = run.premises + [first.start == 0, first.end == size, second.start == size, second.end == size + 1, run.starts]
+    rows.append(row('reachable_ok_status_with_the_last_query_answered', two, z3.And(run.ok, run.answers(second, second.start)), 'sat', timeout_ms))
     rows.append(row('reachable_second_block_skip_leaves_the_first_block_written',
-                    monotone + [status_cancelled, admitted[0], z3.Not(admitted[1])], z3.Not(pre), 'sat', timeout_ms))
+                    two + [z3.Not(first.saw_cancel), second.entry.token, z3.Not(second.enters)],
+                    z3.And(z3.Not(run.ok), run.answers(first, first.end - 1)), 'sat', timeout_ms))
+    # a callback that says yes once, inside the first block: part of that block is written, the second block is complete, and the status tells
+    rows.append(row('reachable_single_yes_in_a_block_leaves_it_partly_written_and_cancelled',
+                    two + [run.has_callback, first.stops, first.inner.answer, z3.Not(first.inner.flag), z3.Not(second.saw_cancel)],
+                    z3.And(z3.Not(run.ok), run.answers(first, i), first.start <= j, j < first.end, z3.Not(run.answers(first, j)),
+                           run.answers(second, second.start)), 'sat', timeout_ms))
     # Index lemma under the permutation premise on SortedOrder (pinned for drift detection only).
     i, j = z3.Ints('admitted_index other_index')
     order = z3.Array('order', z3.IntSort(), z3.IntSort())
@@ -344,5 +523,5 @@ def run(timeout_ms=120000):
                 assumptions=['stored vertex counts are shorts that FlipEdge increments once for each of c and d',
                              'the culling boxes enclose each triangle exactly',
                              'SortedOrder returns a permutation (pinned for drift detection only)',
-                             'a cancelled token never runs again (needed only by the two reachability rows)',
+                             'gParallel.ForRange runs every block once and returns after the last one has ended',
                              'RefCountVector.increment is pinned for drift detection only'])
