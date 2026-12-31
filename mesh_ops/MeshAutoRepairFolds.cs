@@ -131,6 +131,10 @@ namespace gs
             var best = new double[n, n];        // (both ways round, so that both terms of the sum below lie in a row)
             var mid = new int[n, n];
             for (int len = 2; len < n; ++len) {
+                if (Cancelled()) {        // (seconds for a loop of MaxFoldedLoop corners)
+                    least = 0;
+                    return null;
+                }
                 for (int i = 0; i + len < n; ++i) {
                     int k = i + len;
                     best[i, k] = best[k, i] = double.MaxValue;

@@ -91,6 +91,40 @@ namespace geometry3Sharp.Tests
             Assert.InRange(r.y / c.y, 0.999, 1.001);
         }
 
+        // a progress source that says yes only once, at any of its calls: the repair stops, whichever step asked (a rim of 2,000 corners is searched for seconds, so the search asks, too)
+        [Fact]
+        public void ACancelThatIsSaidOnce_StopsTheRepair()
+        {
+            int calls = 0, yesAt = -1;
+            Func<MeshAutoRepair> repair = () => new MeshAutoRepair(Frame(0.5, 2, 0.05)) { Progress = new ProgressCancel(() => ++calls == yesAt) };
+            MeshAutoRepair whole = repair();
+            Assert.True(whole.Apply());
+            Assert.Equal(1, whole.FoldedFillsForTests);
+            int all = calls;
+            for (yesAt = 1; yesAt <= all; ++yesAt) {
+                calls = 0;
+                Assert.False(repair().Apply(), "yes at call " + yesAt + " of " + all);
+                Assert.Equal(yesAt, calls);
+            }
+        }
+
+        [Fact]
+        public void TheSearchForTheLeastArea_AsksForACancelInEveryRound()
+        {
+            const int N = 40;
+            Vector3d[] p = Enumerable.Range(0, N).Select(i => new Vector3d(Math.Cos(2 * Math.PI * i / N), Math.Sin(2 * Math.PI * i / N), 0)).ToArray();
+            int calls = 0, yesAt = 0;
+            var repair = new MeshAutoRepair(new DMesh3()) { Progress = new ProgressCancel(() => ++calls == yesAt) };
+            foreach (Vector3d q in p)
+                repair.Mesh.AppendVertex(q);
+            int[] loop = Enumerable.Range(0, N).ToArray();
+            Assert.Equal(N - 2, repair.least_area_fill(loop, p, new HashSet<int>(), out _).Count);
+            Assert.Equal(N - 2, calls);
+            yesAt = N + 5;
+            Assert.Null(repair.least_area_fill(loop, p, new HashSet<int>(), out _));
+            Assert.Equal(yesAt, calls);
+        }
+
         static Vector2d VolumeArea(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex);
 
         public static IEnumerable<object[]> Frames()
