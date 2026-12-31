@@ -637,26 +637,59 @@ namespace gs
                 Fail(QuadRemeshStatus.Cancelled, "cancelled");
                 return false;
             }
-            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, Mesh, OpenReason(second.Result)) != null)
-                return false;
 
-            second.Mesh = Mesh;
-            second.ResultCheck = ownCheck;
-            second.MaxResultDistance = ownMaxDist;
-            second.MeasureResult();
-            if (second.NotCleanReason != null) return false;
-            if (PureQuads && PureQuadStatus == PureQuadStatus.Success && second.PureQuadStatus != PureQuadStatus.Success) return false;
+            bool AcceptIfClean(DPolyMesh candidate)
+            {
+                if (candidate == null || candidate.FaceCount == 0) return false;
+                if (RemeshedRefusal(candidate, Mesh, OpenReason(candidate)) != null) return false;
+                second.Result = candidate;
+                second.Status = QuadRemeshStatus.Success;
+                second.Error = null;
+                second.Mesh = Mesh;
+                second.ResultCheck = ownCheck;
+                second.MaxResultDistance = ownMaxDist;
+                second.MeasureResult();
+                if (second.NotCleanReason != null) return false;
+                if (PureQuads && PureQuadStatus == PureQuadStatus.Success && second.PureQuadStatus != PureQuadStatus.Success) return false;
 
-            Adopt(second, Mesh, copySec);
-            ResultCheck = ownCheck;
-            RetryNotClean = ownRetryNotClean;
-            MaxResultDistance = ownMaxDist;
-            CurvatureAlignment = ownCurv;
-            SizeFunction = ownSize;
-            RemeshedRun = true;
-            Status = QuadRemeshStatus.Success;
-            Error = null;
-            return true;
+                Adopt(second, Mesh, copySec);
+                ResultCheck = ownCheck;
+                RetryNotClean = ownRetryNotClean;
+                MaxResultDistance = ownMaxDist;
+                CurvatureAlignment = ownCurv;
+                SizeFunction = ownSize;
+                RemeshedRun = true;
+                Status = QuadRemeshStatus.Success;
+                Error = null;
+                return true;
+            }
+
+            if (second.Status == QuadRemeshStatus.Success && AcceptIfClean(second.Result))
+                return true;
+
+            if (!PureQuads && !Cancellation.IsCancellationRequested && second.Status != QuadRemeshStatus.Cancelled
+                && second.Positions != null && second.Positions.Success && second.Positions.TargetEdgeLength == TargetEdgeLength) {
+                var extSw = System.Diagnostics.Stopwatch.StartNew();
+                second.Mesh = second.Positions.Mesh ?? copy;
+                DPolyMesh guarded = second.Extract(second.Positions, normalGuardDot: 0.0);
+                if (guarded != null && guarded.FaceCount > 0) {
+                    string open = OpenReason(guarded);
+                    if (open != null && second.HoleFallback) {
+                        DPolyMesh filled = QuadHoleFill.TryClose(guarded, second.Mesh, second.MaxFaceSides, out int added);
+                        if (filled != null) {
+                            guarded = filled;
+                            open = null;
+                            second.FallbackFaces = added;
+                        }
+                    }
+                    second.ExtractSeconds += extSw.Elapsed.TotalSeconds;
+                    if (open == null && AcceptIfClean(guarded))
+                        return true;
+                } else {
+                    second.ExtractSeconds += extSw.Elapsed.TotalSeconds;
+                }
+            }
+            return false;
         }
 
         /// <summary>
