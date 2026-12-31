@@ -75,10 +75,13 @@ static class Versions
                 at[i] = a + u * (b - a) + v * (c - a); normal[i] = side * m.GetTriNormal(tris[k]);
             }
             var state = new int[Samples];
+            tree.FastWindingNumber(Vector3d.Zero);      // (made before the threads ask)
             Parallel.For(0, Samples, i => {
                 Vector3d p = at[i] + ad * normal[i];
                 if (!(normal[i].LengthSquared > 0.5) || Distance(tree, m, p) < ad * (1 - 1e-9) - 1e-12 * p.Abs.Max) return;
-                state[i] = Distance(tree, m, p + 0.02 * 0.25 * ad * normal[i]) > ad * (1 + 1e-7) ? 2 : 1;      // (2: the offset body goes on for 0.02 cells behind it; the docs exclude thinner parts)
+                // (where solids touch, a point outside of one can be inside the other)
+                if (Math.Abs(tree.FastWindingNumber(p) - (d > 0 ? 0 : 1)) > 0.5) return;
+                state[i] = Distance(tree, m, p + 0.02 * 0.25 * ad * normal[i]) > ad * (1 + 0.5 * 0.02 * 0.25) ? 2 : 1;      // (2: the offset body goes on for more than about 0.02 cells behind it; the library names thinner parts in MissingThinPoints)
             });
             for (int i = 0; i < Samples; ++i) if (state[i] > 0) { Points.Add(at[i] + ad * normal[i]); thick.Add(state[i] == 2); }
         }
