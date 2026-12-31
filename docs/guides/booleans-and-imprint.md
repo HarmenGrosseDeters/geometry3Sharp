@@ -160,12 +160,12 @@ More: [materials and pieces](booleans-more.md). To cut with planes, see
 var sum = new ExactMeshMinkowskiSum(a, tool);   // one of the two must be convex
 sum.Compute();
 
-var sweep = new ExactMeshSweptVolume(tool, path);   // path: a list of Vector3d
+var sweep = new ExactMeshSweptVolume(tool, path);   // path: a list of Vector3d, or of Frame3d for a tool that turns (experimental)
 sweep.Compute();
 ```
 
 More: [Minkowski sum](booleans-more.md#exact-3d-minkowski-sum-exactmeshminkowskisum) and
-[swept volumes](booleans-cutting.md#exact-translational-swept-volumes-exactmeshsweptvolume).
+[swept volumes](booleans-cutting.md#swept-volumes-exactmeshsweptvolume).
 
 ---
 

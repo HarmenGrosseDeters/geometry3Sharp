@@ -1,5 +1,7 @@
 # Exact Polyhedral Swept Volumes — PR 2: 6-DOF Rigid Rotation Design & Proof Note
 
+> **Superseded, never built.** The library's sweep of a turning tool is described in [SWEPT_VOLUME_ALGORITHM.md](../../algorithms/SWEPT_VOLUME_ALGORITHM.md).
+
 Status: **Review `#6441984960` fixes complete — `A1`, `A2`, `B4` passed (+ both proof rigor nits fixed); `B3` updated with post-`intersections.pairs` hook (`C1`), `Model B` time-budget check with margin `m = 1.65` (`C3`), pre-registered refusal band + non-vacuity floor + small-tool stratum (`C2`), and minor nits.** Ready for final delta check and merge. Pre-registration issue: `#3128` (synced at this revision). Do **not** write PR 2 rotation code until PR `#3093` is signed off and merged.
 
 Companion to [SWEPT_VOLUME.md](SWEPT_VOLUME.md) (PR 1 translational `ExactMeshSweptVolume`, merged via `#3088`). Uses `g3.ConvexHull3` (merged via `#3087`).
