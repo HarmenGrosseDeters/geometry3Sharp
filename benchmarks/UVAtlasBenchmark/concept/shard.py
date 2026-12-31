@@ -10,7 +10,7 @@ o=[(0,0),(4,0),(4,4),(0,4)];h=[(1,1),(3,1),(3,3),(1,3)];V=[(x,y,z) for z in(0,1)
 for i in range(4):
     j=(i+1)%4; F+=[(8+i,8+j,12+j),(8+i,12+j,12+i),(j,i,4+j),(4+j,i,4+i),(i,j,8+j),(i,8+j,8+i),(4+j,4+i,12+j),(4+i,12+i,12+j)]
 open('/tmp/m/in/plate.obj','w').write(''.join('v %g %g %g\n'%p for p in V)+''.join('f %d %d %d\n'%tuple(a+1 for a in t) for t in F))
-c={(m,t):ev.run(m,t) for m in('cube','plate') for t in('master','xatlas','build',A)}; [ev.show(r) for r in c.values()]
+c={(m,t):ev.run(m,t) for m in('cube','plate') for t in('master','xatlas','build',A,B)}; [ev.show(r) for r in c.values()]
 assert c['cube','master']['charts']==3 and c['cube','build']['charts']==6 and all(c['cube',t]['split']+c['cube',t]['slit']==0 for t in('master','xatlas','build',A,B))
 assert c['plate','master']['slit']==2 and c['plate','xatlas']['slit']==0 and c['plate','build']['slit']==0; print('CANARY PASS',flush=True)
 rows=get.T if k=='thingi' else get.W; done=0; L=k[0]
