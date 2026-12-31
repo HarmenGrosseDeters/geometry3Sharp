@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        shard: ['thingi 7400 7550', 'thingi 7550 7700', 'web 1219 1265', 'web 1302 1350']
+        shard: ['thingi 7700 7850', 'thingi 7850 8000', 'web 2000 2100', 'web 2100 2200']
     steps:
       - uses: actions/checkout@v4
         with: { path: new_repo, persist-credentials: false }
@@ -44,4 +44,4 @@ jobs:
       - name: Run ${{ matrix.shard }}
         run: |
           set -- ${{ matrix.shard }}
-          G3=$GITHUB_WORKSPACE/new_repo python3 new_repo/benchmarks/UVAtlasBenchmark/concept/shard.py $1 $2 $3 15 /tmp/out.jsonl
+          G3=$GITHUB_WORKSPACE/new_repo python3 new_repo/benchmarks/UVAtlasBenchmark/concept/shard.py $1 $2 $3 25 /tmp/out.jsonl

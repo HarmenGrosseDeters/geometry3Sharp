@@ -16,9 +16,11 @@ public partial class UVAtlasGenerator {
         resetCandidateState();
         // the limit counts splits, not loose parts or whole flat faces: 4 * MaxCharts splits, as the existing second try allows
         if (FREE) MaxCharts = 4 * MaxCharts;
+        if (copt("join")) joinWork();
         if (copt("labels")) { conceptFromLabels(); if (copt("glue")) { List<FlatRegion> fl; List<InteriorWorkEdge> ie; precomputeWorkGeometry(totalArea, out cArea, out cN, out fl, out ie); markFaces(fl, totalArea); cFlatT = new bool[work.MaxTriangleID]; foreach (var f in fl) foreach (int t in f.Tris) cFlatT[t] = true; charts = glueAll(charts, totalArea); } }
         else if (copt("uv")) conceptFromUV();
         else conceptBuild(totalArea);
+        if (copt("cut2")) { int n0 = charts.Count; charts = cutLong(charts, totalArea); CT["cut2"] = charts.Count - n0; tick("cutlong", sw); }
         tick("charts", sw); sw.Restart();
         bool ovf; string err;
         if (copt("repair")) { assemble(totalArea, false, copt("longsplit")); ovf = false; err = Status == UVAtlasStatus.Failed ? Error : null; if (copt("peel")) for (int pass = 0; pass < 6 && err == null && !ovf && FloatRoundingDefects > 0; ++pass) { cnt("peelpass"); packAndEvaluate(peel(), true, false, out ovf, out err); } }
@@ -27,6 +29,8 @@ public partial class UVAtlasGenerator {
             if (copt("peel")) for (int pass = 0; pass < 4 && err == null && !ovf && FloatRoundingDefects > 0; ++pass) { cnt("peelpass"); packAndEvaluate(peel(), true, false, out ovf, out err); }
         }
         tick("pack", sw);
+        foreach (var c in charts) if (!c.Info.WithinLimits) CT["over " + c.Info.Method + " tris " + c.Info.Triangles + " conf " + (c.Info.Distortion == null ? -1 : c.Info.Distortion.MeanConformal).ToString("F3") + " area " + (c.Info.Distortion == null ? -1 : c.Info.Distortion.MeanAreaDistortion).ToString("F3")] = 1;
+        CT["outline"] = UsedOutlinePacking ? 1 : 0; CT["pad"] = AchievedPadding;
         SelectedCandidate = CMode;
         applyScaleExp();
         return Status == UVAtlasStatus.Success;
@@ -48,12 +52,93 @@ public partial class UVAtlasGenerator {
                 L.Sort(); if (b0) { var w1 = new List<int> { c.ToWorkT[s0] }; Chart q = planar(w1); if (q != null) res.Add(q); else res.AddRange(splitToSingleTriangleCharts(w1)); continue; }
                 var m = new DMesh3(); var map = new Dictionary<int, int>(); var uv = new List<Vector2d>(); var wv = new List<int>(); var wt = new List<int>();
                 foreach (int t in L) { Index3i q = c.Disc.GetTriangle(t); for (int j = 0; j < 3; ++j) { int id; if (!map.TryGetValue(q[j], out id)) { map[q[j]] = id = m.AppendVertex(c.Disc.GetVertex(q[j])); uv.Add(c.UV[q[j]]); wv.Add(c.ToWorkV[q[j]]); } q[j] = id; } m.AppendTriangle(q); wt.Add(c.ToWorkT[t]); }
-                var N = new Chart { Disc = m, ToWorkV = wv.ToArray(), ToWorkT = wt.ToArray() }; N.Info.Triangles = wt.Count; var U = uv.ToArray(); evaluate(N, new ParameterizationResult { UV = U, Distortion = ParameterizationDistortion.Compute(m, U) }, "peeled"); res.Add(N); }
+                var N = new Chart { Disc = m, ToWorkV = wv.ToArray(), ToWorkT = wt.ToArray() }; N.Info.Triangles = wt.Count; var U = uv.ToArray(); evaluate(N, new ParameterizationResult { UV = U, Distortion = ParameterizationDistortion.Compute(m, U) }, "peeled"); if (!N.Info.WithinLimits && c.Info.WithinLimits) { cnt("peel_single"); res.AddRange(splitToSingleTriangleCharts(wt)); } else res.Add(N); }
         }
         return res;
     }
     Vector2d[] storedUV() { var u = new Vector2d[UV.Length]; for (int i = 0; i < u.Length; ++i) u[i] = new Vector2d((float)UV[i].x, (float)UV[i].y); return u; }
     double uvA(int t) { Index3i q = AtlasMesh.GetTriangle(t); return AtlasMesh.GetTriArea(t); }
+
+    // the mesh that is divided: corners at exactly the same position are one vertex; where more than two triangles meet at an edge,
+    // the flattest pair of opposite direction goes together first, what is left over is open. Input ids stay in workToV / workToT.
+    void joinWork() {
+        var at = new Dictionary<Vector3d, int>(); var P = new List<Vector3d>(); int nT = work.MaxTriangleID; var cor = new int[3 * nT]; var nrm = new Vector3d[nT];
+        foreach (int t in work.TriangleIndices()) { nrm[t] = work.GetTriNormal(t); Index3i q = work.GetTriangle(t); for (int j = 0; j < 3; ++j) { Vector3d x = work.GetVertex(q[j]); x = new Vector3d(x.x + 0.0, x.y + 0.0, x.z + 0.0); int id; if (!at.TryGetValue(x, out id)) { at[x] = id = P.Count; P.Add(x); } cor[3 * t + j] = id; } }
+        var par = new int[3 * nT]; for (int i = 0; i < par.Length; ++i) par[i] = i; Func<int, int> F = x => { while (par[x] != x) x = par[x] = par[par[x]]; return x; };
+        var ed = new Dictionary<(int, int), List<int>>(); var order = new List<(int, int)>();
+        foreach (int t in work.TriangleIndices()) { int a = cor[3 * t], b = cor[3 * t + 1], c = cor[3 * t + 2]; if (a == b || b == c || c == a) continue; for (int j = 0; j < 3; ++j) { int u = cor[3 * t + j], v = cor[3 * t + (j + 1) % 3]; var k = (Math.Min(u, v), Math.Max(u, v)); List<int> L; if (!ed.TryGetValue(k, out L)) { ed[k] = L = new List<int>(); order.Add(k); } L.Add(3 * t + j); } }
+        foreach (var k in order) { var L = ed[k]; var cand = new List<(double, int, int)>();
+            for (int i = 0; i < L.Count; ++i) for (int j = i + 1; j < L.Count; ++j) if (cor[L[i]] != cor[L[j]]) cand.Add((L.Count == 2 ? 0 : -nrm[L[i] / 3].Dot(nrm[L[j] / 3]), L[i], L[j]));
+            cand.Sort(); var used = new HashSet<int>();
+            foreach (var q in cand) { if (used.Contains(q.Item2) || used.Contains(q.Item3)) continue; used.Add(q.Item2); used.Add(q.Item3); int t = q.Item2 / 3, i = q.Item2 % 3, s = q.Item3 / 3, j = q.Item3 % 3;
+                par[F(3 * t + i)] = F(3 * s + (j + 1) % 3); par[F(3 * t + (i + 1) % 3)] = F(3 * s + j); } }
+        var m = new DMesh3(); var id2 = new Dictionary<int, int>(); var tv = new List<int>(); var tt = new List<int>(); int extra = 0;
+        foreach (int t in work.TriangleIndices()) { Index3i q = work.GetTriangle(t), r = new Index3i(); for (int j = 0; j < 3; ++j) { int f = F(3 * t + j), v; if (!id2.TryGetValue(f, out v)) { id2[f] = v = m.AppendVertex(work.GetVertex(q[j])); tv.Add(workToV[q[j]]); } r[j] = v; }
+            if (m.AppendTriangle(r) < 0) { ++extra; for (int j = 0; j < 3; ++j) { r[j] = m.AppendVertex(work.GetVertex(q[j])); tv.Add(workToV[q[j]]); } m.AppendTriangle(r); }
+            tt.Add(workToT[t]); }
+        CT["join_extra"] = extra; work = m; workToV = tv.ToArray(); workToT = tt.ToArray(); ComponentCount = triangleComponents(work).Count;
+    }
+
+    // ---- pieces that hold back the scale of the whole map are cut in two along the shortest cut (minimum cut of the triangle graph; holes are no obstacle) ----
+    static double CUTN = env("UVC_CUTN", 16), CUTS = env("UVC_CUTS", 1.0), CUTW = env("UVC_CUTW", .05), CUTG = env("UVC_CUTG", .1), CUTB = env("UVC_CUTB", .3);
+    List<Chart> cutLong(List<Chart> input, double totalArea) {
+        double sq = Math.Sqrt(totalArea); var met = new Dictionary<Chart, (double score, Vector2d ax, double mn, double mx)>();
+        Func<Chart, double> score = c => { double ls, mn, mx; Vector2d ax; if (!measureChartLongSide(c, sq, out ls, out ax, out mn, out mx)) return 0; double a = 0; foreach (int t in c.ToWorkT) a += cArea[t]; double w = (boxArea(c) - a) / totalArea;
+            double r = Math.Max(ls > CUTS ? ls * ls : 0, w > CUTW && input.Count <= 500 ? w : 0); met[c] = (r, ax, mn, mx); return r; };
+        var cur = new List<Chart>(input); double best0 = -1, best = -1; List<Chart> res = input; int since = 0; bool many = input.Count > 500; // many pieces: steps judged by the fast packer, the end result by the real one
+        foreach (var c in cur) score(c);
+        for (int step = 0; step < CUTN && since < (many ? 3 : 8); ++step) {
+            int bi = -1; double bs = 0; for (int i = 0; i < cur.Count; ++i) { (double score, Vector2d ax, double mn, double mx) m; if (met.TryGetValue(cur[i], out m) && m.score > bs) { bs = m.score; bi = i; } }
+            if (bi < 0) break; if (best0 < 0) best = best0 = quickPack(cur, !many); if (best0 <= 0) break;
+            var q = met[cur[bi]]; var parts = minCut(cur[bi], q.ax, q.mn, q.mx); if (parts != null && cur[bi].Info.WithinLimits && parts.Exists(z => !z.Info.WithinLimits)) parts = null; if (parts == null) { met[cur[bi]] = (0, q.ax, q.mn, q.mx); --step; continue; }
+            cur.RemoveAt(bi); cur.InsertRange(bi, parts); foreach (var c in parts) score(c);
+            double cov = quickPack(cur, !many); if (cov > best * (1 + CUTG)) { best = cov; res = new List<Chart>(cur); since = 0; } else ++since;
+        }
+        if (many && res != input && quickPack(res) <= quickPack(input) * (1 + CUTG)) return input;
+        return res;
+    }
+    double quickPack(List<Chart> L, bool outline = true) {
+        DMesh3 a; Vector2d[] uv; int[] x1, x2, x3; List<int[]> x4; List<ChartInfo> x5; int x6; buildAtlas(L, out a, out uv, out x1, out x2, out x3, out x4, out x5, out x6);
+        var p = new UVPacker(a) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true }; var r = p.Compute(); if (!r.Succeeded) return 0; if (!outline) return p.Coverage; var o = new UVOutlinePacker(a) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true }; o.ComputeWithBaseline(p, r, false); return Math.Max(p.Coverage, o.Coverage);
+    }
+    List<Chart> minCut(Chart c, Vector2d ax, double mn, double mx) {
+        DMesh3 m = c.Disc; int n = m.TriangleCount; if (n < 2 || m.MaxTriangleID != n) return null; double cos30 = Math.Cos(30 * MathUtil.Deg2Rad);
+        double peri = 0; foreach (int e in m.EdgeIndices()) peri += edgeLen(m, e); if (!(peri > 0)) return null;
+        List<Chart> best = null; double bestCost = double.PositiveInfinity;
+        foreach (double band in new[] { .5 * (1 - CUTB), .4, .47 }) {
+            double lo = mn + band * (mx - mn), hi = mx - band * (mx - mn); var side = new int[n]; bool any0 = false, any1 = false;
+            for (int t = 0; t < n; ++t) { Index3i f = m.GetTriangle(t); double p = (c.UV[f.a] + c.UV[f.b] + c.UV[f.c]).Dot(ax) / 3; side[t] = p < lo ? 0 : p > hi ? 1 : -1; any0 |= side[t] == 0; any1 |= side[t] == 1; }
+            if (!any0 || !any1) continue;
+            var head = new List<int>[n + 2]; for (int i = 0; i < n + 2; ++i) head[i] = new List<int>(); var to = new List<int>(); var cap = new List<long>();
+            Action<int, int, long, long> add = (a, b, x, y) => { head[a].Add(to.Count); to.Add(b); cap.Add(x); head[b].Add(to.Count); to.Add(a); cap.Add(y); };
+            for (int t = 0; t < n; ++t) if (side[t] == 0) add(n, t, long.MaxValue / 4, 0); else if (side[t] == 1) add(t, n + 1, long.MaxValue / 4, 0);
+            foreach (int e in m.EdgeIndices()) { Index2i et = m.GetEdgeT(e); if (et.b < 0) continue; int wa = c.ToWorkT[et.a], wb = c.ToWorkT[et.b]; bool hid = cArea[wa] > 0 && cArea[wb] > 0 && cN[wa].Dot(cN[wb]) < cos30; long w = 1 + (long)Math.Round(edgeLen(m, e) / peri * (hid ? .2 : 1) * (1L << 40)); add(et.a, et.b, w, w); }
+            var lev = new int[n + 2]; var it = new int[n + 2]; double flow = 0;
+            while (true) {
+                for (int i = 0; i < n + 2; ++i) { lev[i] = -1; it[i] = 0; } var qu = new Queue<int>(); qu.Enqueue(n); lev[n] = 0;
+                while (qu.Count > 0) { int u = qu.Dequeue(); foreach (int k in head[u]) if (cap[k] > 0 && lev[to[k]] < 0) { lev[to[k]] = lev[u] + 1; qu.Enqueue(to[k]); } }
+                if (lev[n + 1] < 0) break;
+                var path = new List<int>(); int v = n; // iterative search for augmenting paths
+                while (true) {
+                    if (v == n + 1) { long f = long.MaxValue; foreach (int k in path) f = Math.Min(f, cap[k]); flow += f; int first = -1; for (int i = 0; i < path.Count; ++i) { cap[path[i]] -= f; cap[path[i] ^ 1] += f; if (first < 0 && cap[path[i]] == 0) first = i; } v = to[path[first] ^ 1]; path.RemoveRange(first, path.Count - first); continue; }
+                    bool adv = false; for (; it[v] < head[v].Count; ++it[v]) { int k = head[v][it[v]]; if (cap[k] > 0 && lev[to[k]] == lev[v] + 1) { path.Add(k); v = to[k]; adv = true; break; } }
+                    if (adv) continue; if (v == n) break; lev[v] = -2; int back = path[path.Count - 1]; path.RemoveAt(path.Count - 1); v = to[back ^ 1]; ++it[v];
+                }
+            }
+            if (!(flow < bestCost)) continue;
+            var inS = new bool[n]; for (int t = 0; t < n; ++t) inS[t] = lev[t] >= 0; // reached from the source in the last search
+            var seen = new bool[n]; var parts = new List<Chart>();
+            for (int s0 = 0; s0 < n; ++s0) { if (seen[s0]) continue; var L = new List<int>(); var st = new Stack<int>(); st.Push(s0); seen[s0] = true; while (st.Count > 0) { int t = st.Pop(); L.Add(t); Index3i nb = m.GetTriNeighbourTris(t); for (int j = 0; j < 3; ++j) if (nb[j] >= 0 && !seen[nb[j]] && inS[nb[j]] == inS[t]) { seen[nb[j]] = true; st.Push(nb[j]); } } L.Sort(); parts.Add(subChart(c, L)); }
+            if (parts.Count > 1 && parts.TrueForAll(q => q.Injective)) { best = parts; bestCost = flow; }
+        }
+        return best;
+    }
+    static double edgeLen(DMesh3 m, int e) { Index2i ev = m.GetEdgeV(e); return m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); }
+    Chart subChart(Chart c, List<int> L) {
+        var m = new DMesh3(); var map = new Dictionary<int, int>(); var uv = new List<Vector2d>(); var wv = new List<int>(); var wt = new List<int>();
+        foreach (int t in L) { Index3i q = c.Disc.GetTriangle(t); for (int j = 0; j < 3; ++j) { int id; if (!map.TryGetValue(q[j], out id)) { map[q[j]] = id = m.AppendVertex(c.Disc.GetVertex(q[j])); uv.Add(c.UV[q[j]]); wv.Add(c.ToWorkV[q[j]]); } q[j] = id; } m.AppendTriangle(q); wt.Add(c.ToWorkT[t]); }
+        var N = new Chart { Disc = m, ToWorkV = wv.ToArray(), ToWorkT = wt.ToArray() }; N.Info.Triangles = wt.Count; var U = uv.ToArray(); evaluate(N, new ParameterizationResult { UV = U, Distortion = ParameterizationDistortion.Compute(m, U) }, "cut"); return N;
+    }
 
     // ---- swaps ----
     void conceptFromLabels() {

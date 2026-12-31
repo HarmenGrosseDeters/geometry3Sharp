@@ -88,6 +88,7 @@ namespace g3
             public int ProbeCol;
         }
 
+        internal static int GRIDN = int.Parse(System.Environment.GetEnvironmentVariable("UVC_GRIDN") ?? "0"), GRIDR = int.Parse(System.Environment.GetEnvironmentVariable("UVC_GRIDR") ?? "512");
         public ParameterizationResult Compute()
         {
             var baseline = new UVPacker(Mesh) {
@@ -137,6 +138,7 @@ namespace g3
                 return UseBaseline(baseline, baseRes, "single chart", computeBaselineOverlap);
             }
 
+            if (GRIDN > 0 && baseline.ChartCount >= GRIDN) GridResolution = GRIDR; // prototype: finer cells where the pieces are tiny
             int G = GridResolution;
             GridCellSize = 1.0 / G;
             double padCellsF = Padding * G;

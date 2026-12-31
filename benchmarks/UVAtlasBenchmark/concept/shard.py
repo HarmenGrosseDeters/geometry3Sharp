@@ -1,7 +1,7 @@
 # shard.py thingi|web lo hi count out.jsonl : unused models in row order, joined vertices, at most 20,000 triangles (#4727, measurement only)
 import sys,os,json; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import get,ev,numpy as np
-A='build+repair+peel+longsplit:FREE=1'; B='master'
+A='join+cut2+build+repair+peel:FREE=1:GRIDN=500'; B='build+repair+peel+longsplit:FREE=1'
 k,lo,hi,n,out=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),sys.argv[5]
 os.makedirs(ev.O,exist_ok=True); os.makedirs('/tmp/m/in',exist_ok=True)
 v=[(x,y,z) for x in(0,1) for y in(0,1) for z in(0,1)]; q=[(0,1,3,2),(4,6,7,5),(0,4,5,1),(2,3,7,6),(0,2,6,4),(1,5,7,3)]
