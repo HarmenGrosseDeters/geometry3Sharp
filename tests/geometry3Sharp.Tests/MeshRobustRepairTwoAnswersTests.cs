@@ -87,6 +87,17 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Invariance.Volume(r.Mesh), 1.99, 2.25);
         }
 
+        // two clean bodies beside it with a gap between them that no wrap gets into: the lids do not hide those walls
+        [Fact]
+        public void WallsThatThePlainWrapCoversAreNotHiddenByTheLids()
+        {
+            MeshRobustRepair r = Repair(Joined(Torn(3, 0.2, 1), Box(new Vector3d(1.5, 0, 0), new Vector3d(2, 1, 1), true, 2), Box(new Vector3d(2.03, 0, 0), new Vector3d(2.5, 1, 1), true, 2)));
+            Clean(r);
+            Assert.True((r.ResultLosses & Opened) != 0, r.ResultLosses.ToString());
+            Assert.True(r.SecondAnswerLids > 0);
+            Assert.InRange(r.SecondAnswerHidden, 0, 0.002);
+        }
+
         // (the same file without the lids: the wrap coats the inside)
         [Fact]
         public void WithoutTheLidsTheWrapEmptiesTheCube()
