@@ -258,6 +258,89 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, joins);
         }
 
+        // a unit cube with a square pocket whose walls stand `gap` inside the rim of its opening, and no floor: both rims have 4 corners (#1786)
+        static DMesh3 SquarePocket(double depth, double gap)
+        {
+            var m = new DMesh3();
+            int V(double x, double y, double z) => m.AppendVertex(new Vector3d(x, y, z));
+            void Quad(int a, int b, int c, int d)
+            {
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            int[] low = { V(0, 0, 0), V(1, 0, 0), V(1, 1, 0), V(0, 1, 0) }, up = { V(0, 0, 1), V(1, 0, 1), V(1, 1, 1), V(0, 1, 1) };
+            Quad(low[0], low[3], low[2], low[1]);
+            for (int i = 0; i < 4; ++i)
+                Quad(low[i], low[(i + 1) % 4], up[(i + 1) % 4], up[i]);
+            double x0 = 0.31, y0 = 0.27, x1 = x0 + depth, y1 = y0 + depth;
+            int[] hole = { V(x0 - gap, y0 - gap, 1), V(x1 + gap, y0 - gap, 1), V(x1 + gap, y1 + gap, 1), V(x0 - gap, y1 + gap, 1) };
+            for (int i = 0; i < 4; ++i)
+                Quad(up[i], up[(i + 1) % 4], hole[(i + 1) % 4], hole[i]);
+            int[] top = { V(x0, y0, 1), V(x1, y0, 1), V(x1, y1, 1), V(x0, y1, 1) },
+                bottom = { V(x0, y0, 1 - depth), V(x1, y0, 1 - depth), V(x1, y1, 1 - depth), V(x0, y1, 1 - depth) };
+            for (int i = 0; i < 4; ++i)
+                Quad(bottom[i], top[i], top[(i + 1) % 4], bottom[(i + 1) % 4]);
+            return m;
+        }
+
+        static Vector3d InSquarePocket(double depth) => new Vector3d(0.31 + 0.5 * depth, 0.27 + 0.5 * depth, 1 - 0.5 * depth);
+
+        [Theory]
+        [InlineData(0.15)]
+        [InlineData(0.2)]
+        public void ASquarePocketWithRimsOfFourCorners_StaysOpen(double depth)
+        {
+            var box = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(-0.4, -0.4, -0.4), new Vector3d(0.2, 0.21, 0.22))) }.Generate().MakeDMesh();
+            foreach (var op in new[] { ExactMeshBoolean.Operations.Union, ExactMeshBoolean.Operations.Difference }) {
+                var p = new SolidBooleanPipeline(SquarePocket(depth, 0.001), box, op);
+                Assert.True(p.Compute());
+                Assert.False(new DMeshAABBTree3(p.Result, true).IsInside(InSquarePocket(depth)), op + ": the pocket is filled");
+            }
+        }
+
+        // the same in other places and sizes; the 2^k frames bit for bit
+        [Fact]
+        public void ASquarePocket_StaysOpen_InEveryFrame()
+        {
+            DMesh3 input = SquarePocket(0.2, 0.001);
+            var reference = new MeshRobustRepair(new DMesh3(input));
+            Assert.True(reference.Apply(), reference.ResultReason);
+            foreach (Similarity s in Similarity.All()) {
+                var repair = new MeshRobustRepair(Invariance.Transformed(input, s));
+                Assert.True(repair.Apply(), s.Name);
+                DMesh3 back = Invariance.MappedBack(repair.Mesh, s);
+                if (s == Similarity.Pow2Small || s == Similarity.Pow2Large)
+                    AssertSame(reference.Mesh, back);
+                Assert.True(back.IsClosed());
+                Assert.False(new DMeshAABBTree3(back, true).IsInside(InSquarePocket(0.2)), s.Name);
+            }
+        }
+
+        // a prism with a pocket of 4 to 8 corners whose walls stand a little inside the rim of its opening, and no floor
+        [Theory]
+        [InlineData(4)]
+        [InlineData(5)]
+        [InlineData(6)]
+        [InlineData(7)]
+        [InlineData(8)]
+        public void APocketWithFewCorners_StaysOpen(int n)
+        {
+            var m = new DMesh3();
+            int[] o0 = Ring(m, 2, 0, n), o1 = Ring(m, 2, 1, n), rim = Ring(m, 1.003, 1, n), w1 = Ring(m, 1, 1, n), w0 = Ring(m, 1, 0.5, n);
+            Disc(m, o0, 0, false);
+            Band(m, o0, o1);
+            Band(m, o1, rim);
+            Band(m, w1, w0);
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            var tree = new DMeshAABBTree3(repair.Mesh, true);
+            Assert.False(tree.IsInside(new Vector3d(0.05, 0.03, 0.75)), "the pocket is filled");
+            // (open to the outside, not a closed space under two lids)
+            Assert.Equal(DMesh3.InvalidID, tree.FindNearestHitTriangle(new Ray3d(new Vector3d(0.05, 0.03, 0.75), new Vector3d(0.01, 0.02, 1).Normalized)));
+            Assert.True(tree.IsInside(new Vector3d(0.05, 0.03, 0.25)));
+        }
+
         // the absolute tolerances are those of 1.0.324, which joins no rims
         [Fact]
         public void WithAbsoluteTolerances_NoRimsAreJoined()
@@ -294,20 +377,23 @@ namespace geometry3Sharp.Tests
 
         // a cup stored twice, and the copy has other corners on its rim, or lies a little apart: joined, the two copies would be a shell without volume and the solid is lost
         [Theory]
-        [InlineData("split")]
-        [InlineData("moved")]
-        [InlineData("own corners")]
-        public void ACopyWithOtherCorners_IsNotJoined_TheSolidStays(string kind)
+        [InlineData("split", 40)]
+        [InlineData("moved", 40)]
+        [InlineData("own corners", 40)]
+        [InlineData("split", 4)]
+        [InlineData("moved", 4)]
+        [InlineData("own corners", 4)]
+        public void ACopyWithOtherCorners_IsNotJoined_TheSolidStays(string kind, int n)
         {
-            DMesh3 Cup(int n)
+            DMesh3 Cup(int corners)
             {
                 var c = new DMesh3();
-                int[] a = Ring(c, 1, 0, n), b = Ring(c, 1, 2, n);
+                int[] a = Ring(c, 1, 0, corners), b = Ring(c, 1, 2, corners);
                 Disc(c, a, 0, false);
                 Band(c, a, b);
                 return c;
             }
-            DMesh3 m = Cup(40), copy = Cup(kind == "own corners" ? 150 : 40);
+            DMesh3 m = Cup(n), copy = Cup(kind == "own corners" ? 3 * n + 1 : n);
             if (kind == "split")
                 copy.SplitEdge(copy.BoundaryEdgeIndices().First(), out _);
             if (kind == "moved")
@@ -319,17 +405,167 @@ namespace geometry3Sharp.Tests
             Assert.True(new DMeshAABBTree3(repair.Mesh, true).WindingNumber(new Vector3d(0.1, 0.2, 1)) > 0.9, "the solid is lost");
         }
 
-        // the side wall of a thin plate without its two faces: its two rims run along each other, but between them is the wall itself
+        // the same with a copy that runs the other way round, closer than any wall is thin
         [Fact]
-        public void TheTwoRimsOfANarrowBand_AreNotJoined()
+        public void ATurnedCopyAHairApart_IsNotJoined_TheSolidStays()
         {
             var m = new DMesh3();
-            int[] a = Ring(m, 1, 0, 40), b = Ring(m, 1, 0.005, 40), c = Ring(m, 1, 0.01, 40);
+            int[] a = Ring(m, 1, 0, 40), b = Ring(m, 1, 2, 40);
+            Disc(m, a, 0, false);
+            Band(m, a, b);
+            var copy = new DMesh3(m);
+            copy.ReverseOrientation();
+            MeshTransforms.Translate(copy, 1e-5, 0, 0);
+            MeshEditor.Append(m, copy);
+            var repair = new MeshRobustRepair(m);
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.InRange(Volume(repair.Mesh) / (2 * Math.PI), 0.97, 1.01);
+        }
+
+        // a cup with a thin double wall, open between the walls at the mouth: the walls face opposite ways, so neither is a copy of the other, and the two rims are joined
+        [Fact]
+        public void TheTwoRimsOfAThinDoubleWall_AreJoined_TheWallStays()
+        {
+            var m = new DMesh3();
+            int[] a = Ring(m, 1, 0, 40), b = Ring(m, 1, 2, 40);
+            Disc(m, a, 0, false);
+            Band(m, a, b);
+            int[] c = Ring(m, 0.992, 0.008, 150), d = Ring(m, 0.992, 2, 150);
+            Disc(m, c, 0.008, false, true);
+            Band(m, c, d, true);
+            var repair = new MeshAutoRepair(m);
+            int joins = 0;
+            repair.OnStage = (name, mesh) => joins += name == "join_matching_rims" ? 1 : 0;
+            Assert.True(repair.Apply());
+            Assert.Equal(1, joins);
+            Assert.True(repair.Mesh.IsClosed());
+            // (the side 0.076 and the bottom 0.025)
+            Assert.InRange(Volume(repair.Mesh), 0.08, 0.12);
+        }
+
+        // the side wall of a thin plate without its two faces: its two rims run along each other, but between them is the wall itself
+        [Theory]
+        [InlineData(40)]
+        [InlineData(4)]
+        public void TheTwoRimsOfANarrowBand_AreNotJoined(int n)
+        {
+            var m = new DMesh3();
+            int[] a = Ring(m, 1, 0, n), b = Ring(m, 1, 0.005, n), c = Ring(m, 1, 0.01, n);
             Band(m, a, b);
             Band(m, b, c);
             var repair = new MeshAutoRepair(m);
             Assert.True(repair.Apply());
-            Assert.InRange(Volume(repair.Mesh) / (0.01 * Math.PI), 0.97, 1.01);
+            Assert.InRange(Volume(repair.Mesh) / (0.01 * 0.5 * n * Math.Sin(2 * Math.PI / n)), 0.97, 1.01);
+        }
+
+        // a thin box of two halves along x, corners welded, the side walls in two rows; keep(side, half) says which quad stays: 0 bottom, 1 top, 2 front, 3 back, 4 the end at x = 0, 5 the end at x = 2
+        static void Board(DMesh3 m, double z, double thickness, Func<int, int, bool> keep)
+        {
+            var id = new int[3, 2, 3];
+            for (int x = 0; x < 3; ++x)
+                for (int y = 0; y < 2; ++y)
+                    for (int k = 0; k < 3; ++k)
+                        id[x, y, k] = m.AppendVertex(new Vector3d(x, y, z + 0.5 * k * thickness));
+            void Quad(int side, int half, int a, int b, int c, int d)
+            {
+                if (keep(side, half) == false)
+                    return;
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            for (int x = 0; x < 2; ++x) {
+                Quad(0, x, id[x, 0, 0], id[x, 1, 0], id[x + 1, 1, 0], id[x + 1, 0, 0]);
+                Quad(1, x, id[x, 0, 2], id[x + 1, 0, 2], id[x + 1, 1, 2], id[x, 1, 2]);
+                for (int k = 0; k < 2; ++k) {
+                    Quad(2, x, id[x, 0, k], id[x + 1, 0, k], id[x + 1, 0, k + 1], id[x, 0, k + 1]);
+                    Quad(3, x, id[x, 1, k], id[x, 1, k + 1], id[x + 1, 1, k + 1], id[x + 1, 1, k]);
+                }
+            }
+            for (int k = 0; k < 2; ++k) {
+                Quad(4, 0, id[0, 0, k], id[0, 0, k + 1], id[0, 1, k + 1], id[0, 1, k]);
+                Quad(5, 0, id[2, 0, k], id[2, 1, k], id[2, 1, k + 1], id[2, 0, k + 1]);
+            }
+        }
+
+        // each rim edge with a corner more in its middle: rims of 8 corners
+        static void SplitRims(DMesh3 m)
+        {
+            foreach (int eid in m.BoundaryEdgeIndices().ToList())
+                Assert.Equal(MeshResult.Ok, m.SplitEdge(eid, out _));
+        }
+
+        // a thin board that lacks a quad at one end, above and below: the side wall of two rows still runs from one rim to the other, so the strip would double that wall and half of the board is lost
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AThinBoardWithAQuadMissingOnBothSides_KeepsItsEnd(bool split)
+        {
+            var m = new DMesh3();
+            Board(m, 0, 0.001, (side, half) => side > 1 || half == 1);
+            if (split)
+                SplitRims(m);
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.InRange(Volume(repair.Mesh) / 0.002, 0.999, 1.001);
+        }
+
+        // two thin boards, one above the other, both without their broad faces: the two rims of one board are a pair, and none of them is joined to the other board
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TwoBoardsWithoutTheirBroadFaces_StayTwo(bool split)
+        {
+            var m = new DMesh3();
+            Board(m, 0, 0.001, (side, half) => side > 1);
+            Board(m, 0.015, 0.001, (side, half) => side > 1);
+            if (split)
+                SplitRims(m);
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.InRange(Volume(repair.Mesh) / 0.004, 0.999, 1.001);
+        }
+
+        // the same single triangle missing above and below: damage, not an opening
+        [Fact]
+        public void ATriangleMissingOnBothSidesOfAThinBoard_IsFilled()
+        {
+            var m = new DMesh3();
+            Board(m, 0, 0.001, (side, half) => side > 1 || half == 1);
+            foreach (double z in new[] { 0, 0.001 }) {
+                int V(double x, double y) => m.VertexIndices().First(v => m.GetVertex(v).Distance(new Vector3d(x, y, z)) < 1e-9);
+                int a = V(0, 0), b = V(1, 0), c = V(1, 1), d = V(0, 1), i = m.AppendVertex(new Vector3d(0.3, 0.3, z)), j = m.AppendVertex(new Vector3d(0.7, 0.3, z)), k = m.AppendVertex(new Vector3d(0.7, 0.7, z));
+                foreach (var t in new[] { new Index3i(a, b, j), new Index3i(a, j, i), new Index3i(b, c, k), new Index3i(b, k, j), new Index3i(c, d, k), new Index3i(d, i, k), new Index3i(d, a, i) })
+                    Assert.True(m.AppendTriangle(z > 0 ? t : new Index3i(t.a, t.c, t.b)) >= 0);
+            }
+            Assert.Equal(6, m.BoundaryEdgeIndices().Count());
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.InRange(Volume(repair.Mesh) / 0.002, 0.999, 1.001);
+        }
+
+        // two loose flat discs of n corners inside a box, whole or torn: a strip between their rims would make a plate whose volume is counted a second time
+        [Theory]
+        [InlineData(4, false)]
+        [InlineData(4, true)]
+        [InlineData(8, false)]
+        [InlineData(8, true)]
+        public void LooseSheetsInsideASolid_AreNotJoined(int n, bool torn)
+        {
+            var m = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One * 5) }.Generate().MakeDMesh();
+            if (torn)
+                m.RemoveTriangle(m.TriangleIndices().First());
+            foreach ((double z, double turn, bool up) in new[] { (0.0, 0.0, false), (0.01, 0.01, true) }) {
+                int c = m.AppendVertex(new Vector3d(0, 0, z));
+                int[] ids = Enumerable.Range(0, n).Select(i => m.AppendVertex(new Vector3d(Math.Cos(2 * Math.PI * (i + turn) / n), Math.Sin(2 * Math.PI * (i + turn) / n), z))).ToArray();
+                for (int i = 0; i < n; ++i)
+                    Assert.True(m.AppendTriangle(c, ids[up ? i : (i + 1) % n], ids[up ? (i + 1) % n : i]) >= 0);
+            }
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.InRange(Volume(repair.Mesh), 999.999, 1000.001);
         }
     }
 }
