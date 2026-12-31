@@ -130,7 +130,7 @@ namespace g3
             bool keepNonRepStacks = RecordStacks || RetainClassification || any_generalized();
             gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(i, output[i], coplanarBoxes, out stack[i], keepNonRepStacks); });
             if (walked != null)
-                gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack));
+                gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack, keepNonRepStacks));
             arr.ReleaseEdgeLines();       // (#1630: the edge planes are read by the walk only)
             StacksPerPiece = (RecordStacks || RetainClassification) ? stack : null;
             steps.LapMicroseconds("classification.stacks");
@@ -810,6 +810,7 @@ namespace g3
         // piece is output from it (its source is the stack's first triangle); boxes: coplanar_boxes
         // (#1047: a coplanar triangle whose box misses the piece's box cannot contain the piece's centroid, which lies in
         // the piece; the exact test and the centroid only where a box meets it, the same stack in the same order)
+        // keepNonRep false: the stack of a piece that is not output is dropped (null), but every candidate is still tested, so for closed inputs Counts["coplanar_tests"] is the same with and without RetainClassification (the CLI reports it)
         [MethodImpl(JitHints.Optimize)]
         bool coplanar_stack(int piece, ExactMeshArrangement.OutputTriangle ot, double[] boxes, out List<int> stack, bool keepNonRep = true)
         {
@@ -841,13 +842,11 @@ namespace g3
                     prev = ui;
                     ++sTests;
                     if (inside_coplanar(src, arr.Triangles[ui], ref sc)) {
-                        if (ui < ot.Source) {
-                            if (keepNonRep == false) {
-                                stack = null;
-                                System.Threading.Interlocked.Add(ref coplanarTests, sTests);
-                                return false;
-                            }
+                        if (ui < ot.Source)
                             sRep = false;
+                        if (sRep == false && keepNonRep == false) {
+                            stack = null;
+                            continue;
                         }
                         if (stack == null)
                             stack = new List<int>() { ot.Source };
@@ -882,13 +881,11 @@ namespace g3
                 if (inside_coplanar(src, arr.Triangles[ui], ref c)) {
                     if (CoverMesh != null && on_left_out_edge(ot, src, ui, ref c) == false)
                         continue;
-                    if (ui < ot.Source) {
-                        if (keepNonRep == false) {
-                            stack = null;
-                            System.Threading.Interlocked.Add(ref coplanarTests, tests);
-                            return false;
-                        }
+                    if (ui < ot.Source)
                         representative = false;
+                    if (representative == false && keepNonRep == false) {
+                        stack = null;
+                        continue;
                     }
                     if (stack == null)
                         stack = new List<int>() { ot.Source };
@@ -943,7 +940,7 @@ namespace g3
         /// the edge tested again at the new centroid. The lists are built in ascending order as the scan builds them.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        void coplanar_walk(List<ExactMeshArrangement.OutputTriangle> output, int s, int e, double[] boxes, bool[] representative, List<int>[] stack)
+        void coplanar_walk(List<ExactMeshArrangement.OutputTriangle> output, int s, int e, double[] boxes, bool[] representative, List<int>[] stack, bool keepNonRep)
         {
             int count = e - s, source = output[s].Source;
             var src = arr.Triangles[source];
@@ -968,7 +965,6 @@ namespace g3
                         open[key] = slot;
                 }
             }
-            bool keepNonRep = RecordStacks || RetainClassification || any_generalized();
             List<int>[] walkStack = keepNonRep ? null : new List<int>[count];
             List<int> seed;
             representative[s] = coplanar_stack(s, output[s], boxes, out seed, true);

@@ -538,6 +538,7 @@ namespace g3
                         if (s1 - s0 != 2)
                             continue;
                         int a = atEdge[s0], bb = atEdge[s0 + 1];
+                        // A dropped stack is null like "no stack", so the pair is skipped; nothing is lost, because equal stacks mean both pieces are representatives or neither is.
                         if (keepNonRepStacks == false && (representative[a] == false || representative[bb] == false))
                             continue;
                         if (same_stack(stack[a], stack[bb]) == false)

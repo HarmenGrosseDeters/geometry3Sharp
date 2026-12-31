@@ -344,5 +344,42 @@ namespace geometry3Sharp.Tests
             Assert.True(dupPp.Compute(), dupPp.Error);
             Assert.Equal(HashMesh(dupPp.Result), HashMesh(dupCg.Result));
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Counts_SameWithAndWithoutRetainClassification(bool linearPairs)
+        {
+            var meshes = new DMesh3[4];
+            for (int i = 0; i < 4; ++i) {
+                meshes[i] = new GridBox3Generator {
+                    Box = new Box3d(new Vector3d(0.25 * i, 0.125 * i, 0.0), new Vector3d(1.0, 1.0, 1.0)),
+                    EdgeVertices = 4
+                }.Generate().MakeDMesh();
+            }
+
+            var withoutRetain = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Union) {
+                RetainClassification = false
+            };
+            var withRetain = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Union) {
+                RetainClassification = true
+            };
+            if (linearPairs) {
+                withoutRetain.ArrangementLinearProxyCostRatio = 0;
+                withRetain.ArrangementLinearProxyCostRatio = 0;
+            } else {
+                withoutRetain.ArrangementLinearCoplanarPairs = false;
+                withRetain.ArrangementLinearCoplanarPairs = false;
+            }
+
+            Assert.True(withoutRetain.Compute(), withoutRetain.Error);
+            Assert.True(withRetain.Compute(), withRetain.Error);
+            Assert.True(withRetain.Counts["coplanar_tests"] > 0);
+            Assert.Equal(withRetain.Counts.Count, withoutRetain.Counts.Count);
+            foreach (KeyValuePair<string, long> kv in withRetain.Counts) {
+                Assert.True(withoutRetain.Counts.TryGetValue(kv.Key, out long actual), "Missing count key: " + kv.Key);
+                Assert.True(kv.Value == actual, $"Counts[{kv.Key}]: expected {kv.Value} (RetainClassification=true), got {actual} (false)");
+            }
+        }
     }
 }
