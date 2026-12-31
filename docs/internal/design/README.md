@@ -130,6 +130,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TERRAIN_DGM_TO_TIN.md](TERRAIN_DGM_TO_TIN.md) | Certified DGM-to-TIN simplification with breaklines (`TerrainGridTin`) |
 | [TERRAIN_SCATTERED_TIN.md](TERRAIN_SCATTERED_TIN.md) | Scattered-point terrain TIN with guaranteed height error (`TerrainScatteredTIN`, #2973) |
 | [TERRAIN_BASINS.md](TERRAIN_BASINS.md) | Proposal (#2704): connected basins, spill levels and volumes per basin on a TIN, join tree, pre-registered real-data check |
+| [GAME_TERRAIN_INTEGRATION.md](GAME_TERRAIN_INTEGRATION.md) | Proposal (2026-12-31) for the lantern-lane siege: exact earth economy, live basins, tiles, pads, breaklines; optional extensions (dump, talus, viewshed, flow) for owner decision |
 | [TERRAIN_RAMPS.md](TERRAIN_RAMPS.md) | Access ramps as design geometry (`SlopeRamp`) |
 | [TERRAIN_DISTANCE_METRICS.md](TERRAIN_DISTANCE_METRICS.md) | Honest terrain distance metrics |
 | [SLOPE_ENVELOPE_CANONICAL.md](SLOPE_ENVELOPE_CANONICAL.md) | A canonical slope envelope, independent of the construction (stage 1 design) |
