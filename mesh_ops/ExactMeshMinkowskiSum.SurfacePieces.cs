@@ -38,14 +38,10 @@ namespace g3
             var joiner = new ConvexPatchJoiner(patches, operand.LocalVertices, grid, 8, cancellation);
             List<CoplanarPatch> joined = joiner.Join(SurfacePieceLimitForTests > 0 ? SurfacePieceLimitForTests : int.MaxValue - 1);
 
-            int withArea = 0, inPatches = 0;
-            foreach (Index3i t in operand.Triangles) {
-                if (!ExactInt3.Cross(operand.LocalVertices[t.b] - operand.LocalVertices[t.a], operand.LocalVertices[t.c] - operand.LocalVertices[t.a]).IsZero)
-                    withArea++;
-            }
+            var inPatches = new List<Index3i>();
             foreach (CoplanarPatch patch in patches)
-                inPatches += patch.Triangles.Count;
-            if (inPatches != withArea)
+                inPatches.AddRange(patch.Triangles);
+            if (!holds_all_with_area(operand, inPatches))
                 return null;
 
             var position = new Dictionary<ExactInt3, Vector3d>(operand.LocalVertices.Length);
@@ -64,6 +60,17 @@ namespace g3
                 pieces[piece].Faces.Add(new SurfaceFace { Corners = corners_of(patches[i], position), Normal = unit_vector(n) });
             }
             return pieces;
+        }
+
+        // as many triangles as the operand has with an area
+        internal static bool holds_all_with_area(OperandData operand, List<Index3i> found)
+        {
+            int withArea = 0;
+            foreach (Index3i t in operand.Triangles) {
+                if (!ExactInt3.Cross(operand.LocalVertices[t.b] - operand.LocalVertices[t.a], operand.LocalVertices[t.c] - operand.LocalVertices[t.a]).IsZero)
+                    withArea++;
+            }
+            return found.Count == withArea;
         }
 
         static Vector3d[] corners_of(CoplanarPatch patch, Dictionary<ExactInt3, Vector3d> position)

@@ -14,6 +14,13 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class ExactMeshSweptVolumeRotationTests
     {
+        readonly Xunit.Abstractions.ITestOutputHelper output;
+
+        public ExactMeshSweptVolumeRotationTests(Xunit.Abstractions.ITestOutputHelper output)
+        {
+            this.output = output;
+        }
+
         static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
         {
             return Prism(new[] { new Vector2d(x0, y0), new Vector2d(x1, y0), new Vector2d(x1, y1), new Vector2d(x0, y1) }, new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 3) }, z0, z1);
@@ -337,12 +344,18 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void LostStep_IsRefusedByTheCheckOfTheCorners()
         {
-            var op = new ExactMeshSweptVolume(Box(1, -0.5, 0, 2, 0.5, 1), AboutZ(Math.PI / 2, 0, 1)) { Tolerance = 0.05, HullPointsForTests = (p, k, n) => k == n - 1 ? new Vector3d[0] : p };
+            var op = new ExactMeshSweptVolume(Box(1, -0.5, 0, 2, 0.5, 1), AboutZ(Math.PI / 2, 0, 1)) { Tolerance = 0.05, HullPointsForTests = (p, k, n) => k == n - 1 ? p.Select(x => p[0]).ToArray() : p };
             Assert.False(op.Compute());
             Assert.Equal(SweepStatus.Failed, op.Status);
             Assert.Null(op.Result);
             Assert.Contains("corner of the moving tool", op.Error);
             Assert.Equal(2, op.Attempts);
+
+            // a hull that fails for another reason than having no volume is not left out in silence
+            op.HullPointsForTests = (p, k, n) => k == n - 1 ? new Vector3d[0] : p;
+            Assert.False(op.Compute());
+            Assert.Equal(SweepStatus.Failed, op.Status);
+            Assert.Contains("hull could not be built", op.Error);
         }
 
         // ---------- the bound on one step ----------
@@ -465,8 +478,7 @@ namespace geometry3Sharp.Tests
             var unions = new List<ExactMeshBoolean>();
             var op = new ExactMeshSweptVolume(Ell(), Winding()) { Tolerance = 0.03, BooleanCreatedHook = b => { lock (unions) unions.Add(b); } };
             Assert.True(op.Compute(), op.Error);
-            // the unions run in the work frame, a power of two away
-            double scale = op.Result.CachedBounds.DiagonalLength / unions.Max(b => b.Result == null ? 0 : b.Result.CachedBounds.DiagonalLength), most = unions.Max(b => b.Rounding == null ? 0 : b.Rounding.MaxDrift);
+            double scale = Math.Pow(2, op.WorkExponent), most = unions.Max(b => b.Rounding == null ? 0 : b.Rounding.MaxDrift);
             Assert.True(most > 1e-15, "no union moved anything: the test needs another tool");
             Assert.InRange(op.MaxRoundingDrift, 0.999 * scale * most, 1);
         }
@@ -490,7 +502,7 @@ namespace geometry3Sharp.Tests
             Assert.True(ExactMeshSweptVolume.only_hollows(removed(-4 * Math.PI / 3 * 1e-3, MeshRoundingRepair.RemovalReasons.VolumeChanged), ref drift));
             Assert.Equal(0.1, drift, 12);
 
-            var op = new ExactMeshSweptVolume(Box(1, -0.5, 0, 2, 0.5, 1), AboutZ(1, 0, 1)) { Tolerance = 0.05, LosePartForTests = true };
+            var op = new ExactMeshSweptVolume(RoughBall(5, 7), AboutZ(0.3, 0, 1)) { Tolerance = 0.05, LosePartsForTests = 1 };
             Assert.False(op.Compute());
             Assert.Equal(SweepStatus.Failed, op.Status);
             Assert.Null(op.Result);
@@ -518,17 +530,246 @@ namespace geometry3Sharp.Tests
             Assert.Equal(op.HullCount, seen);
         }
 
+        // ---------- the inside of a thick tool ----------
+
+        // the pieces cover the skin only: the inside comes from the tool at its start, or from what passes over it
+        [Fact]
+        public void ThickTool_KeepsItsInside()
+        {
+            DMesh3 tool = RoughBall(8, 12);
+            var inTool = new Judge(tool);
+            foreach (double angle in new[] { 0.1, 0.6 }) {
+                Frame3d[] poses = AboutZ(angle, 0.1, 1);
+                {
+                    var moved = new DMesh3(tool);
+                    foreach (int v in moved.VertexIndices()) moved.SetVertex(v, tool.GetVertex(v) + new Vector3d(2, 0, 0));
+                    ExactMeshSweptVolume op = Swept(moved, poses, 0.02);
+                    var judge = new Judge(op.Result);
+                    var random = new Random(5);
+                    int inside = 0;
+                    double deepest = 0;
+                    for (int i = 0; i < 600; ++i) {
+                        Vector3d p = RandomPoint(random, 1);
+                        if (!inTool.Inside(p))
+                            continue;
+                        inside++;
+                        double time = i % 3 == 0 ? 0 : i % 3 == 1 ? 1 : random.NextDouble();
+                        Vector3d x = Moved(poses[0], poses[1], time, false)(p + new Vector3d(2, 0, 0));
+                        if (!judge.Inside(x))
+                            deepest = Math.Max(deepest, judge.Distance(x));
+                    }
+                    Assert.True(inside > 200);
+                    Assert.InRange(deepest, 0, op.MaxRoundingDrift + 1e-12);
+                }
+            }
+        }
+
+        // ---------- the drift is a bound ----------
+
+        // two nearly equal bodies in one mesh: the union that makes one tool of them rounds and repairs, before the sweep and in a straight sweep
+        static DMesh3 NearCopies(double e)
+        {
+            DMesh3 a = RoughBall(8, 12, 0.06, 0.5, 19), b = new DMesh3(a);
+            Quaterniond q = Turn(new Vector3d(1, 2, 3), e);
+            foreach (int v in b.VertexIndices()) b.SetVertex(v, q * a.GetVertex(v) + new Vector3d(e, -e, 0.3 * e));
+            MeshEditor.Append(a, b);
+            return a;
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ToolOfNearCopies_SticksOutByNoMoreThanTheDrift(bool turns)
+        {
+            double worst = 0;
+            foreach (double e in new[] { 0.9e-6, 1.1e-6, 1.3e-6, 1.7e-6 }) {
+                DMesh3 tool = NearCopies(e);
+                var to = new Vector3d(0.3, 0.2, 0.1);
+                Frame3d[] poses = { new Frame3d(Vector3d.Zero, Quaterniond.Identity), new Frame3d(to, turns ? Turn(new Vector3d(1, -1, 3), 0.3) : Quaterniond.Identity) };
+                var unions = new List<ExactMeshBoolean>();
+                var op = new ExactMeshSweptVolume(tool, poses) { Tolerance = 0.05, BooleanCreatedHook = b => { lock (unions) unions.Add(b); } };
+                Assert.True(op.Compute(), op.Error);
+                var judge = new Judge(op.Result);
+                double deepest = 0;
+                foreach (Vector3d p in tool.Vertices())
+                    foreach (double t in new[] { 0.0, 1 }) {
+                        Vector3d x = poses[(int)t].FromFrameP(p);
+                        if (!judge.Inside(x))
+                            deepest = Math.Max(deepest, judge.Distance(x));
+                    }
+                Assert.InRange(deepest, 0, op.MaxRoundingDrift + 1e-14);
+                Assert.True(op.MaxExcess >= op.MaxRoundingDrift);
+                // the union that makes one body of the tool (the second one, in a frame of its own) comes on top of what the largest later one moved
+                double toolScale = Math.Pow(2, Math.Round(Math.Log(tool.CachedBounds.DiagonalLength / unions[1].Result.CachedBounds.DiagonalLength, 2)));
+                double prepared = toolScale * unions[1].Rounding.MaxDrift, later = unions.Skip(2).Max(b => b.Rounding == null ? 0 : b.Rounding.MaxDrift);
+                Assert.True(prepared > 1e-7);
+                Assert.InRange(op.MaxRoundingDrift, 0.999 * (prepared + Math.Pow(2, op.WorkExponent) * later), 1e-4);
+                worst = Math.Max(worst, deepest);
+                output.WriteLine($"{turns} {e}: deepest {deepest:E2} drift {op.MaxRoundingDrift:E2}");
+            }
+            Assert.True(worst > 1e-8, "the tools show nothing: " + worst);
+        }
+
+        // many short straight pieces: chunks and their merges
+        [Fact]
+        public void ChunksOfAStraightSweep_CountTheirDrift()
+        {
+            var unions = new List<ExactMeshBoolean>();
+            var op = new ExactMeshSweptVolume(NearCopies(1.1e-6), Enumerable.Range(0, 7).Select(i => new Vector3d(0.2 * i, 0.05 * i * i, 0.01 * i)).ToArray()) { BatchSegments = 2, BooleanCreatedHook = unions.Add };
+            Assert.True(op.Compute(), op.Error);
+            Assert.True(op.UsedBatchedTree);
+            Assert.Equal(7, unions.Count);           // the check of the tool, its union, three chunks, two merges
+            double scale = Math.Pow(2, op.WorkExponent);
+            Func<int, double> moved = i => unions[i].Rounding == null ? 0 : unions[i].Rounding.MaxDrift;
+            double least = scale * (moved(1) + Math.Max(Math.Max(moved(2), moved(3)) + moved(5), moved(4)) + moved(6));
+            Assert.True(moved(1) > 0 && moved(2) + moved(3) + moved(4) + moved(5) + moved(6) >= 0);
+            Assert.InRange(op.MaxRoundingDrift, 0.999 * least, least + 1e-13);
+        }
+
+        // far from the origin the way back to the caller's coordinates rounds, and what that breaks is repaired
+        [Fact]
+        public void FarFromTheOrigin_TheLastRoundingCounts()
+        {
+            int repaired = 0;
+            for (int i = 1; i < 9; ++i) {
+                // (a tiny body beside the tool: its corners are some last digits apart)
+                DMesh3 tool = RoughBall(4, 5), tiny = RoughBall(5, 7, 0.3, 2e-4 * (1 + i % 5), i);
+                foreach (int v in tiny.VertexIndices()) tiny.SetVertex(v, tiny.GetVertex(v) + new Vector3d(1.5, 0, 0));
+                MeshEditor.Append(tool, tiny);
+                var far = new Vector3d(3e10 + 1000 * i, 5e10, 7e10);
+                double angle = i % 2 == 0 ? 0.4 : 0.05;
+                Quaterniond q = Turn(new Vector3d(1, 2, 3 + i), angle);
+                Frame3d[] poses = { new Frame3d(far, Quaterniond.Identity), new Frame3d(far + new Vector3d(1, 0.5, 0.25), q) };
+                var op = new ExactMeshSweptVolume(tool, poses) { Tolerance = 0.03 };
+                if (!op.Compute()) {
+                    output.WriteLine(op.Error);
+                    continue;
+                }
+                output.WriteLine($"far {i} {angle}: drift {op.MaxRoundingDrift:E2} last {op.worldRepairDrift:E2}");
+                double digit = Math.Pow(2, -16);         // of 7e10
+                Assert.InRange(op.MaxRoundingDrift, 4 * digit + op.worldRepairDrift, 1e-3);
+                if (op.worldRepairDrift > 0) repaired++;
+            }
+            Assert.True(repaired > 0, "no sweep needed the last repair");
+        }
+
+        // ---------- front pieces, one face at a time ----------
+
+        [Fact]
+        public void FaceThatMovesOutwardsAtOneCorner_OrSlowly_IsKept()
+        {
+            // a turn about z through the origin with travel: a face with the normal (0, 1, 0) moves outwards where x > 0, one with (0, 0, 1) by the travel alone
+            Func<double, Vector3d, Vector3d, Vector3d, Vector3d, int> kept = (travel, normal, a, b, c) => {
+                Assert.True(ExactMeshSweptVolume.ScrewMotion.Between(Quaterniond.Identity, Vector3d.Zero, Turn(Vector3d.AxisZ, 1), new Vector3d(0, 0, travel), out ExactMeshSweptVolume.ScrewMotion motion));
+                var piece = new ExactMeshMinkowskiSum.SurfacePiece { Corners = new[] { a, b, c } };
+                piece.Faces.Add(new ExactMeshMinkowskiSum.SurfaceFace { Corners = piece.Corners, Normal = normal });
+                return new ExactMeshSweptVolume().front_pieces(new List<ExactMeshMinkowskiSum.SurfacePiece> { piece }, motion, out double fastest).Count;
+            };
+            Vector3d low = new Vector3d(-1, 0, 0), top = new Vector3d(-1, 0, 1), end = new Vector3d(0.25, 0, 0);
+            Assert.Equal(1, kept(0, Vector3d.AxisY, end, top, low));
+            Assert.Equal(1, kept(0, Vector3d.AxisY, low, end, top));
+            Assert.Equal(1, kept(0, Vector3d.AxisY, top, low, end));
+            Assert.Equal(0, kept(0, Vector3d.AxisY, top, low, new Vector3d(-0.25, 0, 0)));
+            Assert.Equal(0, kept(0, -Vector3d.AxisY, end, 2 * end, end + Vector3d.AxisZ));
+            Vector3d x = new Vector3d(1, 0, 0), y = new Vector3d(0, 1, 0);
+            Assert.Equal(1, kept(1e-9, Vector3d.AxisZ, Vector3d.Zero, x, y));
+            Assert.Equal(0, kept(-1e-9, Vector3d.AxisZ, Vector3d.Zero, x, y));
+            Assert.Equal(0, kept(0, Vector3d.AxisZ, Vector3d.Zero, x, y));
+        }
+
+        // ---------- the written formulas ----------
+
+        [Fact]
+        public void BoundAndLength_AreTheWrittenFormulas()
+        {
+            foreach (double travel in new[] { 0, 0.7, -5 })
+                foreach (double angle in new[] { 0.2, 1.5 }) {
+                    Assert.True(ExactMeshSweptVolume.ScrewMotion.Between(Quaterniond.Identity, Vector3d.Zero, Turn(Vector3d.AxisZ, angle), new Vector3d(0, 0, travel), out ExactMeshSweptVolume.ScrewMotion motion));
+                    foreach (int n in new[] { 1, 3 }) {
+                        double b = angle / (2 * n), length = 0.6, radius = 2.5, d = Math.Abs(travel) / (2 * n) * (Math.Tan(b) / b - 1);
+                        double e = 0.5 * Math.Sin(b) * length + radius * (1 / Math.Cos(b) - 1) + radius * (1 - Math.Cos(b)) + 0.065 * radius * b * b * b + d;
+                        Assert.InRange(motion.ExcessBound(length, radius, n) / e, 1 - 1e-12, 1 + 1e-12);
+                    }
+                    // two corners at the distance 1 from their middle: the rule for pieces beside the axis starts where the nearest place is farther than their distance 2
+                    foreach (double at in new[] { 2.9, 3.1, 12 }) {
+                        motion.Measure(new[] { new Vector3d(at - 1, 0, 0), new Vector3d(at + 1, 0, 0) }, out double length, out double radius);
+                        Assert.Equal(at + 1, radius, 12);
+                        double g = Math.Abs(travel) / (2 * Math.Sin(angle / 2)), r0 = at - 1, q = g / Math.Sqrt(g * g + r0 * r0), f = Math.Asin(1 / at);
+                        double known = r0 > 2 ? Math.Min(2, 2 * q + 2 * Math.Sin(f / 2) * 2) : 2;
+                        Assert.Equal(known, length, 12);
+                    }
+                }
+            Assert.True(ExactMeshSweptVolume.ScrewMotion.Between(Quaterniond.Identity, Vector3d.Zero, Turn(Vector3d.AxisZ, 1.6), Vector3d.Zero, out ExactMeshSweptVolume.ScrewMotion wide));
+            Assert.Equal(2, wide.LeastSteps);
+        }
+
+        // ---------- what the unions are told, and what comes back ----------
+
+        [Fact]
+        public void Unions_AreNotStrict_AndTrustOnlyCleanSolids()
+        {
+            foreach (bool safe in new[] { true, false }) {
+                var unions = new List<ExactMeshBoolean>();
+                var op = new ExactMeshSweptVolume(RoughBall(5, 7), AboutZ(0.3, 0.5, 1)) { Tolerance = 0.05, SafeRounding = safe, BooleanCreatedHook = b => { lock (unions) unions.Add(b); } };
+                Assert.True(op.Compute(), op.Error);
+                List<ExactMeshBoolean> united = unions.Where(b => b.CertifiedInputs != null).ToList();
+                Assert.All(united, b => Assert.False(b.StrictRounding));
+                // the tool at its start has had no check
+                Assert.Contains(united, b => b.CertifiedInputs.Contains(false));
+                if (!safe) {
+                    // without the repair no union is known to be clean: only the hulls are
+                    Assert.Contains(united, b => b.CertifiedInputs.Length > 1 && b.CertifiedInputs.All(c => !c));
+                }
+            }
+        }
+
+        [Fact]
+        public void UnionOverItsBudget_NamesTheBudget()
+        {
+            var op = new ExactMeshSweptVolume(RoughBall(5, 7), AboutZ(0.5, 0, 1)) { Tolerance = 0.02, MaxPieces = 1500 };
+            Assert.False(op.Compute());
+            Assert.Equal(SweepStatus.BudgetExceeded, op.Status);
+            Assert.Null(op.Result);
+        }
+
+        [Fact]
+        public void HullsThatAreALittleShort_AreRefused()
+        {
+            DMesh3 box = Box(1, -0.5, 0, 2, 0.5, 1);
+            var op = new ExactMeshSweptVolume(box, AboutZ(1, 0, 1)) { Tolerance = 0.05, HullPointsForTests = (p, k, n) => {
+                Vector3d middle = Vector3d.Zero;
+                foreach (Vector3d x in p) middle += x / p.Length;
+                return p.Select(x => middle + (1 - 1e-3) * (x - middle)).ToArray();
+            } };
+            Assert.False(op.Compute());
+            Assert.Contains("corner of the moving tool", op.Error);
+        }
+
+        // a turn too small to see twists the walls by a last digit: the first try fails in the clean-up, the second with one step more does not
+        [Fact]
+        public void SecondTry_HelpsWhereTheFirstFails()
+        {
+            int helped = 0;
+            foreach (double angle in new[] { 1e-12, 3e-12, 1e-11 }) {
+                var op = new ExactMeshSweptVolume(Box(0, 0, 0, 1, 1, 1), new[] { new Frame3d(Vector3d.Zero, Quaterniond.Identity), new Frame3d(new Vector3d(1, 2, 3), Turn(new Vector3d(1, 1, 0), angle)) });
+                Assert.True(op.Compute(), op.Error);
+                output.WriteLine($"second try {angle}: {op.Attempts}");
+                helped += op.Attempts == 2 ? 1 : 0;
+            }
+            Assert.True(helped > 0, "no first try failed: the test needs another way");
+        }
+
         // ---------- no surface is lost (the joining of pieces has a limit elsewhere) ----------
 
         // a ball with a relief: hardly any faces join
-        static DMesh3 RoughBall(int rings, int around)
+        static DMesh3 RoughBall(int rings, int around, double relief = 0.05, double radius = 1, int seed = 17)
         {
             var m = new DMesh3(false, false, false);
-            var random = new Random(17);
-            int south = m.AppendVertex(new Vector3d(0, 0, -1)), north = m.AppendVertex(new Vector3d(0, 0, 1));
+            var random = new Random(seed);
+            int south = m.AppendVertex(new Vector3d(0, 0, -radius)), north = m.AppendVertex(new Vector3d(0, 0, radius));
             for (int i = 1; i < rings; ++i)
                 for (int j = 0; j < around; ++j) {
-                    double a = Math.PI * i / rings, b = 2 * Math.PI * j / around, r = 1 - 0.05 * random.NextDouble();
+                    double a = Math.PI * i / rings, b = 2 * Math.PI * j / around, r = radius * (1 - relief * random.NextDouble());
                     m.AppendVertex(new Vector3d(r * Math.Sin(a) * Math.Cos(b), r * Math.Sin(a) * Math.Sin(b), -r * Math.Cos(a)));
                 }
             for (int j = 0; j < around; ++j) {
@@ -561,6 +802,18 @@ namespace geometry3Sharp.Tests
                 }
             }
             Assert.Equal(MeshMeasurements.VolumeArea(ball, ball.TriangleIndices(), ball.GetVertex).y, area, 9);
+        }
+
+        [Fact]
+        public void TriangleThatIsInNoPatch_IsNoticed()
+        {
+            var one = System.Numerics.BigInteger.One;
+            var operand = new ExactMeshMinkowskiSum.OperandData {
+                LocalVertices = new[] { new ConvexHull3.ExactInt3(0, 0, 0), new ConvexHull3.ExactInt3(one, 0, 0), new ConvexHull3.ExactInt3(0, one, 0), new ConvexHull3.ExactInt3(2, 0, 0) },
+                Triangles = new[] { new Index3i(0, 1, 2), new Index3i(1, 3, 2), new Index3i(0, 1, 3) }           // (the last has no area)
+            };
+            Assert.True(ExactMeshMinkowskiSum.holds_all_with_area(operand, new List<Index3i> { operand.Triangles[0], operand.Triangles[1] }));
+            Assert.False(ExactMeshMinkowskiSum.holds_all_with_area(operand, new List<Index3i> { operand.Triangles[0] }));
         }
 
         [Fact]
@@ -660,8 +913,8 @@ namespace geometry3Sharp.Tests
 
             op.Poses = null;
             Assert.True(op.Compute(), op.Error);
-            Assert.Equal(0, op.MaxExcess);
-            Assert.Equal(0, op.MaxRoundingDrift);
+            Assert.InRange(op.MaxExcess, 1e-17, 1e-13);
+            Assert.Equal(op.MaxExcess, op.MaxRoundingDrift);
             Assert.Equal(0, op.HullCount);
             var fresh = new ExactMeshSweptVolume(tool, way);
             Assert.True(fresh.Compute());
@@ -708,7 +961,8 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Compute(), op.Error);
             AssertSame(exact.Result, op.Result);
             Assert.Equal(0, op.HullCount);
-            Assert.Equal(0, op.MaxExcess);
+            Assert.InRange(op.MaxExcess, 1e-17, 1e-13);
+            Assert.Equal(exact.MaxExcess, op.MaxExcess);
 
             // the same turn in every pose (q and -q are one turn)
             Quaterniond q = Turn(new Vector3d(1, 2, 3), 0.8);
@@ -721,6 +975,7 @@ namespace geometry3Sharp.Tests
             var direct = new ExactMeshSweptVolume(copy, way);
             Assert.True(direct.Compute());
             AssertSame(direct.Result, turned.Result);
+            Assert.True(turned.MaxExcess > direct.MaxExcess);            // the rounding of the turned tool
             Assert.Same(tool, turned.Tool);
             Assert.Null(turned.Waypoints);
         }

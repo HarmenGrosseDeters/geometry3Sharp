@@ -61,13 +61,22 @@ Nothing above needs exact positions, but the statement must say what rounding do
 
 | Term | Size |
 |---|---|
+| the union that makes one solid of a tool that overlaps itself, before the sweep | the rounding and the drift of its repair |
 | poses, corners and hull points rounded to a common grid | about 1e-13 of the way's extent |
 | front test: a face counts as sliding if it moves outwards by less than 1e-12 of the way | that length |
 | each level of the union: positions rounded to doubles, then the repair of defects | the largest drift that the repair reports on that level |
 | a thin hollow that the repair fills on a level | the largest distance of a point in it from its walls, if that is more |
 | the way back to the caller's coordinates | one last digit of the largest coordinate, and the drift of a second repair if one ran |
 
-The levels add up, because each works on the rounded result of the one before. So the drift is no fixed share of the tool; it is measured in each run and returned. On the real tools of section 10 the sum is at most 1e-4 of the tool's diagonal. It is a bound for the worst case: of 2,000 points per sweep on the moving tool, none lay outside the result by more than 2e-13. Growing the hulls by the drift beforehand would hide it, but would turn flat faces that the pieces share into thin steps.
+The levels add up, because each works on the rounded result of the one before. So the drift is an upper bound, measured in each run: the sum of the worst moves of all unions that follow one another. It is no estimate of the real error, and three things follow.
+
+- It grows with the way. The repair may move a surface by up to 1e-5 of the size of the union, and the union is as long as the way. On the ten small models of section 10, turned near their axis, it is at most 1e-4 of the tool's diagonal. The review of the method measured up to 3e-3 with an axis 300 tool sizes away and 1e-2 at 3,000 and more, as much as the default tolerance; `MaxExcess` then reached 1.9 % of the diagonal at a tolerance of 1 %.
+- The real error is far smaller. On those ten models no tested point of the moving tool lay outside by more than 2e-13 of the diagonal, in the review 1.3e-9 on another real tool, and 1.4e-6 on tools made of two nearly equal bodies.
+- A clearance must be compared with `MaxExcess`, not with `Tolerance`.
+
+Poses that all have the same rotation, and waypoints, report the same kind of sum for their own unions: the preparation of the tool, the poses rounded to doubles, each union, the merges and the way back.
+
+Growing the hulls by the drift beforehand would hide it, but would turn flat faces that the pieces share into thin steps.
 
 The repair moves surface. It can also remove a closed part. A part with negative volume is a hollow between two hulls; filling it takes nothing away. A solid part that is gone, although the coordinates could describe it, makes the call fail. A wall or gap thinner than twice the drift can close or open.
 
@@ -126,12 +135,13 @@ All 24 succeed, 14 of them below 20 s. Half of the time of a large sweep is the 
 
 **Not guaranteed.**
 
-- That the result nowhere touches itself. The clean-up can leave a corner that touches another part of the surface (`Contacts`). It happened in 1 of 30 sweeps of small and 6 of 24 of large real tools.
+- That the result nowhere touches itself. The clean-up can leave a corner that touches another part of the surface (`Contacts`). Such a result is still `Success`. It happened in 1 of 30 sweeps of small and 6 of 24 of large real tools.
+- That the result is larger by at most `Tolerance`: the rounding comes on top (`MaxExcess`, section 7).
 - That a hollow in the sweep that is thinner than the tolerance stays open.
 - A running time. Tools of 6,000 to 20,000 triangles take 10 to 30 s, larger ones minutes.
 - A particular number of steps or triangulation.
 
-Measured on ten further real tools that played no part in the development (Thingi10K, chosen at random, 664 to 5,960 triangles), with the same three motions: 30 of 30 succeed, at most 14.7 s. None of 2,000 points per sweep on the moving tool lies outside by more than 2e-13 of its diagonal. The largest excess found is below the bound in all of them. One result touches itself in one corner (62593, `screw`). Of the 24 large sweeps six have one or two such corners.
+Measured on ten further real tools that played no part in the development (Thingi10K, chosen at random, 664 to 5,960 triangles), with the same three motions: 30 of 30 succeed, at most 14.7 s. None of 2,000 points per sweep on the moving tool lies outside by more than 2e-13 of its diagonal. The review took ten others (1,004 to 2,484 triangles) with harder motions (two turns, a far axis with travel, 178 degrees): 30 of 30 succeed. The largest excess found is below the bound in all of them. One result touches itself in one corner (62593, `screw`). Of the 24 large sweeps six have one or two such corners.
 
 ## 11. Limits
 
@@ -142,7 +152,7 @@ Measured on ten further real tools that played no part in the development (Thing
 
 ## Tests
 
-`ExactMeshSweptVolumeRotationTests`: known volumes (a cylinder, a ring, a screw), points of the moving tool against the result and points of the result against the motion with a judge that shares no code with the library, more than 6,000 pieces, a list of pieces cut short, all similarity frames, reuse, serial against parallel, refusals, progress, and cancelling in every stage.
+`ExactMeshSweptVolumeRotationTests`: known volumes (a cylinder, a ring, a screw), points on and in the moving tool against the result and points of the result against the motion with a judge that shares no code with the library, the drift of tools made of nearly equal bodies and far from the origin, the written formulas, more than 6,000 pieces, a list of pieces cut short, all similarity frames, reuse, serial against parallel, refusals, progress, and cancelling in every stage.
 
 ## Prior art
 

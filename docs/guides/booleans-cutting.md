@@ -175,7 +175,7 @@ With waypoints, `ExactMeshSweptVolume` computes the exact polyhedral translation
 
 ### A tool that turns (`Poses`, experimental)
 
-Give a list of positions (`Frame3d`) instead of waypoints. Between two of them the tool turns about one axis and moves along it, at constant speed. The result covers the whole way and is larger by at most `Tolerance` (default 0.01) times the diagonal of the tool's bounding box. Its success rate on a random sample of real tools is not known yet. How it works: [SWEPT_VOLUME_ALGORITHM.md](../algorithms/SWEPT_VOLUME_ALGORITHM.md).
+Give a list of positions (`Frame3d`) instead of waypoints. Between two of them the tool turns about one axis and moves along it, at constant speed. The result covers the whole way and is larger by at most `Tolerance` (default 0.01) times the diagonal of the tool's bounding box, plus the rounding drift. Its success rate on a random sample of real tools is not known yet. How it works: [SWEPT_VOLUME_ALGORITHM.md](../algorithms/SWEPT_VOLUME_ALGORITHM.md).
 
 ```csharp
 var poses = new List<Frame3d>();
@@ -187,10 +187,11 @@ if (sweep.Compute())
 ```
 
 - **Poses:** a pose maps a point `v` of the tool to `pose.FromFrameP(v)`. The turn goes the short way, so a half turn between two poses is refused; give a pose in between. A curved path is as good as the poses you give.
-- **Which side the result errs on:** `MaxExcess` bounds how far it reaches beyond the true sweep. `MaxRoundingDrift` bounds how far rounding can have moved the surface, and so how far a part of the true sweep can stick out. Subtracting the result removes too much rather than too little.
-- **Poses that all have the same rotation** give the exact sweep of above, and `MaxExcess` is only the rounding of the turned tool.
+- **Which side the result errs on:** `MaxExcess` bounds how far it reaches beyond the true sweep. `MaxRoundingDrift` bounds how far rounding can have moved the surface, and so how far a part of the true sweep can stick out. Compare a clearance with `MaxExcess`, not with `Tolerance`. Subtracting the result removes too much rather than too little.
+- **Poses that all have the same rotation** give the exact sweep of above; `MaxExcess` is then the rounding drift alone, as for waypoints.
+- **The drift is a worst case:** it adds up the largest moves of all unions, so it grows with the length of the way, and on a way of hundreds of tool sizes it can reach the size of the tolerance. The real error is usually far smaller.
 - **Time:** the work grows with the triangles of the tool, the way, and the inverse of the tolerance. For a quarter turn, tools below 6,000 triangles take up to about 15 s, those up to 20,000 mostly 10 to 25 s, and one of 36,000 took one to two minutes. Use `Progress` and `Cancellation`, a tool with fewer triangles, or a larger tolerance. A sweep of more than 200,000 pieces is refused at once (`BudgetExceeded`).
-- **Check `Contacts`:** above 0, the result touches itself in a corner or an edge.
+- **Check `Contacts`:** above 0, the result touches itself in a corner or an edge. The status is still `Success`, and `RoundingClean` is true.
 - **Not available with turning poses:** `BuildExactSweepCycle`, `ToExactMesh` and `TrackSegmentGroups` (refused); `BatchSegments` has no effect.
 
 ## Exact Surface Imprinting (`ExactMeshImprint`)

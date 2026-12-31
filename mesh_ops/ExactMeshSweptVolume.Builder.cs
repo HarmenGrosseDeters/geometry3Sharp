@@ -25,6 +25,7 @@ namespace g3
             HullCount = 0;
             LargestStepCount = 0;
             SurfacePieceCount = 0;
+            preparedDrift = worldRepairDrift = 0;
             LastPlaneNet = null;
             netCycle = null;
             netAdded = null;
@@ -296,6 +297,7 @@ namespace g3
             out string errMsg)
         {
             wasResolvedCleanly = false;
+            preparedDrift = 0;
             errStatus = SweepStatus.Success;
             errMsg = null;
 
@@ -372,6 +374,7 @@ namespace g3
                     return false;
                 }
                 canonicalize_input_order(ref workVerts, ref tris);
+                preparedDrift = union_drift(resolve);
                 wasResolvedCleanly = true;
             }
 
@@ -406,6 +409,24 @@ namespace g3
             if (is_cancelled())
                 return fail(SweepStatus.Cancelled, "cancelled");
             return compute_poses(rep);
+        }
+
+        // how far the union of a tool that overlaps itself moved its surface, in the frame that prepare_work_tool got
+        double preparedDrift;
+        // how far the repair after the way back to the caller's coordinates moved the surface, in those
+        internal double worldRepairDrift;
+
+        // how far the rounding of a union and the repair after it moved the surface, in the frame of the union
+        static double union_drift(ExactMeshBoolean op)
+        {
+            // (a corner moves by at most half a last digit per axis)
+            return (op.Rounding == null ? 0 : op.Rounding.MaxDrift) + ulp_of(max_abs_corner(op.Result));
+        }
+
+        static double max_abs_corner(DMesh3 mesh)
+        {
+            AxisAlignedBox3d box = mesh.CachedBounds;
+            return Math.Max(max_abs(box.Min), max_abs(box.Max));
         }
 
         bool compute_waypoints()
@@ -449,6 +470,12 @@ namespace g3
             if (!prepare_work_tool(ref workVerts, ref trisOrig, out toolWasResolved, out prepStatus, out prepErr))
                 return fail(prepStatus, prepErr);
             untwist_poses(ref workVerts, trisOrig, ref workPath);
+            WorkExponent = scaleExp;
+            // the drift of the unions that follow one another, and the poses: rounded to a grid of a last digit of the largest one where they were twisted (tool and way), and to doubles
+            double mostTool = 0, mostPath = 0;
+            foreach (Vector3d v in workVerts) mostTool = Math.Max(mostTool, max_abs(v));
+            foreach (Vector3d v in workPath) mostPath = Math.Max(mostPath, max_abs(v));
+            double drift = preparedDrift + 4 * ulp_of(mostTool + mostPath);
 
             if (rep != null) {
                 rep.CompleteStage("validate", 2);
@@ -473,6 +500,7 @@ namespace g3
                 if (op == null)
                     return false;
                 res = op.Result;
+                drift += union_drift(op);
                 booleanRoundingClean = op.RoundingClean;
                 if (rep != null) {
                     rep.CompleteStage("boolean_union", 1);
@@ -494,6 +522,7 @@ namespace g3
                 if (op == null)
                     return false;
                 res = op.Result;
+                drift += union_drift(op);
                 booleanRoundingClean = op.RoundingClean;
                 if (rep != null) {
                     rep.CompleteStage("boolean_union", 1);
@@ -505,6 +534,7 @@ namespace g3
                 int estChunks = 1 + (SegmentCount - 1) / BatchSegments;
                 var chunkSolids = new List<DMesh3>(estChunks);
                 var chunkClean = new List<bool>(estChunks);
+                var chunkDrift = new List<double>(estChunks);
                 if (rep != null) {
                     rep.BeginStage("sweep_chunks", estChunks);
                     if (is_cancelled())
@@ -526,6 +556,7 @@ namespace g3
                         return fail(SweepStatus.Failed, "chunk exact boolean returned an empty mesh");
                     chunkSolids.Add(chunkOp.Result);
                     chunkClean.Add(chunkOp.RoundingClean);
+                    chunkDrift.Add(union_drift(chunkOp));
                     chunkIdx++;
                     if (rep != null) {
                         rep.ReportUnits("sweep_chunks", chunkIdx, estChunks);
@@ -544,7 +575,7 @@ namespace g3
                         return fail(SweepStatus.Cancelled, "cancelled");
                 }
                 bool mergedClean;
-                res = merge_chunk_range(chunkSolids, chunkClean, 0, chunkSolids.Count - 1, out mergedClean, rep, ref mergesDone, totalMerges);
+                res = merge_chunk_range(chunkSolids, chunkClean, chunkDrift, 0, chunkSolids.Count - 1, out mergedClean, out double mergedDrift, rep, ref mergesDone, totalMerges);
                 if (res == null)
                     return false;
                 if (rep != null && totalMerges > 0) {
@@ -553,6 +584,7 @@ namespace g3
                         return fail(SweepStatus.Cancelled, "cancelled");
                 }
                 booleanRoundingClean = mergedClean;
+                drift += mergedDrift;
             }
 
             CancelledTrianglePairs = totalCancelled;
@@ -566,7 +598,7 @@ namespace g3
                     return fail(SweepStatus.Cancelled, "cancelled");
             }
 
-            if (!check_and_place(ref res, booleanRoundingClean, originWorld, scaleExp, toolBox, out double unusedDrift))
+            if (!check_and_place(ref res, booleanRoundingClean, originWorld, scaleExp, toolBox))
                 return false;
 
             if (rep != null) {
@@ -575,17 +607,17 @@ namespace g3
                     return fail(SweepStatus.Cancelled, "cancelled");
             }
 
+            MaxExcess = MaxRoundingDrift = ExactPoint3.ScaleB(drift, scaleExp) + worldRepairDrift + 4 * ulp_of(max_abs_corner(res));
             Result = res;
             Status = SweepStatus.Success;
             Error = null;
             return true;
         }
 
-        // Checks the result in the work frame, moves it to the caller's coordinates and repairs what that rounding broke. lastDrift: how far this repair moved the surface, in the
-        // caller's units
-        bool check_and_place(ref DMesh3 res, bool booleanRoundingClean, Vector3d originWorld, int scaleExp, AxisAlignedBox3d toolBox, out double lastDrift)
+        // Checks the result in the work frame, moves it to the caller's coordinates and repairs what that rounding broke (worldRepairDrift)
+        bool check_and_place(ref DMesh3 res, bool booleanRoundingClean, Vector3d originWorld, int scaleExp, AxisAlignedBox3d toolBox)
         {
-            lastDrift = 0;
+            worldRepairDrift = 0;
             // Verify cleanliness and unscale back to world coordinates (matching MeshMiteredOffset).
             if (originWorld == Vector3d.Zero) {
                 if (SafeRounding) {
@@ -640,7 +672,7 @@ namespace g3
                             PointIdF = vid => prePointIds.TryGetValue(vid, out int pid) ? pid : -1
                         };
                         worldRepairOk = repair.Apply();
-                        lastDrift = ExactPoint3.ScaleB(repair.MaxDrift, checkShift);
+                        worldRepairDrift = ExactPoint3.ScaleB(repair.MaxDrift, checkShift);
                         didWorldRepair = true;
                         if (is_cancelled())
                             return fail(SweepStatus.Cancelled, "cancelled during world-coordinate rounding repair");
@@ -832,9 +864,10 @@ namespace g3
         }
 
         DMesh3 merge_chunk_range(
-            List<DMesh3> chunks, List<bool> chunkClean, int lo, int hi, out bool roundingClean,
+            List<DMesh3> chunks, List<bool> chunkClean, List<double> chunkDrift, int lo, int hi, out bool roundingClean, out double drift,
             StageProgressReporter rep, ref int mergesDone, int totalMerges)
         {
+            drift = chunkDrift[lo];
             if (lo == hi) {
                 roundingClean = chunkClean[lo];
                 return chunks[lo];
@@ -846,12 +879,12 @@ namespace g3
             }
             int mid = lo + (hi - lo) / 2;
             bool cleanLeft, cleanRight;
-            DMesh3 left = merge_chunk_range(chunks, chunkClean, lo, mid, out cleanLeft, rep, ref mergesDone, totalMerges);
+            DMesh3 left = merge_chunk_range(chunks, chunkClean, chunkDrift, lo, mid, out cleanLeft, out double driftLeft, rep, ref mergesDone, totalMerges);
             if (left == null) {
                 roundingClean = false;
                 return null;
             }
-            DMesh3 right = merge_chunk_range(chunks, chunkClean, mid + 1, hi, out cleanRight, rep, ref mergesDone, totalMerges);
+            DMesh3 right = merge_chunk_range(chunks, chunkClean, chunkDrift, mid + 1, hi, out cleanRight, out double driftRight, rep, ref mergesDone, totalMerges);
             if (right == null) {
                 roundingClean = false;
                 return null;
@@ -872,6 +905,7 @@ namespace g3
                 }
             }
             roundingClean = mergeOp.RoundingClean && cleanLeft && cleanRight;
+            drift = Math.Max(driftLeft, driftRight) + union_drift(mergeOp);
             return mergeOp.Result;
         }
 

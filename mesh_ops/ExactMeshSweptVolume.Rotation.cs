@@ -26,7 +26,9 @@ namespace g3
 
         internal bool KeepAllPiecesForTests;
         internal Func<Vector3d[], int, int, Vector3d[]> HullPointsForTests;
-        internal bool LosePartForTests;
+        internal int LosePartsForTests;         // so many unions of a try, the first ones, say that they lost a solid part
+        int partsToLose;
+        internal int WorkExponent;              // of the last run: the work frame is the caller's times 2^-WorkExponent
         internal int LargestStepCount;
         internal int SurfacePieceCount;
         internal int Attempts;
@@ -149,7 +151,7 @@ namespace g3
             double extent = safe_box_extent(box) + 2 * reach;
             if (!MathUtil.IsFinite(mostWorld) || !MathUtil.IsFinite(extent) || extent < MinExtent || extent > MaxExtent)
                 return fail(SweepStatus.InvalidInput, "swept extent is outside the supported range [2^-900, 2^900]");
-            int exp = pow2_exp(extent) + 1;
+            int exp = WorkExponent = pow2_exp(extent) + 1;
             double toolDiag = ExactPoint3.ScaleB(safe_box_diag(toolBox), -exp);
             if (!(toolDiag > 1e-7))
                 return fail(SweepStatus.InvalidInput, "the tool is too small for its way: less than 1e-7 of the extent");
@@ -218,7 +220,7 @@ namespace g3
                 if (Status != SweepStatus.Failed || Attempts == 2)
                     return false;
             }
-            drift += 2 * PositionGrid + SlidingFace * farthestWay + worldStep;
+            drift += 2 * PositionGrid + SlidingFace * farthestWay + worldStep + ExactPoint3.ScaleB(preparedDrift, toolExp - exp);
             MaxRoundingDrift = ExactPoint3.ScaleB(drift, exp);
             MaxExcess = ExactPoint3.ScaleB(worst + drift, exp);
             Result = result;
@@ -246,7 +248,7 @@ namespace g3
         }
 
         // the pieces with a face that moves outwards at one of its corners. The velocity is linear over a face and, seen from the tool, the same during the whole motion
-        List<int> front_pieces(List<ExactMeshMinkowskiSum.SurfacePiece> pieces, ScrewMotion motion, out double fastest)
+        internal List<int> front_pieces(List<ExactMeshMinkowskiSum.SurfacePiece> pieces, ScrewMotion motion, out double fastest)
         {
             fastest = 0;
             foreach (ExactMeshMinkowskiSum.SurfacePiece p in pieces)
@@ -344,9 +346,9 @@ namespace g3
             if (!covers_corners(res, legs, moreSteps, verts, drift + 4 * PositionGrid))
                 return Status == SweepStatus.Cancelled ? false : fail(SweepStatus.Failed, "a corner of the moving tool lies outside the result");
             // (the whole result is checked there, whatever the unions said)
-            if (!check_and_place(ref res, SafeRounding, originWorld, exp, toolBox, out double lastDrift))
+            if (!check_and_place(ref res, SafeRounding, originWorld, exp, toolBox))
                 return false;
-            drift += ExactPoint3.ScaleB(lastDrift, -exp);
+            drift += ExactPoint3.ScaleB(worldRepairDrift, -exp);
             if (rep != null)
                 rep.CompleteStage("finalize", 1);
             if (is_cancelled())
@@ -355,8 +357,8 @@ namespace g3
             return true;
         }
 
-        // a hull that covers the way of a convex piece in one step, or null if it has no volume
-        DMesh3 step_hull(Vector3d[] corners, ScrewMotion motion, int k, int n, double overlap)
+        // a hull that covers the way of a convex piece in one step. No mesh and no failure: it has no volume
+        Part step_hull(Vector3d[] corners, ScrewMotion motion, int k, int n, double overlap)
         {
             motion.Pose(k, n, out Quaterniond q0, out Vector3d o0);
             motion.Pose(k + 1, n, out Quaterniond q1, out Vector3d o1);
@@ -378,7 +380,11 @@ namespace g3
             if (behind.Length > PositionGrid)
                 points.Add(on_grid(middle + Math.Min(OverlapShare, overlap / behind.Length) * behind));
             var hull = new ConvexHull3(HullPointsForTests == null ? points : new List<Vector3d>(HullPointsForTests(points.ToArray(), k, n)));
-            return hull.Compute() && hull.Dimension == 3 ? hull.Result : null;
+            if (hull.Compute() && hull.Dimension == 3)
+                return new Part { Mesh = hull.Result, Clean = true, Failure = SweepStatus.Success };           // (the exact hull of its points has no crossing)
+            if (hull.Status == ConvexHull3.HullStatus.Degenerate || hull.Status == ConvexHull3.HullStatus.Success)
+                return new Part { Failure = SweepStatus.Success };
+            return new Part { Failure = SweepStatus.Failed, Error = "a hull could not be built: " + hull.Status };
         }
 
         // neighbours in the order are neighbours in space: halves along the longest side, down to single pieces
@@ -432,6 +438,7 @@ namespace g3
         {
             lost = false;
             drift = 0;
+            partsToLose = LosePartsForTests;
             var blocks = new List<SweepBlock>();
             foreach (SweepLeg leg in legs) {
                 var order = new List<int>(leg.Pieces);
@@ -457,10 +464,10 @@ namespace g3
             int hulls = 0;
             List<Part>[] parts = unite_level(sizes, (b, i) => {
                 SweepBlock block = blocks[b];
-                DMesh3 h = step_hull(pieces[block.Order[i / block.Steps]].Corners, block.Leg.Motion, block.FirstStep + i % block.Steps, block.StepsOfLeg, overlap);
-                if (h != null)
+                Part h = step_hull(pieces[block.Order[i / block.Steps]].Corners, block.Leg.Motion, block.FirstStep + i % block.Steps, block.StepsOfLeg, overlap);
+                if (h.Mesh != null)
                     Interlocked.Increment(ref hulls);
-                return new Part { Mesh = h, Clean = true, Failure = SweepStatus.Success };             // (the exact hull of its points has no crossing)
+                return h;
             }, rep, ref done, total, ref drift, ref lost);
             HullCount = hulls;
             while (parts != null && Array.Exists(parts, l => l.Count > 1))
@@ -528,6 +535,10 @@ namespace g3
                     Part p = solid(jobs[j].Block, jobs[j].From + i);
                     if (p.Mesh != null)
                         group.Add(p);
+                    else if (p.Failure != SweepStatus.Success) {
+                        united[j] = p;
+                        return;
+                    }
                 }
                 if (group.Count == 1)
                     united[j] = new Part { Mesh = group[0].Mesh, Clean = group[0].Clean, Failure = SweepStatus.Success };
@@ -575,7 +586,7 @@ namespace g3
             return result;
         }
 
-        // coordinates of the work frame are below 4: the largest rounding of a new point to doubles
+        // coordinates of the work frame are below 8: the largest rounding of a new point to doubles
         const double PositionRounding = 1.0 / (1L << 50);
 
         // Parts that the clean-up after rounding removed although the coordinates resolve them: a thin hollow that is filled takes nothing away from the sweep, and no point in it is farther
@@ -621,7 +632,7 @@ namespace g3
                 part.Error = op.Error ?? "the union of the hulls is empty";
             } else if (op.Rounding != null) {
                 part.Drift = op.Rounding.MaxDrift;
-                part.Lost = LosePartForTests || (op.Rounding.RemovedResolvable > 0 && !only_hollows(op.Rounding, ref part.Drift));
+                part.Lost = (LosePartsForTests > 0 && Interlocked.Decrement(ref partsToLose) >= 0) || (op.Rounding.RemovedResolvable > 0 && !only_hollows(op.Rounding, ref part.Drift));
             }
             return part;
         }
