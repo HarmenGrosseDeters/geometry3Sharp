@@ -500,11 +500,38 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the default leaves a flat face with few triangles: the report still has as many samples as a wrap that is refined everywhere
+        [Fact]
+        public void TheReport_SeesADentInAFlatFace()
+        {
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(3, 2, 1)) }.Generate().MakeDMesh();
+            var middle = new Vector3d(2.0, 1.3, 1);
+            var w = new MeshAlphaWrap(box) { RelativeAlpha = 20, RelativeOffset = 600, FitToInput = true };
+            w.ChangeFittedForTests = m => {
+                // small triangles in the top around the middle, then a dent 0.05 deep and 0.4 wide
+                for (int k = 0; k < 9; ++k)
+                    foreach (int e in m.EdgeIndices().ToList()) {
+                        if (!m.IsEdge(e)) continue;
+                        Index2i ev = m.GetEdgeV(e);
+                        Vector3d a = m.GetVertex(ev.a), b = m.GetVertex(ev.b);
+                        if (a.z > 0.99 && b.z > 0.99 && a.Distance(b) > 0.12 && new Segment3d(a, b).DistanceSquared(middle) < 1.44) m.SplitEdge(e, out _);
+                    }
+                foreach (int v in m.VertexIndices().ToList()) {
+                    Vector3d p = m.GetVertex(v);
+                    if (p.z > 0.99 && p.xy.Distance(middle.xy) < 0.2) m.SetVertex(v, p - 0.05 * Vector3d.AxisZ);
+                }
+            };
+            Assert.True(w.Compute(), w.Error);
+            Assert.True(w.FitReport.WrapTriangles < 600, w.FitReport.WrapTriangles + " triangles: not the wrap that this is about");
+            Assert.True(w.FitReport.InputToFittedMax > 0.04, "largest distance seen: " + w.FitReport.InputToFittedMax);
+        }
+
         [Fact]
         public void TheReport_SeesTheWholeOfLargeFaces()
         {
             // two triangles a face: a few samples each say little about the rounded edges and the offset over the face
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(3, 2, 1)) }.Generate().MakeDMesh();
+            // (the full refinement: the dent moves the vertices that are there, and the new rule leaves few on the top)
             var w = Wrap(box, true, x => x.ChangeFittedForTests = m => {
                 // a dent in the top, away from the corners, midpoints and centroids of its two triangles
                 foreach (int v in m.VertexIndices()) if (m.GetVertex(v).z > 0.99 && m.GetVertex(v).xy.Distance(new Vector2d(2.0, 1.3)) < 0.5) m.SetVertex(v, m.GetVertex(v) - 0.9 * Vector3d.AxisZ);

@@ -145,7 +145,8 @@ namespace gs
         /// its size, not with the input's triangle count (issue #694: a closed sphere of 260 triangles flattened onto a plane gave 211,614
         /// triangles at diagonal / 300). The budget is on the estimate, not a bound on the result. The estimate counts flat parts
         /// as if they were refined down to Alpha. They are not (class comment), so it is too high there: 1 to 80 times the result on 11 web models at the defaults, and
-        /// the wrap comes out coarser than the budget needs; TwoPassBudget wins a part of that back. Measured without that saving (EstimateDensity): the estimate
+        /// the wrap comes out coarser than the budget needs; TwoPassBudget wins a part of that back. The same budget can give a slightly coarser
+        /// wrap than before the default became finer. Measured without that saving (EstimateDensity): the estimate
         /// is about twice the size of a closed solid and about the size of a closed surface of zero volume, so the result is about half the
         /// budget or the budget. An open input is wrapped on both sides of every sheet, so the area of its open components counts twice
         /// (a component is open if a chain of its boundary edges has a bounding box diagonal above 4 * alpha, see
@@ -945,6 +946,16 @@ namespace gs
             mean = sum / d.Length;
         }
 
+        // how many equal areas the input is sampled at to compare it with a surface: about one per triangle of size alpha. With SkipNearFacets
+        // the wrap has far fewer triangles on flat parts than that, and as many samples as triangles would miss a dent of several alpha there
+        const int MaxComparisonCells = 1 << 20;
+        int comparison_cells(int wrapTriangles)
+        {
+            if (!SkipNearFacets) return wrapTriangles;
+            double full = EstimatedTriangles / (AlphaCoarsening * AlphaCoarsening);
+            return Math.Max(wrapTriangles, (int)Math.Min(MaxComparisonCells, full));
+        }
+
         // FitToInput: refines the snapped wrap; the plain wrap in its place if that is nearer to the input
         bool fit_to_input(ref DMesh3 mesh, DMeshAABBTree3 inputTree, Func<bool> cancel)
         {
@@ -958,13 +969,14 @@ namespace gs
             report.Splits = fit.Splits; report.Insertions = fit.Pokes; report.Flips = fit.Flips; report.LimitReached = fit.LimitReached;
             report.FittedTriangles = mesh.TriangleCount;
             double reach = 1.1 * UsedOffset;    // (most of the plain wrap is one offset away)
+            int cells = comparison_cells(plain.TriangleCount);
             var plainTree = new DMeshAABBTree3(plain, true);
             var fittedTree = new DMeshAABBTree3(mesh, true);
             // (the plain wrap at the same kind of samples as the pass measures the fitted one: with fewer of them it would look nearer than it is)
             if (!AlphaWrapFitPass.Distances(plain, inputTree, MaxThreads, team, cancel, out report.WrapMeanDistance, out report.WrapMaxDistance, reach: reach)
                 || !AlphaWrapFitPass.Distances(mesh, inputTree, MaxThreads, team, cancel, out _, out double vertexMax, true, reach: report.Tolerance)
-                || !AlphaWrapFitPass.Distances(Mesh, plainTree, MaxThreads, team, cancel, out report.InputToWrapMean, out report.InputToWrapMax, cells: plain.TriangleCount, reach: reach)
-                || !AlphaWrapFitPass.Distances(Mesh, fittedTree, MaxThreads, team, cancel, out report.InputToFittedMean, out report.InputToFittedMax, cells: plain.TriangleCount, reach: report.Tolerance))
+                || !AlphaWrapFitPass.Distances(Mesh, plainTree, MaxThreads, team, cancel, out report.InputToWrapMean, out report.InputToWrapMax, cells: cells, reach: reach)
+                || !AlphaWrapFitPass.Distances(Mesh, fittedTree, MaxThreads, team, cancel, out report.InputToFittedMean, out report.InputToFittedMax, cells: cells, reach: report.Tolerance))
                 return false;
             // (the pass keeps the distances at the edge midpoints and centroids; only the vertices are missing)
             report.FittedMeanDistance = fit.MeanAfter;

@@ -353,8 +353,8 @@ namespace geometry3Sharp.Tests
             Assert.True(w.ResultDistanceBound <= 1.1 * (2 + 0.07), $"bound {w.ResultDistanceBound}");
         }
 
-        // FitToInput: without the check, a flip takes a large triangle off the end of the sheet it covers, a place of the input is left more than
-        // 8 offsets away, and the comparison at the end returns the plain wrap
+        // FitToInput: without the check, a flip takes a large triangle off the end of the sheet it covers, a place of the input is left farther
+        // away than the plain wrap leaves any, and the comparison at the end returns the plain wrap
         [Theory]
         [InlineData(218, 2)]
         [InlineData(293, 6)]
@@ -375,7 +375,8 @@ namespace geometry3Sharp.Tests
                 Assert.True(w.Compute(), w.Error);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
                 Assert.Equal(!check, w.FitReport.KeptPlainWrap);
-                Assert.Equal(check, w.FitReport.InputToFittedMax < 2 * w.UsedOffset);
+                // (not a number of offsets: seed 57 has a slot that the plain wrap closes, 4.6 offsets deep, and the fitted one too, 4 offsets)
+                Assert.Equal(check, w.FitReport.InputToFittedMax <= w.FitReport.InputToWrapMax);
             }
         }
 

@@ -1,6 +1,6 @@
 # Alpha wrap: facets near the input are not refined
 
-Internal option `MeshAlphaWrap.SkipNearFacets`, off (#4708). Code: `MeshAlphaWrap.SkipNearFacets.cs`, `AlphaWrapOracle.NearFacets.cs`. The wrap is that of
+`MeshAlphaWrap.SkipNearFacets`, internal, on by default since the default became 1/100 (#4708); the wraps inside repair, tetrahedral meshing, `PassageWrap` and `PointCloudNormals` switch it off. Code: `MeshAlphaWrap.SkipNearFacets.cs`, `AlphaWrapOracle.NearFacets.cs`. The wrap is that of
 Portaneri et al. 2022 ([paper notes](ALPHA_WRAP_PAPER_NOTES.md)); the rule is our own addition, no source.
 
 ## 1. Why
@@ -83,6 +83,7 @@ fill cells. On random soups it does so less often than without the option.
 
 - Thinner triangles: 1st percentile of the angles 1 to 10° instead of 5 to 20°. The angle bound of the class doc (from facet size and separation) does not hold for near facets.
 - Tetrahedral meshing does not use it: the worst dihedral angle fell from 10 to 3.4° on a web model.
-- `MaxEstimatedTriangles` estimates the wrap without the option, so with it a budget would coarsen too much. To settle before the option becomes a default.
+- `MaxEstimatedTriangles` estimates the wrap without the option, so with it a budget coarsens more than it needs to. Left as it is and documented at the option; without a budget the estimate changes nothing.
+- The report of `FitToInput` samples the input. As many samples as the wrap has triangles were too few on flat parts (a dent several alpha wide was missed), so it takes at least as many as the wrap without the option would have.
 
 Numbers and misses: comments on #4708, and the table in the pull request.
