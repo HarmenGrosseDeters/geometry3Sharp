@@ -651,5 +651,137 @@ namespace geometry3Sharp.Tests
             Assert.True(repair.Mesh.IsClosed());
             Assert.InRange(Volume(repair.Mesh) / 0.009, 0.999, 1.001);
         }
+
+        // a thin shell between two bent sheets of 6 x 6 cells with closed sides: at bend 0 flat, else a part of a tube; miss leaves a patch out of both sheets
+        static DMesh3 BentPlate(double bend, double thickness, bool sides, Func<int, int, bool> miss)
+        {
+            var m = new DMesh3();
+            var id = new int[7, 7, 2];
+            for (int x = 0; x < 7; ++x)
+                for (int y = 0; y < 7; ++y)
+                    for (int k = 0; k < 2; ++k) {
+                        double a = bend * (x - 3) / 6.0, r = bend > 0 ? 6 / bend + k * thickness : 0;
+                        id[x, y, k] = m.AppendVertex(bend > 0 ? new Vector3d(r * Math.Sin(a), y, r * Math.Cos(a) - 6 / bend) : new Vector3d(x - 3, y, k * thickness));
+                    }
+            void Quad(int a, int b, int c, int d)
+            {
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            for (int x = 0; x < 6; ++x) {
+                for (int y = 0; y < 6; ++y) {
+                    if (miss(x, y))
+                        continue;
+                    Quad(id[x, y, 0], id[x, y + 1, 0], id[x + 1, y + 1, 0], id[x + 1, y, 0]);
+                    Quad(id[x, y, 1], id[x + 1, y, 1], id[x + 1, y + 1, 1], id[x, y + 1, 1]);
+                }
+                if (sides == false)
+                    continue;
+                Quad(id[x, 0, 0], id[x + 1, 0, 0], id[x + 1, 0, 1], id[x, 0, 1]);
+                Quad(id[x, 6, 0], id[x, 6, 1], id[x + 1, 6, 1], id[x + 1, 6, 0]);
+                Quad(id[0, x, 0], id[0, x, 1], id[0, x + 1, 1], id[0, x + 1, 0]);
+                Quad(id[6, x, 0], id[6, x + 1, 0], id[6, x + 1, 1], id[6, x, 1]);
+            }
+            return m;
+        }
+
+        // the same patch missing on both sides of a bent thin shell is filled too, as in a flat plate
+        [Theory]
+        [InlineData(0.05)]
+        [InlineData(0.5)]
+        [InlineData(2)]
+        public void TheSamePatchMissingOnBothSidesOfABentShell_IsFilled(double bend)
+        {
+            double whole = Volume(BentPlate(bend, 0.01, true, (x, y) => false));
+            DMesh3 m = BentPlate(bend, 0.01, true, (x, y) => x >= 2 && x < 4 && y >= 2 && y < 4);
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            // (an opening would lack a ninth)
+            Assert.InRange(Volume(repair.Mesh) / whole, 0.97, 1.03);
+        }
+
+        // the two patches need not match: the one above shifted along the plate, farther than the plate is thick
+        [Theory]
+        [InlineData(0.01)]
+        [InlineData(-0.01)]
+        public void PatchesThatFaceEachOtherOnlyPartly_AreFilled(double shift)
+        {
+            DMesh3 m = BentPlate(0, 0.0001, true, (x, y) => x >= 2 && x < 4 && y >= 2 && y < 4);
+            foreach (int v in m.BoundaryEdgeIndices().SelectMany(e => new[] { m.GetEdgeV(e).a, m.GetEdgeV(e).b }).Distinct().ToList()) {
+                Vector3d p = m.GetVertex(v);
+                if (p.z > 0.00005)
+                    m.SetVertex(v, p + new Vector3d(shift, 0.3 * shift, 0));
+            }
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            // (an opening would lack a ninth)
+            Assert.InRange(Volume(repair.Mesh) / 0.0036, 0.97, 1.03);
+        }
+
+        static DMesh3 HollowBall(double thickness, int nu, int nv, int cu, int cv, int ru, int rv)
+        {
+            var m = new DMesh3();
+            for (int k = 0; k < 2; ++k) {
+                double r = k == 0 ? 1 - thickness : 1;
+                var id = new int[nu, nv + 1];
+                int south = m.AppendVertex(new Vector3d(0, 0, -r)), north = m.AppendVertex(new Vector3d(0, 0, r));
+                for (int i = 0; i < nu; ++i)
+                    for (int j = 0; j <= nv; ++j) {
+                        double u = 2 * Math.PI * i / nu, v = Math.PI * j / nv - Math.PI / 2;
+                        id[i, j] = j == 0 ? south : j == nv ? north : m.AppendVertex(new Vector3d(r * Math.Cos(v) * Math.Cos(u), r * Math.Cos(v) * Math.Sin(u), r * Math.Sin(v)));
+                    }
+                for (int i = 0; i < nu; ++i)
+                    for (int j = 0; j < nv; ++j) {
+                        if ((i - cu + nu) % nu < ru && j >= cv && j < cv + rv)
+                            continue;
+                        int a = id[i, j], b = id[(i + 1) % nu, j], c = id[(i + 1) % nu, j + 1], d = id[i, j + 1];
+                        void Tri(int x, int y, int z)
+                        {
+                            if (x != y && y != z && x != z)
+                                m.AppendTriangle(x, k == 1 ? y : z, k == 1 ? z : y);
+                        }
+                        Tri(a, b, c);
+                        Tri(a, c, d);
+                    }
+            }
+            return m;
+        }
+
+        // the same on a hollow ball, where the patch is long and narrow and the surface curves away from it
+        [Theory]
+        [InlineData(0.0017, 13, 16, 7, 10, 2, 1)]
+        [InlineData(0.00047, 19, 19, 15, 8, 4, 1)]
+        public void TheSamePatchMissingOnBothSidesOfAHollowBall_IsFilled(double thickness, int nu, int nv, int cu, int cv, int ru, int rv)
+        {
+            double whole = Volume(HollowBall(thickness, nu, nv, cu, cv, 0, 0));
+            var repair = new MeshAutoRepair(HollowBall(thickness, nu, nv, cu, cv, ru, rv));
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.InRange(Volume(repair.Mesh) / whole, 0.997, 1.003);
+        }
+
+        // an opening so large that lids cannot close it: joining the two rims would give a window without a mark
+        [Fact]
+        public void AVeryLargePatchMissingOnBothSidesOfAHollowBall_IsNotReturnedAsClean()
+        {
+            var repair = new MeshRobustRepair(HollowBall(0.005833395581098974, 42, 11, 24, 3, 18, 5));
+            bool ok = repair.Apply();
+            Assert.False(ok && repair.ResultLosses == MeshRobustRepair.Losses.None);
+        }
+
+        // two loose sheets back to back are the two faces of a thin plate: their rims are the outer edges of the sheets, not holes in them
+        [Theory]
+        [InlineData(0)]
+        [InlineData(0.5)]
+        public void TwoSheetsBackToBack_BecomeOnePlate(double bend)
+        {
+            double whole = Volume(BentPlate(bend, 0.01, true, (x, y) => false));
+            var repair = new MeshAutoRepair(BentPlate(bend, 0.01, false, (x, y) => false));
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.InRange(Volume(repair.Mesh) / whole, 0.999, 1.001);
+        }
     }
 }
