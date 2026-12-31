@@ -35,6 +35,62 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // #4785, the thread of a screw jar: a tube whose inner wall has a narrow slit that climbs around it like a thread. One hole with a rim of about 2 n turns edges; a slit of width 0 is no slit
+        static DMesh3 ThreadSlit(int n, int rows, double turns, double width)
+        {
+            const double Outer = 1.2, Height = 1.5;
+            var m = new DMesh3();
+            int add(double q, int i, double z) => m.AppendVertex(new Vector3d(q * Math.Cos(2 * Math.PI * i / n), q * Math.Sin(2 * Math.PI * i / n), z));
+            double z_of(int i, int j) => j == 0 ? 0 : j == rows ? Height : Height * (j + i / (double)n) / rows;
+            int[] bottom = Enumerable.Range(0, n).Select(i => add(Outer, i, 0)).ToArray(), top = Enumerable.Range(0, n).Select(i => add(Outer, i, Height)).ToArray();
+            int[][] wall = Enumerable.Range(0, rows + 1).Select(j => Enumerable.Range(0, n).Select(i => add(1, i, z_of(i, j))).ToArray()).ToArray();
+            for (int i = 0; i < n; ++i) {
+                int k = (i + 1) % n;
+                m.AppendTriangle(bottom[i], bottom[k], top[k]); m.AppendTriangle(bottom[i], top[k], top[i]);
+                m.AppendTriangle(top[i], top[k], wall[rows][k]); m.AppendTriangle(top[i], wall[rows][k], wall[rows][i]);
+                m.AppendTriangle(bottom[k], bottom[i], wall[0][i]); m.AppendTriangle(bottom[k], wall[0][i], wall[0][k]);
+            }
+            // (the upper side of the slit has corners of its own, but for its two ends)
+            int first = Math.Max(1, rows / 2 - (int)(turns / 2)) * n, last = first + (int)Math.Round(turns * n);
+            var above = new Dictionary<int, int>();
+            int upper(int i, int j)
+            {
+                int s = j * n + i;
+                if (width == 0 || s <= first || s >= last)
+                    return wall[j][i];
+                if (above.TryGetValue(s, out int v) == false)
+                    above[s] = v = add(1, i, z_of(i, j) + width * Height / rows);
+                return v;
+            }
+            void face(params int[] q) { for (int i = 2; i < q.Length; ++i) m.AppendTriangle(q[0], q[i], q[i - 1]); }
+            for (int i = 0; i + 1 < n; ++i)
+                for (int j = 0; j < rows; ++j)
+                    face(upper(i, j), upper(i + 1, j), wall[j + 1][i + 1], wall[j + 1][i]);
+            int e = n - 1;
+            face(wall[1][e], wall[0][e], wall[0][0], upper(0, 1), wall[2][0]);
+            for (int j = 1; j < rows - 1; ++j)
+                face(upper(e, j), upper(0, j + 1), wall[j + 2][0], wall[j + 1][e]);
+            face(upper(e, rows - 1), wall[rows][0], wall[rows][e]);
+            return m;
+        }
+
+        // the first fill goes across the bore, there and back (#4785). A rim above the old limit of 500 corners was not asked: a sheet stayed in the bore (1.28, 1.58 and 1.65 times the area)
+        [Theory]
+        [InlineData(64, 12, 5.0)] [InlineData(48, 14, 9.0)] [InlineData(96, 10, 6.5)]
+        public void ALongSlitAroundABore_IsFilledWithoutCoveringTheBore(int n, int rows, double turns)
+        {
+            DMesh3 slit = ThreadSlit(n, rows, turns, 0.1), clean = ThreadSlit(n, rows, turns, 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(clean, true));
+            Assert.InRange(new MeshBoundaryLoops(slit).Single().VertexCount, 501, 2000);
+            var repair = new MeshAutoRepair(slit);
+            Assert.True(repair.Apply());
+            Vector2d c = VolumeArea(clean), r = VolumeArea(repair.Mesh);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh, true));
+            Assert.True(repair.FoldedFillsForTests > 0);
+            Assert.InRange(r.x / c.x, 0.999, 1.001);
+            Assert.InRange(r.y / c.y, 0.999, 1.001);
+        }
+
         static Vector2d VolumeArea(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex);
 
         public static IEnumerable<object[]> Frames()

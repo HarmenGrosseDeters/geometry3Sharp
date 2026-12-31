@@ -7,7 +7,7 @@ namespace gs
     // hole fills that cover an opening there and back
     public partial class MeshAutoRepair
     {
-        const int MaxFoldedLoop = 500;      // (the least-area triangulation is cubic in the loop's vertices)
+        const int MaxFoldedLoop = 2000;     // (the least-area triangulation is cubic in the loop's vertices: about 5 s at the limit)
         const double MinFoldedArea = 0.05;  // of the squared size of the loop: both layers over an opening that is 1/40 as wide as long
         const double MinFold = 2;           // a folded fill has this many times the least area
         // A fill of many times the least area can be right too, where it encloses something. A folded one encloses next to nothing: the space between it and the least one, over the area that it has
@@ -128,27 +128,30 @@ namespace gs
             foreach (Vector3d q in p)
                 box.Contain(q);
             double penalty = LeastPenalty * box.Diagonal.LengthSquared;
-            var best = new double[n, n];
+            var best = new double[n, n];        // (both ways round, so that both terms of the sum below lie in a row)
             var mid = new int[n, n];
             for (int len = 2; len < n; ++len) {
                 for (int i = 0; i + len < n; ++i) {
                     int k = i + len;
-                    best[i, k] = double.MaxValue;
+                    best[i, k] = best[k, i] = double.MaxValue;
                     if (len < n - 1 && (v[i] == v[k] || other_edge(v[i], v[k], own)))
                         continue;
                     Vector3d d = p[k] - p[i];
+                    double least_here = double.MaxValue;
                     for (int m = i + 1; m < k; ++m) {
-                        if (best[i, m] == double.MaxValue || best[m, k] == double.MaxValue)
+                        double rest = best[i, m] + best[k, m];
+                        if (rest >= least_here)      // (no area is below 0; a pair without a fill is MaxValue)
                             continue;
                         double area = 0.5 * d.Cross(p[m] - p[i]).Length;
                         if (area < MinLeastTriangle * Math.Max(d.LengthSquared, Math.Max((p[m] - p[i]).LengthSquared, (p[m] - p[k]).LengthSquared)))
                             area += penalty;
-                        double a = best[i, m] + best[m, k] + area;
-                        if (a < best[i, k]) {
-                            best[i, k] = a;
+                        double a = rest + area;
+                        if (a < least_here) {
+                            least_here = a;
                             mid[i, k] = m;
                         }
                     }
+                    best[i, k] = best[k, i] = least_here;
                 }
             }
             least = 0;
