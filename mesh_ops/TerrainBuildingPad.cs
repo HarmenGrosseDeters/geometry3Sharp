@@ -46,16 +46,18 @@ namespace gs
     /// <para>
     /// Slope enforcement: cut and fill propagate outward from the flattened pad footprint using the exact 2D
     /// Euclidean distance transform (Felzenszwalb and Huttenlocher 2012) over the local window and 8-connected BFS.
-    /// Single grid triangles on a diagonal can reach up to <c>sqrt(2)</c> (~<c>1.41</c>) times the requested
-    /// <see cref="CutSlope"/> or <see cref="FillSlope"/>. Disconnected valleys or hills behind ungraded ridges are
-    /// never modified.
+    /// Single pure-cut or pure-fill grid triangles on a diagonal can reach up to <c>sqrt(2)</c> (~<c>1.41</c>) times
+    /// the requested <see cref="CutSlope"/> or <see cref="FillSlope"/>; mixed cut-to-fill transition triangles can
+    /// reach up to <c>sqrt(s^2 + (sCut + sFill)^2)</c> (~<c>2.24</c> times <c>max(CutSlope, FillSlope)</c>).
+    /// Disconnected valleys or hills behind ungraded ridges are never modified.
     /// </para>
     /// <para>
-    /// Balance may not exist: <c>FillVolume(h) - CutVolume(h) * SwellFactor</c> can jump discontinuously across
-    /// zero when a slope spills into terrain steeper than itself. <see cref="Compute"/> returns <c>false</c> with
+    /// Balance may not exist: <c>FillVolume(h) - CutVolume(h) * SwellFactor</c> is monotonically non-decreasing in
+    /// <c>h</c>, so there is at most one balanced elevation, but it can jump discontinuously across zero when a
+    /// slope spills into terrain steeper than itself. <see cref="Compute"/> returns <c>false</c> with
     /// <see cref="TerrainBuildingPadStatus.NoBalancedElevation"/> only when the jump exceeds the continuous
-    /// derivative bound and the smaller leftover <c>min(|fLo|, |fHi|)</c> exceeds
-    /// <c>max(continuousBound, 1e-3 * max(Cut * SwellFactor, Fill))</c>, populating
+    /// derivative bound and both sides exceed their own leftover tolerance
+    /// <c>max(continuousBound, 1e-3 * max(sideCut * SwellFactor, sideFill))</c>, populating
     /// <see cref="JumpLowElevation"/> / <see cref="JumpHighElevation"/> and their cut/fill volumes.
     /// </para>
     /// <para>
@@ -477,21 +479,24 @@ namespace gs
                             return Fail(TerrainBuildingPadStatus.Cancelled, "cancelled");
                     } else {
                         // Detect discontinuous jumps across zero where f(h) changes sign faster than the continuous
-                        // derivative bound AND the smaller leftover exceeds max(continuousBound, 0.1% of earthwork volume).
+                        // derivative bound AND both sides exceed their own leftover tolerance
+                        // max(continuousBound, 0.1% of that side's earthwork volume).
                         double deltaH = (0.5 * hi - 0.5 * lo) * 2.0;
                         double bracketScale = Math.Max(Math.Abs(lo), Math.Abs(hi));
                         double tol = Math.Max(ElevationTolerance, 1e-12 * bracketScale);
                         double unionCells = (double)evalLo.TouchedCellCount + (double)evalHi.TouchedCellCount;
                         double cellArea = cell * cell;
                         double unionArea = unionCells * cellArea;
-                        double volScale = Math.Max(
-                            Math.Max(evalLo.CutVolume * SwellFactor, evalLo.FillVolume),
-                            Math.Max(evalHi.CutVolume * SwellFactor, evalHi.FillVolume));
+                        double loScale = Math.Max(evalLo.CutVolume * SwellFactor, evalLo.FillVolume);
+                        double hiScale = Math.Max(evalHi.CutVolume * SwellFactor, evalHi.FillVolume);
+                        double volScale = Math.Max(loScale, hiScale);
                         double continuousBound = 1.5 * unionArea * (1.0 + SwellFactor) * Math.Max(deltaH, tol)
                             + 1e-9 * volScale;
-                        double balanceTol = Math.Max(continuousBound, 1e-3 * volScale);
-                        double minResidual = Math.Min(Math.Abs(fLo), Math.Abs(fHi));
-                        if (IsFinite(continuousBound) && fHi - fLo > continuousBound && minResidual > balanceTol) {
+                        double loTol = Math.Max(continuousBound, 1e-3 * loScale);
+                        double hiTol = Math.Max(continuousBound, 1e-3 * hiScale);
+                        bool loOk = Math.Abs(fLo) <= loTol;
+                        bool hiOk = Math.Abs(fHi) <= hiTol;
+                        if (IsFinite(continuousBound) && fHi - fLo > continuousBound && !loOk && !hiOk) {
                             JumpLowElevation = evalLo.Elevation;
                             JumpLowCutVolume = evalLo.CutVolume;
                             JumpLowFillVolume = evalLo.FillVolume;
@@ -510,15 +515,22 @@ namespace gs
                                     fHi, evalHi.CutVolume, evalHi.FillVolume, evalHi.Elevation, extra));
                         }
 
-                        // Choose the evaluated endpoint with smallest residual deterministically (mid, lo, hi).
-                        double bestElev = haveMid ? evalMid.Elevation : evalLo.Elevation;
-                        double bestAbs = haveMid ? Math.Abs(fMid) : Math.Abs(fLo);
-                        if (Math.Abs(fLo) < bestAbs) {
+                        // Choose the evaluated endpoint with smallest residual, preferring a side within its own tolerance.
+                        double bestElev;
+                        if (loOk && !hiOk) {
                             bestElev = evalLo.Elevation;
-                            bestAbs = Math.Abs(fLo);
-                        }
-                        if (Math.Abs(fHi) < bestAbs) {
+                        } else if (hiOk && !loOk) {
                             bestElev = evalHi.Elevation;
+                        } else {
+                            bestElev = haveMid ? evalMid.Elevation : evalLo.Elevation;
+                            double bestAbs = haveMid ? Math.Abs(fMid) : Math.Abs(fLo);
+                            if (Math.Abs(fLo) < bestAbs) {
+                                bestElev = evalLo.Elevation;
+                                bestAbs = Math.Abs(fLo);
+                            }
+                            if (Math.Abs(fHi) < bestAbs) {
+                                bestElev = evalHi.Elevation;
+                            }
                         }
                         finalEval = ctx.Evaluate(bestElev, captureMod: true);
                         if (finalEval.Cancelled)

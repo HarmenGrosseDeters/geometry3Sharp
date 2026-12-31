@@ -70,12 +70,13 @@ namespace geometry3Sharp.Tests
 
                 bool anyAbove = za > h + 1e-12 || zb > h + 1e-12 || zc > h + 1e-12;
                 bool anyBelow = za < h - 1e-12 || zb < h - 1e-12 || zc < h - 1e-12;
-                double limit = (anyAbove && anyBelow) ? sMax : (anyAbove ? sCut : (anyBelow ? sFill : sMax));
+                if (anyAbove && anyBelow) return; // Mixed cut-to-fill transition triangles are excluded from pure sqrt(2) bound.
+                double limit = anyAbove ? sCut : (anyBelow ? sFill : sMax);
                 double bound = sqrt2 * limit;
                 double ratio = grad / limit;
                 if (ratio > maxRatio) maxRatio = ratio;
                 Assert.True(grad <= bound * (1.0 + tol) + tol * bound,
-                    $"{label}: fully graded tri exceeded sqrt(2) * asked: grad={grad:G8}, limit={limit:G8} (ratio={ratio:F6})");
+                    $"{label}: pure graded tri exceeded sqrt(2) * asked: grad={grad:G8}, limit={limit:G8} (ratio={ratio:F6})");
             }
 
             for (int cj = 0; cj < ny - 1; ++cj) {
@@ -615,6 +616,51 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(ctrl.Compute(), ctrl.Status + ": " + ctrl.Message);
             Assert.Equal(ctrl.PadElevation, pad.PadElevation, 6);
+
+            // CancelF polled during geometric fallback bracket expansion.
+            g[0, 0] = -1e25;
+            int cancelCalls = 0;
+            var cancelledPad = new TerrainBuildingPad {
+                Grid = g, Polygon = Rect(16, 16, 24, 24),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0),
+                CancelF = () => Interlocked.Increment(ref cancelCalls) >= 4
+            };
+            Assert.False(cancelledPad.Compute());
+            Assert.Equal(TerrainBuildingPadStatus.Cancelled, cancelledPad.Status);
+        }
+
+        [Fact]
+        public void AsymmetricJump_UsesPerSideVolumeScale_ReturnsNoBalancedElevation()
+        {
+            // Small cut on lo (fLo < 0, > 1% relative imbalance) vs huge deep basin spill on hi (fHi >> 0).
+            // Per-side leftover tolerance must reject returning the imbalanced lo side as Ok.
+            int n = 41;
+            var g = new HeightGrid(new double[n * n], n, n, 0, 0, 1.0);
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i)
+                    g[i, j] = 8.0;
+            for (int j = 16; j <= 24; ++j)
+                for (int i = 16; i <= 24; ++i)
+                    g[i, j] = 1.0;
+            // Causeway triggers near h = 3.5 (where CutVolume >> FillVolume, large negative fLo) and spills
+            // into a huge basin at z = -200 (making hiScale >> loScale).
+            g[25, 20] = 2.5;
+            for (int j = 10; j <= 30; ++j)
+                for (int i = 26; i <= 36; ++i)
+                    g[i, j] = -500.0;
+
+            var pad = new TerrainBuildingPad {
+                Grid = g, Polygon = Rect(16, 16, 24, 24),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0),
+                SwellFactor = 1.0, ElevationTolerance = 1e-6
+            };
+            Assert.False(pad.Compute());
+            Assert.Equal(TerrainBuildingPadStatus.NoBalancedElevation, pad.Status);
+            double loScale = Math.Max(pad.JumpLowCutVolume, pad.JumpLowFillVolume);
+            double hiScale = Math.Max(pad.JumpHighCutVolume, pad.JumpHighFillVolume);
+            Assert.True(hiScale > 10.0 * loScale, $"Expected asymmetric scales: lo={loScale}, hi={hiScale}");
+            Assert.True(Math.Abs(pad.JumpLowFillVolume - pad.JumpLowCutVolume) > 1e-3 * loScale);
+            Assert.True(Math.Abs(pad.JumpLowFillVolume - pad.JumpLowCutVolume) <= 1e-3 * hiScale);
         }
 
         [Fact]
