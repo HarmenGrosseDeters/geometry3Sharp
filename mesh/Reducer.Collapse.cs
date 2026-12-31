@@ -441,7 +441,8 @@ namespace g3
 			if ( result == MeshResult.Ok ) {
 				collapseToV = iKeep;
 				mesh.SetVertex(iKeep, vNewPos);
-                volumeChange = volumeChangeNext;
+                if (volumeLimit < double.PositiveInfinity)
+                    add_volume_change();
                 if (collapseLog != null) {
                     collapseLog.Add(new Index2i(iKeep, iCollapse));
                     collapsePositions.Add(vNewPos);

@@ -16,12 +16,16 @@ namespace g3
         internal const double WarnAbove = 0.02;
         /// <summary> lost above this change of the volume of the closed parts together, as a share of it </summary>
         internal const double WarnVolumeAbove = 0.05;
+        /// <summary> lost above this change of the volume of a single closed part, as a share of it, if the part is large and solid enough to be seen: its box has at least
+        /// LeastPartSize of the diagonal, and it fills at least LeastPartVolume of the cubed diagonal of its box </summary>
+        internal const double WarnPartVolumeAbove = 0.25;
+        internal const double LeastPartSize = 0.1, LeastPartVolume = 1e-3;
         /// <summary> a volume below this share of the cubed diagonals of the closed parts' own boxes is that of sheets with two sides, and not measured </summary>
         internal const double LeastVolume = 1e-5;
         /// <summary> the most points of a kind (vertices, triangle centres, edge middles) that are measured on each mesh </summary>
         internal const int MostPoints = 2000;
-        /// <summary> the points find at least this share of WarnAbove, and not more than it: measured exactly, up to MostSubdivisions </summary>
-        internal const double MeasureExactlyAbove = 0.4;
+        /// <summary> the points find at least this share of WarnAbove, and not more than it: measured exactly, up to MostSubdivisions. Small on purpose: a result was 5.2 % off where the points found 0.8 % </summary>
+        internal const double MeasureExactlyAbove = 0.02;
         internal const int MostSubdivisions = 100000;
 
         readonly DMesh3 input;
@@ -29,6 +33,12 @@ namespace g3
         internal readonly double Volume;
         /// <summary> per triangle: does its part's volume count (1), count negative because it is stored inside out (-1), or not, because it is open (0)? </summary>
         internal readonly sbyte[] VolumeSign;
+        /// <summary> per triangle: the part whose volume is looked at by itself (WarnPartVolumeAbove), or -1; null if there are none </summary>
+        internal int[]? PartOf { get; private set; }
+        /// <summary> the volume of each of these parts </summary>
+        internal double[] PartVolume { get { return partVolume.ToArray(); } }
+        readonly List<double> partVolume = new List<double>();
+        readonly List<Vector3d> partCentre = new List<Vector3d>();
         DMeshAABBTree3? inputTree;
         /// <summary> of the box of the input's triangles (a vertex that none uses may lie anywhere) </summary>
         internal readonly double Diagonal;
@@ -42,18 +52,33 @@ namespace g3
             this.input = input;
             Diagonal = MeshRepairMetrics.TriangleBounds(input).DiagonalLength;
             VolumeSign = new sbyte[input.MaxTriangleID];
-            double volume = volume_of_parts(input, VolumeSign, out double boxes);
+            double boxes = 0;
+            double volume = volume_of_parts(input, (part, box, partVolumeSigned) => {
+                double diagonal = box.DiagonalLength, cube = diagonal * diagonal * diagonal, size = Math.Abs(partVolumeSigned);
+                boxes += cube;
+                foreach (int tid in part)
+                    VolumeSign[tid] = (sbyte)(partVolumeSigned < 0 ? -1 : 1);
+                if (diagonal < LeastPartSize * Diagonal || !(size > LeastPartVolume * cube))
+                    return;
+                if (PartOf == null) {
+                    PartOf = new int[input.MaxTriangleID];
+                    for (int i = 0; i < PartOf.Length; ++i)
+                        PartOf[i] = -1;
+                }
+                foreach (int tid in part)
+                    PartOf[tid] = partVolume.Count;
+                partVolume.Add(size);
+                partCentre.Add(box.Center);
+            });
             Volume = volume > LeastVolume * boxes ? volume : 0;
         }
 
         /// <summary> the hint, or null </summary>
-        internal static string? Warning(DMesh3 input, DMesh3 result) { return new SimplifiedShape(input).Lost(result); }
+        internal static string? Warning(DMesh3 input, DMesh3 result) { return new SimplifiedShape(input).Lost(result, null, false, out _); }
 
-        /// <summary> what result has lost, in words, or null. Worth nothing after a cancel </summary>
-        internal string? Lost(DMesh3 result, Func<bool>? cancelF = null) { return Lost(result, cancelF, out _); }
-
-        /// <summary> excess: the distance or the change of the volume as a multiple of its limit, whichever is larger (above 1: lost) </summary>
-        internal string? Lost(DMesh3 result, Func<bool>? cancelF, out double excess)
+        /// <summary> what result has lost, in words, or null. Worth nothing after a cancel. sameIds: result is the input after some collapses, so its triangles have kept their ids. Only then the parts are
+        /// looked at one by one. excess: the distance or a change of volume as a multiple of its limit, whichever is largest (above 1: lost) </summary>
+        internal string? Lost(DMesh3 result, Func<bool>? cancelF, bool sameIds, out double excess)
         {
             excess = 0;
             if (input.TriangleCount == 0 || result.TriangleCount == 0)
@@ -61,12 +86,20 @@ namespace g3
             double change = Volume > 0 ? VolumeOfParts(result) / Volume - 1 : 0;
             double share = DistanceTo(result, cancelF) / Diagonal;
             if (share > MeasureExactlyAbove * WarnAbove && share <= WarnAbove)
-                share = Math.Max(share, exact_distance(result, cancelF) / Diagonal);
+                share = Math.Max(share, exact_distance(result, share, cancelF) / Diagonal);
             FarAway = share > WarnAbove;
-            excess = Math.Max(share / WarnAbove, Math.Abs(change) / WarnVolumeAbove);
+            double part = 0;
+            if (sameIds) {
+                foreach (double c in PartChanges(result))
+                    part = Math.Abs(c) > Math.Abs(part) ? c : part;
+            }
+            excess = Math.Max(share / WarnAbove, Math.Max(Math.Abs(change) / WarnVolumeAbove, Math.Abs(part) / WarnPartVolumeAbove));
             if (Math.Abs(change) > WarnVolumeAbove)
                 return "Parts of the mesh have lost their shape: the volume of the result is " + (100 * Math.Abs(change)).ToString("F1", CultureInfo.InvariantCulture) +
                     " % " + (change < 0 ? "smaller" : "larger") + " than that of the input. Reduce it less to keep the shape.";
+            if (Math.Abs(part) > WarnPartVolumeAbove)
+                return "A part of the mesh has lost its shape: its volume is " + (100 * Math.Abs(part)).ToString("F1", CultureInfo.InvariantCulture) +
+                    " % " + (part < 0 ? "smaller" : "larger") + " than in the input. Reduce it less to keep the shape.";
             if (!(share > WarnAbove))
                 return null;
             return "Parts of the mesh have lost their shape: the result is at least " + (100 * share).ToString("F1", CultureInfo.InvariantCulture) +
@@ -76,28 +109,54 @@ namespace g3
         /// <summary> the sum over the closed parts of a mesh (0 if there are none), each counted positive: one that is stored inside out doesn't cancel another </summary>
         internal static double VolumeOfParts(DMesh3 mesh)
         {
-            return volume_of_parts(mesh, null, out _);
+            return volume_of_parts(mesh, null);
         }
 
-        // boxes: the sum of the cubed diagonals of the closed parts' boxes (not that of the mesh: small parts can lie far apart)
-        static double volume_of_parts(DMesh3 mesh, sbyte[]? sign, out double boxes)
+        /// <summary> the change of the volume of each part of PartOf, as a share of it, in a mesh whose triangles have kept their ids </summary>
+        internal double[] PartChanges(DMesh3 result)
+        {
+            double[] change = PartVolume;
+            if (PartOf == null)
+                return change;
+            for (int i = 0; i < change.Length; ++i)
+                change[i] = 0;
+            foreach (int tid in result.TriangleIndices()) {
+                int part = PartOf[tid];
+                if (part < 0)
+                    continue;
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                result.GetTriVertices(tid, ref a, ref b, ref c);
+                Vector3d centre = partCentre[part];
+                change[part] += VolumeSign[tid] * (a - centre).Dot((b - centre).Cross(c - centre)) / 6;
+            }
+            for (int i = 0; i < change.Length; ++i)
+                change[i] = change[i] / partVolume[i] - 1;
+            return change;
+        }
+
+        /// <summary> the largest change of volume, of all parts together or of one, as a multiple of its limit (triangle ids as in PartChanges) </summary>
+        internal double VolumeExcess(DMesh3 result)
+        {
+            double excess = Volume > 0 ? Math.Abs(VolumeOfParts(result) / Volume - 1) / WarnVolumeAbove : 0;
+            foreach (double c in PartChanges(result))
+                excess = Math.Max(excess, Math.Abs(c) / WarnPartVolumeAbove);
+            return excess;
+        }
+
+        // found: called with each closed part, its box and its volume (negative: stored inside out)
+        static double volume_of_parts(DMesh3 mesh, Action<int[], AxisAlignedBox3d, double>? found)
         {
             Vector3d centre = MeshRepairMetrics.TriangleBounds(mesh).Center;
             var parts = new MeshConnectedComponents(mesh);
             parts.FindConnectedT();
             double sum = 0;
-            boxes = 0;
             foreach (MeshConnectedComponents.Component c in parts.Components) {
                 if (is_closed(mesh, c.Indices, out AxisAlignedBox3d box) == false)
                     continue;
-                double diagonal = box.DiagonalLength;
-                boxes += diagonal * diagonal * diagonal;
                 double volume = MeshMeasurements.VolumeArea(mesh, c.Indices, (vid) => mesh.GetVertex(vid) - centre).x;
                 sum += Math.Abs(volume);
-                if (sign != null) {
-                    foreach (int tid in c.Indices)
-                        sign[tid] = (sbyte)(volume < 0 ? -1 : 1);
-                }
+                if (found != null)
+                    found(c.Indices, box, volume);
             }
             return sum;
         }
@@ -135,14 +194,20 @@ namespace g3
         }
 
         // the lower end of an interval around the Hausdorff distance: a value at a real place too. The upper end can stay above the limit without being true
-        double exact_distance(DMesh3 result, Func<bool>? cancelF)
+        double exact_distance(DMesh3 result, double found, Func<bool>? cancelF)
         {
-            var exact = new MeshHausdorffDistance(input, result) {
-                SpatialA = inputTree, PatchBound = true, Tolerance = 0.02 * WarnAbove * Diagonal, MaxSubdivisions = MostSubdivisions
-            };
-            if (cancelF != null)
-                exact.CancelF = cancelF;
-            exact.Compute();
+            // coarse first, only until no place can be farther away than WarnAbove. Most results end here
+            MeshHausdorffDistance exact = null!;
+            foreach (double tolerance in new[] { 0.9 * (1 - found / WarnAbove), 0.02 }) {
+                exact = new MeshHausdorffDistance(input, result) {
+                    SpatialA = inputTree, PatchBound = true, Tolerance = Math.Max(tolerance, 0.02) * WarnAbove * Diagonal, MaxSubdivisions = MostSubdivisions
+                };
+                if (cancelF != null)
+                    exact.CancelF = cancelF;
+                exact.Compute();
+                if (exact.Converged && exact.UpperBound <= WarnAbove * Diagonal)
+                    break;
+            }
             return double.IsNaN(exact.LowerBound) ? 0 : exact.LowerBound;
         }
 

@@ -146,6 +146,7 @@ namespace g3
         {
             largestError = 0;
             volumeChange = volumeChangeAtStart;
+            partChange = partChangeAtStart == null ? null : (double[])partChangeAtStart.Clone();
 
             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
             StageProgressReporter prevProgress = activeProgress;
