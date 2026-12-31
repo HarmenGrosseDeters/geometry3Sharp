@@ -275,6 +275,8 @@ namespace g3
         internal double MaxLastResortConformal = 1e6;
         /// <summary> minimum fraction of pre-repair coverage required to keep an optional stored-float rounding repair </summary>
         internal const double MinFloatRepairCoverageRatio = 0.95;
+        /// <summary> maximum ratio of summed 3D chart boundary length to pre-repair outline allowed in optional stored-float rounding repair (tests raise it) </summary>
+        internal double MaxFloatRepairOutlineRatio = 1.10;
         /// <summary> maximum repair repack passes for double-precision defects (tests lower it) </summary>
         internal int MaxDoubleRepairPasses = 4;
         /// <summary> maximum repair repack passes for optional stored-float rounding defects (tests lower it) </summary>
@@ -1757,6 +1759,7 @@ namespace g3
                 collectFrom(StoredOverlap);
 
             // If Pairs was truncated at MaxReportedPairs, inspect every chart's placed UVs directly.
+            // Defensive parity guard alongside tested truncatedStored: triggers when double Overlap.Pairs truncates at OverlapMaxReportedPairs.
             bool truncatedDouble = Overlap != null && Overlap.OverlappingPairs > Overlap.Pairs.Count;
             bool truncatedStored = includeStored && StoredOverlap != null && StoredOverlap.OverlappingPairs > StoredOverlap.Pairs.Count;
             if (truncatedDouble || truncatedStored) {
@@ -1901,19 +1904,35 @@ namespace g3
             return candidate.Coverage > best.Coverage;
         }
 
-        bool isAcceptableFloatState(PackSnapshot cur, PackSnapshot pre, PackSnapshot best, int effectiveBudget)
+        static double chartOutlineLength(List<Chart> list)
         {
+            double sum = 0;
+            for (int ci = 0; ci < list.Count; ++ci) {
+                DMesh3 d = list[ci].Disc;
+                foreach (int eid in d.EdgeIndices()) {
+                    if (!d.IsBoundaryEdge(eid)) continue;
+                    Index2i ev = d.GetEdgeV(eid);
+                    sum += d.GetVertex(ev.a).Distance(d.GetVertex(ev.b));
+                }
+            }
+            return sum;
+        }
+
+        bool isAcceptableFloatState(PackSnapshot cur, PackSnapshot pre, PackSnapshot best, int effectiveBudget, double preOutline)
+        {
+            // Defensive guard: reject if optional float repair ever introduces a double-precision defect (caller also breaks on doubleBad).
             if (doubleDefectCount(cur) > 0) return false;
             if (cur.ChartCount > effectiveBudget) return false;
+            // Defensive guard: unfolded charts are near-isometric; reject if float repair ever pushes extra charts over distortion limits.
             if (cur.ChartsOverLimit > pre.ChartsOverLimit) return false;
+            if (preOutline > 0 && chartOutlineLength(cur.ChartsList) > MaxFloatRepairOutlineRatio * preOutline) return false;
             if (Pack) {
                 if (cur.Coverage < MinFloatRepairCoverageRatio * pre.Coverage) return false;
+                // Defensive guard: reject if float repair forces the packer to lower Padding.
                 if (cur.PaddingLowered && !pre.PaddingLowered) return false;
+                // Defensive guard: reject if float repair lowers an already-lowered AchievedPadding further.
                 if (pre.PaddingLowered && cur.AchievedPadding < pre.AchievedPadding - 1e-12) return false;
             }
-            int cStored = cur.StoredOverlap != null ? cur.StoredOverlap.OverlappingPairs + cur.StoredOverlap.InvertedTriangles : int.MaxValue;
-            int bStored = best.StoredOverlap != null ? best.StoredOverlap.OverlappingPairs + best.StoredOverlap.InvertedTriangles : int.MaxValue;
-            if (cStored != bStored) return cStored < bStored;
             return cur.FloatRoundingDefects < best.FloatRoundingDefects;
         }
 
@@ -1959,6 +1978,7 @@ namespace g3
                     Dictionary<int, HashSet<int>> badByChart;
                     bool crossChart;
                     collectDefectiveCharts(false, out badByChart, out crossChart);
+                    // Defensive guard: UVOutlinePacker already checks exact double overlaps and falls back to UVPacker.
                     if (crossChart && UsedOutlinePacking) {
                         outlineBlocked = true;
                         allowOutline = false;
@@ -2005,6 +2025,7 @@ namespace g3
                             bestDouble = cur;
                     }
                 }
+                // Defensive guard: preserves best intermediate state if a later pass fails to pack or overflows (forceSingle normally clears defects).
                 if (bestDouble != null && isBetterDoubleState(bestDouble, saveSnapshot(metricsDirty))) {
                     restoreSnapshot(bestDouble, out metricsDirty);
                     doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
@@ -2012,7 +2033,9 @@ namespace g3
             }
 
             // Phase B: optional bounded stored-float rounding repair. Accepted only when MaxCharts holds,
-            // no new distortion/padding regressions occur, defects strictly decrease, and coverage stays >= 95%.
+            // no new distortion/padding regressions occur, FloatRoundingDefects strictly decreases,
+            // coverage stays >= 95%, and summed 3D chart boundary outline stays <= 1.10x pre-repair.
+            // Runtime-only guard: retryWithMoreCharts discards the 4096 retry whenever ChartsOverLimit > 0, so skip wasted repacks.
             bool skipSpeculativeRetry = isRetryRun && ChartsOverLimit > 0;
             bool canRepairFloat = packError == null && !overflow && !doubleBad
                 && FloatRoundingDefects > 0
@@ -2022,13 +2045,13 @@ namespace g3
             if (canRepairFloat) {
                 PackSnapshot preFloat = saveSnapshot(metricsDirty);
                 PackSnapshot bestFloat = preFloat;
+                double preOutline = chartOutlineLength(preFloat.ChartsList);
                 bool currentIsBest = true;
                 for (int fpass = 0; fpass < MaxFloatRepairPasses && FloatRoundingDefects > 0 && packError == null && !overflow; ++fpass) {
                     Dictionary<int, HashSet<int>> badByChart;
                     bool crossChart;
                     collectDefectiveCharts(true, out badByChart, out crossChart);
-                    // Defensive sub-ULP guard: UVOutlinePacker enforces disjoint occupied cells and exact double
-                    // overlap checks (40/40 concave Padding=0 trials produced 0 cross-chart stored-float overlaps).
+                    // Defensive sub-ULP guard: UVOutlinePacker enforces disjoint occupied cells (40/40 concave Padding=0 trials gave 0 cross-chart stored-float overlaps).
                     if (crossChart && UsedOutlinePacking) {
                         outlineBlocked = true;
                         allowOutline = false;
@@ -2039,7 +2062,7 @@ namespace g3
                         currentIsBest = false;
                         if (packError == null && !overflow) {
                             PackSnapshot cur = saveSnapshot(metricsDirty);
-                            if (isAcceptableFloatState(cur, preFloat, bestFloat, effectiveBudget)) {
+                            if (isAcceptableFloatState(cur, preFloat, bestFloat, effectiveBudget, preOutline)) {
                                 bestFloat = cur;
                                 currentIsBest = true;
                                 repaired = true;
@@ -2077,7 +2100,7 @@ namespace g3
                     if (packError != null || overflow || doubleBad)
                         break;
                     PackSnapshot curSnap = saveSnapshot(metricsDirty);
-                    if (isAcceptableFloatState(curSnap, preFloat, bestFloat, effectiveBudget)) {
+                    if (isAcceptableFloatState(curSnap, preFloat, bestFloat, effectiveBudget, preOutline)) {
                         bestFloat = curSnap;
                         currentIsBest = true;
                         repaired = true;

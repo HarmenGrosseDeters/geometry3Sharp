@@ -123,7 +123,7 @@ namespace geometry3Sharp.Tests
         public void FloatRoundingDefect_RepairedToZeroDefects()
         {
             DMesh3 caps = CubeWithCaps(4);
-            var atlas = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts };
+            var atlas = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts, MaxFloatRepairOutlineRatio = 2.0 };
             Assert.True(atlas.Compute(), atlas.Status + ": " + atlas.Error);
             Assert.Equal(UVAtlasStatus.Success, atlas.Status);
             Assert.Equal(0, atlas.FloatRoundingDefects);
@@ -141,7 +141,7 @@ namespace geometry3Sharp.Tests
             DMesh3 caps = CubeWithCaps(4);
             DMesh3 clean = ScaledBox(1, 1, 1, 3);
 
-            var gen = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts };
+            var gen = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts, MaxFloatRepairOutlineRatio = 2.0 };
             Assert.True(gen.Compute(), gen.Error);
             Assert.True(gen.UnfoldedChartCount > 0);
             var uv1 = (Vector2d[])gen.UV.Clone();
@@ -168,7 +168,7 @@ namespace geometry3Sharp.Tests
             bool oldSerial = gParallel.SerialOnThisThread;
             gParallel.SerialOnThisThread = true;
             try {
-                var ser = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts };
+                var ser = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts, MaxFloatRepairOutlineRatio = 2.0 };
                 Assert.True(ser.Compute(), ser.Error);
                 Assert.Equal(ch1, ser.ChartCount);
                 Assert.Equal(unf1, ser.UnfoldedChartCount);
@@ -204,12 +204,12 @@ namespace geometry3Sharp.Tests
         public void UnfoldFallback_SimilarityInvariance(string name)
         {
             DMesh3 baseMesh = CubeWithCaps(4);
-            var refAtlas = new UVAtlasGenerator(baseMesh) { Method = UVAtlasGenerator.Methods.Charts };
+            var refAtlas = new UVAtlasGenerator(baseMesh) { Method = UVAtlasGenerator.Methods.Charts, MaxFloatRepairOutlineRatio = 2.0 };
             Assert.True(refAtlas.Compute(), refAtlas.Error);
             Assert.True(refAtlas.UnfoldedChartCount > 0);
 
             DMesh3 moved = Invariance.Transformed(baseMesh, Similarity.ByName(name));
-            var atlas = new UVAtlasGenerator(moved) { Method = UVAtlasGenerator.Methods.Charts };
+            var atlas = new UVAtlasGenerator(moved) { Method = UVAtlasGenerator.Methods.Charts, MaxFloatRepairOutlineRatio = 2.0 };
             Assert.True(atlas.Compute(), $"{name}: {atlas.Error}");
             Assert.Equal(UVAtlasStatus.Success, atlas.Status);
             Assert.Equal(0, atlas.Overlap.OverlappingPairs);
@@ -521,7 +521,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(baseline.FloatRoundingDefects > 0, $"pad={pad}: expected baseline FloatRoundingDefects > 0");
                 double preCov = baseline.Coverage;
 
-                var atlas = new UVAtlasGenerator(rot) { Method = UVAtlasGenerator.Methods.Charts, Padding = pad };
+                var atlas = new UVAtlasGenerator(rot) { Method = UVAtlasGenerator.Methods.Charts, Padding = pad, MaxFloatRepairOutlineRatio = 2.0 };
                 Assert.True(atlas.Compute(), atlas.Status + ": " + atlas.Error);
                 Assert.Equal(UVAtlasStatus.Success, atlas.Status);
                 Assert.True(atlas.RepairPasses > 0, $"pad={pad}: expected Phase B to attempt at least one repair pass");
@@ -545,7 +545,7 @@ namespace geometry3Sharp.Tests
             Assert.False(notchBase.PaddingLowered);
             double notchPreCov = notchBase.Coverage;
 
-            var notchAtlas = new UVAtlasGenerator(notch) { Method = UVAtlasGenerator.Methods.Charts, Padding = 0.08 };
+            var notchAtlas = new UVAtlasGenerator(notch) { Method = UVAtlasGenerator.Methods.Charts, Padding = 0.08, MaxFloatRepairOutlineRatio = 2.0 };
             Assert.True(notchAtlas.Compute(), notchAtlas.Status + ": " + notchAtlas.Error);
             Assert.Equal(UVAtlasStatus.Success, notchAtlas.Status);
             Assert.True(notchAtlas.RepairPasses > 0);
@@ -576,11 +576,11 @@ namespace geometry3Sharp.Tests
                 foreach (int v in nm.VertexIndices()) nm.SetVertex(v, nm.GetVertex(v) * sc + new Vector3d(i * 4.0, 0, 0));
                 MeshEditor.Append(chain, nm);
             }
-            var capped = new UVAtlasGenerator(chain) { Method = UVAtlasGenerator.Methods.Charts, Padding = 0.010 };
+            var capped = new UVAtlasGenerator(chain) { Method = UVAtlasGenerator.Methods.Charts, Padding = 0.010, MaxFloatRepairOutlineRatio = 2.0 };
             capped.Compute();
             Assert.Equal(2, capped.RepairPasses);
 
-            var higher = new UVAtlasGenerator(chain) { Method = UVAtlasGenerator.Methods.Charts, Padding = 0.010, MaxFloatRepairPasses = 5 };
+            var higher = new UVAtlasGenerator(chain) { Method = UVAtlasGenerator.Methods.Charts, Padding = 0.010, MaxFloatRepairPasses = 5, MaxFloatRepairOutlineRatio = 2.0 };
             higher.Compute();
             Assert.True(higher.RepairPasses >= 3, $"expected >= 3 passes with cap 5, got {higher.RepairPasses}");
         }
@@ -631,7 +631,8 @@ namespace geometry3Sharp.Tests
                 MaxCharts = 64,
                 OverlapMaxReportedPairs = 1,
                 Pack = false,
-                MaxFloatRepairPasses = 1
+                MaxFloatRepairPasses = 1,
+                MaxFloatRepairOutlineRatio = 2.0
             };
             Assert.True(atlas.Compute(), atlas.Status + ": " + atlas.Error);
             Assert.Equal(1, atlas.RepairPasses);
@@ -695,7 +696,7 @@ namespace geometry3Sharp.Tests
             Assert.Contains("rounding defect", atlas.Error);
 
             // With MaxCharts = 5, Phase B enters (4 < 5) and must still refuse expanding past 5 charts.
-            var atlas5 = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 5 };
+            var atlas5 = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 5, MaxFloatRepairOutlineRatio = 2.0 };
             Assert.True(atlas5.Compute(), atlas5.Status + ": " + atlas5.Error);
             Assert.Equal(UVAtlasStatus.Success, atlas5.Status);
             Assert.True(atlas5.ChartCount <= 5, $"expected ChartCount <= 5, got {atlas5.ChartCount}");
@@ -804,6 +805,141 @@ namespace geometry3Sharp.Tests
                 && c.Distortion != null && (!MathUtil.IsFinite(c.Distortion.MeanConformal) || c.Distortion.MeanConformal > 2.0));
             Assert.Equal(0, strict.Overlap.OverlappingPairs);
             Assert.Equal(0, strict.Overlap.InvertedTriangles);
+        }
+
+        [Fact]
+        public void FloatRoundingRepair_DefaultSeamLimit_RefusesExcessiveOutlineGrowth()
+        {
+            // Both CubeWithCaps(4) (~1.40x outline) and PureOverlapNotch(0) Pack=false (~1.22x outline) exceed the
+            // default 1.10x MaxFloatRepairOutlineRatio, so Phase B refuses the repair and restores the exact baseline.
+            DMesh3[] inputs = { CubeWithCaps(4), PureOverlapNotch(0) };
+            bool[] packs = { true, false };
+            for (int k = 0; k < inputs.Length; ++k) {
+                var baseline = new UVAtlasGenerator(inputs[k]) {
+                    Method = UVAtlasGenerator.Methods.Charts,
+                    Pack = packs[k],
+                    MaxFloatRepairPasses = 0
+                };
+                Assert.True(baseline.Compute(), baseline.Status + ": " + baseline.Error);
+                Assert.True(baseline.FloatRoundingDefects > 0);
+
+                var atlas = new UVAtlasGenerator(inputs[k]) {
+                    Method = UVAtlasGenerator.Methods.Charts,
+                    Pack = packs[k]
+                };
+                Assert.True(atlas.Compute(), atlas.Status + ": " + atlas.Error);
+                Assert.Equal(UVAtlasStatus.Success, atlas.Status);
+                Assert.True(atlas.RepairPasses > 0, $"case {k}: expected Phase B to attempt a repair pass");
+                Assert.Equal(0, atlas.UnfoldedChartCount);
+                Assert.Equal(baseline.ChartCount, atlas.ChartCount);
+                Assert.Equal(baseline.FloatRoundingDefects, atlas.FloatRoundingDefects);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(baseline.SeamLength), BitConverter.DoubleToInt64Bits(atlas.SeamLength));
+                Assert.Equal(baseline.UV.Length, atlas.UV.Length);
+                for (int i = 0; i < baseline.UV.Length; ++i) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(baseline.UV[i].x), BitConverter.DoubleToInt64Bits(atlas.UV[i].x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(baseline.UV[i].y), BitConverter.DoubleToInt64Bits(atlas.UV[i].y));
+                }
+                Assert.NotNull(atlas.Error);
+                Assert.Contains(atlas.FloatRoundingDefects.ToString(), atlas.Error);
+                Assert.Contains("rounding defect", atlas.Error);
+            }
+
+            // Sanity contrast: raising MaxFloatRepairOutlineRatio allows CubeWithCaps(4) to repair to 0 defects.
+            var raised = new UVAtlasGenerator(CubeWithCaps(4)) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxFloatRepairOutlineRatio = 2.0
+            };
+            Assert.True(raised.Compute(), raised.Status + ": " + raised.Error);
+            Assert.Equal(0, raised.FloatRoundingDefects);
+            Assert.True(raised.ChartCount > 4);
+        }
+
+        // Procedural deep corrugated pocket from review #6576215369: triggers Phase A double-defect repair in ~0.3 s.
+        static DMesh3 Pocket(int k, int rings, double amp, double dz, int seed)
+        {
+            var r = new Random(seed);
+            var m = new DMesh3();
+            for (int i = 0; i <= rings; ++i)
+                for (int j = 0; j < k; ++j) {
+                    double q = 2 * Math.PI * (j + 0.3 * r.NextDouble()) / k, rr = 1 + amp * (2 * r.NextDouble() - 1);
+                    m.AppendVertex(new Vector3d(rr * Math.Cos(q), rr * Math.Sin(q), -dz * i + dz * 0.4 * r.NextDouble()));
+                }
+            int p = m.AppendVertex(new Vector3d(0, 0, -dz * (rings + 1)));
+            for (int i = 0; i < rings; ++i)
+                for (int j = 0; j < k; ++j) {
+                    int a = i * k + j, b = i * k + (j + 1) % k, c = b + k, d = a + k;
+                    m.AppendTriangle(a, c, b);
+                    m.AppendTriangle(a, d, c);
+                }
+            for (int j = 0; j < k; ++j)
+                m.AppendTriangle(rings * k + j, p, rings * k + (j + 1) % k);
+            return m;
+        }
+
+        [Fact]
+        public void PhaseA_DeepPocket_RepairsDoubleDefects_ReturnsChartLimitExceeded()
+        {
+            DMesh3 pocket = Pocket(12, 80, 0.5, 0.1, 0);
+            var atlas = new UVAtlasGenerator(pocket) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 1 };
+            Assert.False(atlas.Compute());
+            Assert.Equal(UVAtlasStatus.ChartLimitExceeded, atlas.Status);
+            Assert.Equal(0, atlas.Overlap.OverlappingPairs);
+            Assert.Equal(0, atlas.Overlap.InvertedTriangles);
+            Assert.Equal(0, atlas.CollapsedTriangleCount);
+            Assert.True(atlas.UnfoldedChartCount > 1, $"expected UnfoldedChartCount > 1, got {atlas.UnfoldedChartCount}");
+            Assert.True(MeshDiscCut.IsDiscs(atlas.AtlasMesh, out string why), why);
+        }
+
+        [Fact]
+        public void PhaseA_DeepPocket_SinglePass_ForcesSingleTriangles()
+        {
+            // With MaxDoubleRepairPasses = 1, pass 0 is the final pass so forceSingle splits all 1,932 triangles.
+            DMesh3 pocket = Pocket(12, 80, 0.5, 0.1, 0);
+            Assert.Equal(1932, pocket.TriangleCount);
+            var atlas = new UVAtlasGenerator(pocket) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxCharts = 1,
+                MaxDoubleRepairPasses = 1
+            };
+            Assert.False(atlas.Compute());
+            Assert.Equal(UVAtlasStatus.ChartLimitExceeded, atlas.Status);
+            Assert.Equal(1932, atlas.ChartCount);
+            Assert.Equal(0, atlas.Overlap.OverlappingPairs);
+            Assert.Equal(0, atlas.Overlap.InvertedTriangles);
+            Assert.Equal(0, atlas.CollapsedTriangleCount);
+        }
+
+        [Fact]
+        public void PhaseA_CubePlusDeepPocket_UnfoldsOnlyPocketNotCube()
+        {
+            // Rotated CubeWithCaps(4) translated to x = 20 first, then the pocket appended. The cube has only
+            // stored-float rounding defects (clean in double), so Phase A must unfold only the pocket and leave
+            // the cube's 4 charts untouched.
+            DMesh3 cube = CubeWithCaps(4);
+            Quaterniond rot = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37);
+            foreach (int v in cube.VertexIndices())
+                cube.SetVertex(v, rot * cube.GetVertex(v) + new Vector3d(20, 0, 0));
+            int cubeTriCount = cube.TriangleCount;
+
+            DMesh3 combined = new DMesh3(cube);
+            MeshEditor.Append(combined, Pocket(12, 80, 0.5, 0.1, 0));
+
+            var atlas = new UVAtlasGenerator(combined) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 5 };
+            Assert.False(atlas.Compute());
+            Assert.Equal(0, atlas.Overlap.OverlappingPairs);
+            Assert.Equal(0, atlas.Overlap.InvertedTriangles);
+            Assert.Equal(0, atlas.CollapsedTriangleCount);
+            Assert.True(atlas.UnfoldedChartCount > 1, $"expected UnfoldedChartCount > 1, got {atlas.UnfoldedChartCount}");
+
+            var cubeCharts = new HashSet<int>();
+            foreach (int at in atlas.AtlasMesh.TriangleIndices()) {
+                if (atlas.AtlasToInputTriangle[at] < cubeTriCount) {
+                    int ci = atlas.TriangleChart[at];
+                    cubeCharts.Add(ci);
+                    Assert.NotEqual("unfold", atlas.Charts[ci].Method);
+                }
+            }
+            Assert.Equal(4, cubeCharts.Count);
         }
     }
 }

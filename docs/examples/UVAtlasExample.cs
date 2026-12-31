@@ -19,7 +19,8 @@ namespace g3.Examples
             };
             atlas.Compute();
             // atlas.Status: Success, DistortionLimitExceeded (overlap-free, but some charts over the limits:
-            // MaxCharts reached), InvalidMesh, Failed. AtlasToInputVertex / AtlasToInputTriangle map back to mesh.
+            // MaxCharts reached), ChartLimitExceeded (overlap-free, fallback unfolding exceeded MaxCharts),
+            // InvalidMesh, Failed. AtlasToInputVertex / AtlasToInputTriangle map back to mesh.
             return atlas;
         }
 
