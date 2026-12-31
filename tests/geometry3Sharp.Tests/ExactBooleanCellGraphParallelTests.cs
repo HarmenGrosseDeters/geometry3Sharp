@@ -839,5 +839,67 @@ namespace geometry3Sharp.Tests
                     "WindingPredicate ran on non-caller thread(s) at maxThreads=" + threads + ": count=" + parThreads.Count);
             }
         }
+
+        [Fact]
+        public void ClassifyDecisions_InsideOutReplay_ReadsSheetsAndRegionsLikeTheWorker()
+        {
+            // classify_decisions called directly with made labels: mesh 0 has winding number -2 in front of its pieces, mesh 1 is given as
+            // sheet labels, -1 only in front of the odd and only behind the even pieces, and each stack holds a second triangle of one region
+            // (which counts once). The serial run records the changes in the worker, the parallel one in the replay.
+            var op = new ExactMeshBoolean(new[] { MakeGridBox(0, 0, 0, 2, 2, 2, 4), MakeGridBox(0.5, 0.5, 0, 1.5, 1.5, 3, 4) }, ExactMeshBoolean.Operations.Union);
+            op.Compute();
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, op.Status);
+            BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var arr = (ExactMeshArrangement)typeof(ExactMeshBoolean).GetField("arr", flags).GetValue(op);
+            MethodInfo classifyDecisions = typeof(ExactMeshBoolean).GetMethod("classify_decisions", flags);
+            FieldInfo effectField = typeof(ExactMeshBoolean).GetField("insideOutEffect", flags);
+            List<ExactMeshArrangement.OutputTriangle> output = arr.Output;
+            int n = output.Count, stacks = 0;
+            var stack = new List<int>[n];
+            var representative = new bool[n];
+            var sheetFront = new[] { null, new sbyte[n] };
+            var sheetBack = new[] { null, new sbyte[n] };
+            for (int i = 0; i < n; ++i) {
+                int source = output[i].Source;
+                representative[i] = output[i].Mesh == 0;
+                ((i % 2 == 1) ? sheetFront : sheetBack)[1][i] = -1;
+                for (int t = 0; representative[i] && stack[i] == null && t < arr.Triangles.Count; ++t)
+                    if (t != source && arr.Triangles[t].Mesh == 0 && arr.RegionKey(t) == arr.RegionKey(source)) {
+                        stack[i] = new List<int> { source, t };
+                        stacks += i % 2;
+                    }
+            }
+            Assert.True(stacks > 0, "no stack with two triangles of one region");
+
+            string Changes(bool serial, int parallelFrom)
+            {
+                bool prevSerial = gParallel.SerialOnThisThread;
+                int prevPF = ExactMeshEdgeGroups.ParallelFrom, prevBS = ExactMeshEdgeGroups.BlockSize;
+                try {
+                    gParallel.SerialOnThisThread = serial;
+                    ExactMeshEdgeGroups.ParallelFrom = parallelFrom;
+                    ExactMeshEdgeGroups.BlockSize = 4;
+                    classifyDecisions.Invoke(op, new object[] {
+                        output, stack, representative, new int[n], new[] { new[] { 0, -2 } }, null, sheetFront, sheetBack, 2, new bool[n], new bool[n]
+                    });
+                    object effect = effectField.GetValue(op);
+                    Assert.NotNull(effect);
+                    var text = new System.Text.StringBuilder();
+                    foreach (object change in (System.Collections.IEnumerable)effect.GetType().GetField("Changes").GetValue(effect))
+                        foreach (string name in new[] { "Piece", "Mesh", "Front", "Back" })
+                            text.Append(change.GetType().GetField(name).GetValue(change)).Append(name == "Back" ? ';' : ' ');
+                    return text.ToString();
+                } finally {
+                    gParallel.SerialOnThisThread = prevSerial;
+                    ExactMeshEdgeGroups.ParallelFrom = prevPF;
+                    ExactMeshEdgeGroups.BlockSize = prevBS;
+                }
+            }
+
+            string expected = Changes(true, int.MaxValue);
+            Assert.Contains(" 1 0 1;", expected);      // (an input that is negative only behind changes nothing in front)
+            Assert.Contains(" 1 1 0;", expected);
+            Assert.Equal(expected, Changes(false, 1));
+        }
     }
 }
