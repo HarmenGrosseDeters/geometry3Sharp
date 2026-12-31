@@ -44,6 +44,8 @@ static class Program
                     return RunLoad(args);
                 case "repair":
                     return RunRepair(args);
+                case "wrapfield":
+                    return RunWrapField(args);
                 case "damage":
                     return RunDamage(args);
                 default:
@@ -56,6 +58,52 @@ static class Program
             }));
             return 1;
         }
+    }
+
+    // wrapfield <in.g3ar> <out.g3ar> <f>: the wrap of the file as given as the repair makes it (alpha 1/300, offset 1/3000 of the diagonal), with an alpha of 1/f of the diagonal of the connected part beside it (f = 0: without).
+    // Only to measure what finer wraps of small parts would cost (#3248); the simplification of the repair is not in it
+    static int RunWrapField(string[] args)
+    {
+        DMesh3 mesh = ReadG3ar(args[1], out int _);
+        double f = double.Parse(args[3], CultureInfo.InvariantCulture), diagonal = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+        var wrap = new MeshAlphaWrap(mesh) { Alpha = diagonal / 300, Offset = diagonal / 3000 };
+        if (f > 0) {
+            var ids = new Dictionary<Vector3d, int>();
+            var at = new List<Vector3d>();
+            var part = new List<int>();
+            Func<int, int> root = null;
+            root = i => { while (part[i] != i) { part[i] = part[part[i]]; i = part[i]; } return i; };
+            Func<int, int> id = v => {
+                Vector3d q = mesh.GetVertex(v);
+                if (ids.TryGetValue(q, out int k) == false) { ids[q] = k = at.Count; at.Add(q); part.Add(k); }
+                return k;
+            };
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i v = mesh.GetTriangle(t);
+                int a = id(v.a), b = id(v.b), c = id(v.c);
+                part[root(b)] = root(a);
+                part[root(c)] = root(a);
+            }
+            var box = new Dictionary<int, AxisAlignedBox3d>();
+            for (int i = 0; i < at.Count; ++i) {
+                AxisAlignedBox3d b = box.TryGetValue(root(i), out AxisAlignedBox3d known) ? known : AxisAlignedBox3d.Empty;
+                b.Contain(at[i]);
+                box[root(i)] = b;
+            }
+            var size = new double[mesh.MaxTriangleID];
+            foreach (int t in mesh.TriangleIndices())
+                size[t] = box[root(id(mesh.GetTriangle(t).a))].DiagonalLength;
+            var tree = new DMeshAABBTree3(mesh, true);
+            wrap.AlphaField = p => size[tree.FindNearestTriangle(p)] / f;
+        }
+        var sw = Stopwatch.StartNew();
+        wrap.Compute();
+        sw.Stop();
+        if (wrap.Result != null)
+            WriteG3ar(args[2], wrap.Result);
+        Console.WriteLine("status " + wrap.Status + " triangles " + (wrap.Result == null ? 0 : wrap.Result.TriangleCount) + " s " + sw.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)
+            + " MB " + Process.GetCurrentProcess().PeakWorkingSet64 / 1048576);
+        return 0;
     }
 
     // the damage of a file before any repair (#4098), on corners taken as one where their positions are equal, so that a file without shared corners does not read as open everywhere
@@ -264,7 +312,8 @@ static class Program
         string exceptionStr = null;
         string path = null, marks = null, reason = null;   // (robust only)
         bool twoAnswers = false, keptExact = false;       // (read back from the instance that ran, so that a row shows which version it was)
-        double emptied = double.NaN;
+        double emptied = double.NaN, withLids = double.NaN, hidden = double.NaN;
+        int lids = 0;
         string phases = null;
         double effRepairTol = 0.0;
         double effMinEdge = 0.0;
@@ -282,6 +331,7 @@ static class Program
                 twoAnswers = robust.TwoAnswers;
                 keptExact = robust.ExactKeptOnLoss;
                 emptied = robust.SecondAnswerEmptied;
+                (lids, withLids, hidden) = (robust.SecondAnswerLids, robust.SecondAnswerEmptiedWithLids, robust.SecondAnswerHidden);
                 phases = string.Join(" ", robust.PhaseMilliseconds.Select(k => k.Key));
                 Console.Error.WriteLine("phases|" + string.Join(" ", robust.PhaseMilliseconds.Select(k => k.Key + "=" + k.Value)) + "|kept=" + robust.ExactKeptOnLoss + "|emptied=" + robust.SecondAnswerEmptied + "|wrapreason=" + robust.InputWrapReason);
                 if (mesh != null)
@@ -329,6 +379,9 @@ static class Program
             ("two_answers", twoAnswers ? "true" : "false"),
             ("kept_exact", keptExact ? "true" : "false"),
             ("emptied", FmtDouble(emptied)),
+            ("lids", lids.ToString(CultureInfo.InvariantCulture)),
+            ("emptied_with_lids", FmtDouble(withLids)),
+            ("front_hidden", FmtDouble(hidden)),
             ("phases", JsonStr(phases)),
             ("path", JsonStr(path)),
             ("marks", JsonStr(marks)),

@@ -33,7 +33,7 @@ import run_autorepair as ra
 MODES = ("robust", "two")
 REPAIR_S, JUDGE_S, SAME_S, LID = 240.0, 120.0, 60.0, 0.001
 GROUPS = ("none", "overlaps", "small_holes", "large_hole", "turned_small", "turned", "unknown")     # (#4098 comment 8117083461)
-KEEP = ("path", "marks", "reason", "peak_mb", "two_answers", "kept_exact", "emptied", "phases", "out_tris")
+KEEP = ("path", "marks", "reason", "peak_mb", "two_answers", "kept_exact", "emptied", "lids", "emptied_with_lids", "front_hidden", "phases", "out_tris")
 WRITE = threading.Lock()
 
 
@@ -147,6 +147,29 @@ def cups(path):
     ra.write_g3ar(path, *ra._merge_meshes(v, keep[0], w, keep[1]))
 
 
+def torn_cube(path):
+    """a unit cube, 3 by 3 squares a side, with 19 of its 108 triangles away: the wrap of the file goes in, and the second version has to answer with a closed, marked cube"""
+    v, t, ix = [], [], {}
+    def at(p):
+        if p not in ix:
+            ix[p] = len(v)
+            v.append([c / 3 for c in p])
+        return ix[p]
+    for d in range(3):
+        for s in (0, 3):
+            for a in range(3):
+                for b in range(3):
+                    q = []
+                    for x, y in ((a, b), (a + 1, b), (a + 1, b + 1), (a, b + 1)):
+                        p = [0, 0, 0]
+                        p[d], p[(d + 1) % 3], p[(d + 2) % 3] = s, x, y
+                        q.append(at(tuple(p)))
+                    if s == 0:
+                        q.reverse()
+                    t += [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]
+    ra.write_g3ar(path, v, [f for i, f in enumerate(t) if i * 7 % 40 >= 7])
+
+
 def canary(td):
     src, one = os.path.join(td, "in.g3ar"), os.path.join(td, "one.g3ar")
     rr.write_canary(src)
@@ -161,8 +184,11 @@ def canary(td):
     c = both(src, td, "cups")
     differ = (not c["same"] and c["robust"].get("path") == "Solidify" and "solidify" in c["robust"]["phases"] and c["robust"].get("answer") == "wrong"
               and c["two"]["state"] == "refused" and c["two"]["emptied"] > 0.9 and "surface.wrap" in c["two"]["phases"] and "solidify" not in c["two"]["phases"])
-    print("canary", json.dumps({"boxes": r, "lost": lost, "cups": c}), flush=True)
-    return bool(good and lost == "wrong" and differ)
+    torn_cube(src)
+    k = both(src, td, "torn")
+    whole = k["two"]["state"] == "ok" and "OpenSpaceFilled" in k["two"]["marks"] and 0.999 < (k["two"].get("volume") or 0) < 1.05 and k["two"]["lids"] > 0
+    print("canary", json.dumps({"boxes": r, "lost": lost, "cups": c, "torn": k}), flush=True)
+    return bool(good and lost == "wrong" and differ and whole)
 
 
 def one_file(c, data, td):

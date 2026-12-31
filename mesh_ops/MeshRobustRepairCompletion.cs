@@ -80,7 +80,9 @@ namespace gs
             farPartInput = null;
             secondRefused = null;
             bool completes = NoCompletion == false && TwoAnswers == false && MinVolumeIoU > 0, ok;
-            fileWrap = TwoAnswers ? new FileWrap() : null;
+            fileWraps = TwoAnswers ? new List<FileWrap>() : null;
+            closedByRepair = TwoAnswers ? new List<DMesh3>() : null;
+            SecondAnswerEmptied = double.NaN;
             InputWraps wrapInput = WrapInput;
             bool measureFilled = MeasureFilledSpace;
             bool markLostSurface = MarkLostSurface;
@@ -120,7 +122,7 @@ namespace gs
             double filledShare = double.NaN;
             if (ok && wrapped == false && wrapsFilled)
                 wrap_filled_space(given, out filledShare);
-            if (ExactKeptOnLoss && filledOpenSpace)
+            if (ExactKeptOnLoss && (filledOpenSpace || TwoAnswers))
                 ResultLosses |= Losses.OpenSpaceFilled;
             // (a wrap of the file as given has the mark already)
             if (ok && markLostSurface && (ResultLosses & Losses.ThickenedSurface) == 0 && (ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap) && CancelF() == false)
