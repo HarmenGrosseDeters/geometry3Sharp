@@ -55,20 +55,6 @@ namespace geometry3Sharp.Tests
             return e[e.Count / 2];
         }
 
-        static ulong Hash(DMesh3 m)
-        {
-            ulong h = 14695981039346656037UL;
-            foreach (int vid in m.VertexIndices()) {
-                Vector3d v = m.GetVertex(vid);
-                foreach (double d in new[] { v.x, v.y, v.z }) { h ^= (ulong)BitConverter.DoubleToInt64Bits(d); h *= 1099511628211UL; }
-            }
-            foreach (int tid in m.TriangleIndices()) {
-                Index3i t = m.GetTriangle(tid);
-                foreach (int i in new[] { t.a, t.b, t.c }) { h ^= (ulong)i; h *= 1099511628211UL; }
-            }
-            return h;
-        }
-
         static DMesh3 Fill(DMesh3 m, double alpha, double k, out int filled, out int candidates)
         {
             return RobustRepairWrapHoleFill.Fill(m, alpha, k, null, out filled, out candidates);
@@ -92,13 +78,13 @@ namespace geometry3Sharp.Tests
             m = HoleAt(m, new Vector3d(0, -0.5, 0), 0.01);
             int loops = new MeshBoundaryLoops(m).Count;
             Assert.True(loops >= 3);
-            ulong before = Hash(m);
+            ulong before = MeshFingerprint.Short64(m);
             int tris = m.TriangleCount;
             DMesh3 f = Fill(m, 0.01, 64, out int filled, out int cand);
             Assert.NotNull(f);
             Assert.Equal(loops, filled);
             Assert.Equal(loops, cand);
-            Assert.Equal(before, Hash(m));
+            Assert.Equal(before, MeshFingerprint.Short64(m));
             Assert.Equal(tris, m.TriangleCount);
             Assert.True(f.IsClosed());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(f, false));
@@ -208,13 +194,13 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair r = Config(soup, 100, RobustRepairWrapHoleFill.MaxLoopAlphas, true);
             Assert.True(r.Apply());
             Assert.Equal(8, r.WrapFilledLoops);
-            ulong first = Hash(r.Mesh);
+            ulong first = MeshFingerprint.Short64(r.Mesh);
             Assert.True(r.Apply());
             Assert.Equal("", r.ResultReason);
             Assert.Equal(0, r.WrapFilledLoops);
             Assert.Equal(0, r.WrapFillCandidateLoops);
             Assert.True(r.Mesh.IsClosed());
-            Assert.Equal(first, Hash(r.Mesh));
+            Assert.Equal(first, MeshFingerprint.Short64(r.Mesh));
         }
 
         [Fact]
@@ -229,13 +215,13 @@ namespace geometry3Sharp.Tests
             Assert.True(baseLike.UsedAlphaWrap && on.UsedAlphaWrap);
             Assert.Equal(0, on.WrapFilledLoops);
             Assert.Equal(0, on.WrapFillCandidateLoops);
-            Assert.Equal(Hash(baseLike.Mesh), Hash(on.Mesh));
+            Assert.Equal(MeshFingerprint.Short64(baseLike.Mesh), MeshFingerprint.Short64(on.Mesh));
             // with the guard: the same mesh, Apply() false with the reason
             MeshRobustRepair guarded = Config(new DMesh3(bowl), 50, RobustRepairWrapHoleFill.MaxLoopAlphas, true);
             Assert.False(guarded.Apply());
             Assert.Equal(MeshRobustRepair.ThinShellWrap, guarded.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, guarded.ResultPath);
-            Assert.Equal(Hash(on.Mesh), Hash(guarded.Mesh));
+            Assert.Equal(MeshFingerprint.Short64(on.Mesh), MeshFingerprint.Short64(guarded.Mesh));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(guarded.Mesh, true));
         }
 
@@ -264,7 +250,7 @@ namespace geometry3Sharp.Tests
             Assert.True(off.Apply());
             Assert.True(on.Apply(), on.ResultReason);
             Assert.Equal("", on.ResultReason);
-            Assert.Equal(Hash(off.Mesh), Hash(on.Mesh));
+            Assert.Equal(MeshFingerprint.Short64(off.Mesh), MeshFingerprint.Short64(on.Mesh));
         }
 
         // a 10 x 10 unit plate whose z sags by up to sag in the middle (a curved open sheet: no solid)
@@ -396,7 +382,7 @@ namespace geometry3Sharp.Tests
             var b = Config(new DMesh3(m), 100, RobustRepairWrapHoleFill.MaxLoopAlphas, true);
             Assert.True(a.Apply());
             Assert.True(b.Apply());
-            Assert.Equal(Hash(a.Mesh), Hash(b.Mesh));
+            Assert.Equal(MeshFingerprint.Short64(a.Mesh), MeshFingerprint.Short64(b.Mesh));
             Assert.Equal(a.ResultPath, b.ResultPath);
             Assert.Equal(0, b.WrapFilledLoops);
         }

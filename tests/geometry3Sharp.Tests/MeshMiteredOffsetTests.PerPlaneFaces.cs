@@ -1,7 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
-using System.Security.Cryptography;
 using g3;
 using gs;
 using Xunit;
@@ -242,16 +241,7 @@ namespace geometry3Sharp.Tests
             // the mixed vertices of this sheet are all boundary vertices (no reflex edge): the rule applies through the boundary-edge branch of the mixed-vertex check
             var on = Run(FoldedSheet(), MeshMiteredOffset.OffsetModes.DoubleSided, 0.1, true);
             var off = Run(FoldedSheet(), MeshMiteredOffset.OffsetModes.DoubleSided, 0.1, false);
-            Assert.NotEqual(Hash(off.Result), Hash(on.Result));
-        }
-
-        static string Hash(DMesh3 m)
-        {
-            var sb = new System.Text.StringBuilder();
-            foreach (int v in m.VertexIndices()) { var p = m.GetVertex(v); sb.Append(p.x.ToString("R")).Append(',').Append(p.y.ToString("R")).Append(',').Append(p.z.ToString("R")).Append(';'); }
-            foreach (int t in m.TriangleIndices()) { var f = m.GetTriangle(t); sb.Append(f.a).Append(',').Append(f.b).Append(',').Append(f.c).Append(';'); }
-            using (var sha = SHA256.Create())
-                return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(sb.ToString()))).Replace("-", "").Substring(0, 16);
+            Assert.NotEqual(MeshFingerprint.Sha256(off.Result), MeshFingerprint.Sha256(on.Result));
         }
 
         static MeshMiteredOffset Run(DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, bool rule)
@@ -275,7 +265,7 @@ namespace geometry3Sharp.Tests
             // the solid is kept: same volume to the noise, and the offset surface stays within the noise of the old one
             Assert.Equal(Invariance.Volume(off.Result), Invariance.Volume(on.Result), 6);
             Assert.True(Invariance.VertexDistance(off.Result, on.Result) < 1e-9);
-            Assert.NotEqual(Hash(off.Result), Hash(on.Result));
+            Assert.NotEqual(MeshFingerprint.Sha256(off.Result), MeshFingerprint.Sha256(on.Result));
         }
 
         [Fact]
@@ -304,9 +294,9 @@ namespace geometry3Sharp.Tests
         {
             var op = new MeshMiteredOffset { Mesh = NoisyPlateBox(), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1, MiterLimit = 4.0 };
             Assert.True(op.Compute(), op.Error);
-            string first = Hash(op.Result);
+            byte[] first = MeshFingerprint.Sha256(op.Result);
             Assert.True(op.Compute(), op.Error);
-            Assert.Equal(first, Hash(op.Result));
+            Assert.Equal(first, MeshFingerprint.Sha256(op.Result));
         }
     }
 }
