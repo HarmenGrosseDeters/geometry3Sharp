@@ -146,6 +146,24 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // far from the origin and cut along a tilted direction: the second shell's split points are rounded at the large coordinates
+        [Theory]
+        [InlineData(1e6)]
+        [InlineData(5.7e6)]
+        public void ShellsWithOtherVerticesFarFromTheOriginOnATiltedSlice(double offset)
+        {
+            Quaterniond turn = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 40);
+            DMesh3 one = Hollow();
+            MeshTransforms.Rotate(one, Vector3d.Zero, turn);
+            MeshTransforms.Translate(one, new Vector3d(offset, offset, offset));
+            Vector3d dir = turn * Vector3d.AxisZ;
+            var slicer = new MeshSlicer(All(one, Split(one))) { SliceDirection = dir, SliceHeights = new[] { 5 + dir.Dot(new Vector3d(offset, offset, offset)) } };
+            Assert.Equal(MeshSlicerStatus.Success, slicer.Compute());
+            GeneralPolygon2d p = Assert.Single(slicer.Layers[0].Polygons);
+            Assert.Single(p.Holes);
+            Assert.InRange(p.Outer.SignedArea + p.Holes[0].SignedArea, 64 - 1e-4, 64 + 1e-4);
+        }
+
         [Fact]
         public void CoincidentShells_ParallelAndRepeatedRunsAreEqual()
         {

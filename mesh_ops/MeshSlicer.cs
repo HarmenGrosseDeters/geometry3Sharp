@@ -1020,8 +1020,10 @@ namespace g3
             }
         }
 
+        // (the vertices are scaled into [-2, 2] before anything else, so this bounds their rounding; the ring coordinates of a tilted
+        // direction are centred and no longer show how large the input coordinates were)
         private static double ToleranceOf(AxisAlignedBox2d box) =>
-            RingTolerance * Math.Max(box.Width, box.Height) + 8 * MathUtil.Epsilon * Math.Max(Math.Max(Math.Abs(box.Min.x), Math.Abs(box.Min.y)), Math.Max(Math.Abs(box.Max.x), Math.Abs(box.Max.y)));
+            RingTolerance * Math.Max(box.Width, box.Height) + 16 * MathUtil.Epsilon;
 
         private static bool RingsCoincide(in RingInfo a, in RingInfo b)
         {
