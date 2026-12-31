@@ -2783,5 +2783,22 @@ namespace geometry3Sharp.Tests
             Assert.True(t.MeshWithWalls.CheckValidity(false, FailMode.ReturnOnly));
 #pragma warning restore G3EXP006
         }
+
+        [Fact]
+        public void CageWeights2dExample_MeanValueAndHarmonicReproduceShear()
+        {
+            var expected = new[] {
+                new Vector2d(0.75 + 0.25 * 0.75, 0.75),
+                new Vector2d(3.0 + 0.25 * 0.75, 0.75),
+                new Vector2d(0.75 + 0.25 * 3.0, 3.0)
+            };
+            foreach (CageWeightMethod method in new[] { CageWeightMethod.MeanValue, CageWeightMethod.Harmonic }) {
+                Vector2d[] deformed = CageWeights2dExample.BindAndDeform(method, out CageWeights2d solver);
+                Assert.Equal(CageWeightsStatus.Success, solver.Status);
+                Assert.Equal(expected.Length, deformed.Length);
+                for (int i = 0; i < expected.Length; ++i)
+                    Assert.True(deformed[i].Distance(expected[i]) <= 1e-10, $"{method} point {i}: {deformed[i]} vs {expected[i]}");
+            }
+        }
     }
 }
