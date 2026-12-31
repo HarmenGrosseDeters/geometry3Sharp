@@ -138,10 +138,12 @@ All 24 succeed, 14 of them below 20 s. Half of the time of a large sweep is the 
 - That the result nowhere touches itself. The clean-up can leave a corner that touches another part of the surface (`Contacts`). Such a result is still `Success`. It happened in 1 of 30 sweeps of small and 6 of 24 of large real tools.
 - That the result is larger by at most `Tolerance`: the rounding comes on top (`MaxExcess`, section 7).
 - That a hollow in the sweep that is thinner than the tolerance stays open.
-- A running time. Tools of 6,000 to 20,000 triangles take 10 to 30 s, larger ones minutes.
+- A running time. In the measurements here tools of 6,000 to 26,000 triangles took 10 to 104 s and larger ones 1 to 2 minutes. The number of triangles alone does not tell it: a tool with many thin parts far from the axis needs more steps and has a larger result.
 - A particular number of steps or triangulation.
 
 Measured on ten further real tools that played no part in the development (Thingi10K, chosen at random, 664 to 5,960 triangles), with the same three motions: 30 of 30 succeed, at most 14.7 s. None of 2,000 points per sweep on the moving tool lies outside by more than 2e-13 of its diagonal. The review took ten others (1,004 to 2,484 triangles) with harder motions (two turns, a far axis with travel, 178 degrees): 30 of 30 succeed. The largest excess found is below the bound in all of them. One result touches itself in one corner (62593, `screw`). Of the 24 large sweeps six have one or two such corners.
+
+Nine web models (Objaverse, up to 50,000 faces, drawn at random, 2026-12-31, defaults, the same three motions): seven can be swept in all three, two are refused, and no result is wrong. Two of the seven were swept as they were read. The other five became closed solids by `SolidOps.Repair` first, because a file with openings is no tool (`NotClosed`). They took up to 104 s: a house with rows of thin balusters, 8,940 triangles after the repair, 49,210 hulls (factor 1.5 against Manifold). Of the two refused, one could not be repaired, and one with fine relief (38,234 triangles, 31,795 pieces) needs more hulls than the limit; with `Tolerance` 0.05 two of its motions were tried and succeed, in 160 and 215 s. Nine files show what fails, they give no rate.
 
 ## 11. Limits
 
