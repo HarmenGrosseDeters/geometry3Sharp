@@ -165,14 +165,34 @@ What it removes is everything under the sheet along `d`, exactly for the tool as
 
 Limits: the facing test is necessary, not sufficient. Parts of the sheet that lie above each other along `d` pass it, and the result is then the Difference with the union of their swept prisms; `SelfIntersectingPairs > 0` of the boolean shows it. A sheet that folds back along `d` (a bucket) is refused; use the role `Sheet` for it. Background and measurements: [OPEN_CUTTING_SURFACE_2026-11.md][o2], candidate D.
 
-## Exact Translational Swept Volumes (`ExactMeshSweptVolume`)
+## Swept Volumes (`ExactMeshSweptVolume`)
 
-`ExactMeshSweptVolume` computes the exact polyhedral translational swept volume of a closed, outward-oriented tool mesh along a piecewise-linear polyline (`M ⊕ polyline`). It builds the boundary cycle directly from the tool's front triangles and the walls on their contour, then resolves it with `ExactMeshBoolean` (`w > 0`). Example: [SweptVolumeExample.cs](../examples/SweptVolumeExample.cs). Design and proof: [SWEPT_VOLUME.md](../internal/design/SWEPT_VOLUME.md).
+With waypoints, `ExactMeshSweptVolume` computes the exact polyhedral translational swept volume of a closed, outward-oriented tool mesh along a piecewise-linear polyline (`M ⊕ polyline`). It builds the boundary cycle directly from the tool's front triangles and the walls on their contour, then resolves it with `ExactMeshBoolean` (`w > 0`). Example: [SweptVolumeExample.cs](../examples/SweptVolumeExample.cs). Design and proof: [SWEPT_VOLUME.md](../internal/design/SWEPT_VOLUME.md).
 
 - **Self-intersections and internal voids:** Arbitrary overlapping passes, reversals, and closed loops resolve in the exact winding arrangement without grid aliasing, preserving both through-holes and internal cavities of hollow tools. Self-overlapping positive tools (`w >= 2`) are resolved once via `ExactMeshBoolean` before sweeping.
 - **Direct unrounded subtraction:** Call `BuildExactSweepCycle(out status, out error)` (or `ToExactMesh(out status, out error)`) to obtain the closed world-space 2-cycle and subtract it directly from a workpiece or chunk in a single `ExactMeshBoolean` (or `ExactMesh`) with one final rounding.
 - **Options:** `SafeRounding` and `SimplifyFlatRegions` default to `true`; `BatchSegments` (default `16`, `0` = single arrangement) selects the chunked balanced merge tree; `TrackSegmentGroups` tags output triangles by start pose (`0`) or segment (`k + 1`); `MaxPieces` bounds the arrangement; `RepairRetryOrders` (`0..3`) retries rounding repair edit orders; `Cancellation` stops cooperatively between stages.
-- **Scope:** Rigid rotations are not implemented in this version (they remain gated in [SWEPT_VOLUME.md](../internal/design/SWEPT_VOLUME.md#6-open--gated-design--6-dof-rigid-rotation-pr-2-unproven)).
+
+### A tool that turns (`Poses`, experimental)
+
+Give a list of positions (`Frame3d`) instead of waypoints. Between two of them the tool turns about one axis and moves along it, at constant speed. The result covers the whole way and is larger by at most `Tolerance` (default 0.01) times the diagonal of the tool's bounding box, plus the rounding drift. Its success rate on a random sample of real tools is not known yet. How it works: [SWEPT_VOLUME_ALGORITHM.md](../algorithms/SWEPT_VOLUME_ALGORITHM.md).
+
+```csharp
+var poses = new List<Frame3d>();
+for (int i = 0; i <= 3; ++i)       // a full turn about the z axis
+    poses.Add(new Frame3d(Vector3d.Zero, new Quaterniond(Vector3d.AxisZ, 120 * i)));
+var sweep = new ExactMeshSweptVolume(tool, poses);
+if (sweep.Compute())
+    Use(sweep.Result, sweep.MaxExcess);
+```
+
+- **Poses:** a pose maps a point `v` of the tool to `pose.FromFrameP(v)`. The turn goes the short way, so a half turn between two poses is refused; give a pose in between. A curved path is as good as the poses you give.
+- **Which side the result errs on:** `MaxExcess` bounds how far it reaches beyond the true sweep. `MaxRoundingDrift` bounds how far rounding can have moved the surface, and so how far a part of the true sweep can stick out. Compare a clearance with `MaxExcess`, not with `Tolerance`. Subtracting the result removes too much rather than too little.
+- **Poses that all have the same rotation** give the exact sweep of above; `MaxExcess` is then the rounding drift alone, as for waypoints.
+- **The drift is a worst case:** it adds up the largest moves of all unions, so it grows with the length of the way, and on a way of hundreds of tool sizes it can reach the size of the tolerance. The real error is usually far smaller.
+- **Time:** the work grows with the triangles of the tool, the way, and the inverse of the tolerance. For a quarter turn, tools below 6,000 triangles take up to about 15 s, those up to 20,000 mostly 10 to 25 s, and one of 36,000 took one to two minutes. Use `Progress` and `Cancellation`, a tool with fewer triangles, or a larger tolerance. A sweep of more than 200,000 pieces is refused at once (`BudgetExceeded`).
+- **Check `Contacts`:** above 0, the result touches itself in a corner or an edge. The status is still `Success`, and `RoundingClean` is true.
+- **Not available with turning poses:** `BuildExactSweepCycle`, `ToExactMesh` and `TrackSegmentGroups` (refused); `BatchSegments` has no effect.
 
 ## Exact Surface Imprinting (`ExactMeshImprint`)
 
