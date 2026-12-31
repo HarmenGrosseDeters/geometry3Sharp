@@ -2455,7 +2455,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, rgba[4 * i + 3]);
             }
 
-            // Legacy geometric-only bake stays Success with empty Error
+            // A geometric-only bake without a hit says so too
             var geom = new MeshAttributeBaker(hi, lo)
             {
                 Channels = BakeChannels.All,
@@ -2463,8 +2463,60 @@ namespace geometry3Sharp.Tests
                 MaxRayDistance = 0.001
             };
             Assert.True(geom.Compute(), geom.Error);
-            Assert.Equal(MeshAttributeBakerStatus.Success, geom.Status);
-            Assert.Equal(string.Empty, geom.Error);
+            Assert.Equal(MeshAttributeBakerStatus.PartialSuccess, geom.Status);
+            Assert.Contains("256 of 256", geom.Error);
+            Assert.Contains("geometric channels", geom.Error);
+        }
+
+        [Theory]
+        [InlineData(0.95, true)]        // 5 of 100 rows without a source: exactly the limit
+        [InlineData(0.96, false)]
+        public void PartialSuccess_GeometricChannels_FollowTheSameLimit(double sourceHeight, bool partial)
+        {
+            DMesh3 hi = MakeUnitQuadYRange(sourceHeight, 0.0);
+            DMesh3 lo = MakeUnitQuadYRange(1.0, 0.0);
+            foreach (bool parallel in new[] { false, true }) {
+                var geom = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.TangentSpaceNormal, Width = 100, Height = 100, DilationPixels = 8, MaxRayDistance = 0.001, Parallel = parallel
+                };
+                for (int run = 0; run < 2; ++run) {     // (again on the same instance)
+                    Assert.True(geom.Compute(), geom.Error);
+                    Assert.Equal(partial ? MeshAttributeBakerStatus.PartialSuccess : MeshAttributeBakerStatus.Success, geom.Status);
+                    Assert.Equal(partial ? "500 of 10000 rasterized texels (5.0%) had no ray hit in the geometric channels." : string.Empty, geom.Error);
+                    Assert.Equal(partial ? 500 : 400, geom.UnmatchedTexelCount);
+                }
+            }
+        }
+
+        [Fact]
+        public void PartialSuccess_MixedBake_ReportsMissesOfTheGeometricChannels()
+        {
+            // The rays of the normals run along the supplied, tilted corner normals of the target and miss; the closest points of the colours don't
+            DMesh3 hi = MakeUnitQuadYRange(1.0, 0.0);
+            DMesh3 lo = MakeUnitQuadYRange(1.0, 0.0);
+            foreach (int v in lo.VertexIndices()) {
+                Vector3d p = lo.GetVertex(v);
+                lo.SetVertex(v, new Vector3d(p.x, p.y, p.z + 0.01));
+            }
+            var tilted = new Vector3d[3 * lo.MaxTriangleID];
+            for (int i = 0; i < tilted.Length; ++i)
+                tilted[i] = new Vector3d(1.0, 0.0, 0.1).Normalized;
+            var materials = new[] { new BakeMaterial { BaseColorFactor = new Vector4f(1.0f, 0.0f, 0.0f, 1.0f) } };
+            var mixed = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor | BakeChannels.TangentSpaceNormal, LowPolyCornerNormals = tilted,
+                Width = 32, Height = 32, DilationPixels = 8, MaxRayDistance = 0.05, SourceMaterials = materials
+            };
+            Assert.True(mixed.Compute(), mixed.Error);
+            Assert.Equal(0, mixed.UnmatchedTexelCount);
+            Assert.Equal(MeshAttributeBakerStatus.PartialSuccess, mixed.Status);
+            Assert.Equal("1024 of 1024 rasterized texels (100.0%) had no ray hit in the geometric channels.", mixed.Error);
+
+            mixed.Channels = BakeChannels.BaseColor;
+            Assert.True(mixed.Compute(), mixed.Error);
+            Assert.Equal(MeshAttributeBakerStatus.Success, mixed.Status);
+            Assert.Equal(string.Empty, mixed.Error);
         }
 
         [Fact]
