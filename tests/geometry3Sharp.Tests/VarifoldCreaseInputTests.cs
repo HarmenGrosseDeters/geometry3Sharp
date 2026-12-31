@@ -17,9 +17,9 @@ namespace geometry3Sharp.Tests
     {
         const double RelAlpha = 60;
 
-        static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha = RelAlpha)
+        static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha = RelAlpha, bool near = true)
         {
-            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = relAlpha, RelativeOffset = 10 * relAlpha };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = near, RelativeAlpha = relAlpha, RelativeOffset = 10 * relAlpha };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -106,7 +106,7 @@ namespace geometry3Sharp.Tests
         public void VarifoldCreases_Off_IsTheDihedralPass()
         {
             DMesh3 input = AlphaWrapFeaturePassTests.LShape();
-            MeshAlphaWrap w = Wrap(input);
+            MeshAlphaWrap w = Wrap(input, near: false);
             Assert.Equal("0F395F7D736ABE28", AlphaWrapManifoldStepTests.Hash(w.Result));
             var serialLegacy = new AlphaWrapFeaturePass(new DMesh3(w.Result, true), input, w.UsedAlpha, w.UsedOffset) {
                 RoundWindow = 0, Corners = false, RetryRefused = false

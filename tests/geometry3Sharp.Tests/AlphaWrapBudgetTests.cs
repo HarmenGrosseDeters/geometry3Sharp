@@ -38,9 +38,9 @@ namespace geometry3Sharp.Tests
             return (rimAlpha + Math.Sqrt(rimAlpha * rimAlpha + 4 * budget * bulk)) / (2 * budget);
         }
 
-        static MeshAlphaWrap Wrap(DMesh3 m, double relativeAlpha, int budget, double cap = 0)
+        static MeshAlphaWrap Wrap(DMesh3 m, double relativeAlpha, int budget, double cap = 0, bool near = true)
         {
-            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 10 * relativeAlpha, MaxEstimatedTriangles = budget, MaxAlphaCoarsening = cap };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = near, RelativeAlpha = relativeAlpha, RelativeOffset = 10 * relativeAlpha, MaxEstimatedTriangles = budget, MaxAlphaCoarsening = cap };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -52,13 +52,13 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 flat = Flat();
             double diag = flat.CachedBounds.DiagonalLength, alpha = diag / 50;
-            MeshAlphaWrap off = Wrap(flat, 50, 0);
+            MeshAlphaWrap off = Wrap(flat, 50, 0, near: false);
             double expected = MeshAlphaWrap.EstimateDensity * Invariance.Area(flat) / (alpha * alpha) + off.EstimatedRimTriangles;
             Assert.True(off.EstimatedRimTriangles > 0);
             Assert.True(Math.Abs(off.EstimatedTriangles - expected) <= 1e-12 * expected, $"{off.EstimatedTriangles} vs {expected}");
             Assert.Equal(1.0, off.AlphaCoarsening);
             Assert.Equal(alpha, off.UsedAlpha);
-            MeshAlphaWrap above = Wrap(flat, 50, (int)Math.Ceiling(expected));
+            MeshAlphaWrap above = Wrap(flat, 50, (int)Math.Ceiling(expected), near: false);
             Assert.Equal(1.0, above.AlphaCoarsening);
             Assert.Equal(AlphaWrapManifoldStepTests.Hash(off.Result), AlphaWrapManifoldStepTests.Hash(above.Result));
             // (the estimate against the measured size of this input: the bulk 3.0 to 3.3 times area / alpha^2, EstimateDensity's comment, and
@@ -89,7 +89,7 @@ namespace geometry3Sharp.Tests
             DMesh3 flat = Flat();
             double diag = flat.CachedBounds.DiagonalLength;
             const int budget = 6000;
-            MeshAlphaWrap w = Wrap(flat, 100, budget);
+            MeshAlphaWrap w = Wrap(flat, 100, budget, near: false);
             double coarse = CoarseAlpha(flat, 100, 10, budget), factor = coarse / (diag / 100);
             Assert.True(factor > 1.5, $"factor {factor}");
             Assert.True(Math.Abs(w.AlphaCoarsening - factor) <= 1e-12 * factor, $"{w.AlphaCoarsening} vs {factor}");
@@ -352,10 +352,10 @@ namespace geometry3Sharp.Tests
             DMesh3 flat = Flat();
             double diag = flat.CachedBounds.DiagonalLength;
             const int budget = 1000;
-            MeshAlphaWrap free = Wrap(flat, 50, budget);
+            MeshAlphaWrap free = Wrap(flat, 50, budget, near: false);
             Assert.True(free.AlphaCoarsening > 2.0, $"factor {free.AlphaCoarsening}");
             Assert.Equal(0.0, free.MaxAlphaCoarsening);
-            MeshAlphaWrap capped = Wrap(flat, 50, budget, 1.25);
+            MeshAlphaWrap capped = Wrap(flat, 50, budget, 1.25, near: false);
             Assert.Equal(1.25, capped.AlphaCoarsening);
             Assert.Equal(diag / 50 * 1.25, capped.UsedAlpha);
             Assert.Equal(diag / 500 * 1.25, capped.UsedOffset);
@@ -369,20 +369,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(AlphaWrapManifoldStepTests.Hash(given.Result), AlphaWrapManifoldStepTests.Hash(capped.Result));
             // (a cap above the factor the budget asks for, and 0: the free result)
             string h = AlphaWrapManifoldStepTests.Hash(free.Result);
-            MeshAlphaWrap high = Wrap(flat, 50, budget, free.AlphaCoarsening * 2);
+            MeshAlphaWrap high = Wrap(flat, 50, budget, free.AlphaCoarsening * 2, near: false);
             Assert.Equal(free.AlphaCoarsening, high.AlphaCoarsening);
             Assert.Equal(h, AlphaWrapManifoldStepTests.Hash(high.Result));
             // (a cap just at the factor, and the next value below it)
-            MeshAlphaWrap atFactor = Wrap(flat, 50, budget, free.AlphaCoarsening);
+            MeshAlphaWrap atFactor = Wrap(flat, 50, budget, free.AlphaCoarsening, near: false);
             Assert.Equal(h, AlphaWrapManifoldStepTests.Hash(atFactor.Result));
             Assert.Equal(free.UsedAlpha, atFactor.UsedAlpha);   // (the uncapped alpha bit for bit, not requested alpha * factor)
             Assert.Equal(free.UsedOffset, atFactor.UsedOffset);
             Assert.Equal(free.AlphaCoarsening * 0.999, Wrap(flat, 50, budget, free.AlphaCoarsening * 0.999).AlphaCoarsening);
             // (a value below 1 counts as 1: not coarsened, the wrap of the requested alpha)
-            MeshAlphaWrap one = Wrap(flat, 50, budget, 0.5);
+            MeshAlphaWrap one = Wrap(flat, 50, budget, 0.5, near: false);
             Assert.Equal(1.0, one.AlphaCoarsening);
             Assert.Equal(diag / 50, one.UsedAlpha);
-            Assert.Equal(AlphaWrapManifoldStepTests.Hash(Wrap(flat, 50, 0).Result), AlphaWrapManifoldStepTests.Hash(one.Result));
+            Assert.Equal(AlphaWrapManifoldStepTests.Hash(Wrap(flat, 50, 0, near: false).Result), AlphaWrapManifoldStepTests.Hash(one.Result));
             // (the cap does nothing without a budget)
             Assert.Equal(AlphaWrapManifoldStepTests.Hash(Wrap(flat, 50, 0).Result), AlphaWrapManifoldStepTests.Hash(Wrap(flat, 50, 0, 1.25).Result));
         }

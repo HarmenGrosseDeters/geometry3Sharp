@@ -704,21 +704,21 @@ namespace geometry3Sharp.Tests
             // (with the gates by circumradius and without the quality refinement, as when this was found: the gates by the
             // empty ball of the paper and the refinement avoid these rejections on this input, see below)
             DMesh3 s = Sphere(1, 12);
-            var w = new MeshAlphaWrap(s) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 600, TraverseByEmptyBall = false, RefineMinAngleDegrees = 0 };
+            var w = new MeshAlphaWrap(s) { RelativeAlpha = relativeAlpha, RelativeOffset = 600, TraverseByEmptyBall = false, RefineMinAngleDegrees = 0 };
             Assert.True(w.Compute());
             Assert.Equal(0, w.Counts["result_box_corners"]);
             Assert.Equal(0, w.Counts["rejected_rule1"]);
             Assert.Equal(1, w.Counts["box_retries"]);       // the first box (same margin on all sides) failed
             CheckWrap(w, Vertices(s));
             // the defaults: the first box succeeds
-            var dflt = new MeshAlphaWrap(s) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 600 };
+            var dflt = new MeshAlphaWrap(s) { RelativeAlpha = relativeAlpha, RelativeOffset = 600 };
             Assert.True(dflt.Compute());
             Assert.False(dflt.Counts.ContainsKey("box_retries"));
             Assert.Equal(0, dflt.Counts["rejected_rule1"]);
             CheckWrap(dflt, Vertices(s));
             // without the retry: box corners on the result, or (with the refinement at non-manifold spots, which can carve
             // them away) the rejected rule 1 points, which the result check reports as Failed, not Success
-            var symmetric = new MeshAlphaWrap(s) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 600, RetryWithOtherBox = false, TraverseByEmptyBall = false, RefineMinAngleDegrees = 0 };
+            var symmetric = new MeshAlphaWrap(s) { RelativeAlpha = relativeAlpha, RelativeOffset = 600, RetryWithOtherBox = false, TraverseByEmptyBall = false, RefineMinAngleDegrees = 0 };
             Assert.False(symmetric.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.Failed, symmetric.Status);
             Assert.True(symmetric.Error == "result box corners on the result"

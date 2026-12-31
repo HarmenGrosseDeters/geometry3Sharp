@@ -245,9 +245,9 @@ namespace geometry3Sharp.Tests
         // ------------------------------------------------------------------------------------------------ TetFeatureSurface
 
         // the featured surface of the L-shape (the wrap + the feature pass), a copy
-        static DMesh3 FeaturedSurface(out MeshAlphaWrap wrap)
+        static DMesh3 FeaturedSurface(out MeshAlphaWrap wrap, bool near = true)
         {
-            wrap = new MeshAlphaWrap(LShape()) { SkipNearFacets = false, RelativeAlpha = 40, RelativeOffset = 600 };
+            wrap = new MeshAlphaWrap(LShape()) { SkipNearFacets = near, RelativeAlpha = 40, RelativeOffset = 600 };
             Assert.True(wrap.Compute());
             var fp = new AlphaWrapFeaturePass(new DMesh3(wrap.Result, true), LShape(), wrap.UsedAlpha, wrap.UsedOffset);
             Assert.True(fp.Compute());
@@ -283,7 +283,7 @@ namespace geometry3Sharp.Tests
         public void Recover_StopsAtTheFloorAndAtTheBudget_WithoutAResult()
         {
             // the L-shape needs Steiner points (the test above has Steiner > 0 or flips only: use the budget and floor on a surface that does)
-            DMesh3 s = FeaturedSurface(out MeshAlphaWrap wrap);
+            DMesh3 s = FeaturedSurface(out MeshAlphaWrap wrap, near: false);
             double floor = 0.125 * Math.Min(wrap.UsedOffset, wrap.UsedAlpha - wrap.UsedOffset);
             var ok = TetFeatureSurface.Recover(new DMesh3(s, true), floor, 1000, null);
             Assert.NotNull(ok);

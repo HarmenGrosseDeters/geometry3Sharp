@@ -32,9 +32,9 @@ namespace geometry3Sharp.Tests
 
         internal static DMesh3 Cylinder() => new CappedCylinderGenerator() { BaseRadius = 0.5f, TopRadius = 0.5f, Height = 1.5f, Slices = 24, NoSharedVertices = false }.Generate().MakeDMesh();
 
-        static MeshAlphaWrap Wrap(DMesh3 m, double a, double o, bool emptyBall, double minAngle)
+        static MeshAlphaWrap Wrap(DMesh3 m, double a, double o, bool emptyBall, double minAngle, bool near = true)
         {
-            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = a, RelativeOffset = o, TraverseByEmptyBall = emptyBall, RefineMinAngleDegrees = minAngle };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = near, RelativeAlpha = a, RelativeOffset = o, TraverseByEmptyBall = emptyBall, RefineMinAngleDegrees = minAngle };
             Assert.True(w.Compute(), w.Error);
             AlphaWrapTests.CheckWrap(w, AlphaWrapTests.Vertices(m));
             AlphaWrapTests.AssertSeparationBound(w, $"{emptyBall} {minAngle}");
@@ -48,7 +48,7 @@ namespace geometry3Sharp.Tests
         public void Levers_RaiseTheWorstAngles()
         {
             foreach (var (name, m, before, after) in new[] { ("cylinder", Cylinder(), 17.0, 20.5), ("soup", AlphaWrapTests.RandomSoup(42), 8.0, 13.0) }) {
-                MeshAlphaWrap old = Wrap(m, 60, 600, false, 0), ball = Wrap(m, 60, 600, true, 0), both = Wrap(m, 60, 600, true, 15);
+                MeshAlphaWrap old = Wrap(m, 60, 600, false, 0, near: false), ball = Wrap(m, 60, 600, true, 0, near: false), both = Wrap(m, 60, 600, true, 15, near: false);
                 Assert.True(P01(old.Result) < before, $"{name}: {P01(old.Result)}");
                 Assert.True(P01(ball.Result) > P01(old.Result), $"{name}: {P01(ball.Result)} vs {P01(old.Result)}");
                 Assert.True(P01(both.Result) > after, $"{name}: {P01(both.Result)}");

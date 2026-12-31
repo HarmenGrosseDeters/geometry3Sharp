@@ -58,9 +58,9 @@ namespace geometry3Sharp.Tests
             return lost / all;
         }
 
-        static MeshAlphaWrap Wrap(DMesh3 input, Action<MeshAlphaWrap> set = null)
+        static MeshAlphaWrap Wrap(DMesh3 input, Action<MeshAlphaWrap> set = null, bool near = true)
         {
-            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, MeasureLostSurface = true, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = near, MeasureLostSurface = true, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset };
             set?.Invoke(w);
             Assert.True(w.Compute(), w.Error);
             return w;
@@ -168,7 +168,7 @@ namespace geometry3Sharp.Tests
             // a groove that is less deep than the offset: how much of it is closed over does not change when the surface moves onto the input
             DMesh3 input = Slotted(0.5, 0.8);
             Action<MeshAlphaWrap> set = x => { x.RelativeAlpha = 20; x.RelativeOffset = 50; };
-            MeshAlphaWrap plain = Wrap(input, set), fitted = Wrap(input, x => { set(x); x.FitToInput = true; });
+            MeshAlphaWrap plain = Wrap(input, set, near: false), fitted = Wrap(input, x => { set(x); x.FitToInput = true; }, near: false);
             Assert.True(plain.UsedOffset > 0.8);
             Assert.False(fitted.FitReport.KeptPlainWrap);
             Assert.True(plain.LostSurfaceShare > 0.003, "" + plain.LostSurfaceShare);
@@ -202,7 +202,7 @@ namespace geometry3Sharp.Tests
         public void NotAskedFor_NothingIsMeasured()
         {
             int before = MeshAlphaWrap.LostSurfaceMeasuresOnThisThread;
-            var w = new MeshAlphaWrap(Slotted(0.5)) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset };
+            var w = new MeshAlphaWrap(Slotted(0.5)) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset };
             Assert.True(w.Compute());
             Assert.True(double.IsNaN(w.LostSurfaceShare));
             Assert.False(w.LostSurface);
@@ -230,7 +230,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SameValueForAnyThreadsDirectionsOfTrianglesAndSecondRun()
         {
-            var w = new MeshAlphaWrap(Slotted(0.5)) { SkipNearFacets = false, MeasureLostSurface = true, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = 1 };
+            var w = new MeshAlphaWrap(Slotted(0.5)) { MeasureLostSurface = true, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = 1 };
             Assert.True(w.Compute());
             double first = w.LostSurfaceShare;
             Assert.True(first > 0);
@@ -254,12 +254,12 @@ namespace geometry3Sharp.Tests
         public void SameShareInEveryFrame(string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            double here = Wrap(Slotted(0.5)).LostSurfaceShare, there = Wrap(Invariance.Transformed(Slotted(0.5), s)).LostSurfaceShare;
+            double here = Wrap(Slotted(0.5), near: false).LostSurfaceShare, there = Wrap(Invariance.Transformed(Slotted(0.5), s), near: false).LostSurfaceShare;
             if (s == Similarity.Pow2Small || s == Similarity.Pow2Large)
                 Assert.Equal(here, there);
             else
                 Assert.InRange(there, 0.97 * here, 1.03 * here);
-            Assert.Equal(0, Wrap(Invariance.Transformed(Box(0, 0, 0, 20, 20, 20), s)).LostSurfaceShare);
+            Assert.Equal(0, Wrap(Invariance.Transformed(Box(0, 0, 0, 20, 20, 20), s), near: false).LostSurfaceShare);
         }
 
         [Theory]
@@ -270,7 +270,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Slotted(0.5);
             var plain = Wrap(input, x => { x.RelativeAlpha = 15; x.MaxThreads = threads; x.MeasureLostSurface = false; });
             int calls = 0, at = int.MaxValue;
-            MeshAlphaWrap run() => new MeshAlphaWrap(input) { SkipNearFacets = false, MeasureLostSurface = true, RelativeAlpha = 15, RelativeOffset = RelOffset, MaxThreads = threads,
+            MeshAlphaWrap run() => new MeshAlphaWrap(input) { MeasureLostSurface = true, RelativeAlpha = 15, RelativeOffset = RelOffset, MaxThreads = threads,
                 CancelF = () => System.Threading.Interlocked.Increment(ref calls) == at };
             var w = run();
             w.MeasureLostSurface = false;
@@ -294,14 +294,14 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NotMeasured_IsNaN()
         {
-            var points = new MeshAlphaWrap(Box(0, 0, 0, 1, 1, 1).Vertices()) { SkipNearFacets = false, MeasureLostSurface = true, RelativeAlpha = 5, RelativeOffset = 100 };
+            var points = new MeshAlphaWrap(Box(0, 0, 0, 1, 1, 1).Vertices()) { MeasureLostSurface = true, RelativeAlpha = 5, RelativeOffset = 100 };
             Assert.True(points.Compute());
             Assert.True(double.IsNaN(points.LostSurfaceShare));
             // (a mesh whose only triangle has no area)
             var needle = new DMesh3();
             needle.AppendVertex(Vector3d.Zero); needle.AppendVertex(Vector3d.AxisX); needle.AppendVertex(0.5 * Vector3d.AxisX);
             needle.AppendTriangle(0, 1, 2);
-            var line = new MeshAlphaWrap(needle) { SkipNearFacets = false, MeasureLostSurface = true, RelativeAlpha = 5, RelativeOffset = 100 };
+            var line = new MeshAlphaWrap(needle) { MeasureLostSurface = true, RelativeAlpha = 5, RelativeOffset = 100 };
             Assert.True(line.Compute());
             Assert.True(double.IsNaN(line.LostSurfaceShare));
             Assert.False(line.LostSurface);
@@ -310,7 +310,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WrapThatStoppedAtItsPointLimit_IsMeasuredToo()
         {
-            var w = new MeshAlphaWrap(Slotted(8)) { SkipNearFacets = false, MeasureLostSurface = true, RelativeAlpha = 100, RelativeOffset = 1000, MaxSteinerPoints = 60 };
+            var w = new MeshAlphaWrap(Slotted(8)) { MeasureLostSurface = true, RelativeAlpha = 100, RelativeOffset = 1000, MaxSteinerPoints = 60 };
             Assert.False(w.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, w.Status);
             Assert.True(w.LostSurface);
@@ -372,7 +372,7 @@ namespace geometry3Sharp.Tests
             // a closed shell 0.1 thick, with a hole of 2 x 2 in the top. At diagonal / 20 the wrap closes the hole: the wrap is a full block
             var generator = new List<DMesh3> { Box(0, 0, 0, 20, 20, 0.1), Box(0, 0, 0.1, 0.1, 20, 19.9), Box(19.9, 0, 0.1, 20, 20, 19.9), Box(0.1, 0, 0.1, 19.9, 0.1, 19.9), Box(0.1, 19.9, 0.1, 19.9, 20, 19.9),
                 Box(0, 0, 19.9, 9, 20, 20), Box(11, 0, 19.9, 20, 20, 20), Box(9, 0, 19.9, 11, 9, 20), Box(9, 11, 19.9, 11, 20, 20) };
-            var w = new MeshAlphaWrap(Together(generator.ToArray())) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 600, MeasureLostSurface = true };
+            var w = new MeshAlphaWrap(Together(generator.ToArray())) { RelativeAlpha = 20, RelativeOffset = 600, MeasureLostSurface = true };
             Assert.True(w.Compute());
             Assert.True(MeshMeasurements.VolumeArea(w.Result, w.Result.TriangleIndices(), w.Result.GetVertex).x > 8000);
             Assert.InRange(w.LostSurfaceShare, 0.05, 0.5);
@@ -386,7 +386,7 @@ namespace geometry3Sharp.Tests
             DMesh3 rest = Box(0, 0, 0, 20, 20, 20);
             foreach (int t in rest.TriangleIndices().Where(t => rest.GetTriCentroid(t).z > 19.9).ToList())
                 rest.RemoveTriangle(t, true, false);
-            var w = new MeshAlphaWrap(Together(box, rest)) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 600, MeasureLostSurface = true };
+            var w = new MeshAlphaWrap(Together(box, rest)) { RelativeAlpha = 20, RelativeOffset = 600, MeasureLostSurface = true };
             Assert.True(w.Compute());
             Assert.True(MeshMeasurements.VolumeArea(w.Result, w.Result.TriangleIndices(), w.Result.GetVertex).x > 8000);
             Assert.Equal(0, w.LostSurfaceShare);

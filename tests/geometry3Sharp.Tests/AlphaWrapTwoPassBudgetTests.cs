@@ -49,7 +49,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Flat();
             Sizes(m, out int real, out _, out _);
             MeshAlphaWrap one = Wrap(m, real / 2, false);
-            Assert.False(new MeshAlphaWrap(m) { SkipNearFacets = false }.TwoPassBudget);
+            Assert.False(new MeshAlphaWrap(m).TwoPassBudget);
             Assert.False(one.Counts.ContainsKey("budget_pass2"));
             Assert.True(one.AlphaCoarsening > 1);
         }
@@ -275,9 +275,9 @@ namespace geometry3Sharp.Tests
         public void Reuse_AcrossTolerances_LeavesNoStaleKeys()
         {
             DMesh3 m = Ball();
-            var off = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500 };
+            var off = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500 };
             Assert.True(off.Compute());
-            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = off.Result.TriangleCount * 40 / 100, TwoPassBudget = true };
+            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = off.Result.TriangleCount * 40 / 100, TwoPassBudget = true };
             string[] hashes = new string[4]; long[] p3 = new long[4];
             double[] tolerances = { 0.7, 0.5, 0.7, 0.85 };
             for (int i = 0; i < 4; ++i) {

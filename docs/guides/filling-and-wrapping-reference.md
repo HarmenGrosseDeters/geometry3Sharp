@@ -161,6 +161,7 @@ var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = 20, RelativeOffset = 600 };
 ```
 
 - **The price:** a twentieth closes over 31 % of the visible surface on the median of these models, the default 4 %. In between, `RelativeAlpha = 50` with `RelativeOffset = 3000` leaves 5 % hollow and closes over 12.5 %.
+- **Not the old wraps:** these are the sizes of the earlier default, but no setting gives its triangles again: facets close to the input are no longer refined at any size, so flat parts have fewer and larger triangles.
 - **Fine detail and a solid inside together:** close the openings first, eg with `MeshRobustRepair`, then wrap.
 
 ### Thin triangles

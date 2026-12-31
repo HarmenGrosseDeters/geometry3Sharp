@@ -35,9 +35,9 @@ namespace geometry3Sharp.Tests
 
         static long Count(MeshAlphaWrap w, string key) { return w.Counts.TryGetValue(key, out long n) ? n : 0; }
 
-        static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha, double relOffset, bool pull, int roundWindow = 256, int threads = 0)
+        static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha, double relOffset, bool pull, int roundWindow = 256, int threads = 0, bool near = true)
         {
-            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = relAlpha, RelativeOffset = relOffset, PullPinchPoints = pull, RoundWindow = roundWindow, MaxThreads = threads };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = near, RelativeAlpha = relAlpha, RelativeOffset = relOffset, PullPinchPoints = pull, RoundWindow = roundWindow, MaxThreads = threads };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -48,7 +48,7 @@ namespace geometry3Sharp.Tests
         public void Soup42_RoundsPath_NoTriangleBelowTheAngleBound()
         {
             DMesh3 m = AlphaWrapTests.RandomSoup(42);
-            MeshAlphaWrap w = Wrap(m, 20, 200, true);
+            MeshAlphaWrap w = Wrap(m, 20, 200, true, near: false);
             AlphaWrapTests.CheckWrap(w, AlphaWrapTests.Vertices(m), vertexBand: MeshAlphaWrap.PullMaxOffsets);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
             AlphaWrapTests.AssertSeparationBound(w, "soup 42");
@@ -76,9 +76,9 @@ namespace geometry3Sharp.Tests
         public void Soups_BelowTheBoundWithout_NoneWith(int seed, double relAlpha, double relOffset, int roundWindow)
         {
             DMesh3 m = AlphaWrapTests.RandomSoup(seed);
-            var (_, belowOff, _) = Angles(Wrap(m, relAlpha, relOffset, false, roundWindow));
+            var (_, belowOff, _) = Angles(Wrap(m, relAlpha, relOffset, false, roundWindow, near: false));
             Assert.True(belowOff > 0, $"soup {seed}: no triangle below the bound without the option (the case lost its power)");
-            MeshAlphaWrap w = Wrap(m, relAlpha, relOffset, true, roundWindow);
+            MeshAlphaWrap w = Wrap(m, relAlpha, relOffset, true, roundWindow, near: false);
             AlphaWrapTests.CheckWrap(w, AlphaWrapTests.Vertices(m), vertexBand: MeshAlphaWrap.PullMaxOffsets);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
             AlphaWrapTests.AssertSeparationBound(w, "soup " + seed);
@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
         // invariance over Similarity.All(): the 2^k scales give the same wrap, scaled, bit for bit; every transform a clean wrap
         // with the separation bound and pulled points; no triangle below the angle bound in the frames without a rotation
         // (the identity's wrap, computed once for the frames)
-        static readonly Lazy<MeshAlphaWrap> Identity = new Lazy<MeshAlphaWrap>(() => Wrap(AlphaWrapTests.RandomSoup(42), 20, 200, true, threads: 4));
+        static readonly Lazy<MeshAlphaWrap> Identity = new Lazy<MeshAlphaWrap>(() => Wrap(AlphaWrapTests.RandomSoup(42), 20, 200, true, threads: 4, near: false));
 
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
@@ -156,7 +156,7 @@ namespace geometry3Sharp.Tests
         public void Reuse_And_SameResultForEveryThreadCount()
         {
             DMesh3 input = AlphaWrapTests.RandomSoup(29);
-            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200, PullPinchPoints = true, MaxThreads = 4 };
+            var w = new MeshAlphaWrap(input) { RelativeAlpha = 20, RelativeOffset = 200, PullPinchPoints = true, MaxThreads = 4 };
             Assert.True(w.Compute(), w.Error);
             string first = AlphaWrapRoundsTests.Fingerprint(w);
             Assert.True(Count(w, "pinch_pulled_points") > 0);
@@ -179,7 +179,7 @@ namespace geometry3Sharp.Tests
                 Func<double> unit = () => { state = state * 1664525u + 1013904223u; return ((state >> 8) & 0xFFFFFF) / (double)0x1000000; };
                 var pts = new List<Vector3d>();
                 for (int i = 0; i < 30; ++i) pts.Add(new Vector3d(2 * unit() - 1, 2 * unit() - 1, 0));
-                return new MeshAlphaWrap(pts) { SkipNearFacets = false, RelativeAlpha = 5, RelativeOffset = 600, RefineNonManifold = refine, PullPinchPoints = true, MaxThreads = threads };
+                return new MeshAlphaWrap(pts) { RelativeAlpha = 5, RelativeOffset = 600, RefineNonManifold = refine, PullPinchPoints = true, MaxThreads = threads };
             };
             MeshAlphaWrap w = make(1);
             Assert.True(w.Compute(), w.Status + " " + w.Error);

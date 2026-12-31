@@ -62,9 +62,9 @@ namespace geometry3Sharp.Tests
         // a budget that never coarsens (its only effect: the estimate counts the open components twice, the wrap is unchanged)
         const int NeverCoarsens = int.MaxValue;
 
-        static MeshAlphaWrap Wrap(DMesh3 m, double relativeAlpha, int budget = NeverCoarsens)
+        static MeshAlphaWrap Wrap(DMesh3 m, double relativeAlpha, int budget = NeverCoarsens, bool near = true)
         {
-            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 10 * relativeAlpha, MaxEstimatedTriangles = budget };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = near, RelativeAlpha = relativeAlpha, RelativeOffset = 10 * relativeAlpha, MaxEstimatedTriangles = budget };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -103,7 +103,7 @@ namespace geometry3Sharp.Tests
         public void OpenInput_EstimateWithinFactorOfTheRawWrap(string name)
         {
             DMesh3 m = Build(name);
-            MeshAlphaWrap w = Wrap(m, RelAlpha);
+            MeshAlphaWrap w = Wrap(m, RelAlpha, near: false);
             double ratio = w.Result.TriangleCount / w.EstimatedTriangles;
             output.WriteLine($"{name}: estimate {w.EstimatedTriangles:F0} (one-sided {OneSided(m, w):F0}) actual {w.Result.TriangleCount} ratio {ratio:F2}");
             Assert.InRange(ratio, 0.4, 1.3);
@@ -136,7 +136,7 @@ namespace geometry3Sharp.Tests
                     Index3i tr = m.GetTriangle(t);
                     if ((m.GetVertex(tr.a) + m.GetVertex(tr.b) + m.GetVertex(tr.c)).Normalized.z > cosCut) m.RemoveTriangle(t);
                 }
-                MeshAlphaWrap w = Wrap(m, RelAlpha);
+                MeshAlphaWrap w = Wrap(m, RelAlpha, near: false);
                 Assert.InRange(AlphaWrapEstimate.LargestOpening(Corners(m), w.UsedAlpha) / w.UsedAlpha, chain - 0.5, chain + 0.5);
                 Assert.Equal(factor, (w.EstimatedTriangles - w.EstimatedRimTriangles) / OneSided(m, w), 9);
                 Assert.InRange(w.Result.TriangleCount / OneSided(m, w), ratioOfActual - 0.1, ratioOfActual + 0.1);
