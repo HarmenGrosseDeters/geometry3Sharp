@@ -1196,7 +1196,7 @@ Spread3/Spread2 masks and the block size, by reading the constants from the C# t
   overwritten, stale vertex lists, an unsorted diagonal, a wrong reference count sign and a reversed second face.
   Not modelled: geometric flip suitability, the rejected operations (including the `Failed_HitValenceLimit` refusal of
   #1684, which returns before any change) and the capacity of the reference counters.
-* **Sparse winding decisions.** The per-index first-touch and reset invariants (winding numbers are assumed not to wrap
+* **Sparse winding decisions.** The per-index first-touch and reset invariants of the numbers of one thread (winding numbers are assumed not to wrap
   int32: a premise), the equality of sparse and dense positive contributions, the built-in union, intersection and
   difference decisions on five operands, and the logical cull of the built-in Difference and Intersection with the
   `against` loop of `ExactMeshBoolean.cs` (`m == 0 || Intersection`). Mutants: a flag that is not set, no reset to zero,
@@ -1213,6 +1213,39 @@ Spread3/Spread2 masks and the block size, by reading the constants from the C# t
 
 ```sh
 python3 -m unittest discover -s tools/Z3Pilot -p test_topology_winding_morton.py -v
+```
+
+## Winding decisions in blocks
+
+`winding_decision_blocks.py`: the decision loop of the boolean (`ExactMeshBoolean.classify_decisions`) runs in blocks of pieces on
+several threads. The rows say that its results are those of the serial loop, for any number of pieces, blocks and meshes. The
+models read the C# text; each planted fault (`__mutant_*`) is a change of that text, which is read again and must give a
+counterexample. A form the reader does not know is refused, and the whole method is pinned by its hash, as are `ForBlocks`, `Blocks` and `Per` of `ExactMeshEdgeGroups`.
+
+* **Blocks.** Every piece is in exactly one block, no block leaves the pieces, the bounds fit an int32 (up to 2^31 / 3
+  pieces, the limit of the edge array), and there is one block with a `WindingPredicate`, so the caller's function stays on its thread.
+* **Shared slots.** Every write of a block is listed from the text: only `keep`, `flip` and `front` at its own piece and the five
+  `blk*` arrays at its own number. Any other write, or a call of a method that is not known to only read, counts as a write to any slot.
+* **Independent of the block.** The decision at a piece reads only the inputs of the loop, the thread's own objects and its own variables: not
+  the block, how the loop runs, a merged flag or the result of another piece.
+  Before the loop and after the replay nothing asks how many blocks there are, beside the declarations of the blocks.
+* **Start of a piece.** Every piece starts with all numbers 0, no flag, and an empty `touched` and `negative`, whether it is the first of
+  its block or not, also in the replay. `mine` and `zeroFront` are set for every open input before they are read. The questions with another
+  number for one input (`dec_inside_with`, `dec_inside_turned`) leave the numbers as they were.
+* **Merge.** Each of the four flags (`outsideZeroOne`, `matters`, `effect`, `alone`) is true after the merge exactly if one piece of
+  the serial loop sets it, and a piece never takes back a flag that is true.
+* **Replay of the inside-out pieces.** It runs whenever a piece is listed, takes every listed piece once and in the serial order, and its
+  whole body is, as text, the block's with the serial branch (the results, flags and questions about open inputs left out). Both collect the
+  same inputs; the skipped questions about open inputs do not change the order of the closed ones.
+* **`same_plane_normal_dot_sign`.** For two normals N and f N (f not 0) with the same `Axis`, the product of the two `Sign`s is the sign of their dot product.
+
+Not shown: that the decision at one piece is the right one beyond `inside`. A fault that the serial loop has too is seen by the hash only: a
+wrong `keep` or `flip`, a wrong sign at the back side in both copies, wrong questions behind `matters` and `effect`. Not shown either: the parallel part of `classify_cell_graph` (radial order, chains, union-find), which has no solver row;
+that equal `CanonicalPlane` keys mean one plane. Assumed: `ForBlocks` runs every block once and returns after the last one; the methods in
+`READ_ONLY` change nothing that a second thread reads (a cached plane is stored with the same values by every thread).
+
+```sh
+python3 -m unittest discover -s tools/Z3Pilot -p test_winding_decision_blocks.py -v
 ```
 
 ## Saturating floor conversions

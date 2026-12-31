@@ -255,10 +255,13 @@ namespace g3
                 int vKept;
                 ProcessResult result;
                 enforceQuadricBudget = ReduceMode == TargetModes.MaxQuadricError;
+                // (a subclass sees the reason of a refusal)
+                askMeshFirst = MeshRefusalFirst && GetType() == typeof(Reducer);
                 try {
                     result = CollapseEdge(eid, EdgeQuadrics[eid].collapse_pt, out vKept);
                 } finally {
                     enforceQuadricBudget = false;
+                    askMeshFirst = false;
                 }
                 if (result == ProcessResult.Ignored_TooFarOutside) {
                     queue_with_point_on_edge(eid);
