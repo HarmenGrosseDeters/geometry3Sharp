@@ -336,5 +336,92 @@ namespace geometry3Sharp.Tests
             // Verify pinned hash still matches original binary heap / SortedSet output
             Assert.Equal(12583241830944746744UL, SegmentHash(torus, 10, 48));
         }
+
+        static DMesh3 StretchedCurvedGrid(int nx, int ny)
+        {
+            var mesh = new DMesh3();
+            for (int j = 0; j <= ny; ++j) {
+                double v = (double)j / ny;
+                double ev = v * v * v + 0.08 * v;
+                for (int i = 0; i <= nx; ++i) {
+                    double u = (double)i / nx;
+                    double eu = u * u * u + 0.08 * u;
+                    double x = 10.0 * eu;
+                    double y = 10.0 * ev;
+                    double z = 0.8 * PortableMath.Sin(4.0 * u) * PortableMath.Cos(4.0 * v) + 0.3 * eu;
+                    mesh.AppendVertex(new Vector3d(x, y, z));
+                }
+            }
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    int a = j * (nx + 1) + i;
+                    mesh.AppendTriangle(a, a + 1, a + nx + 2);
+                    mesh.AppendTriangle(a, a + nx + 2, a + nx + 1);
+                }
+            return mesh;
+        }
+
+        static DMesh3 TwoComponentScaleContrastMesh(int nx, int ny)
+        {
+            var mesh = new DMesh3();
+            // Component B: large wavy grid (splits first into many charts so each is < n/3, then splits again)
+            for (int j = 0; j <= ny; ++j) {
+                double v = (double)j / ny;
+                for (int i = 0; i <= nx; ++i) {
+                    double u = (double)i / nx;
+                    double x = 20.0 + 10.0 * u;
+                    double y = 10.0 * v;
+                    double z = 1.6 * PortableMath.Sin(5.0 * u) * PortableMath.Cos(4.0 * v);
+                    mesh.AppendVertex(new Vector3d(x, y, z));
+                }
+            }
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    int a = j * (nx + 1) + i;
+                    mesh.AppendTriangle(a, a + 1, a + nx + 2);
+                    mesh.AppendTriangle(a, a + nx + 2, a + nx + 1);
+                }
+
+            // Component A: tiny 20x10 wavy patch at 0.3x scale (above 0.05 sliver threshold, ~11x lower area/cost)
+            // so A splits repeatedly interleaved with B's splits.
+            int baseV = mesh.VertexCount;
+            const int ax = 20, ay = 10;
+            for (int j = 0; j <= ay; ++j) {
+                double v = (double)j / ay;
+                for (int i = 0; i <= ax; ++i) {
+                    double u = (double)i / ax;
+                    double x = 0.3 * u;
+                    double y = 0.3 * v;
+                    double z = 0.3 * 0.25 * PortableMath.Sin(8.0 * u) * PortableMath.Cos(6.0 * v);
+                    mesh.AppendVertex(new Vector3d(x, y, z));
+                }
+            }
+            for (int j = 0; j < ay; ++j)
+                for (int i = 0; i < ax; ++i) {
+                    int a = baseV + j * (ax + 1) + i;
+                    mesh.AppendTriangle(a, a + 1, a + ax + 2);
+                    mesh.AppendTriangle(a, a + ax + 2, a + ax + 1);
+                }
+            return mesh;
+        }
+
+        [Fact]
+        public void IncrementalFullGrowth_StretchedCurvedGrid_FastDrainAndProxyShift()
+        {
+            // High area contrast + asymmetric curvature: exercises !hasQ fast-drain (kills m4)
+            // and proxy-only Lloyd updates where seeds stay unchanged (kills m5).
+            DMesh3 grid = StretchedCurvedGrid(101, 101); // 20,402 tris
+            int hits1 = AssertIncrementalMatchesFull(grid, 12, 32, 0.5, 1, int.MaxValue);
+            Assert.True(hits1 >= 10, $"expected >= 10 incremental grow hits on stretched curved grid, got {hits1}");
+
+            int hits2 = AssertIncrementalMatchesFull(grid, 15, 24, 1.0, 1, int.MaxValue);
+            Assert.True(hits2 > 0, $"expected incremental grow hits with compactness=1.0, got {hits2}");
+
+            // Large multi-chart wavy component + smaller wavy component (above sliver threshold):
+            // A splits repeatedly between B's splits, exercising prevOrder retention across kept charts.
+            DMesh3 twoComp = TwoComponentScaleContrastMesh(101, 101); // 20,802 tris
+            int hits3 = AssertIncrementalMatchesFull(twoComp, 10, 48, 0.5, 2, int.MaxValue);
+            Assert.True(hits3 >= 20, $"expected >= 20 incremental grow hits on two-component mesh, got {hits3}");
+        }
     }
 }

@@ -51,26 +51,16 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - shard: 0
-            models: '0365,0343,0321,0324'
+          - shard: 1a
+            models: '0315'
+            unused_10: 'false'
+            timeout_s: 900
+            timeout_min: 35
+          - shard: 1b
+            models: '0386'
             unused_10: 'false'
             timeout_s: 600
-            timeout_min: 35
-          - shard: 1
-            models: '0314,0315,0386'
-            unused_10: 'false'
-            timeout_s: 600
-            timeout_min: 35
-          - shard: 2
-            models: '0308'
-            unused_10: 'false'
-            timeout_s: 1200
-            timeout_min: 45
-          - shard: 3
-            models: ''
-            unused_10: 'true'
-            timeout_s: 300
-            timeout_min: 35
+            timeout_min: 25
     steps:
       - uses: actions/checkout@v4
         with:

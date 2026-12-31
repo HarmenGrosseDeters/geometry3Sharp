@@ -27,8 +27,8 @@ MUTANTS = [
     ),
     (
         "m4_skip_non_b_neworder",
-        "if (relEpoch[pt] == ep) continue;\n                            newOrder[newOrderCount++] = pe;",
-        "if (relEpoch[pt] == ep) continue;\n                            if (bEpoch[pt] == ep) newOrder[newOrderCount++] = pe; /* mutant: skip non-B */",
+        "++nextPrev;\n                        pt = pEntry.Tri;\n                        newOrder[newOrderCount++] = pEntry;",
+        "++nextPrev;\n                        pt = pEntry.Tri;\n                        if (bEpoch[pt] == ep) newOrder[newOrderCount++] = pEntry; /* mutant: skip non-B */",
     ),
     (
         "m5_break_exact_vec_eq",
