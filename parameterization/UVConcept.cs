@@ -8,7 +8,7 @@ public partial class UVAtlasGenerator {
     internal static string CArg = Environment.GetEnvironmentVariable("UVC_ARG");
     static bool copt(string s) { return ("," + CMode + ",").Contains("," + s + ","); }
     public static Dictionary<string, double> CT = new Dictionary<string, double>();
-    static void tick(string k, System.Diagnostics.Stopwatch w) { lock (CT) { double d; CT.TryGetValue(k, out d); CT[k] = d + w.Elapsed.TotalMilliseconds; } }
+    internal static void tick(string k, System.Diagnostics.Stopwatch w) { lock (CT) { double d; CT.TryGetValue(k, out d); CT[k] = d + w.Elapsed.TotalMilliseconds; } }
     static void cnt(string k) { lock (CT) { double d; CT.TryGetValue(k, out d); CT[k] = d + 1; } }
 
     bool runConcept(List<List<int>> comps, double totalArea) {
@@ -20,7 +20,7 @@ public partial class UVAtlasGenerator {
         if (copt("labels")) { conceptFromLabels(); if (copt("glue")) { List<FlatRegion> fl; List<InteriorWorkEdge> ie; precomputeWorkGeometry(totalArea, out cArea, out cN, out fl, out ie); markFaces(fl, totalArea); cFlatT = new bool[work.MaxTriangleID]; foreach (var f in fl) foreach (int t in f.Tris) cFlatT[t] = true; charts = glueAll(charts, totalArea); } }
         else if (copt("uv")) conceptFromUV();
         else conceptBuild(totalArea);
-        if (copt("cut2")) { int n0 = charts.Count; charts = cutLong(charts, totalArea); CT["cut2"] = charts.Count - n0; tick("cutlong", sw); }
+        if (copt("cut2")) { tick("before cut", sw); sw.Restart(); int n0 = charts.Count; charts = cutLong(charts, totalArea); CT["cut2"] = charts.Count - n0; tick("cutlong", sw); }
         tick("charts", sw); sw.Restart();
         bool ovf; string err;
         if (copt("repair")) { assemble(totalArea, false, copt("longsplit")); ovf = false; err = Status == UVAtlasStatus.Failed ? Error : null; if (copt("peel")) for (int pass = 0; pass < 6 && err == null && !ovf && FloatRoundingDefects > 0; ++pass) { cnt("peelpass"); packAndEvaluate(peel(), true, false, out ovf, out err); } }
@@ -90,16 +90,17 @@ public partial class UVAtlasGenerator {
         for (int step = 0; step < CUTN && since < (many ? 3 : 8); ++step) {
             int bi = -1; double bs = 0; for (int i = 0; i < cur.Count; ++i) { (double score, Vector2d ax, double mn, double mx) m; if (met.TryGetValue(cur[i], out m) && m.score > bs) { bs = m.score; bi = i; } }
             if (bi < 0) break; if (best0 < 0) best = best0 = quickPack(cur, !many); if (best0 <= 0) break;
-            var q = met[cur[bi]]; var parts = minCut(cur[bi], q.ax, q.mn, q.mx); if (parts != null && cur[bi].Info.WithinLimits && parts.Exists(z => !z.Info.WithinLimits)) parts = null; if (parts == null) { met[cur[bi]] = (0, q.ax, q.mn, q.mx); --step; continue; }
+            var q = met[cur[bi]]; var sq2 = System.Diagnostics.Stopwatch.StartNew(); var parts = minCut(cur[bi], q.ax, q.mn, q.mx); tick("cut: mincut", sq2); if (parts != null && cur[bi].Info.WithinLimits && parts.Exists(z => !z.Info.WithinLimits)) parts = null; if (parts == null) { met[cur[bi]] = (0, q.ax, q.mn, q.mx); --step; continue; }
             cur.RemoveAt(bi); cur.InsertRange(bi, parts); foreach (var c in parts) score(c);
             double cov = quickPack(cur, !many); if (cov > best * (1 + CUTG)) { best = cov; res = new List<Chart>(cur); since = 0; } else ++since;
         }
         if (res != input && (many ? quickPack(res) / quickPack(input) : best / best0) < CUTT) return input; // a cut costs a seam: only for much more area
         return res;
     }
-    double quickPack(List<Chart> L, bool outline = true) {
+    double quickPack(List<Chart> L, bool outline = true) { var sq0 = System.Diagnostics.Stopwatch.StartNew(); try { return quickPack0(L, outline); } finally { tick("cut: pack", sq0); cnt("cut: packs"); } }
+    double quickPack0(List<Chart> L, bool outline) {
         DMesh3 a; Vector2d[] uv; int[] x1, x2, x3; List<int[]> x4; List<ChartInfo> x5; int x6; buildAtlas(L, out a, out uv, out x1, out x2, out x3, out x4, out x5, out x6);
-        var p = new UVPacker(a) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true }; var r = p.Compute(); if (!r.Succeeded) return 0; if (!outline) return p.Coverage; var o = new UVOutlinePacker(a) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true }; o.ComputeWithBaseline(p, r, false); return Math.Max(p.Coverage, o.Coverage);
+        var p = new UVPacker(a) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true }; var sq1 = System.Diagnostics.Stopwatch.StartNew(); var r = p.Compute(); tick("cut: simple packer", sq1); if (!r.Succeeded) return 0; if (!outline) return p.Coverage; var o = new UVOutlinePacker(a) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true }; o.ComputeWithBaseline(p, r, false); return Math.Max(p.Coverage, o.Coverage);
     }
     List<Chart> minCut(Chart c, Vector2d ax, double mn, double mx) {
         DMesh3 m = c.Disc; int n = m.TriangleCount; if (n < 2 || m.MaxTriangleID != n) return null; double cos30 = Math.Cos(30 * MathUtil.Deg2Rad);
@@ -184,7 +185,7 @@ public partial class UVAtlasGenerator {
 
     // ---- flattening with holes kept: holes are filled by fans around their centroid, flattened as a disc, the fill dropped ----
     Chart flattenHoles(List<int> tris) {
-        int[] sv, st; DMesh3 sub = extract(tris, out sv, out st); string why;
+        var swX = System.Diagnostics.Stopwatch.StartNew(); int[] sv, st; DMesh3 sub = extract(tris, out sv, out st); string why; tick("e extract", swX);
         if (MeshDiscCut.IsDiscs(sub, out why)) return null;
         MeshBoundaryLoops bl; try { bl = new MeshBoundaryLoops(sub); } catch (Exception) { return null; }
         if (bl.Count < 2) return null;
@@ -193,7 +194,7 @@ public partial class UVAtlasGenerator {
         for (int i = 0; i < bl.Count; ++i) if (i != outer) { var q = bl[i].Vertices; Vector3d c = Vector3d.Zero; foreach (int v in q) c += sub.GetVertex(v); c /= q.Length; int nv = full.AppendVertex(c);
             for (int k = 0; k < q.Length; ++k) if (full.AppendTriangle(q[(k + 1) % q.Length], q[k], nv) < 0) return null; }
         if (!MeshDiscCut.IsDiscs(full, out why)) return null;
-        var r = new BoundaryFirstFlattening(full) { ScaleToSurfaceArea = true }.Compute(); if (!hasMap(r)) return null;
+        var swB = System.Diagnostics.Stopwatch.StartNew(); var r = new BoundaryFirstFlattening(full) { ScaleToSurfaceArea = true }.Compute(); tick("e bff", swB); if (!hasMap(r)) return null;
         var uv = new Vector2d[sub.MaxVertexID]; Array.Copy(r.UV, uv, uv.Length);
         var ch = new Chart { Disc = sub, ToWorkV = sv, ToWorkT = st }; ch.Info.Triangles = sub.TriangleCount;
         evaluate(ch, new ParameterizationResult { UV = uv, Distortion = ParameterizationDistortion.Compute(sub, uv) }, "bffholes");
@@ -273,10 +274,10 @@ public partial class UVAtlasGenerator {
                 var top = queue.Min; queue.Remove(top); int a = top.Item2, b = top.Item3; Chart A, B; if (!act.TryGetValue(a, out A) || !act.TryGetValue(b, out B)) continue;
                 List<int> bord = pair[(a, b)];
                 if (!A.Injective || !B.Injective || A.UV == null || B.UV == null) continue;
-                Chart M = null;
+                Chart M = null; lastRefit = 0;
                 { var s1 = System.Diagnostics.Stopwatch.StartNew(); M = rigid(A, B, bord, tol, e => phase == 1 || visible(e)); tick("rigid", s1); if (M != null) cnt("n_rigid"); }
                 if (M == null && phase == 0 && !copt("norefit") && !rejBig.Contains(lineageKey(li(a), li(b)))) {
-                    var s1 = System.Diagnostics.Stopwatch.StartNew(); M = refit(A, B, bord, len); tick("refit", s1); cnt(M != null ? "n_refit_ok" : "n_refit_no");
+                    var s1 = System.Diagnostics.Stopwatch.StartNew(); lastWhy = "ok"; M = refit(A, B, bord, len); tick("refit", s1); tick("refit t " + lastWhy, s1); cnt("refit n " + lastWhy); cnt(M != null ? "n_refit_ok" : "n_refit_no"); if (M != null) lastRefit = s1.Elapsed.TotalMilliseconds; else lastRefit = 0;
                     if (M == null) rejBig.Add(lineageKey(li(a), li(b)));
                 }
                 if (M == null) continue;
@@ -354,7 +355,8 @@ public partial class UVAtlasGenerator {
     static double BX = env("UVC_BX", .2), LG = env("UVC_LG", 1.1);
     static double boxArea(Chart c) { var p = new List<Vector2d>(); foreach (int v in c.Disc.VertexIndices()) p.Add(c.UV[v]); if (p.Count < 3) return 0; Box2d b = new ContMinBox2(p.ToArray(), 1e-10, QueryNumberType.QT_DOUBLE, false).MinBox; return 4 * b.Extent.x * b.Extent.y; }
     static double CM = env("UVC_CM", 1.05), AM = env("UVC_AM", .1), PX = env("UVC_PX", 1.5), PQ = env("UVC_PQ", 1);
-    static void why(string k, double l) { lock (CT) { double d; CT.TryGetValue("no " + k, out d); CT["no " + k] = d + l; } }
+    [ThreadStatic] static string lastWhy; static double lastRefit;
+    static void why(string k, double l) { lastWhy = k; cnt("n no " + k); if (k == "long" || k == "box") lock (CT) { double q; CT.TryGetValue("refit t shape", out q); CT["refit t shape"] = q + lastRefit; if (lastRefit > 0) { CT.TryGetValue("refit n shape", out q); CT["refit n shape"] = q + 1; } } lock (CT) { double d; CT.TryGetValue("no " + k, out d); CT["no " + k] = d + l; } }
     // the stretch (either way) that a share 1 - PQ of the piece's surface stays below; PQ = 1: the largest
     double p99(Chart M) {
         var L = new List<(double, double)>(); double A = 0; for (int i = 0; i < M.ToWorkT.Length; ++i) { double a = cArea[M.ToWorkT[i]]; if (!(a > 0)) continue; L.Add((stretch(M, i), a)); A += a; }

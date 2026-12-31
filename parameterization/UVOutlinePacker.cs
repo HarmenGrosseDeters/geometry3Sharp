@@ -243,6 +243,7 @@ namespace g3
             // Binary search directly in [lo, hi] for strictly > baseline.Coverage.
             bool unitDilation = padCellsF > 0 && padCellsF <= 1.0;
             var rowFreeX = new int[G];
+            var swS = System.Diagnostics.Stopwatch.StartNew();
             for (int it = 0; it < ScaleSearchIterations; ++it) {
                 if (hi <= sBase || hi - lo <= 0.005 * sBase)
                     break;
@@ -260,6 +261,7 @@ namespace g3
                 }
             }
 
+            UVAtlasGenerator.tick("outline: search", swS); swS.Restart();
             if (!haveBest) {
                 return UseBaseline(baseline, baseRes, "no outline layout fit above baseline scale", computeBaselineOverlap);
             }
@@ -322,6 +324,7 @@ namespace g3
                 return UseBaseline(baseline, baseRes, $"achieved padding too small: border={minBorder:F6} gap={minGap:F6} req={minReqPad:F6}", computeBaselineOverlap);
             }
 
+            UVAtlasGenerator.tick("outline: checks", swS);
             Result = new ParameterizationResult() {
                 Status = ParameterizationStatus.Success,
                 UV = outUV,

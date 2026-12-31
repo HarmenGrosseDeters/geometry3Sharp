@@ -833,8 +833,8 @@ namespace g3
             discComponents = 0;
             int[] subToWorkV, subToWorkT;
             DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
-            var cut = new MeshDiscCut(sub) { FeatureWeight = FeatureWeight };
-            if (!cut.Compute()) {
+            var swC = System.Diagnostics.Stopwatch.StartNew(); var cut = new MeshDiscCut(sub) { FeatureWeight = FeatureWeight };
+            bool cutOk = cut.Compute(); tick("e disccut", swC); if (!cutOk) {
                 error = "cutting a chart into a disc failed: " + cut.Error;
                 return null;
             }
@@ -848,7 +848,7 @@ namespace g3
                 evaluate(lc, pointLayout(disc), "point");
                 return lc;
             }
-            ParameterizationResult r = new BoundaryFirstFlattening(disc) { ScaleToSurfaceArea = true }.Compute();
+            var swB = System.Diagnostics.Stopwatch.StartNew(); ParameterizationResult r = new BoundaryFirstFlattening(disc) { ScaleToSurfaceArea = true }.Compute(); tick("e bff", swB);
             string method = "bff";
             bool mapped = hasMap(r);        // a folded BFF map is kept: the overlap test judges it
             if (!mapped) {
@@ -1232,7 +1232,7 @@ namespace g3
             c.UV = r.UV;
             c.Info.Method = method;
             c.Info.Distortion = r.Distortion;
-            UVOverlap ov = UVOverlap.Compute(c.Disc, r.UV);
+            var swE = System.Diagnostics.Stopwatch.StartNew(); UVOverlap ov = UVOverlap.Compute(c.Disc, r.UV); tick("e overlap", swE);
             // UV triangles may be degenerate only where the surface triangle is
             c.Injective = ov.OverlappingPairs == 0 && ov.InvertedTriangles == 0 && CollapsedTriangles(c.Disc, ov) == 0;
             c.Info.WithinLimits = c.Injective && r.Distortion.Triangles > 0
