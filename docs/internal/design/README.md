@@ -197,6 +197,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [BATCH_QUERIES.md](BATCH_QUERIES.md) | Parallel batch ray and point queries (`MeshBatchQueries`) |
 | [CCD.md](CCD.md) | Continuous collision detection (`ContinuousCollision`, `MeshSweepCollision`) |
 | [EXACT_CCD.md](EXACT_CCD.md) | Exact-predicate algebraic CCD and exact first time of contact (`ExactContinuousCollision`, `MeshSweepCollision.ExactCertification`) |
+| [GAME_COLLISION_PROJECTILES.md](GAME_COLLISION_PROJECTILES.md) | Proposal (2026-12-31) for the lantern-lane siege: conservative ballistic sweep, contact helper, broadphase queries, collider strategy |
 | [ACCEPTANCE_STRATEGY.md](ACCEPTANCE_STRATEGY.md) | Acceptance strategy against independent references (oracles, differential, golden masters) |
 | [METAMORPHIC_RELATIONS.md](METAMORPHIC_RELATIONS.md) | Metamorphic relations catalogue beyond `Similarity.All()` |
 | [BOX3_EXACT_FILTER.md](BOX3_EXACT_FILTER.md) | Exact line, ray and segment against box: the certified double filter, its error bounds and the exact route |
