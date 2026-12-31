@@ -277,6 +277,15 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, onlyAfter.Overlap.InvertedTriangles);
             Assert.Equal(0, onlyAfter.CollapsedTriangleCount);
             Assert.True(MeshDiscCut.IsDiscs(onlyAfter.AtlasMesh, out string why2), why2);
+
+            var usableFlat = new UVAtlasGenerator.CandidateMetrics {
+                Usable = true, IsSuccess = false, PaddingLowered = true, FloatRoundingDefects = 5
+            };
+            var unusableAfter = new UVAtlasGenerator.CandidateMetrics {
+                Usable = false, IsSuccess = false, PaddingLowered = false, FloatRoundingDefects = 0
+            };
+            Assert.Equal(0, UVAtlasGenerator.SelectCandidateIndex(in usableFlat, in unusableAfter));
+            Assert.Equal(1, UVAtlasGenerator.SelectCandidateIndex(in unusableAfter, in usableFlat));
         }
 
         [Fact]

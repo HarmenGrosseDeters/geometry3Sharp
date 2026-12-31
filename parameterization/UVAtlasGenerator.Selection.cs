@@ -45,6 +45,8 @@ namespace g3
             public List<ConeAttempt> ConeAttempts;
             public int ConeCount;
             public int ConeComponents;
+            public int ChartLimit;
+            public int RepairPasses;
             public int SlimSkipped;
             public int DistanceSplits;
             public int AheadUsed;
@@ -64,7 +66,7 @@ namespace g3
             UsedOutlinePacking = false;
             MergedChartCount = 0;
             globalUnfoldSteps = 0;
-            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = CollapsedTriangleCount = ZeroAreaInputTriangles = FloatRoundingDefects = UnfoldedChartCount = 0;
+            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = CollapsedTriangleCount = ZeroAreaInputTriangles = FloatRoundingDefects = UnfoldedChartCount = RepairPasses = 0;
             SlimSkipped = DistanceSplits = AheadUsed = 0;
             SeamLength = 0;
             Coverage = 0;
@@ -85,7 +87,7 @@ namespace g3
             double totalWorkArea, double workDiag, List<FlatRegion> flatRegions, List<InteriorWorkEdge> interiorEdges)
         {
             bool usable = !forcedFail
-                && (Status == UVAtlasStatus.Success || Status == UVAtlasStatus.DistortionLimitExceeded)
+                && (Status == UVAtlasStatus.Success || Status == UVAtlasStatus.DistortionLimitExceeded || Status == UVAtlasStatus.ChartLimitExceeded)
                 && AtlasMesh != null && UV != null && Overlap != null
                 && Overlap.OverlappingPairs == 0 && Overlap.InvertedTriangles == 0 && CollapsedTriangleCount == 0;
 
@@ -107,6 +109,8 @@ namespace g3
                 ConeAttempts = ConeAttempts,
                 ConeCount = ConeCount,
                 ConeComponents = ConeComponents,
+                ChartLimit = ChartLimit,
+                RepairPasses = RepairPasses,
                 SlimSkipped = SlimSkipped,
                 DistanceSplits = DistanceSplits,
                 AheadUsed = AheadUsed,
@@ -124,6 +128,8 @@ namespace g3
             ConeAttempts = s.ConeAttempts;
             ConeCount = s.ConeCount;
             ConeComponents = s.ConeComponents;
+            ChartLimit = s.ChartLimit;
+            RepairPasses = s.RepairPasses;
             SlimSkipped = s.SlimSkipped;
             DistanceSplits = s.DistanceSplits;
             AheadUsed = s.AheadUsed;

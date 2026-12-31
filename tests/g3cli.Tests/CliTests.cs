@@ -245,6 +245,30 @@ namespace g3cli.Tests
             Assert.Equal("success", S(r["atlas_status"]));
             Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("inconsistently wound interior edge"));
 
+            // leftover stored-float rounding defects: succeeds with a warning naming the defect count
+            // (PureOverlapNotch at padding 0.06 retains 3 defects because repairing drops coverage below 95%.)
+            double y0 = 0.4224079261638261, slope = -0.05039427845058696, xMid = 0.3347791351539917, gap = 1.581208403879458E-10;
+            var notch = new g3.DMesh3();
+            int n0 = notch.AppendVertex(new g3.Vector3d(0, 0, 0));
+            int n1 = notch.AppendVertex(new g3.Vector3d(1, 0, 0));
+            int n2 = notch.AppendVertex(new g3.Vector3d(1, y0 + slope * 0.8, 0));
+            int n3 = notch.AppendVertex(new g3.Vector3d(0.2, y0, 0));
+            int n4 = notch.AppendVertex(new g3.Vector3d(xMid, y0 + slope * (xMid - 0.2) + gap, 0));
+            int n5 = notch.AppendVertex(new g3.Vector3d(1, y0 + slope * 0.8 + 0.05, 0));
+            int n6 = notch.AppendVertex(new g3.Vector3d(1, 1, 0));
+            int n7 = notch.AppendVertex(new g3.Vector3d(0, 1, 0));
+            notch.AppendTriangle(n0, n1, n3); notch.AppendTriangle(n1, n2, n3);
+            notch.AppendTriangle(n0, n3, n7); notch.AppendTriangle(n3, n4, n7);
+            notch.AppendTriangle(n4, n5, n6); notch.AppendTriangle(n4, n6, n7);
+            string notchPath = m.Path_("notch_frd.g3mesh");
+            g3.StandardMeshWriter.WriteMesh(notchPath, notch, g3.WriteOptions.Defaults);
+            (exit, r) = Run("uv", notchPath, m.Path_("notch_frd_atlas.g3mesh"), "--method", "charts", "--padding", "0.06");
+            AssertOk(exit, r);
+            Assert.Equal("success", S(r["atlas_status"]));
+            int frd = I(r["float_rounding_defects"]);
+            Assert.True(frd > 0, "expected leftover float rounding defects");
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("rounding defect") && S(w).Contains(frd.ToString()));
+
             (exit, r) = Run("uv", m.Cube, m.Path_("a.obj"), "--max_charts", "0");
             AssertError(exit, r, "invalid_arguments", 2);
             (exit, r) = Run("uv", m.Cube, m.Path_("a.obj"), "--padding", "0.5");

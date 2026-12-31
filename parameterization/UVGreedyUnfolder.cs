@@ -116,6 +116,7 @@ namespace g3
             readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>(256, EdgeKeyComparer.Instance);
             readonly List<long> touched = new List<long>(256);
             readonly List<int> large = new List<int>(64);
+            int maxLargeTris = MaxLargeTrisPerChart;
             int curStamp = 1;
 
             struct Entry
@@ -187,7 +188,7 @@ namespace g3
                 return false;
             }
 
-            public void Reset(double h)
+            public void Reset(double h, int maxLargeTrisPerChart)
             {
                 for (int i = 0; i < touched.Count; ++i)
                     cells[touched[i]].Clear();
@@ -198,6 +199,7 @@ namespace g3
                 invH = 1.0 / cellH;
                 slitEps = 1e-6 * cellH;
                 slitEpsSq = slitEps * slitEps;
+                maxLargeTris = maxLargeTrisPerChart;
                 curStamp = 1;
             }
 
@@ -218,7 +220,7 @@ namespace g3
 
                 int x0 = Cell(minX), x1 = Cell(maxX), y0 = Cell(minY), y1 = Cell(maxY);
                 long span = (long)(x1 - x0 + 1) * (y1 - y0 + 1);
-                if (span > MaxGridCellsPerTri && large.Count >= MaxLargeTrisPerChart) {
+                if (span > MaxGridCellsPerTri && large.Count >= maxLargeTris) {
                     tests++;
                     return true;
                 }
@@ -433,7 +435,9 @@ namespace g3
         /// Greedily unfolds the given work-mesh triangles into overlap-free, flip-free topological disc charts.
         /// Deterministic and step-limited via globalSteps.
         /// </summary>
-        public static List<UnfoldedChart> Unfold(DMesh3 work, IList<int> regionTris, double maxConformalDistortion, ref long globalSteps)
+        public static List<UnfoldedChart> Unfold(DMesh3 work, IList<int> regionTris, double maxConformalDistortion, ref long globalSteps,
+            int maxTrisPerChart = MaxTrisPerChart, int maxStepsPerChart = MaxStepsPerChart,
+            long maxGlobalSteps = MaxGlobalSteps, int maxLargeTrisPerChart = MaxLargeTrisPerChart)
         {
             var result = new List<UnfoldedChart>();
             if (regionTris.Count == 0)
@@ -510,7 +514,7 @@ namespace g3
                     result.Add(BuildSingleTriChart(work, seedWt, Vector2d.Zero, Vector2d.Zero, Vector2d.Zero, true));
                     continue;
                 }
-                if (globalSteps >= MaxGlobalSteps) {
+                if (globalSteps >= maxGlobalSteps) {
                     assigned[seedLi] = true;
                     result.Add(BuildSingleTriChart(work, seedWt, su0, su1, su2, false));
                     continue;
@@ -525,7 +529,7 @@ namespace g3
                 chartTris.Clear();
                 chartEdges.Clear();
                 pq.Clear();
-                grid.Reset(2.0 * seedEdgeSafe);
+                grid.Reset(2.0 * seedEdgeSafe, maxLargeTrisPerChart);
 
                 int lv0 = localOfV[sf.a], lv1 = localOfV[sf.b], lv2 = localOfV[sf.c];
                 vStamp[lv0] = curStamp; vUV[lv0] = su0; chartVerts.Add(lv0);
@@ -571,7 +575,7 @@ namespace g3
                 enqueueNeighbors(seedWt, seedLi);
 
                 int chartSteps = 0;
-                while (pq.Count > 0 && chartTris.Count < MaxTrisPerChart && chartSteps < MaxStepsPerChart && globalSteps < MaxGlobalSteps) {
+                while (pq.Count > 0 && chartTris.Count < maxTrisPerChart && chartSteps < maxStepsPerChart && globalSteps < maxGlobalSteps) {
                     CandVal cv = pq.Pop();
                     chartSteps++;
                     globalSteps++;
@@ -579,7 +583,9 @@ namespace g3
                     if (assigned[nbLi]) continue;
 
                     int la = localOfV[cv.VA], lb = localOfV[cv.VB], lc = localOfV[cv.VC];
-                    // Edge la -> lb must still be on the single circular boundary loop.
+                    // Defensive disc invariants: edge la -> lb must still lie on the single circular boundary loop,
+                    // and closing an ear requires bLen >= 4 and no duplicate interior edge (also backed by Orient2d
+                    // and exact TriGrid.OverlapsAny below).
                     if (bNext[la] != lb) continue;
 
                     Vector2d ua = vUV[la], ub = vUV[lb], uc;
