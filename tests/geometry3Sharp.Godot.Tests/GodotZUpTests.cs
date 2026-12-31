@@ -306,6 +306,46 @@ namespace geometry3Sharp.Godot.Tests
         }
 
         [Fact]
+        public void ZUpImport_WeldedMixedNormals_LateFillAndFallbackBothRotateToG3ZUp()
+        {
+            // s0 has no normals and creates the shared vertices (1,0,0) and (0,0,-1) via the welded new-vertex fallback.
+            // s1 shares those two vertices (with opposite shared-edge orientation so the welded mesh is manifold) and
+            // supplies normals (0,1,0), exercising the welded late-fill branch for existing vertices.
+            // s2 has its own disjoint vertices with no normals, exercising the welded fallback independently of late fill.
+            var s0 = new GodotSurfaceData(
+                new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 0, -1) },
+                new[] { 0, 2, 1 },
+                faceGroupId: 1,
+                normals: null);
+            var s1 = new GodotSurfaceData(
+                new[] { new Vector3(1, 0, 0), new Vector3(1, 0, -1), new Vector3(0, 0, -1) },
+                new[] { 0, 2, 1 },
+                faceGroupId: 2,
+                normals: new[] { new Vector3(0, 1, 0), new Vector3(0, 1, 0), new Vector3(0, 1, 0) });
+            var s2 = new GodotSurfaceData(
+                new[] { new Vector3(5, 0, 0), new Vector3(6, 0, 0), new Vector3(5, 0, -1) },
+                new[] { 0, 2, 1 },
+                faceGroupId: 3,
+                normals: null);
+
+            DMesh3 m = new GodotMeshData(new[] { s0, s1, s2 }).ToDMesh3(new GodotMeshImportOptions
+            {
+                ZUpMesh = true,
+                WeldVertices = true,
+                WeldTolerance = 1e-6
+            });
+
+            Assert.Equal(3, m.TriangleCount);
+            Assert.Equal(7, m.VertexCount);
+            Assert.True(m.HasVertexNormals);
+            foreach (int vid in m.VertexIndices())
+            {
+                Vector3f n = m.GetVertexNormal(vid);
+                AssertVec3Near(new Vector3(0, 0, 1), new Vector3(n.x, n.y, n.z), 1e-6f);
+            }
+        }
+
+        [Fact]
         public void ZUpNormals_StoredAndComputed_BothConvertIdentically()
         {
             DMesh3 stored = MakeBaselineBox(LargeAsymmetricOffset, withNormals: true);
