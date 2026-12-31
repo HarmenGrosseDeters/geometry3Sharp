@@ -192,6 +192,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 |---|---|
 | [DETERMINISM_PROOF.md](DETERMINISM_PROOF.md) | **Gate-file:** Determinism proof methodology and stage-0 scope ledger |
 | [DETERMINISM.md](DETERMINISM.md) | Cross-runtime (`net48` vs. `net10.0`) bit-for-bit determinism causes & fixes |
+| [GAME_DETERMINISTIC_ASSETS.md](GAME_DETERMINISTIC_ASSETS.md) | Proposal (2026-12-31) for the lantern-lane siege: canonical mesh content hash, world hash per subsystem, versioned bakes, output-change notices |
 | [DMATH.md](DMATH.md) | Portable `CoreMath` / `DMath` for intrinsic and geodesic operations |
 | [COREMATH_ATAN2_TINY_RATIO.md](COREMATH_ATAN2_TINY_RATIO.md) | Correct-rounding proof and tightness counterexamples for `CoreMath.Atan2` tiny-ratio fast exit (`x > 0`, `|y / x| <= 2^-53`, `#2371`) |
 | [BATCH_QUERIES.md](BATCH_QUERIES.md) | Parallel batch ray and point queries (`MeshBatchQueries`) |
