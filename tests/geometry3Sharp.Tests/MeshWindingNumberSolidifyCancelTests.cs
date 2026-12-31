@@ -81,5 +81,71 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Compute());
             Assert.Equal("", Invariance.Difference(first, op.Result));
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CancelInsideDualContouringGenerateUniform_ReturnsFalseWithoutResult(bool oneShot)
+        {
+            var sphere = new ImplicitSphere3d { Origin = Vector3d.Zero, Radius = 0.6 };
+            var dc = new DualContouring {
+                Implicit = sphere,
+                IsoValue = 0,
+                InsideIsLess = true,
+                Bounds = new AxisAlignedBox3d(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1)),
+                CellSize = 0.08,
+                Simplify = false,
+                ParallelCompute = true
+            };
+            dc.FindCrossings();
+            int baselinePolls = 0;
+            dc.CancelF = () => { System.Threading.Interlocked.Increment(ref baselinePolls); return false; };
+            dc.Generate();
+            Assert.NotNull(dc.Mesh);
+            Assert.True(baselinePolls > 20, "expected many polls inside generate_uniform, got " + baselinePolls);
+
+            int target = Math.Max(2, baselinePolls / 2);
+            int polls = 0;
+            int fired = 0;
+            dc.FindCrossings();
+            dc.CancelF = () => {
+                int p = System.Threading.Interlocked.Increment(ref polls);
+                if (p < target) return false;
+                if (oneShot && System.Threading.Interlocked.Exchange(ref fired, 1) != 0) return false;
+                System.Threading.Interlocked.Exchange(ref fired, 1);
+                return true;
+            };
+            dc.Generate();
+            Assert.Equal(1, fired);
+            Assert.Null(dc.Mesh);
+            Assert.False(dc.SelfIntersectionFree);
+
+            var opBase = new MeshWindingNumberSolidify(Slab(0.5)) { GridResolution = 24, CleanupResult = true, ReduceTolerance = 0.1 };
+            int opBasePolls = 0;
+            opBase.CancelF = () => {
+                if (!opBase.PhaseMilliseconds.ContainsKey("contour"))
+                    System.Threading.Interlocked.Increment(ref opBasePolls);
+                return false;
+            };
+            Assert.True(opBase.Compute());
+            Assert.True(opBasePolls > 20, "expected many polls inside DualContouring via Solidify, got " + opBasePolls);
+
+            var op = new MeshWindingNumberSolidify(Slab(0.5)) { GridResolution = 24, CleanupResult = true, ReduceTolerance = 0.1 };
+            int opPolls = 0;
+            int opTarget = Math.Max(2, opBasePolls / 2);
+            int opFired = 0;
+            op.CancelF = () => {
+                if (op.PhaseMilliseconds.ContainsKey("contour")) return false;
+                if (System.Threading.Interlocked.Increment(ref opPolls) < opTarget) return false;
+                if (oneShot && System.Threading.Interlocked.Exchange(ref opFired, 1) != 0) return false;
+                System.Threading.Interlocked.Exchange(ref opFired, 1);
+                return true;
+            };
+            Assert.False(op.Compute());
+            Assert.Equal(1, opFired);
+            Assert.Null(op.Result);
+            Assert.Equal("cancelled", op.ResultReason);
+            Assert.False(op.PhaseMilliseconds.ContainsKey("cleanup"));
+        }
     }
 }

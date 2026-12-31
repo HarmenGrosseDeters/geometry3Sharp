@@ -1186,5 +1186,1105 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, bTight.UncertainTexelCount);
             Assert.Equal(0, bTight.UnmatchedTexelCount);
         }
+
+        static void AppendLayerQuad(DMesh3 m, double z, bool otherDiag, double scale = 1.0, double uMin = 0.0, double uMax = 1.0, double vMin = 0.0, double vMax = 1.0, bool flip = false)
+        {
+            var pts = new[] {
+                (0.0, 0.0, uMin, vMin),
+                (1.0, 0.0, uMax, vMin),
+                (1.0, 1.0, uMax, vMax),
+                (0.0, 1.0, uMin, vMax)
+            };
+            int[] v = new int[4];
+            for (int i = 0; i < 4; ++i)
+            {
+                v[i] = m.AppendVertex(new NewVertexInfo(new Vector3d(pts[i].Item1 * scale, pts[i].Item2 * scale, z * scale))
+                {
+                    bHaveUV = true,
+                    uv = new Vector2f((float)pts[i].Item3, (float)pts[i].Item4)
+                });
+            }
+            if (!otherDiag)
+            {
+                if (!flip) { m.AppendTriangle(v[0], v[1], v[2]); m.AppendTriangle(v[0], v[2], v[3]); }
+                else { m.AppendTriangle(v[0], v[2], v[1]); m.AppendTriangle(v[0], v[3], v[2]); }
+            }
+            else
+            {
+                if (!flip) { m.AppendTriangle(v[0], v[1], v[3]); m.AppendTriangle(v[1], v[2], v[3]); }
+                else { m.AppendTriangle(v[0], v[3], v[1]); m.AppendTriangle(v[1], v[3], v[2]); }
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_GapsAndOrder()
+        {
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+
+            // Exact #4733 procedural case: gaps 0, 0.001, 0.01 (both layer orders).
+            // matchScale = sqrt(0.5) = 0.7071; EffectiveCertainMatchDistance = 0.0007071; layerDist = 0.01061.
+            // So gap=0 is coplanar (uncertain), and gap=0.001/0.01 resolve to blue (outer) and stay uncertain (> 0.0007071).
+            foreach (double gap in new[] { 0.0, 0.001, 0.01 })
+            {
+                foreach (bool blueFirst in new[] { false, true })
+                {
+                    var hi = new DMesh3(MeshComponents.VertexUVs);
+                    var ids = new List<int>();
+                    if (blueFirst)
+                    {
+                        AppendLayerQuad(hi, gap, otherDiag: true); ids.Add(1); ids.Add(1);
+                        AppendLayerQuad(hi, 0.0, otherDiag: false); ids.Add(0); ids.Add(0);
+                    }
+                    else
+                    {
+                        AppendLayerQuad(hi, 0.0, otherDiag: false); ids.Add(0); ids.Add(0);
+                        AppendLayerQuad(hi, gap, otherDiag: true); ids.Add(1); ids.Add(1);
+                    }
+                    var lo = new DMesh3(MeshComponents.VertexUVs);
+                    AppendLayerQuad(lo, 0.0, otherDiag: false);
+
+                    var b = new MeshAttributeBaker(hi, lo)
+                    {
+                        Channels = BakeChannels.BaseColor,
+                        Width = 64, Height = 64, DilationPixels = 0,
+                        SourceMaterials = mats,
+                        HighPolyTriangleMaterialIds = ids.ToArray(),
+                        Parallel = false
+                    };
+                    Assert.True(b.Compute(), b.Error);
+                    Assert.Equal(0, b.CoveredTexelCount);
+                    Assert.Equal(4096, b.UncertainTexelCount);
+                    Assert.Equal(0, b.UnmatchedTexelCount);
+                    if (gap > 0.0)
+                    {
+                        for (int i = 0; i < 4096; ++i)
+                        {
+                            Assert.True(b.BaseColor[4 * i + 2] > 0.9f, $"gap={gap} blueFirst={blueFirst} px={i}: expected blue outer layer");
+                            Assert.True(b.BaseColor[4 * i] < 0.1f, $"gap={gap} blueFirst={blueFirst} px={i}: expected non-red outer layer");
+                        }
+                    }
+
+                    // Reuse with Parallel = true must be bit-identical.
+                    var ser = (float[])b.BaseColor.Clone();
+                    var serUnc = (bool[])b.UncertainMask.Clone();
+                    b.Parallel = true;
+                    Assert.True(b.Compute(), b.Error);
+                    Assert.Equal(ser, b.BaseColor);
+                    Assert.Equal(serUnc, b.UncertainMask);
+                }
+            }
+
+            // gap = 0.0005 (inside EffectiveCertainMatchDistance = 0.0007071): outer blue still wins,
+            // and because it differs from the closest red hit it is marked uncertain (changes pre-registered #4733 rule).
+            foreach (bool blueFirst in new[] { false, true })
+            {
+                var hi = new DMesh3(MeshComponents.VertexUVs);
+                var ids = new List<int>();
+                if (blueFirst)
+                {
+                    AppendLayerQuad(hi, 0.0005, otherDiag: true); ids.Add(1); ids.Add(1);
+                    AppendLayerQuad(hi, 0.0, otherDiag: false); ids.Add(0); ids.Add(0);
+                }
+                else
+                {
+                    AppendLayerQuad(hi, 0.0, otherDiag: false); ids.Add(0); ids.Add(0);
+                    AppendLayerQuad(hi, 0.0005, otherDiag: true); ids.Add(1); ids.Add(1);
+                }
+                var lo = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(lo, 0.0, otherDiag: false);
+
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 32, Height = 32, DilationPixels = 0,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = ids.ToArray()
+                };
+                Assert.True(b.Compute(), b.Error);
+                Assert.Equal(0, b.CoveredTexelCount);
+                Assert.Equal(1024, b.UncertainTexelCount);
+                for (int i = 0; i < 1024; ++i)
+                    Assert.True(b.BaseColor[4 * i + 2] > 0.9f && b.BaseColor[4 * i] < 0.1f);
+            }
+
+            // Scale invariance across 2^k scales (0.125 and 8.0) on gap = 0.0005.
+            float[] refColor = null;
+            bool[] refUnc = null;
+            foreach (double sc in new[] { 0.125, 1.0, 8.0 })
+            {
+                var hi = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(hi, 0.0, otherDiag: false, scale: sc);
+                AppendLayerQuad(hi, 0.0005, otherDiag: true, scale: sc);
+                var lo = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(lo, 0.0, otherDiag: false, scale: sc);
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 16, Height = 16, DilationPixels = 0,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+                };
+                Assert.True(b.Compute(), b.Error);
+                if (refColor == null) { refColor = b.BaseColor; refUnc = b.UncertainMask; }
+                else { Assert.Equal(refColor, b.BaseColor); Assert.Equal(refUnc, b.UncertainMask); }
+            }
+
+            // gap = 0.05 (beyond layerDist = 0.01061): distant layer is outside search distance; red stays certain.
+            {
+                var hi = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(hi, 0.0, otherDiag: false);
+                AppendLayerQuad(hi, 0.05, otherDiag: true);
+                var lo = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(lo, 0.0, otherDiag: false);
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 16, Height = 16, DilationPixels = 0,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+                };
+                Assert.True(b.Compute(), b.Error);
+                Assert.Equal(256, b.CoveredTexelCount);
+                Assert.Equal(0, b.UncertainTexelCount);
+                for (int i = 0; i < 256; ++i)
+                    Assert.True(b.BaseColor[4 * i] > 0.9f && b.BaseColor[4 * i + 2] < 0.1f);
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_SameColour_NoWarning()
+        {
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) }
+            };
+            foreach (double gap in new[] { 0.0, 0.001 })
+            {
+                var hi = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(hi, 0.0, otherDiag: false);
+                AppendLayerQuad(hi, gap, otherDiag: true);
+                var lo = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(lo, 0.0, otherDiag: false);
+
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 64, Height = 64, DilationPixels = 0,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+                };
+                Assert.True(b.Compute(), b.Error);
+                Assert.Equal(4096, b.CoveredTexelCount);
+                Assert.Equal(0, b.UncertainTexelCount);
+                Assert.Equal(0, b.UnmatchedTexelCount);
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_SingleSurfaceColourBoundary_NoNewUncertain()
+        {
+            // One flat unit square split along x = y: triangle 0 is red, triangle 1 is blue.
+            // At 64x64, all 64 diagonal texels sit directly on the shared edge.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 64, Height = 64, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = new[] { 0, 1 }
+            };
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(4096, b.CoveredTexelCount);
+            Assert.Equal(0, b.UncertainTexelCount);
+            Assert.Equal(0, b.UnmatchedTexelCount);
+
+            // Check deep interior of both halves.
+            int redIdx = 8 * 64 + 50;
+            int blueIdx = 50 * 64 + 8;
+            Assert.True(b.BaseColor[4 * redIdx] > 0.9f && b.BaseColor[4 * redIdx + 2] < 0.1f);
+            Assert.True(b.BaseColor[4 * blueIdx + 2] > 0.9f && b.BaseColor[4 * blueIdx] < 0.1f);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_ThinWallOppositeSides_AndSeparateSlats()
+        {
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+
+            // Part 1: thin wall with opposite-facing red (+Z) and blue (-Z) sides.
+            {
+                var hi = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(hi, 0.001, otherDiag: false, flip: false);
+                AppendLayerQuad(hi, -0.001, otherDiag: true, flip: true);
+                var lo = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(lo, 0.001, otherDiag: false, uMin: 0.0, uMax: 0.45, vMin: 0.0, vMax: 1.0, flip: false);
+                AppendLayerQuad(lo, -0.001, otherDiag: true, uMin: 0.55, uMax: 1.0, vMin: 0.0, vMax: 1.0, flip: true);
+
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 64, Height = 32, DilationPixels = 0,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+                };
+                Assert.True(b.Compute(), b.Error);
+                Assert.Equal(0, b.UncertainTexelCount);
+                Assert.Equal(0, b.UnmatchedTexelCount);
+                int frontIdx = 16 * 64 + 14;
+                int backIdx = 16 * 64 + 50;
+                Assert.True(b.BaseColor[4 * frontIdx] > 0.9f && b.BaseColor[4 * frontIdx + 2] < 0.1f);
+                Assert.True(b.BaseColor[4 * backIdx + 2] > 0.9f && b.BaseColor[4 * backIdx] < 0.1f);
+            }
+
+            // Part 2: two separate closed slats separated by an air gap (0.004):
+            // red slat [-0.002, 0.000], blue slat [0.004, 0.006] (its -Z bottom face lies strictly between 0 and 0.006).
+            {
+                var hi = new DMesh3(MeshComponents.VertexUVs);
+                var ids = new List<int>();
+                static void AddBox(DMesh3 dst, List<int> triIds, double z0, double z1, int matId)
+                {
+                    var box = new TrivialBox3Generator
+                    {
+                        Box = new Box3d(new Vector3d(0.5, 0.5, 0.5 * (z0 + z1)), new Vector3d(0.5, 0.5, 0.5 * (z1 - z0)))
+                    }.Generate().MakeDMesh();
+                    var map = new Dictionary<int, int>();
+                    foreach (int vid in box.VertexIndices())
+                    {
+                        Vector3d p = box.GetVertex(vid);
+                        map[vid] = dst.AppendVertex(new NewVertexInfo(p) { bHaveUV = true, uv = new Vector2f((float)p.x, (float)p.y) });
+                    }
+                    foreach (int tid in box.TriangleIndices())
+                    {
+                        Index3i tr = box.GetTriangle(tid);
+                        dst.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]);
+                        triIds.Add(matId);
+                    }
+                }
+                AddBox(hi, ids, -0.002, 0.0, 0);
+                AddBox(hi, ids, 0.004, 0.006, 1);
+
+                var lo = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(lo, 0.0, otherDiag: false);
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 32, Height = 32, DilationPixels = 0,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = ids.ToArray()
+                };
+                Assert.True(b.Compute(), b.Error);
+                Assert.Equal(1024, b.CoveredTexelCount);
+                Assert.Equal(0, b.UncertainTexelCount);
+                int center = 16 * 32 + 16;
+                Assert.True(b.BaseColor[4 * center] > 0.9f && b.BaseColor[4 * center + 2] < 0.1f,
+                    $"Expected red slat to stay protected by blue slat's back face, got ({b.BaseColor[4 * center]:F2},{b.BaseColor[4 * center + 1]:F2},{b.BaseColor[4 * center + 2]:F2})");
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingLayers_AlphaBlendAndMask()
+        {
+            // Case 1: semi-transparent Blend blue layer at z = 0.0004 over opaque red at z = 0 -> uncertain.
+            {
+                var hi = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(hi, 0.0, otherDiag: false);
+                AppendLayerQuad(hi, 0.0004, otherDiag: true);
+                var lo = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(lo, 0.0, otherDiag: false);
+                var mats = new[]
+                {
+                    new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 0.5f), AlphaMode = PbrAlphaMode.Blend }
+                };
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 32, Height = 32, DilationPixels = 0,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+                };
+                Assert.True(b.Compute(), b.Error);
+                Assert.Equal(0, b.CoveredTexelCount);
+                Assert.Equal(1024, b.UncertainTexelCount);
+                Assert.Equal(0, b.UnmatchedTexelCount);
+            }
+
+            // Case 2: cutout Mask blue layer with alpha = 0 (below cutoff 0.5) over opaque red -> ignored, red stays certain.
+            {
+                var hi = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(hi, 0.0, otherDiag: false);
+                AppendLayerQuad(hi, 0.0004, otherDiag: true);
+                var lo = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(lo, 0.0, otherDiag: false);
+                var mats = new[]
+                {
+                    new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 0.0f), AlphaMode = PbrAlphaMode.Mask, AlphaCutoff = 0.5f }
+                };
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 32, Height = 32, DilationPixels = 0,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+                };
+                Assert.True(b.Compute(), b.Error);
+                Assert.Equal(1024, b.CoveredTexelCount);
+                Assert.Equal(0, b.UncertainTexelCount);
+                Assert.True(b.BaseColor[4 * (16 * 32 + 16)] > 0.9f && b.BaseColor[4 * (16 * 32 + 16) + 2] < 0.1f);
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_BothLayersPresentInLow_KeepsEachLayerCertain()
+        {
+            // Both opaque red (z = 0) and blue (z = 0.003) exist in BOTH source and lowWork.
+            // Each low layer must keep its own source colour and stay certain without stealing the other layer.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            AppendLayerQuad(hi, 0.003, otherDiag: true);
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false, uMin: 0.0, uMax: 0.45, vMin: 0.0, vMax: 1.0);
+            AppendLayerQuad(lo, 0.003, otherDiag: true, uMin: 0.55, uMax: 1.0, vMin: 0.0, vMax: 1.0);
+
+            foreach (var upperAlphaMode in new[] { PbrAlphaMode.Opaque, PbrAlphaMode.Blend })
+            {
+                float upperAlpha = upperAlphaMode == PbrAlphaMode.Blend ? 0.5f : 1.0f;
+                var mats = new[]
+                {
+                    new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, upperAlpha), AlphaMode = upperAlphaMode }
+                };
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 64, Height = 32, DilationPixels = 0,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+                };
+                Assert.True(b.Compute(), b.Error);
+                Assert.Equal(0, b.UncertainTexelCount);
+                Assert.Equal(0, b.UnmatchedTexelCount);
+                int lowIdx = 16 * 64 + 14;
+                int upIdx = 16 * 64 + 50;
+                Assert.True(b.CoverageMask[lowIdx]);
+                Assert.True(b.CoverageMask[upIdx]);
+                Assert.True(b.BaseColor[4 * lowIdx] > 0.9f && b.BaseColor[4 * lowIdx + 2] < 0.1f,
+                    $"alphaMode={upperAlphaMode}: expected lower quad red, got ({b.BaseColor[4 * lowIdx]:F2},{b.BaseColor[4 * lowIdx + 1]:F2},{b.BaseColor[4 * lowIdx + 2]:F2})");
+                Assert.True(b.BaseColor[4 * upIdx + 2] > 0.9f && b.BaseColor[4 * upIdx] < 0.1f,
+                    $"alphaMode={upperAlphaMode}: expected upper quad blue, got ({b.BaseColor[4 * upIdx]:F2},{b.BaseColor[4 * upIdx + 1]:F2},{b.BaseColor[4 * upIdx + 2]:F2})");
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_TiltedFace_NeverCertainWrong()
+        {
+            // Review #1: red unit plane at z = 0, blue face leaning up from z = 0.0005
+            // with normal 60 degrees from +Z (dot = 0.5 >= 0.25), height = 0.012.
+            // Any texel where the tilted blue face wins over the closest red plane must be marked uncertain.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            double y0 = 0.5009;
+            double dy = 0.012 / Math.Sqrt(3.0);
+            double dz = 0.012;
+            int a = hi.AppendVertex(new NewVertexInfo(new Vector3d(0.0, y0, 0.0005)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+            int b = hi.AppendVertex(new NewVertexInfo(new Vector3d(1.0, y0, 0.0005)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+            int c = hi.AppendVertex(new NewVertexInfo(new Vector3d(1.0, y0 + dy, 0.0005 + dz)) { bHaveUV = true, uv = new Vector2f(1, 1) });
+            int d = hi.AppendVertex(new NewVertexInfo(new Vector3d(0.0, y0 + dy, 0.0005 + dz)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+            hi.AppendTriangle(a, b, c);
+            hi.AppendTriangle(a, c, d);
+            // Sanity: tilted face normal has dot ~0.5 with +Z.
+            Vector3d tn = (hi.GetVertex(b) - hi.GetVertex(a)).Cross(hi.GetVertex(c) - hi.GetVertex(a)).Normalized;
+            Assert.InRange(tn.Dot(Vector3d.AxisZ), 0.49, 0.51);
+
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 512, Height = 512, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            int blueCertain = 0;
+            int blueUncertain = 0;
+            for (int i = 0; i < 512 * 512; ++i)
+            {
+                bool isBlue = baker.BaseColor[4 * i + 2] > 0.5f && baker.BaseColor[4 * i] < 0.5f;
+                if (isBlue)
+                {
+                    if (baker.CoverageMask[i]) blueCertain++;
+                    if (baker.UncertainMask[i]) blueUncertain++;
+                }
+            }
+            Assert.True(blueUncertain > 0, "Expected tilted blue face at dot=0.5 to be seen and marked uncertain (also kills 0.9 grazing threshold).");
+            Assert.Equal(0, blueCertain);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_InsideOut_NeverCertainWrong()
+        {
+            // Review #2: two layers (red at z = 0, blue at z = 0.001 / 0.005), all windings reversed (-Z normals),
+            // low mesh = outer layer (blue), MaxRayDistance = 0.05. Must never mark red (hidden layer) certain.
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            foreach (double gap in new[] { 0.001, 0.005 })
+            {
+                var hi = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(hi, 0.0, otherDiag: false, flip: true);
+                AppendLayerQuad(hi, gap, otherDiag: true, flip: true);
+                var lo = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(lo, gap, otherDiag: true, flip: true);
+
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 32, Height = 32, DilationPixels = 0,
+                    MaxRayDistance = 0.05,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+                };
+                Assert.True(b.Compute(), b.Error);
+                int wrongCertain = 0;
+                for (int i = 0; i < 1024; ++i)
+                    if (b.CoverageMask[i] && b.BaseColor[4 * i] > 0.5f && b.BaseColor[4 * i + 2] < 0.5f)
+                        wrongCertain++;
+                Assert.Equal(0, wrongCertain);
+                Assert.Equal(1024, b.UncertainTexelCount);
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_InvisibleClosestHit_MarkedUncertain()
+        {
+            // Review #3: red opaque base, blue Mask/Blend layer with alpha = 0.
+            // Both coplanar (gap = 0, invisible layer appended second) and deterministic closest (lo and invisible layer at z = 0.0002, red at z = 0).
+            foreach (var mode in new[] { PbrAlphaMode.Mask, PbrAlphaMode.Blend })
+            {
+                foreach (double invZ in new[] { 0.0, 0.0002 })
+                {
+                    var hi = new DMesh3(MeshComponents.VertexUVs);
+                    AppendLayerQuad(hi, 0.0, otherDiag: false);
+                    AppendLayerQuad(hi, invZ, otherDiag: true);
+                    var lo = new DMesh3(MeshComponents.VertexUVs);
+                    AppendLayerQuad(lo, invZ, otherDiag: invZ > 0.0);
+
+                    var mats = new[]
+                    {
+                        new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                        new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 0.0f), AlphaMode = mode, AlphaCutoff = 0.5f }
+                    };
+                    var b = new MeshAttributeBaker(hi, lo)
+                    {
+                        Channels = BakeChannels.BaseColor,
+                        Width = 32, Height = 32, DilationPixels = 0,
+                        SourceMaterials = mats,
+                        HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+                    };
+                    Assert.True(b.Compute(), b.Error);
+                    if (invZ > 0.0)
+                        Assert.Equal(1024, b.UncertainTexelCount);
+                    else
+                        Assert.True(b.UncertainTexelCount > 0, $"mode={mode} invZ={invZ}: expected invisible closest hit to flag texels uncertain");
+                    int invCertain = 0;
+                    for (int i = 0; i < 1024; ++i)
+                        if (b.CoverageMask[i] && b.BaseColor[4 * i + 2] > 0.5f && b.BaseColor[4 * i] < 0.5f)
+                            invCertain++;
+                    Assert.Equal(0, invCertain);
+                }
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_SingleTexturedMaterial()
+        {
+            // Mutant: skipping overlap check when SourceMaterials.Count == 1 even if textured.
+            var tex = new BakeTexture(2, 1, new byte[] { 255, 0, 0, 255, 0, 0, 255, 255 }, TextureWrapMode.ClampToEdge, TextureWrapMode.ClampToEdge, isSrgb: true);
+            var mats = new[] { new BakeMaterial { BaseColorTexture = tex } };
+
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false, uMin: 0.0, uMax: 0.25);   // samples pure red pixel 0
+            AppendLayerQuad(hi, 0.001, otherDiag: true, uMin: 0.75, uMax: 1.0);  // samples pure blue pixel 1
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = mats
+            };
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(0, b.CoveredTexelCount);
+            Assert.Equal(1024, b.UncertainTexelCount);
+            for (int i = 0; i < 1024; ++i)
+                Assert.True(b.BaseColor[4 * i + 2] > 0.9f && b.BaseColor[4 * i] < 0.1f);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_BlendAlphaZeroSkipped()
+        {
+            // Mutant: removing Blend alpha <= 0.01 invisible skip.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            AppendLayerQuad(hi, 0.0004, otherDiag: true);
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 0.0f), AlphaMode = PbrAlphaMode.Blend }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(1024, b.CoveredTexelCount);
+            Assert.Equal(0, b.UncertainTexelCount);
+            for (int i = 0; i < 1024; ++i)
+                Assert.True(b.BaseColor[4 * i] > 0.9f && b.BaseColor[4 * i + 2] < 0.1f);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_MetallicRoughnessCompared()
+        {
+            // Mutant: removing MetallicRoughness comparison in PbrValuesDiffer.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            AppendLayerQuad(hi, 0.001, otherDiag: true);
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+
+            var diffMats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 1, 1, 1), RoughnessFactor = 0.2f, MetallicFactor = 0.0f },
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 1, 1, 1), RoughnessFactor = 0.9f, MetallicFactor = 1.0f }
+            };
+            var bDiff = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.MetallicRoughness,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = diffMats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(bDiff.Compute(), bDiff.Error);
+            Assert.Equal(0, bDiff.CoveredTexelCount);
+            Assert.Equal(1024, bDiff.UncertainTexelCount);
+            Assert.InRange(bDiff.MetallicRoughness[0], 0.89f, 0.91f);
+            Assert.InRange(bDiff.MetallicRoughness[1], 0.99f, 1.01f);
+
+            var sameMats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 1, 1, 1), RoughnessFactor = 0.4f, MetallicFactor = 0.5f },
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 1, 1, 1), RoughnessFactor = 0.4f, MetallicFactor = 0.5f }
+            };
+            var bSame = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.MetallicRoughness,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = sameMats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(bSame.Compute(), bSame.Error);
+            Assert.Equal(1024, bSame.CoveredTexelCount);
+            Assert.Equal(0, bSame.UncertainTexelCount);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_EmissiveCompared()
+        {
+            // Mutant: removing Emissive comparison in PbrValuesDiffer.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            AppendLayerQuad(hi, 0.001, otherDiag: true);
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+
+            var diffMats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 1, 1, 1), EmissiveFactor = new Vector3f(0, 0, 0) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 1, 1, 1), EmissiveFactor = new Vector3f(1, 0, 0) }
+            };
+            var bDiff = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.Emissive,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = diffMats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(bDiff.Compute(), bDiff.Error);
+            Assert.Equal(0, bDiff.CoveredTexelCount);
+            Assert.Equal(1024, bDiff.UncertainTexelCount);
+            Assert.True(bDiff.Emissive[0] > 0.9f && bDiff.Emissive[1] < 0.1f && bDiff.Emissive[2] < 0.1f);
+
+            var sameMats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 1, 1, 1), EmissiveFactor = new Vector3f(0.2f, 0.3f, 0.4f) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 1, 1, 1), EmissiveFactor = new Vector3f(0.2f, 0.3f, 0.4f) }
+            };
+            var bSame = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.Emissive,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = sameMats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(bSame.Compute(), bSame.Error);
+            Assert.Equal(1024, bSame.CoveredTexelCount);
+            Assert.Equal(0, bSame.UncertainTexelCount);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_ColorToleranceThreshold()
+        {
+            // Mutant: loosening LayerColorTolerance from 2/255 to 20/255.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            AppendLayerQuad(hi, 0.0, otherDiag: true);
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+
+            // 10/255 sRGB difference (128 vs 138) must be uncertain.
+            var mats10 = new[]
+            {
+                new BakeMaterial { BaseColorTexture = new BakeTexture(1, 1, new byte[] { 128, 0, 0, 255 }, isSrgb: true) },
+                new BakeMaterial { BaseColorTexture = new BakeTexture(1, 1, new byte[] { 138, 0, 0, 255 }, isSrgb: true) }
+            };
+            var b10 = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = mats10,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(b10.Compute(), b10.Error);
+            Assert.Equal(0, b10.CoveredTexelCount);
+            Assert.Equal(1024, b10.UncertainTexelCount);
+
+            // 1/255 sRGB difference (128 vs 129) must remain certain.
+            var mats1 = new[]
+            {
+                new BakeMaterial { BaseColorTexture = new BakeTexture(1, 1, new byte[] { 128, 0, 0, 255 }, isSrgb: true) },
+                new BakeMaterial { BaseColorTexture = new BakeTexture(1, 1, new byte[] { 129, 0, 0, 255 }, isSrgb: true) }
+            };
+            var b1 = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = mats1,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(b1.Compute(), b1.Error);
+            Assert.Equal(1024, b1.CoveredTexelCount);
+            Assert.Equal(0, b1.UncertainTexelCount);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_MaxRayDistanceCapsSearch()
+        {
+            // Mutant: ignoring MaxRayDistance cap on layerDistLocal.
+            // Default layerDistLocal is 0.015 * 0.7071 = 0.01061, which would reach gap = 0.008.
+            // Setting MaxRayDistance = 0.004 must exclude the blue layer so red stays certain.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            AppendLayerQuad(hi, 0.008, otherDiag: true);
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 32, Height = 32, DilationPixels = 0,
+                MaxRayDistance = 0.004,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(1024, b.CoveredTexelCount);
+            Assert.Equal(0, b.UncertainTexelCount);
+            for (int i = 0; i < 1024; ++i)
+                Assert.True(b.BaseColor[4 * i] > 0.9f && b.BaseColor[4 * i + 2] < 0.1f);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_OwnershipRadiusHalfGap()
+        {
+            // Mutant: widening ownership radius from 0.5 * gap to 2.0 * gap.
+            // Source: red at z = 0, blue at z = 0.003 (gap = 0.003, halfGap = 0.0015).
+            // Low: quad at z = 0 (u in [0, 0.45]) plus second same-facing quad at z = -0.002 (u in [0.55, 1.0]).
+            // |-0.002 - 0.003| = 0.005 is > 0.5*gap (0.0015) and < 2.0*gap (0.006).
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            AppendLayerQuad(hi, 0.003, otherDiag: true);
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false, uMin: 0.0, uMax: 0.45, vMin: 0.0, vMax: 1.0);
+            AppendLayerQuad(lo, -0.002, otherDiag: true, uMin: 0.55, uMax: 1.0, vMin: 0.0, vMax: 1.0);
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 64, Height = 32, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(b.Compute(), b.Error);
+            int idx = 16 * 64 + 14; // interior of z = 0 quad
+            Assert.True(b.UncertainMask[idx], "Expected z=0 quad to remain uncertain (blue at 0.003 is not owned by low quad at -0.002).");
+            Assert.True(b.BaseColor[4 * idx + 2] > 0.9f && b.BaseColor[4 * idx] < 0.1f,
+                $"Expected outer blue colour on z=0 quad, got ({b.BaseColor[4 * idx]:F2},{b.BaseColor[4 * idx + 1]:F2},{b.BaseColor[4 * idx + 2]:F2})");
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_CustomBarycentricsUsed()
+        {
+            // Mutant: dropping customBary and falling back to closest-point barycentrics on outer.Tid.
+            // Flat red base at z = 0, tilted 45-degree outer quad spanning y in [0.2, 0.208], z in [0.002, 0.010].
+            // At texel (64, 52) (x = 64.5/256 = 0.25195, y = 52.5/256 = 0.20508), pLow lies above diagonal a->c
+            // (y_diag = 0.20202) in tri (a,c,d). Normal-line hit has v = 0.635 (fy = 9.66, blue),
+            // whereas closest point on tri (a,c,d) clamps to diagonal v = 0.252 (fy = 3.53, green).
+            var rgba = new byte[16 * 4];
+            for (int r = 0; r < 16; ++r)
+            {
+                bool blue = r >= 8;
+                rgba[4 * r] = 0;
+                rgba[4 * r + 1] = blue ? (byte)0 : (byte)255;
+                rgba[4 * r + 2] = blue ? (byte)255 : (byte)0;
+                rgba[4 * r + 3] = 255;
+            }
+            var ramp = new BakeTexture(1, 16, rgba, TextureWrapMode.ClampToEdge, TextureWrapMode.ClampToEdge, isSrgb: true);
+
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            int a = hi.AppendVertex(new NewVertexInfo(new Vector3d(0.0, 0.200, 0.002)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+            int bv = hi.AppendVertex(new NewVertexInfo(new Vector3d(1.0, 0.200, 0.002)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+            int c = hi.AppendVertex(new NewVertexInfo(new Vector3d(1.0, 0.208, 0.010)) { bHaveUV = true, uv = new Vector2f(1, 1) });
+            int d = hi.AppendVertex(new NewVertexInfo(new Vector3d(0.0, 0.208, 0.010)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+            hi.AppendTriangle(a, bv, c);
+            hi.AppendTriangle(a, c, d);
+
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorTexture = ramp }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 256, Height = 256, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+            };
+            Assert.True(b.Compute(), b.Error);
+            int idx = 52 * 256 + 64;
+            Assert.True(b.UncertainMask[idx], "Expected tilted outer quad texel to be marked uncertain.");
+            Assert.True(b.BaseColor[4 * idx + 2] > 0.8f && b.BaseColor[4 * idx + 1] < 0.1f,
+                $"Expected normal-line blue hit (customBary), got ({b.BaseColor[4 * idx]:F2},{b.BaseColor[4 * idx + 1]:F2},{b.BaseColor[4 * idx + 2]:F2})");
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_AnchorFallbackOffNormalLine()
+        {
+            // Mutant: removing fallback anchor search when closest triangle (pbrHitTid) is off the normal line.
+            // At texel (32, 32) (x = 32.5/64 = 0.5078125), closest tri is red at x <= 0.5075 (off the line, dist 0.0003125).
+            // Along normal line: green (+Z) at -0.005, back-face (-Z) at -0.0025, blue (+Z) at +0.006.
+            // With fallback, sAnchor = -0.005 so back-face at -0.0025 blocks blue -> texel stays certain red.
+            // Without fallback, sAnchor = 0 so back-face does NOT block blue -> uncertain blue.
+            static void AppendSubQuad(DMesh3 m, double x0, double x1, double z, bool flip)
+            {
+                int v0 = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, 0, z)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+                int v1 = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, 0, z)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+                int v2 = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, 1, z)) { bHaveUV = true, uv = new Vector2f(1, 1) });
+                int v3 = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, 1, z)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+                if (!flip) { m.AppendTriangle(v0, v1, v2); m.AppendTriangle(v0, v2, v3); }
+                else { m.AppendTriangle(v0, v2, v1); m.AppendTriangle(v0, v3, v2); }
+            }
+
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendSubQuad(hi, 0.0, 0.5075, 0.0, flip: false);        // red, mat 0
+            AppendSubQuad(hi, 0.5075, 1.0, -0.005, flip: false);     // green, mat 1
+            AppendSubQuad(hi, 0.5075, 1.0, -0.0025, flip: true);     // back-face, mat 1
+            AppendSubQuad(hi, 0.5075, 1.0, 0.006, flip: false);      // blue, mat 2
+
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 1, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 64, Height = 64, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1, 1, 1, 2, 2 }
+            };
+            Assert.True(b.Compute(), b.Error);
+            int idx = 32 * 64 + 32;
+            Assert.True(b.CoverageMask[idx], "Expected off-line anchor texel to remain certain red.");
+            Assert.False(b.UncertainMask[idx], "Expected back-face between fallback anchor (-0.005) and outer blue (+0.006) to block blue.");
+            Assert.True(b.BaseColor[4 * idx] > 0.9f && b.BaseColor[4 * idx + 2] < 0.1f,
+                $"Expected red anchor colour, got ({b.BaseColor[4 * idx]:F2},{b.BaseColor[4 * idx + 1]:F2},{b.BaseColor[4 * idx + 2]:F2})");
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_BackFaceLowerBound()
+        {
+            // Mutant: removing lower bound (sBack > sAnchor + coplanarEps) in back-face guard.
+            // A back-face behind sAnchor (z = -0.002) must NOT block the outer front layer at z = +0.005.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false, flip: false);   // red, mat 0
+            AppendLayerQuad(hi, 0.005, otherDiag: true, flip: false);  // blue, mat 1
+            AppendLayerQuad(hi, -0.002, otherDiag: false, flip: true); // back-face behind red, mat 0
+
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1, 0, 0 }
+            };
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(0, b.CoveredTexelCount);
+            Assert.Equal(1024, b.UncertainTexelCount);
+            for (int i = 0; i < 1024; ++i)
+                Assert.True(b.BaseColor[4 * i + 2] > 0.9f && b.BaseColor[4 * i] < 0.1f);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_ManyStackedLayers()
+        {
+            // 36 stacked quads (72 source triangles) within layerDistLocal: the outer one wins, Parallel==Serial.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            var ids = new List<int>();
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            ids.Add(0); ids.Add(0);
+            for (int k = 1; k <= 34; ++k)
+            {
+                AppendLayerQuad(hi, 0.0001 * k, otherDiag: (k & 1) != 0);
+                ids.Add(0); ids.Add(0);
+            }
+            AppendLayerQuad(hi, 0.005, otherDiag: true);
+            ids.Add(1); ids.Add(1);
+
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = ids.ToArray(),
+                Parallel = false
+            };
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(0, b.CoveredTexelCount);
+            Assert.Equal(1024, b.UncertainTexelCount);
+            for (int i = 0; i < 1024; ++i)
+                Assert.True(b.BaseColor[4 * i + 2] > 0.9f && b.BaseColor[4 * i] < 0.1f);
+
+            var serColor = (float[])b.BaseColor.Clone();
+            var serUnc = (bool[])b.UncertainMask.Clone();
+            var serCov = (bool[])b.CoverageMask.Clone();
+            b.Parallel = true;
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(serColor, b.BaseColor);
+            Assert.Equal(serUnc, b.UncertainMask);
+            Assert.Equal(serCov, b.CoverageMask);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_TwoTrianglesExact()
+        {
+            // The smallest overlap: exactly 2 same-facing source triangles.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            int r0 = hi.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+            int r1 = hi.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+            int r2 = hi.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+            hi.AppendTriangle(r0, r1, r2);
+            int b0 = hi.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0.001)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+            int b1 = hi.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0.001)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+            int b2 = hi.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0.001)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+            hi.AppendTriangle(b0, b1, b2);
+
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            int l0 = lo.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+            int l1 = lo.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+            int l2 = lo.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+            lo.AppendTriangle(l0, l1, l2);
+
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = new[] { 0, 1 }
+            };
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(0, b.CoveredTexelCount);
+            Assert.True(b.UncertainTexelCount > 400);
+            int idx = 4 * 32 + 4;
+            Assert.True(b.UncertainMask[idx]);
+            Assert.True(b.BaseColor[4 * idx + 2] > 0.9f && b.BaseColor[4 * idx] < 0.1f);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_HiddenLayer_DoesNotMoveSample()
+        {
+            // Striped plane on top, blue plane 0.008 below it, low mesh zigzagging through the striped plane.
+            // The striped plane is both the closest and the outer layer: the sample stays at the closest point.
+            var rgba = new byte[64 * 4];
+            for (int x = 0; x < 64; ++x)
+            {
+                rgba[4 * x + ((x & 1) == 0 ? 0 : 1)] = 255;
+                rgba[4 * x + 3] = 255;
+            }
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorTexture = new BakeTexture(64, 1, rgba) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            const int strips = 96;
+            for (int i = 0; i <= strips; ++i)
+            {
+                double x = (double)i / strips;
+                double z = (i & 1) == 0 ? -0.003 : 0.003;
+                for (int k = 0; k < 2; ++k)
+                    lo.AppendVertex(new NewVertexInfo(new Vector3d(x, k, z)) { bHaveUV = true, uv = new Vector2f((float)x, k) });
+            }
+            for (int i = 0; i < strips; ++i)
+            {
+                lo.AppendTriangle(2 * i, 2 * i + 2, 2 * i + 3);
+                lo.AppendTriangle(2 * i, 2 * i + 3, 2 * i + 1);
+            }
+
+            MeshAttributeBaker Bake(bool withHidden)
+            {
+                var hi = new DMesh3(MeshComponents.VertexUVs);
+                AppendLayerQuad(hi, 0.0, otherDiag: false);
+                if (withHidden)
+                    AppendLayerQuad(hi, -0.008, otherDiag: true);
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 1024, Height = 16, DilationPixels = 0,
+                    MaxRayDistance = 0.05,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = withHidden ? new[] { 0, 0, 1, 1 } : new[] { 0, 0 }
+                };
+                Assert.True(b.Compute(), b.Error);
+                return b;
+            }
+
+            MeshAttributeBaker alone = Bake(withHidden: false);
+            MeshAttributeBaker both = Bake(withHidden: true);
+            Assert.True(both.CoveredTexelCount > 8000);
+            for (int i = 0; i < 1024 * 16; ++i)
+            {
+                if (!both.CoverageMask[i])
+                    continue;
+                for (int c = 0; c < 4; ++c)
+                    Assert.Equal(alone.BaseColor[4 * i + c], both.BaseColor[4 * i + c]);
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_ClosestHitOffNormalLine_MarkedUncertain()
+        {
+            // Texel (32, 32) lies at x = 0.5078125. The closest triangle is red (x <= 0.5075, distance 0.0003125),
+            // which the normal line misses; on the line lie green (z = -0.0005) and blue (z = +0.0005).
+            // The outer blue is taken although it was never compared with the closest hit, so it is not certain.
+            static void AppendStrip(DMesh3 m, double x0, double x1, double z)
+            {
+                int v0 = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, 0, z)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+                int v1 = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, 0, z)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+                int v2 = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, 1, z)) { bHaveUV = true, uv = new Vector2f(1, 1) });
+                int v3 = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, 1, z)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+                m.AppendTriangle(v0, v1, v2);
+                m.AppendTriangle(v0, v2, v3);
+            }
+
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendStrip(hi, 0.0, 0.5075, 0.0);
+            AppendStrip(hi, 0.5075, 1.0, -0.0005);
+            AppendStrip(hi, 0.5075, 1.0, 0.0005);
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 64, Height = 64, DilationPixels = 0,
+                SourceMaterials = new[]
+                {
+                    new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0, 1, 0, 1) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+                },
+                HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1, 2, 2 }
+            };
+            Assert.True(b.Compute(), b.Error);
+            int idx = 32 * 64 + 32;
+            Assert.True(b.BaseColor[4 * idx + 2] > 0.9f, "Expected the outer blue layer.");
+            Assert.True(b.UncertainMask[idx], "Expected a texel whose closest hit is off the normal line to be uncertain.");
+        }
     }
 }

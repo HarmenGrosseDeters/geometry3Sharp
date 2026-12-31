@@ -86,7 +86,14 @@ namespace geometry3Sharp.Tests
             var t = Lattice(style, fraction, divisions, enclosure, twoLevel);
             t.Compute();
             AssertCleanResult(t);
-            Assert.Equal("", t.Message);
+            // #4640: Ok reports loose parts in Message when present; SkeletalLow enclosure at 16 divisions has one small loose part (0.0326%).
+            if (style == TpmsStyle.SkeletalLow && enclosure && divisions == 16) {
+                Assert.Equal(1, t.LoosePartCount);
+                Assert.Contains("Result has 1 loose part (", t.Message);
+            } else {
+                Assert.Equal(0, t.LoosePartCount);
+                Assert.Equal("", t.Message);
+            }
             Assert.InRange(t.RealizedVolumeFraction, 0.05, 1.0);
         }
 
