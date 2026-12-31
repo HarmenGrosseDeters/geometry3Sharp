@@ -22,25 +22,25 @@ First try to open each part with a few **cones**: points where all the curvature
 6. **Split and retry.** A chart that overlaps itself, has turned-over triangles or exceeds the limits (area distortion 0.25, angle distortion 1.2) is split in two, while there are fewer than `MaxCharts` (1024). A folded or overlapping chart is first retried with SLIM. Where the split of a chart over 5,000 triangles that only overlaps itself takes fewer than one triangle in 500 off it and the large rest still overlaps, the chart is instead cut into the triangles nearer to one of two triangles far apart and the others. This needs a chart budget of its component of at least 256, less than a quarter of it used (#4205). One retry is skipped (#4205): once SLIM has failed on three charts along a line of splits, each overlapping without a folded triangle, a later chart of that kind with more than 20,000 triangles is retried only when it has at most half the triangles of the last one that failed. Failing means no map within the limits that is free of folds and overlaps. A chart that still overlaps at the end gets a map that cannot fold (SLIM, started from Tutte's embedding), so the atlas never overlaps.
 7. **Second pass.** If the chart limit stopped the splitting and at most a quarter of a component is over the limits, the segmentation is redone with half the charts and the rest is spent on the worst ones. It replaces the first only if less surface is over the limits.
 8. **Pack.** Each chart is scaled to its surface area, turned to its smallest rectangle and placed by the skyline rule (Jylänki 2010). The generator then also tries placing conservatively rasterized chart outlines (dilated by the Euclidean padding) on a coarse bitmask grid with proper 0/90/180/270 degree rotations, keeping that layout only if it strictly increases coverage with full padding and exact overlap checks passing (chart bounding boxes may overlap while the exact gap stays at least `Padding`).
-9. **Check.** Overlaps and turned-over triangles are tested with exact predicates.
+9. **Check and fallback repair.** Overlaps and turned-over triangles are tested with exact predicates in both `double` and stored `float` UVs. In `Auto` and `Charts` modes, a chart that cannot be cut open, cannot be flattened injectively, or whose last-resort `slim`/`tutte` map stays squeezed above `1e6` mean conformal distortion is unfolded triangle by triangle (`UVGreedyUnfolder`, `Method == "unfold"`, counted in `UnfoldedChartCount`) while all other charts stay untouched. Double-precision overlaps, flips or collapsed non-degenerate triangles are repaired in up to 4 passes (single triangles on the final pass). Optional stored-float rounding repair runs in up to 2 passes only while `ChartCount < Max(MaxCharts, ComponentCount)` and is accepted only if `MaxCharts` holds, distortion and padding do not regress, `FloatRoundingDefects` strictly decreases, coverage stays at least 95 % of pre-repair coverage, and the summed 3D chart boundary outline stays within 1.10 times the pre-repair outline. If fallback unfolding exceeds `Max(MaxCharts, ComponentCount)`, status is `ChartLimitExceeded` (or `DistortionLimitExceeded` if charts also exceed distortion limits). Remaining `FloatRoundingDefects > 0` are named with their count in `Error`.
 
 ## What is guaranteed and what is not
 
 | Claim | Status |
 |---|---|
-| With `Success` or `DistortionLimitExceeded`: no overlaps and no turned-over triangles in the `double` UVs | checked exactly |
-| The same for the `float` UVs stored in the mesh | not guaranteed; defects from rounding are counted in `FloatRoundingDefects` |
-| `Success`: every chart within the distortion limits | checked |
+| With `Success`, `DistortionLimitExceeded` or `ChartLimitExceeded`: no overlaps and no turned-over triangles in the `double` UVs | checked exactly |
+| The same for the `float` UVs stored in the mesh | optional bounded repair (up to 2 passes, `>= 95 %` coverage and `<= 1.10x` 3D outline kept, within `MaxCharts`); any remaining defects are counted in `FloatRoundingDefects` and named in `Error` |
+| `Success`: every chart within the distortion limits and `ChartCount <= Max(MaxCharts, ComponentCount)` | checked |
 | All charts within the limits | **not** guaranteed: status `DistortionLimitExceeded`, the atlas is still returned |
 | Same packed UVs for every 2^k scale of the input | by construction and tested |
 | Few seams, little wasted space | not guaranteed; `MaxCharts` is a limit, not a target |
 
-`Failed` means no injective map was found, or the packer refused.
+`Failed` means no injective map was found (e.g. `SingleChart` or `Cones`), or the packer refused.
 
 ## Limits
 
-- Triangles without area can make a chart impossible to map.
-- Some broken meshes cannot be cut into discs.
+- Triangles without area can make a chart impossible to flatten with BFF/SLIM/Tutte; they become point charts under the greedy unfolder.
+- Some broken meshes cannot be cut into discs; their failing charts are unfolded triangle by triangle instead.
 - Large meshes that need many charts take minutes. A part of 370,000 triangles whose cone attempt fails takes about 35 s on 4 cores.
 - The second pass compares only the surface over the limits; seams, coverage and mean distortion can get worse.
 

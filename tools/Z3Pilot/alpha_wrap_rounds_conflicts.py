@@ -18,7 +18,8 @@ holds their mutated reruns (dropping the g.C / g.N / carve mark / Plan.Reads che
 The PlanInsert anchors skip the TooClose separation check (a plain early return, not part of the read set).
 
 1. Current reservation soundness & serialization (carve_rounds_loop lines 989-1031):
-   - Models all four selection-relevant gate classes: NOOP (Drop / Requeue, also of a gate postponed by the narrow-passage guard / Rejected,
+   - Models all four selection-relevant gate classes: NOOP (Drop / Near (SkipNearFacets: dropped, it reads C's vertices and sets that do not
+     change in a round) / Requeue, also of a gate postponed by the narrow-passage guard / Rejected,
      R = {C, N}, W = empty), INSERT_REJECTED (R = {C, N} U Cav U Outer(Cav), W = empty),
      INSERT (non-empty Cav, R = W = {C, N} U Cav U Outer(Cav)), and CARVE (R = {C, N},
      W = {C}).
@@ -76,7 +77,7 @@ WRAP_ANCHORS = [
     ('int window = Math.Max(1, Math.Min(RoundWindow,', 'if (roundGates.Count == 0) {',
      'aed230ab297befec50037187a0818d1d7b3990aaa5332e9dda1cc667024141a0'),
     ('ulong[] markBits = roundMarkBits;', 'if (cpuEval > 0) {',
-     'c708d47be14471be9451c7fdc25143d4d1755cab7e82b77df6afe2845d202bc4'),
+     '027ddc30084c71f66a073cb7651e506547cef0aae48440d8776fd00e23e3f525'),
     ('void apply_gate(RoundGate g)', 'void add_push(RoundGate g, int c, int i)',
      'fce3769c04abcb2b4def6dca66a2f547542bab48f4ccbfe2162f029d843df091'),
 ]
@@ -95,7 +96,7 @@ DT_ANCHORS = [
 ]
 
 # Selection-relevant gate classes (matching MeshAlphaWrap partials)
-KIND_NOOP = 0             # Drop / Requeue / GateRejected: R = {C, N}, W = empty
+KIND_NOOP = 0             # Drop / Near / Requeue / GateRejected: R = {C, N}, W = empty
 KIND_INSERT = 1           # GateInsert (succeeded):        R = W = {C, N} U Cav U Outer(Cav)
 KIND_CARVE = 2            # GateCarve:                     R = {C, N}, W = {C}
 KIND_INSERT_REJECTED = 3  # GateInsert (plan rejected):    R = {C, N} U Cav U Outer(Cav), W = empty
@@ -256,7 +257,7 @@ def deferral_and_progress_obligations():
     _, _, not_clashed = _select_expressions(kind, c_cell, n_cell, in_cav, in_outer, n_cells)
 
     # Match MeshAlphaWrap partials:
-    # - GateDrop / GateRejected / rejected GateInsert -> consumed (neither in roundKept nor roundDeferred)
+    # - GateDrop / GateNear / GateRejected / rejected GateInsert -> consumed (neither in roundKept nor roundDeferred)
     # - GateRequeue / GateInsert (succeeded) / GateCarve -> added to roundKept
     # - clashing gate -> added to roundDeferred
     is_requeue = [z3.Bool(f'prog_req_{g}') for g in range(n_gates)]

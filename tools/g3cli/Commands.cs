@@ -1350,10 +1350,12 @@ namespace g3cli
                     FeatureWeight = args.Number("feature_weight"), Padding = padding,
                 };
                 atlas.Compute();
-                if ((atlas.Status != UVAtlasStatus.Success && atlas.Status != UVAtlasStatus.DistortionLimitExceeded) || atlas.AtlasMesh == null)
+                if ((atlas.Status != UVAtlasStatus.Success && atlas.Status != UVAtlasStatus.DistortionLimitExceeded && atlas.Status != UVAtlasStatus.ChartLimitExceeded) || atlas.AtlasMesh == null)
                     throw new CommandException(ResultCodes.OperationFailed, "uv atlas failed: " + atlas.Error);
-                if (atlas.Status == UVAtlasStatus.DistortionLimitExceeded)
+                if (atlas.Status == UVAtlasStatus.DistortionLimitExceeded || atlas.Status == UVAtlasStatus.ChartLimitExceeded)
                     warnings.Add(atlas.Error);
+                else if (atlas.FloatRoundingDefects > 0)
+                    warnings.Add(atlas.Error ?? (atlas.FloatRoundingDefects + " stored-float UV rounding defect(s) remain (double UVs are valid)"));
                 if (atlas.PaddingLowered)
                     warnings.Add("the packer found no layout with padding " + MeshReport.Num(padding) + ": the gap was lowered to " + MeshReport.Num(atlas.AchievedPadding));
                 if (atlas.InconsistentWindingEdges > 0)
@@ -1361,7 +1363,9 @@ namespace g3cli
                 MeshFiles.Write(args.String("output"), atlas.AtlasMesh, args.Bool("binary"), uvs: true, warnings: warnings);
 
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output"), ["method"] = args.String("method") };
-                o["atlas_status"] = atlas.Status == UVAtlasStatus.Success ? "success" : "distortion_limit_exceeded";
+                o["atlas_status"] = atlas.Status == UVAtlasStatus.Success ? "success"
+                    : atlas.Status == UVAtlasStatus.ChartLimitExceeded ? "chart_limit_exceeded"
+                    : "distortion_limit_exceeded";
                 o["charts"] = atlas.ChartCount;
                 o["chart_limit"] = atlas.ChartLimit;
                 o["charts_over_limit"] = atlas.ChartsOverLimit;

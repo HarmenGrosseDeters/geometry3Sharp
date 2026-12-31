@@ -793,8 +793,8 @@ review of #1624, hence the split); the report records each query's time; result 
   (`dx >= offset && dx <= PullMaxOffsets * offset`: an accepted pulled point is at most 2 offsets
   from the input, and the test rejects the ray where `cc` lies inside the offset), the
   `steiner >= MaxSteinerPoints` guard before the insertions of `refine_non_manifold` and of the
-  `refine_and_carve` loop (steiner stays within the limit), the `inserted == 0` break (a continuing round
-  adds Steiner points), and the `disc < 0` rejection of `sphere_entry` (a `disc <= 0` copy is sat).
+  `refine_and_carve` loop (steiner stays within the limit), the `inserted == 0 && !marked` break (a continuing round
+  adds Steiner points or, only with `SkipNearFacets`, a grid cell of the full rule), and the `disc < 0` rejection of `sphere_entry` (a `disc <= 0` copy is sat).
   Rows named `lemma_*` are premise-level geometry or design analysis with no C# text behind them: the pulled
   point's parameter, separation and clearance from the offset ball, the law-of-sines angle bound, and the
   1-Lipschitz bisection analysis (the C# does not prune; its exit bisection runs 60 fixed steps). Three

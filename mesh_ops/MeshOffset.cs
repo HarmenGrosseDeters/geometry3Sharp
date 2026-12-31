@@ -192,6 +192,7 @@ namespace gs
         /// worse in SelfIntersectionFree and degenerate triangles, and has a lower BandDeviation (or the same with fewer uncertified triangles). BandTolerance stays
         /// that of the requested cell (half of it by default), so a refined result certifies where the finer cells bring the bound below it. Changes the output
         /// only where it is on and the result was not certified. RefinedCells is the number of coarse cells refined in a kept result.
+        /// Turn it on where a result is not certified and FinerCellStatus is GridTooLarge (FallbackToFinerCell's grid did not fit): refining only some cells can still certify and complete it.
         /// </summary>
         public bool RefineUncertified;
         /// <summary>

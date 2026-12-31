@@ -76,7 +76,7 @@ public static class MeshDeformationOps
 
         int overlaps = atlas.Overlap?.OverlappingPairs ?? 0;
         bool injective = atlas.Overlap?.IsInjective ?? false;
-        bool validStatus = atlas.Status is UVAtlasStatus.Success or UVAtlasStatus.DistortionLimitExceeded;
+        bool validStatus = atlas.Status is UVAtlasStatus.Success or UVAtlasStatus.DistortionLimitExceeded or UVAtlasStatus.ChartLimitExceeded;
 
         string cleanReason = validStatus && injective
             ? ""
