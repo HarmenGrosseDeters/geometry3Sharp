@@ -236,6 +236,8 @@ namespace g3
 
         const int MinAutoResolution = 64;
         const int MaxAutoDistSamples = 8192;
+        const double AutoDistMovedFloor = 1e-4;
+        const double AutoDistBulkMovedCap = 0.02;
         // 2^0.25 exact binary-scale rounding threshold so resolution picks stay free of libm Log drift.
         const double AutoResQuarterStep = 1.189207115002721;
 
@@ -605,7 +607,8 @@ namespace g3
         {
             public double Dist;
             public double Area;
-            public int Tid;
+            public int Order;
+            public bool IsBackFacingHit;
         }
 
         static double ComputeMatchScaleLocal(DMesh3 lowWork, int numLowTris, double workDiag)
@@ -630,31 +633,35 @@ namespace g3
         {
             double tailRef = Math.Min(q95, 6.0 * q75);
             double continuousRef = Math.Min(q98, 10.0 * q75);
-            return Math.Max(2.5 * tailRef, Math.Max(1.5 * continuousRef, 2e-3 * matchScale));
+            return Math.Max(2.5 * tailRef, Math.Max(1.5 * continuousRef, 1e-3 * matchScale));
         }
 
-        static double AreaQuantile(DistSample[] sorted, double totalArea, double p)
+        static double AreaQuantile(DistSample[] sorted, int count, double totalArea, double p)
         {
             double target = totalArea * p;
             double acc = 0.0;
-            for (int i = 0; i < sorted.Length; ++i) {
+            for (int i = 0; i < count; ++i) {
                 acc += sorted[i].Area;
                 if (acc >= target)
                     return sorted[i].Dist;
             }
-            return sorted[sorted.Length - 1].Dist;
+            return sorted[count - 1].Dist;
         }
 
         static double ComputeAutoMatchDistanceLocal(
             DMesh3 lowWork,
             int numLowTris,
             DMeshAABBTree3 highTree,
+            Vector3d[] highFaceNormals,
             double matchScale,
             out double certainMatchDistLocal)
         {
             int count = Math.Min(numLowTris, MaxAutoDistSamples);
             var samples = new DistSample[count];
-            double totalArea = 0.0;
+            int hitCount = 0;
+            int sameFacingCount = 0;
+            double hitArea = 0.0;
+            double sameFacingArea = 0.0;
             for (int i = 0; i < count; ++i) {
                 int tid = count == numLowTris ? i : (int)(((long)i * numLowTris) / count);
                 Index3i tv = lowWork.GetTriangle(tid);
@@ -665,43 +672,84 @@ namespace g3
                 double area = 0.5 * (v1 - v0).Cross(v2 - v0).Length;
                 if (!(area > 0.0) || !MathUtil.IsFinite(area))
                     area = 0.0;
+                Vector3d lowN = MeshTangents.ComputeTriangleFaceNormal(v0, v1, v2);
                 int hit = highTree.FindNearestTriangle(c, out double dSqr, matchScale);
                 double d = hit != DMesh3.InvalidID ? Math.Sqrt(Math.Max(0.0, dSqr)) : matchScale;
-                samples[i] = new DistSample { Dist = d, Area = area, Tid = tid };
-                totalArea += area;
+                bool isBack = false;
+                if (hit != DMesh3.InvalidID) {
+                    hitCount++;
+                    hitArea += area;
+                    if (lowN != Vector3d.Zero && highFaceNormals[hit].Dot(lowN) < 0.0) {
+                        isBack = true;
+                    } else {
+                        sameFacingCount++;
+                        sameFacingArea += area;
+                    }
+                }
+                samples[i] = new DistSample { Dist = d, Area = area, Order = tid, IsBackFacingHit = isBack };
             }
-            Array.Sort(samples, (x, y) => {
+
+            // On consistently oriented meshes (>= 75% of hits by count and area agree with low face normal),
+            // exclude opposite-facing hits from auto-distance quantiles so cutouts over thin walls cannot
+            // inflate the search limit onto the wrong side. Inverted single-sided sources keep all samples.
+            bool filterBackFacing = hitCount > 0
+                && (long)sameFacingCount * 4L >= (long)hitCount * 3L
+                && (hitArea <= 0.0 || !MathUtil.IsFinite(hitArea) || sameFacingArea >= 0.75 * hitArea);
+            int keptCount = 0;
+            double totalArea = 0.0;
+            for (int i = 0; i < count; ++i) {
+                if (filterBackFacing && samples[i].IsBackFacingHit)
+                    continue;
+                samples[keptCount++] = samples[i];
+                totalArea += samples[i].Area;
+            }
+            if (keptCount == 0) {
+                double repairLimit = 1e-3 * matchScale;
+                certainMatchDistLocal = repairLimit;
+                return repairLimit;
+            }
+
+            Array.Sort(samples, 0, keptCount, Comparer<DistSample>.Create((x, y) => {
                 int cmp = x.Dist.CompareTo(y.Dist);
-                return cmp != 0 ? cmp : x.Tid.CompareTo(y.Tid);
-            });
-            double cntQ75 = samples[(count * 3) / 4].Dist;
-            if (cntQ75 < 1e-4 * matchScale) {
+                return cmp != 0 ? cmp : x.Order.CompareTo(y.Order);
+            }));
+            double floorDist = AutoDistMovedFloor * matchScale;
+            double cntQ75 = samples[(keptCount * 3) / 4].Dist;
+            bool countMoved = cntQ75 >= floorDist;
+            bool hasValidArea = totalArea > 0.0 && MathUtil.IsFinite(totalArea);
+            double areaQ50 = hasValidArea ? AreaQuantile(samples, keptCount, totalArea, 0.50) : 0.0;
+            double areaQ75 = hasValidArea ? AreaQuantile(samples, keptCount, totalArea, 0.75) : 0.0;
+            bool areaBulkMoved = hasValidArea && areaQ50 >= floorDist && areaQ75 < AutoDistBulkMovedCap * matchScale;
+
+            if (!countMoved && !areaBulkMoved) {
                 double repairLimit = Math.Max(5.0 * cntQ75, 1e-3 * matchScale);
                 certainMatchDistLocal = repairLimit;
                 return repairLimit;
             }
 
-            // Gate on count q75 so exact-overlay repairs (AlphaWrap, Solidify, ExactResolve) with large
-            // capping triangles stay in the tight repair regime above. Once the bulk of triangles moved
-            // (decimation/remeshing), take the max of count-weighted and area-weighted fenced upper tails:
-            // count-weighting ignores unchanged flat ground planes, while area-weighting ignores thousands
-            // of tiny untouched decorative components. Hits beyond the count-only limit stay coloured but
-            // are flagged in UncertainMask so larger decimation errors are never counted silently as matched.
-            double cntQ95 = samples[(count * 19) / 20].Dist;
-            double cntQ98 = samples[(count * 49) / 50].Dist;
-            double cntCandidate = FencedTailLimit(cntQ75, cntQ95, cntQ98, matchScale);
+            // Enter Regime 2 either when the bulk of triangles by count moved (general decimation/remeshing)
+            // or when at least half the surface area moved smoothly within AutoDistBulkMovedCap * matchScale
+            // (partially decimated meshes with many untouched tiny islands). Exact-overlay repairs (AlphaWrap,
+            // Solidify caps < 50% area) stay tight because areaQ50 < floorDist, and detached large repair caps
+            // stay tight because areaQ75 >= AutoDistBulkMovedCap * matchScale. Widened hits beyond the count-only
+            // limit keep their baked colour but are flagged in UncertainMask.
+            double cntCandidate;
+            if (countMoved) {
+                double cntQ95 = samples[(keptCount * 19) / 20].Dist;
+                double cntQ98 = samples[(keptCount * 49) / 50].Dist;
+                cntCandidate = FencedTailLimit(cntQ75, cntQ95, cntQ98, matchScale);
+            } else {
+                cntCandidate = Math.Max(5.0 * cntQ75, 1e-3 * matchScale);
+            }
             double candidate = cntCandidate;
 
-            if (totalArea > 0.0 && MathUtil.IsFinite(totalArea)) {
-                double areaQ75 = AreaQuantile(samples, totalArea, 0.75);
-                if (areaQ75 >= 1e-4 * matchScale) {
-                    double areaQ95 = AreaQuantile(samples, totalArea, 0.95);
-                    double areaQ98 = AreaQuantile(samples, totalArea, 0.98);
-                    candidate = Math.Max(candidate, FencedTailLimit(areaQ75, areaQ95, areaQ98, matchScale));
-                }
+            if (hasValidArea && areaQ75 >= floorDist) {
+                double areaQ95 = AreaQuantile(samples, keptCount, totalArea, 0.95);
+                double areaQ98 = AreaQuantile(samples, keptCount, totalArea, 0.98);
+                candidate = Math.Max(candidate, FencedTailLimit(areaQ75, areaQ95, areaQ98, matchScale));
             }
-            certainMatchDistLocal = MathUtil.Clamp(cntCandidate, 1e-4 * matchScale, 0.05 * matchScale);
-            return MathUtil.Clamp(candidate, 1e-4 * matchScale, 0.05 * matchScale);
+            certainMatchDistLocal = MathUtil.Clamp(cntCandidate, floorDist, 0.05 * matchScale);
+            return MathUtil.Clamp(candidate, floorDist, 0.05 * matchScale);
         }
 
         static double NormZero(double v) => v == 0.0 ? 0.0 : v;

@@ -2286,5 +2286,396 @@ namespace geometry3Sharp.Tests
             Assert.True(b.BaseColor[4 * idx + 2] > 0.9f, "Expected the outer blue layer.");
             Assert.True(b.UncertainMask[idx], "Expected a texel whose closest hit is off the normal line to be uncertain.");
         }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_ExactUntouchedIslandsAndMovedBulk_MatchesWithoutHoles()
+        {
+            // Mirrors row 608: >80% of triangles by count are exact untouched tiny islands (cntQ75 == 0),
+            // while >90% of surface area moved smoothly within [0.0005, 0.005]*diag.
+            // Regime 1 returns ~0.00045*diag and misses the moved bulk; areaBulkMoved opens Regime 2
+            // while keeping EffectiveCertainMatchDistance at the tight count-only limit.
+            DMesh3 src = new DMesh3();
+            src.EnableVertexNormals(Vector3f.AxisZ);
+            src.EnableVertexUVs(Vector2f.Zero);
+            int sv0 = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 0)));
+            int sv1 = src.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 0)));
+            int sv2 = src.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 1)));
+            int sv3 = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 1)));
+            src.AppendTriangle(sv0, sv1, sv2);
+            src.AppendTriangle(sv0, sv2, sv3);
+            double diag = src.CachedBounds.DiagonalLength;
+            var mats = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } };
+
+            static void AppendQuad(DMesh3 m, double x0, double y0, double x1, double y1, double z, double u0, double v0, double u1, double v1)
+            {
+                int a = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, y0, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)u0, (float)v0)));
+                int b = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, y0, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)u1, (float)v0)));
+                int c = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, y1, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)u1, (float)v1)));
+                int d = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, y1, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)u0, (float)v1)));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+
+            DMesh3 low = new DMesh3();
+            low.EnableVertexNormals(Vector3f.AxisZ);
+            low.EnableVertexUVs(Vector2f.Zero);
+            for (int i = 0; i < 48; ++i)
+            {
+                double x = 0.02 + (i % 12) * 0.015;
+                double y = 0.02 + (i / 12) * 0.015;
+                AppendQuad(low, x, y, x + 0.01, y + 0.01, 0.0, x, y, x + 0.01, y + 0.01);
+            }
+            AppendQuad(low, 0.2, 0.0, 1.0, 1.0, 0.005 * diag, 0.2, 0.0, 1.0, 1.0);
+
+            var baker = new MeshAttributeBaker(src, low)
+            {
+                Width = 64, Height = 64, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(0, baker.UnmatchedTexelCount);
+            Assert.True(baker.EffectiveMaxMatchDistance > 0.005 * diag, $"Expected widened autoDist > 0.005*diag, got {baker.EffectiveMaxMatchDistance / diag:G4}*diag");
+            Assert.True(baker.EffectiveCertainMatchDistance < 0.002 * diag, $"Expected tight certain limit < 0.002*diag, got {baker.EffectiveCertainMatchDistance / diag:G4}*diag");
+            Assert.True(baker.UncertainTexelCount > 2000, $"Expected moved bulk flagged uncertain, got {baker.UncertainTexelCount}");
+            int bulkIdx = 32 * 64 + 40;
+            Assert.True(baker.UncertainMask[bulkIdx]);
+            Assert.False(baker.UnmatchedMask[bulkIdx]);
+            Assert.Equal(1.0f, baker.BaseColor[4 * bulkIdx], 3);
+            Assert.Equal(1.0f, baker.BaseColor[4 * bulkIdx + 3], 3);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_SubdividedThinWallCutout_BackFaceFilterBlocksBleed()
+        {
+            static void AppendQuadRect(DMesh3 m, List<int> triMats, int matId, Vector3f nrm, double x0, double y0, double x1, double y1, double z, double u0, double v0, double u1, double v1)
+            {
+                int a = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, y0, z), nrm, Vector3f.One, new Vector2f((float)u0, (float)v0)));
+                int b = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, y0, z), nrm, Vector3f.One, new Vector2f((float)u1, (float)v0)));
+                int c = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, y1, z), nrm, Vector3f.One, new Vector2f((float)u1, (float)v1)));
+                int d = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, y1, z), nrm, Vector3f.One, new Vector2f((float)u0, (float)v1)));
+                if (nrm.z >= 0)
+                {
+                    m.AppendTriangle(a, b, c); triMats.Add(matId);
+                    m.AppendTriangle(a, c, d); triMats.Add(matId);
+                }
+                else
+                {
+                    m.AppendTriangle(a, c, b); triMats.Add(matId);
+                    m.AppendTriangle(a, d, c); triMats.Add(matId);
+                }
+            }
+
+            double diag = Math.Sqrt(2.0);
+            var unusedMats = new List<int>();
+            var rbMats = new List<BakeMaterial>
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+
+            // 10x10 subdivided thin walls where ~10% of front-wall centroids land inside a missing cutout
+            // strip [0.4, 0.5] x [0, 1] and hit the opposite-facing blue back wall (kills M4: disabling filterBackFacing).
+            foreach (double thick in new[] { 0.004, 0.002, 0.001 })
+            {
+                DMesh3 hi = new DMesh3();
+                hi.EnableVertexNormals(Vector3f.AxisZ);
+                hi.EnableVertexUVs(Vector2f.Zero);
+                var triMats = new List<int>();
+                double zFront = 0.5 * thick * diag;
+                double zBack = -0.5 * thick * diag;
+                AppendQuadRect(hi, triMats, 0, Vector3f.AxisZ, 0.0, 0.0, 0.4, 1.0, zFront, 0, 0, 1, 1);
+                AppendQuadRect(hi, triMats, 0, Vector3f.AxisZ, 0.5, 0.0, 1.0, 1.0, zFront, 0, 0, 1, 1);
+                AppendQuadRect(hi, triMats, 1, -Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, zBack, 0, 0, 1, 1);
+
+                DMesh3 lo = new DMesh3();
+                lo.EnableVertexNormals(Vector3f.AxisZ);
+                lo.EnableVertexUVs(Vector2f.Zero);
+                for (int iy = 0; iy < 10; ++iy)
+                {
+                    for (int ix = 0; ix < 10; ++ix)
+                    {
+                        double x0 = ix / 10.0, x1 = (ix + 1) / 10.0;
+                        double y0 = iy / 10.0, y1 = (iy + 1) / 10.0;
+                        AppendQuadRect(lo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, zFront + 0.0003 * diag, 0.48 * x0, y0, 0.48 * x1, y1);
+                    }
+                }
+                AppendQuadRect(lo, unusedMats, 0, -Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, zBack, 0.52, 0.0, 1.0, 1.0);
+
+                var baker = new MeshAttributeBaker(hi, lo)
+                {
+                    Width = 64, Height = 64, DilationPixels = 0,
+                    Channels = BakeChannels.BaseColor,
+                    SourceMaterials = rbMats,
+                    HighPolyTriangleMaterialIds = triMats.ToArray()
+                };
+                Assert.True(baker.Compute(), baker.Error);
+                int wrongBlue = 0;
+                for (int y = 0; y < 64; ++y)
+                    for (int x = 0; x < 31; ++x)
+                    {
+                        int i = y * 64 + x;
+                        if (baker.RasterizedMask[i] && !baker.UnmatchedMask[i] && baker.BaseColor[4 * i + 2] > 0.5f)
+                            wrongBlue++;
+                    }
+                Assert.True(baker.EffectiveMaxMatchDistance < thick * diag, $"Expected subdivided thin-wall ({thick:G4}*diag) autoDist < {thick:G4}*diag, got {baker.EffectiveMaxMatchDistance / diag:G4}*diag");
+                Assert.Equal(0, wrongBlue);
+            }
+
+            // Inverted single-sided source (all hits opposite-facing): filterBackFacing must stay off so
+            // the shifted low mesh still matches cleanly.
+            DMesh3 invHi = new DMesh3();
+            invHi.EnableVertexNormals(-Vector3f.AxisZ);
+            invHi.EnableVertexUVs(Vector2f.Zero);
+            AppendQuadRect(invHi, unusedMats, 0, -Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0);
+
+            DMesh3 invLo = new DMesh3();
+            invLo.EnableVertexNormals(Vector3f.AxisZ);
+            invLo.EnableVertexUVs(Vector2f.Zero);
+            AppendQuadRect(invLo, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.003 * diag, 0.0, 0.0, 1.0, 1.0);
+
+            var invBaker = new MeshAttributeBaker(invHi, invLo)
+            {
+                Width = 32, Height = 32, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(0, 1, 0, 1) } }
+            };
+            Assert.True(invBaker.Compute(), invBaker.Error);
+            Assert.Equal(0, invBaker.UnmatchedTexelCount);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_ThinWallAndNarrowGap_NoWrongSideCrossOver()
+        {
+            static void AppendQuadRect(DMesh3 m, List<int> triMats, int matId, Vector3f nrm, double x0, double y0, double x1, double y1, double z, double u0, double v0, double u1, double v1)
+            {
+                int a = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, y0, z), nrm, Vector3f.One, new Vector2f((float)u0, (float)v0)));
+                int b = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, y0, z), nrm, Vector3f.One, new Vector2f((float)u1, (float)v0)));
+                int c = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, y1, z), nrm, Vector3f.One, new Vector2f((float)u1, (float)v1)));
+                int d = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, y1, z), nrm, Vector3f.One, new Vector2f((float)u0, (float)v1)));
+                if (nrm.z >= 0)
+                {
+                    m.AppendTriangle(a, b, c); triMats.Add(matId);
+                    m.AppendTriangle(a, c, d); triMats.Add(matId);
+                }
+                else
+                {
+                    m.AppendTriangle(a, c, b); triMats.Add(matId);
+                    m.AppendTriangle(a, d, c); triMats.Add(matId);
+                }
+            }
+
+            double diag = Math.Sqrt(2.0);
+            var unusedMats = new List<int>();
+            var rbMats = new List<BakeMaterial>
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+
+            // (a) Thin walls (0.004, 0.002, and 0.001*diag thick): red front (+Z) with a hole at [0.4, 0.6]^2,
+            // solid blue back (-Z). Slightly shifted low front (+0.0003*diag) must keep autoDist below each wall
+            // thickness so 0 front-wall texels take blue from the wrong side (0.001*diag kills M5: 2e-3 floor).
+            int holeIdx = 32 * 64 + 15; // (x~0.5, y~0.5) on front wall UV chart
+            foreach (double thick in new[] { 0.004, 0.002, 0.001 })
+            {
+                DMesh3 wallHi = new DMesh3();
+                wallHi.EnableVertexNormals(Vector3f.AxisZ);
+                wallHi.EnableVertexUVs(Vector2f.Zero);
+                var wallTriMats = new List<int>();
+                double zFront = 0.5 * thick * diag;
+                double zBack = -0.5 * thick * diag;
+                AppendQuadRect(wallHi, wallTriMats, 0, Vector3f.AxisZ, 0.0, 0.0, 0.4, 1.0, zFront, 0, 0, 1, 1);
+                AppendQuadRect(wallHi, wallTriMats, 0, Vector3f.AxisZ, 0.6, 0.0, 1.0, 1.0, zFront, 0, 0, 1, 1);
+                AppendQuadRect(wallHi, wallTriMats, 0, Vector3f.AxisZ, 0.4, 0.0, 0.6, 0.4, zFront, 0, 0, 1, 1);
+                AppendQuadRect(wallHi, wallTriMats, 0, Vector3f.AxisZ, 0.4, 0.6, 0.6, 1.0, zFront, 0, 0, 1, 1);
+                AppendQuadRect(wallHi, wallTriMats, 1, -Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, zBack, 0, 0, 1, 1);
+
+                DMesh3 wallLo = new DMesh3();
+                wallLo.EnableVertexNormals(Vector3f.AxisZ);
+                wallLo.EnableVertexUVs(Vector2f.Zero);
+                AppendQuadRect(wallLo, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, zFront + 0.0003 * diag, 0.0, 0.0, 0.48, 1.0);
+                AppendQuadRect(wallLo, unusedMats, 0, -Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, zBack, 0.52, 0.0, 1.0, 1.0);
+
+                var wallAuto = new MeshAttributeBaker(wallHi, wallLo)
+                {
+                    Width = 64, Height = 64, DilationPixels = 0,
+                    Channels = BakeChannels.BaseColor,
+                    SourceMaterials = rbMats,
+                    HighPolyTriangleMaterialIds = wallTriMats.ToArray()
+                };
+                Assert.True(wallAuto.Compute(), wallAuto.Error);
+                int wrongBlue = 0;
+                for (int y = 0; y < 64; ++y)
+                    for (int x = 0; x < 31; ++x)
+                    {
+                        int i = y * 64 + x;
+                        if (wallAuto.RasterizedMask[i] && !wallAuto.UnmatchedMask[i] && wallAuto.BaseColor[4 * i + 2] > 0.5f)
+                            wrongBlue++;
+                    }
+                Assert.True(wallAuto.EffectiveMaxMatchDistance < thick * diag, $"Expected thin-wall ({thick:G4}*diag) autoDist < {thick:G4}*diag, got {wallAuto.EffectiveMaxMatchDistance / diag:G4}*diag");
+                Assert.Equal(0, wrongBlue);
+                Assert.True(wallAuto.UnmatchedMask[holeIdx], $"Front wall cutout ({thick:G4}*diag) must stay unmatched instead of grabbing the blue back side.");
+                Assert.Equal(0.0f, wallAuto.BaseColor[4 * holeIdx + 2], 3);
+
+                if (thick == 0.004)
+                {
+                    var wallFixed2Pct = new MeshAttributeBaker(wallHi, wallLo)
+                    {
+                        Width = 64, Height = 64, DilationPixels = 0,
+                        MaxRayDistance = 0.02 * diag,
+                        Channels = BakeChannels.BaseColor,
+                        SourceMaterials = rbMats,
+                        HighPolyTriangleMaterialIds = wallTriMats.ToArray()
+                    };
+                    Assert.True(wallFixed2Pct.Compute(), wallFixed2Pct.Error);
+                    Assert.False(wallFixed2Pct.UnmatchedMask[holeIdx]);
+                    Assert.True(wallFixed2Pct.BaseColor[4 * holeIdx + 2] > 0.9f, "Fixed 2% distance should cross-contaminate the thin wall.");
+                }
+            }
+
+            // (b) Narrow gap (0.006*diag) between two same-facing sheets (red at z=0 with cutout, green at z=0.006*diag).
+            DMesh3 gapHi = new DMesh3();
+            gapHi.EnableVertexNormals(Vector3f.AxisZ);
+            gapHi.EnableVertexUVs(Vector2f.Zero);
+            var gapTriMats = new List<int>();
+            AppendQuadRect(gapHi, gapTriMats, 0, Vector3f.AxisZ, 0.0, 0.0, 0.4, 1.0, 0.0, 0, 0, 1, 1);
+            AppendQuadRect(gapHi, gapTriMats, 0, Vector3f.AxisZ, 0.6, 0.0, 1.0, 1.0, 0.0, 0, 0, 1, 1);
+            AppendQuadRect(gapHi, gapTriMats, 1, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.006 * diag, 0, 0, 1, 1);
+
+            DMesh3 gapLo = new DMesh3();
+            gapLo.EnableVertexNormals(Vector3f.AxisZ);
+            gapLo.EnableVertexUVs(Vector2f.Zero);
+            AppendQuadRect(gapLo, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.0003 * diag, 0.0, 0.0, 0.48, 1.0);
+            AppendQuadRect(gapLo, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.006 * diag, 0.52, 0.0, 1.0, 1.0);
+
+            var gapAuto = new MeshAttributeBaker(gapHi, gapLo)
+            {
+                Width = 64, Height = 64, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = rbMats,
+                HighPolyTriangleMaterialIds = gapTriMats.ToArray()
+            };
+            Assert.True(gapAuto.Compute(), gapAuto.Error);
+            int wrongGap = 0;
+            for (int y = 0; y < 64; ++y)
+                for (int x = 0; x < 31; ++x)
+                {
+                    int i = y * 64 + x;
+                    if (gapAuto.RasterizedMask[i] && !gapAuto.UnmatchedMask[i] && gapAuto.BaseColor[4 * i + 2] > 0.5f)
+                        wrongGap++;
+                }
+            Assert.True(gapAuto.EffectiveMaxMatchDistance < 0.006 * diag, $"Expected narrow-gap autoDist < 0.006*diag, got {gapAuto.EffectiveMaxMatchDistance / diag:G4}*diag");
+            Assert.Equal(0, wrongGap);
+            Assert.True(gapAuto.UnmatchedMask[holeIdx], "Narrow-gap bridge must stay unmatched instead of grabbing the far sheet.");
+
+            // (c) Solidify-style 35%-area cap at 0.008*diag (~0.016*matchScale < 0.02*matchScale) above src with 65% exact at z = 0
+            // (areaQ50 == 0, areaQ75 == 0.016*matchScale). Must stay in Regime 1 (kills M3: gating on areaQ75 instead of areaQ50).
+            DMesh3 solHi = new DMesh3();
+            solHi.EnableVertexNormals(Vector3f.AxisZ);
+            solHi.EnableVertexUVs(Vector2f.Zero);
+            AppendQuadRect(solHi, unusedMats, 0, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0);
+
+            DMesh3 solLo = new DMesh3();
+            solLo.EnableVertexNormals(Vector3f.AxisZ);
+            solLo.EnableVertexUVs(Vector2f.Zero);
+            for (int iy = 0; iy < 4; ++iy)
+            {
+                for (int ix = 0; ix < 4; ++ix)
+                {
+                    double x0 = 0.65 * ix / 4.0, x1 = 0.65 * (ix + 1) / 4.0;
+                    double y0 = iy / 4.0, y1 = (iy + 1) / 4.0;
+                    AppendQuadRect(solLo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, x0, y0, x1, y1);
+                }
+            }
+            AppendQuadRect(solLo, unusedMats, 0, Vector3f.AxisZ, 0.65, 0.0, 1.0, 1.0, 0.008 * diag, 0.65, 0.0, 1.0, 1.0);
+
+            var solAuto = new MeshAttributeBaker(solHi, solLo)
+            {
+                Width = 64, Height = 64, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } }
+            };
+            Assert.True(solAuto.Compute(), solAuto.Error);
+            Assert.True(solAuto.EffectiveMaxMatchDistance < 0.002 * diag, $"Expected Solidify 35%-cap to stay in Regime 1, got {solAuto.EffectiveMaxMatchDistance / diag:G4}*diag");
+            Assert.Equal(solAuto.EffectiveMaxMatchDistance, solAuto.EffectiveCertainMatchDistance);
+            int solCapIdx = 32 * 64 + 54;
+            Assert.True(solAuto.UnmatchedMask[solCapIdx], "Solidify cap texel must remain unmatched.");
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_ScaleInvariance_ParallelAndReuse()
+        {
+            static (DMesh3 src, DMesh3 low) BuildScaled(double scale)
+            {
+                DMesh3 src = new DMesh3();
+                src.EnableVertexNormals(Vector3f.AxisZ);
+                src.EnableVertexUVs(Vector2f.Zero);
+                int sv0 = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 0)));
+                int sv1 = src.AppendVertex(new NewVertexInfo(new Vector3d(scale, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 0)));
+                int sv2 = src.AppendVertex(new NewVertexInfo(new Vector3d(scale, scale, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 1)));
+                int sv3 = src.AppendVertex(new NewVertexInfo(new Vector3d(0, scale, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 1)));
+                src.AppendTriangle(sv0, sv1, sv2);
+                src.AppendTriangle(sv0, sv2, sv3);
+                double diag = Math.Sqrt(2.0) * scale;
+
+                static void AppendQuad(DMesh3 m, double s, double x0, double y0, double x1, double y1, double z)
+                {
+                    int a = m.AppendVertex(new NewVertexInfo(new Vector3d(x0 * s, y0 * s, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)x0, (float)y0)));
+                    int b = m.AppendVertex(new NewVertexInfo(new Vector3d(x1 * s, y0 * s, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)x1, (float)y0)));
+                    int c = m.AppendVertex(new NewVertexInfo(new Vector3d(x1 * s, y1 * s, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)x1, (float)y1)));
+                    int d = m.AppendVertex(new NewVertexInfo(new Vector3d(x0 * s, y1 * s, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)x0, (float)y1)));
+                    m.AppendTriangle(a, b, c);
+                    m.AppendTriangle(a, c, d);
+                }
+
+                DMesh3 low = new DMesh3();
+                low.EnableVertexNormals(Vector3f.AxisZ);
+                low.EnableVertexUVs(Vector2f.Zero);
+                for (int i = 0; i < 48; ++i)
+                {
+                    double x = 0.02 + (i % 12) * 0.015;
+                    double y = 0.02 + (i / 12) * 0.015;
+                    AppendQuad(low, scale, x, y, x + 0.01, y + 0.01, 0.0);
+                }
+                AppendQuad(low, scale, 0.2, 0.0, 1.0, 1.0, 0.005 * diag);
+                return (src, low);
+            }
+
+            var mats = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(0.8f, 0.2f, 0.1f, 1.0f) } };
+            var (s1, l1) = BuildScaled(1.0);
+            var bRef = new MeshAttributeBaker(s1, l1) { Width = 32, Height = 32, DilationPixels = 0, Channels = BakeChannels.BaseColor, SourceMaterials = mats, Parallel = false };
+            Assert.True(bRef.Compute(), bRef.Error);
+
+            var bPar = new MeshAttributeBaker(s1, l1) { Width = 32, Height = 32, DilationPixels = 0, Channels = BakeChannels.BaseColor, SourceMaterials = mats, Parallel = true };
+            Assert.True(bPar.Compute(), bPar.Error);
+            Assert.Equal(bRef.EffectiveMaxMatchDistance, bPar.EffectiveMaxMatchDistance);
+            Assert.Equal(bRef.EffectiveCertainMatchDistance, bPar.EffectiveCertainMatchDistance);
+            Assert.Equal(bRef.BaseColor, bPar.BaseColor);
+            Assert.Equal(bRef.CoverageMask, bPar.CoverageMask);
+            Assert.Equal(bRef.UncertainMask, bPar.UncertainMask);
+            Assert.Equal(bRef.UnmatchedMask, bPar.UnmatchedMask);
+
+            foreach (double sc in new[] { 1.0 / 1024.0, 1024.0 })
+            {
+                var (sS, lS) = BuildScaled(sc);
+                var bS = new MeshAttributeBaker(sS, lS) { Width = 32, Height = 32, DilationPixels = 0, Channels = BakeChannels.BaseColor, SourceMaterials = mats, Parallel = false };
+                Assert.True(bS.Compute(), bS.Error);
+                Assert.Equal(bRef.EffectiveMaxMatchDistance * sc, bS.EffectiveMaxMatchDistance, 12);
+                Assert.Equal(bRef.EffectiveCertainMatchDistance * sc, bS.EffectiveCertainMatchDistance, 12);
+                Assert.Equal(bRef.BaseColor, bS.BaseColor);
+                Assert.Equal(bRef.CoverageMask, bS.CoverageMask);
+                Assert.Equal(bRef.UncertainMask, bS.UncertainMask);
+                Assert.Equal(bRef.UnmatchedMask, bS.UnmatchedMask);
+            }
+
+            // Reuse with an exact copy resets back to tight Regime 1 with zero uncertain/unmatched texels.
+            bRef.LowPoly = s1;
+            Assert.True(bRef.Compute(), bRef.Error);
+            Assert.Equal(0, bRef.UnmatchedTexelCount);
+            Assert.Equal(0, bRef.UncertainTexelCount);
+            Assert.Equal(bRef.EffectiveMaxMatchDistance, bRef.EffectiveCertainMatchDistance);
+            Assert.True(bRef.EffectiveMaxMatchDistance < 0.002 * Math.Sqrt(2.0));
+        }
     }
 }

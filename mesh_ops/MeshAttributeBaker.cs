@@ -478,8 +478,20 @@ namespace g3
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Failed to compute low-poly tangents: " + tangents.Error);
             }
 
-            // Build AABB tree over normalized high-poly mesh.
+            // Build AABB tree over normalized high-poly mesh and precompute face normals for orientation-aware queries.
             var highTree = new DMeshAABBTree3(highWork, autoBuild: true);
+            var highFaceNormals = new Vector3d[highWork.MaxTriangleID];
+            for (int tid = 0; tid < highWork.MaxTriangleID; ++tid) {
+                if ((tid & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
+                    return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
+                if (!highWork.IsTriangle(tid))
+                    continue;
+                Index3i tv = highWork.GetTriangle(tid);
+                Vector3d a = highWork.GetVertex(tv.a);
+                Vector3d b = highWork.GetVertex(tv.b);
+                Vector3d c = highWork.GetVertex(tv.c);
+                highFaceNormals[tid] = MeshTangents.ComputeTriangleFaceNormal(a, b, c);
+            }
 
             Vector3d workSpan = MeshTangents.ScalePow2(span, hugeBounds ? scaleExp + 1 : scaleExp);
             double workDiag = workSpan.Length;
@@ -513,7 +525,7 @@ namespace g3
                 maxRayDistLocal = geomRayDistLocal;
                 certainMatchDistLocal = geomRayDistLocal;
             } else if (usePbrClosest) {
-                maxRayDistLocal = ComputeAutoMatchDistanceLocal(lowWork, numLowTris, highTree, matchScale, out certainMatchDistLocal);
+                maxRayDistLocal = ComputeAutoMatchDistanceLocal(lowWork, numLowTris, highTree, highFaceNormals, matchScale, out certainMatchDistLocal);
             } else {
                 maxRayDistLocal = geomRayDistLocal;
                 certainMatchDistLocal = geomRayDistLocal;
@@ -556,20 +568,6 @@ namespace g3
                 worldAutoRange = geomRayDistWorld * HeightScale;
             }
             lastAutoHeightRange = worldAutoRange > 0.0 && MathUtil.IsFinite(worldAutoRange) ? worldAutoRange : 1.0;
-
-            // Precompute high-poly triangle normals (local per-triangle scaling) and signed mean curvature per vertex if requested.
-            var highFaceNormals = new Vector3d[highWork.MaxTriangleID];
-            for (int tid = 0; tid < highWork.MaxTriangleID; ++tid) {
-                if ((tid & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
-                    return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
-                if (!highWork.IsTriangle(tid))
-                    continue;
-                Index3i tv = highWork.GetTriangle(tid);
-                Vector3d a = highWork.GetVertex(tv.a);
-                Vector3d b = highWork.GetVertex(tv.b);
-                Vector3d c = highWork.GetVertex(tv.c);
-                highFaceNormals[tid] = MeshTangents.ComputeTriangleFaceNormal(a, b, c);
-            }
 
             double[]? highVertCurvature = null;
             if (wantCurvature) {
