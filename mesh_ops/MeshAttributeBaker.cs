@@ -74,8 +74,10 @@ namespace g3
     /// such as <c>V in [1, 2]</c>); out-of-range triangles are counted in <see cref="OutOfUnitUvTriangleCount"/>.
     /// Overlapping UV triangles break ties deterministically by lowest triangle ID and are reported via
     /// <see cref="OverlappingUvTexelCount"/> and <see cref="OverlappingUvSampleCount"/>. If no texels fall inside
-    /// <c>[0, 1]^2</c> or hit the high-poly mesh, <see cref="Compute"/> returns <see cref="MeshAttributeBakerStatus.Success"/>
-    /// with neutral buffers and <see cref="CoveredTexelCount"/> set to <c>0</c>.
+    /// <c>[0, 1]^2</c>, or if a geometry-only bake hits nothing on the high-poly mesh, <see cref="Compute"/> returns
+    /// <see cref="MeshAttributeBakerStatus.Success"/> with neutral buffers and <see cref="CoveredTexelCount"/> set to <c>0</c>.
+    /// When PBR texture channels are requested and at least 5% of rasterized texels (including no source hit at all) have
+    /// no matching source surface, <see cref="Compute"/> returns <see cref="MeshAttributeBakerStatus.PartialSuccess"/> while keeping the baked buffers.
     /// <see cref="Curvature"/> is multiplied by <c>sqrt(lowPolySurfaceArea / pi)</c> (invariant under translation, rotation,
     /// and uniform scale; bit-identical across <c>2^k</c>).
     /// <see cref="SignedHeight"/> and <see cref="Curvature"/> float32 outputs are clamped to <c>[-float.MaxValue, float.MaxValue]</c>
@@ -85,13 +87,13 @@ namespace g3
     {
         /// <summary>Maximum allowed texture width or height (and <c>Width * Height &lt;= MaxResolution^2</c>).</summary>
         public const int MaxResolution = 8192;
-        /// <summary>Minimum share of unmatched rasterized PBR texels (5%) at which <see cref="Compute"/> reports <see cref="MeshAttributeBakerStatus.PartialSuccess"/>.</summary>
-        public const double PartialSuccessUnmatchedShare = 0.05;
         /// <summary>Maximum allowed ambient occlusion hemisphere rays per texel sample.</summary>
         public const int MaxAoSampleCount = 1024;
         /// <summary>Maximum allowed gutter dilation passes in pixels.</summary>
         public const int MaxDilationPixels = 256;
 
+        // Minimum integer percentage of unmatched rasterized PBR texels at which Compute reports PartialSuccess.
+        internal const long PartialSuccessUnmatchedPercent = 5;
         const int TileHeight = 16;
         // Safety cap on per-axis UV tile repetitions when WrapUVs is enabled to avoid runaway rasterization on extreme UVs.
         const int MaxWrapTilesPerAxis = 4;
@@ -1337,12 +1339,12 @@ namespace g3
             OverlappingUvSampleCount = totalOverlapSamples;
             OutOfUnitUvTriangleCount = outOfUnitCount;
             int rasterizedCount = totalCovered + totalUncertain + unmatchedCount;
-            if (wantPbr && rasterizedCount > 0 && (long)unmatchedCount * 20L >= rasterizedCount) {
+            if (wantPbr && rasterizedCount > 0 && (long)unmatchedCount * 100L >= (long)rasterizedCount * PartialSuccessUnmatchedPercent) {
                 Status = MeshAttributeBakerStatus.PartialSuccess;
                 double unmatchedPct = 100.0 * unmatchedCount / rasterizedCount;
                 Error = string.Format(
                     CultureInfo.InvariantCulture,
-                    "{0} of {1} rasterized texels ({2:0.0}%) had no matching source surface.",
+                    "{0} of {1} rasterized texels ({2:0.0}%) had no matching source surface (raise MaxRayDistance if needed).",
                     unmatchedCount, rasterizedCount, unmatchedPct);
             } else {
                 Status = MeshAttributeBakerStatus.Success;
