@@ -19,7 +19,12 @@ public partial class UVAtlasGenerator {
         if (copt("join")) joinWork();
         if (copt("labels")) { conceptFromLabels(); if (copt("glue")) { List<FlatRegion> fl; List<InteriorWorkEdge> ie; precomputeWorkGeometry(totalArea, out cArea, out cN, out fl, out ie); markFaces(fl, totalArea); cFlatT = new bool[work.MaxTriangleID]; foreach (var f in fl) foreach (int t in f.Tris) cFlatT[t] = true; charts = glueAll(charts, totalArea); } }
         else if (copt("uv")) conceptFromUV();
-        else conceptBuild(totalArea);
+        else {
+            conceptBuild(totalArea);
+            if (BEST2 > 0 && hadRest) { // the curved rest started another way too; the shorter seams stay
+                var c0 = charts; double s0 = seamScore(c0); int m0 = MaxCharts; charts = new List<Chart>(); DC = 1; try { conceptBuild(totalArea); } finally { DC = 0; } double s1 = seamScore(charts); CT["score0"] = s0; CT["score1"] = s1; if (!(s1 < s0 * (1 - BEST2))) charts = c0; else cnt("second start kept"); MaxCharts = Math.Max(m0, MaxCharts);
+            }
+        }
         if (copt("cut2")) { tick("before cut", sw); sw.Restart(); int n0 = charts.Count; charts = cutLong(charts, totalArea); CT["cut2"] = charts.Count - n0; tick("cutlong", sw); }
         tick("charts", sw); sw.Restart();
         bool ovf; string err;
@@ -248,6 +253,8 @@ public partial class UVAtlasGenerator {
         double xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0; foreach (int t in tris) { Vector3d d = cN[t] - m; double a = cArea[t] / w; xx += a * d.x * d.x; xy += a * d.x * d.y; xz += a * d.x * d.z; yy += a * d.y * d.y; yz += a * d.y * d.z; zz += a * d.z * d.z; }
         var es = new SymmetricEigenSolver(3, 100); es.Solve(new[] { xx, xy, xz, xy, yy, yz, xz, yz, zz }, SymmetricEigenSolver.SortType.Increasing); var ev = es.GetEigenvector(0); N = new Vector3d(ev[0], ev[1], ev[2]); if (!(N.Length > 0)) { N = m.Normalized; c = m.Length; return true; } N.Normalize(); c = m.Dot(N); return true;
     }
+    static double BEST2 = env("UVC_BEST2", 0), BW = env("UVC_BW", .2); bool hadRest;
+    double seamScore(List<Chart> L) { double c30 = Math.Cos(30 * MathUtil.Deg2Rad), s = 0; foreach (var c in L) foreach (int e in c.Disc.BoundaryEdgeIndices()) { Index2i ev = c.Disc.GetEdgeV(e); int w = work.FindEdge(c.ToWorkV[ev.a], c.ToWorkV[ev.b]); if (w < 0) continue; Index2i et = work.GetEdgeT(w); if (et.b < 0) continue; bool hid = cArea[et.a] > 0 && cArea[et.b] > 0 && cN[et.a].Dot(cN[et.b]) < c30; s += .5 * edgeLen(work, w) * (hid ? BW : 1); } return s; }
     int dcharts(List<int> comp, double totalArea) {
         string err; Chart one = flattenHoles(comp) ?? flattenDisc(comp, out err); if (one != null && one.Injective && one.Info.WithinLimits) { charts.Add(one); return 0; }
         var cen = new Dictionary<int, Vector3d>(); foreach (int t in comp) cen[t] = work.GetTriCentroid(t); var lab = new Dictionary<int, int>(); List<Chart> best = null; int cap = Math.Max(2, Math.Min(comp.Count, 256));
@@ -288,7 +295,7 @@ public partial class UVAtlasGenerator {
         foreach (var fr in flat) { Chart c = onePlane(fr.Tris) ? planar(fr.Tris) : null; if (c == null) { cnt("flat_refused"); continue; } charts.Add(c); foreach (int t in fr.Tris) isAtom[t] = cFlatT[t] = true; }
         markFaces(flat, totalArea); tick("flat", sw); sw.Restart();
         var rest = new List<int>(); foreach (int t in work.TriangleIndices()) if (!isAtom[t]) rest.Add(t);
-        int splits = 0; foreach (var comp in connectedParts(rest)) {
+        int splits = 0; hadRest = rest.Count > 0; foreach (var comp in connectedParts(rest)) {
             int used; int before = charts.Count;
             if (DC > 0) { splits += dcharts(comp, totalArea); continue; }
             if (!flattenCharts(comp, Math.Max(1, FREE ? MaxCharts - splits : MaxCharts - charts.Count), LocalFrom, null, totalArea, out used, false)) charts.AddRange(unfoldToCharts(comp, ref globalUnfoldSteps));
@@ -324,7 +331,7 @@ public partial class UVAtlasGenerator {
         var inv = System.Globalization.CultureInfo.InvariantCulture; Func<double, string> F = x => x.ToString("G5", inv); double ca = A.Info.Distortion == null ? 1 : A.Info.Distortion.MeanConformal, cb = B.Info.Distortion == null ? 1 : B.Info.Distortion.MeanConformal, sa = p99(A), sb = p99(B);
         lock (CT) File.AppendAllText(LOGJ, string.Join("\t", new[] { wh, set.Count.ToString(), F(sh / sq), F(ar / (sq * sq)), F(arS / (sq * sq)), nn.ToString(), F(kn), F(knMax), F(kAll), F(kPos), F(miss / sq), F(worst / sq), F(ca), F(cb), F(sa), F(sb), F(pl / sq), F(pa / sq / sq), F(la / sq), F(ba / sq / sq), F(lb / sq), F(bb / sq / sq), F(lm / sq), F(bm / sq / sq), M == null ? "0" : F(p99(M)), M == null ? "0" : F(M.Info.Distortion.MeanConformal), F(work.TriangleCount) }) + "\n");
     }
-    static double VA = env("UVC_VA", 30);
+    static double VA = env("UVC_VA", 30), VH = env("UVC_VH", 180), VR = env("UVC_VR", 0);
     static double W1 = env("UVC_W1", 0), W2 = env("UVC_W2", 0), HW = env("UVC_HW", 0), BXH = env("UVC_BXH", .2);
     static int BATCH = (int)env("UVC_BATCH", 0);
     // several joins are carried out on paper, then each piece that came out is flattened once; one that is refused sends all back, and fewer are tried
@@ -383,7 +390,7 @@ public partial class UVAtlasGenerator {
         Func<List<int>, double> gain = L => { double s = 0; foreach (int e in L) if (visible(e)) s += len(e); else s += HW * len(e); return s; };
         Func<List<int>, double> gainH = L => { double s = 0; foreach (int e in L) s += len(e); return s; };
         for (int phase = 0; phase < (alsoHidden ? 2 : 1); ++phase) {
-            var g = phase == 0 ? gain : gainH; var queue = new SortedSet<(double, int, int)>();
+            if (phase == 1 && VH < 180) { double cv = Math.Cos(VH * MathUtil.Deg2Rad); visible = e => { Index2i et = work.GetEdgeT(e); return !(cArea[et.a] > 0 && cArea[et.b] > 0 && cN[et.a].Dot(cN[et.b]) < cv); }; } var g = phase == 0 || VH < 180 ? gain : gainH; var queue = new SortedSet<(double, int, int)>();
             foreach (var kv in pair) { double x = g(kv.Value); if (x > 1e-6 * sq) queue.Add((-x, kv.Key.Item1, kv.Key.Item2)); }
             var ahead = new Dictionary<(int, int), Ahead>(); var rejBig = new HashSet<(int, int)>(); var lin = new Dictionary<int, int>();
             Func<int, int> li = i => { int r; return lin.TryGetValue(i, out r) ? r : i; };
@@ -410,8 +417,8 @@ public partial class UVAtlasGenerator {
                     ahead.Remove((a, b)); cnt("ahead used");
                 }
                 if (got != null) { if (got.Rigid) { M = got.M; cnt("n_rigid"); } }
-                else { var s1 = System.Diagnostics.Stopwatch.StartNew(); M = rigid(A, B, bord, tol, e => phase == 1 || HW > 0 || visible(e)); tick("rigid", s1); if (M != null) cnt("n_rigid"); }
-                if (M == null && phase == 0 && (HW == 0 || bord.Exists(e => visible(e))) && !copt("norefit") && !rejBig.Contains(lineageKey(li(a), li(b)))) {
+                else { var s1 = System.Diagnostics.Stopwatch.StartNew(); M = rigid(A, B, bord, tol, e => (phase == 1 && VH >= 180) || HW > 0 || visible(e)); tick("rigid", s1); if (M != null) cnt("n_rigid"); }
+                if (M == null && (phase == 0 || VR > 0) && (HW == 0 || bord.Exists(e => visible(e))) && !copt("norefit") && !rejBig.Contains(lineageKey(li(a), li(b)))) {
                     var s1 = System.Diagnostics.Stopwatch.StartNew(); lastWhy = "ok"; lastTried = true; if (got != null) { M = got.M; lastWhy = got.Why; } else { M = refit(A, B, bord, len); tick("refit", s1); tick("refit t " + lastWhy, s1); } cnt("refit n " + lastWhy); cnt(M != null ? "n_refit_ok" : "n_refit_no"); if (M != null) lastRefit = s1.Elapsed.TotalMilliseconds; else lastRefit = 0;
                     if (M == null) rejBig.Add(lineageKey(li(a), li(b)));
                 }
