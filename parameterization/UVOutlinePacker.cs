@@ -90,6 +90,7 @@ namespace g3
         }
 
         internal static int GRIDN = int.Parse(System.Environment.GetEnvironmentVariable("UVC_GRIDN") ?? "0"), GRIDR = int.Parse(System.Environment.GetEnvironmentVariable("UVC_GRIDR") ?? "512");
+        static double STOL = double.Parse(System.Environment.GetEnvironmentVariable("UVC_STOL") ?? "0.005", System.Globalization.CultureInfo.InvariantCulture);
         internal double UsefulCoverage; // a trial pack that can't get above this coverage stops and returns the baseline
         internal static bool FAST = System.Environment.GetEnvironmentVariable("UVC_FASTPACK") == "1";
         internal bool Serial;
@@ -251,7 +252,7 @@ namespace g3
             if (FAST) {
                 int P = Serial || gParallel.SerialOnThisThread ? 1 : System.Environment.ProcessorCount;
                 for (int it = 0; it < ScaleSearchIterations; ) {
-                    if (hi <= sBase || hi - lo <= 0.005 * sBase) break;
+                    if (hi <= sBase || hi - lo <= STOL * sBase) break;
                     if (hi * hi * baseArea < UsefulCoverage * (1 - 1e-9)) break;
                     // the next two levels of the search at once: mid, and the mid of both halves; the path taken is the one of the serial search
                     double m0 = 0.5 * (lo + hi); var q = P >= 3 ? new[] { m0, 0.5 * (lo + m0), 0.5 * (m0 + hi) } : new[] { m0 };
@@ -260,7 +261,7 @@ namespace g3
                     if (q.Length == 1) go(0); else System.Threading.Tasks.Parallel.For(0, q.Length, go);
                     int at = 0;
                     for (int lev = 0; lev < (q.Length == 1 ? 1 : 2); ++lev) {
-                        if (lev > 0 && (it >= ScaleSearchIterations || hi <= sBase || hi - lo <= 0.005 * sBase)) break;
+                        if (lev > 0 && (it >= ScaleSearchIterations || hi <= sBase || hi - lo <= STOL * sBase)) break;
                         BinarySearchSteps++; ++it;
                         if (ok[at]) { haveBest = true; bestScale = q[at]; bestX = X[at]; bestY = Y[at]; bestRot = RR[at]; lo = q[at]; at = 2; } else { hi = q[at]; at = 1; }
                     }
@@ -268,7 +269,7 @@ namespace g3
                 if (haveBest && bestScale * bestScale * baseArea < UsefulCoverage * (1 - 1e-9)) haveBest = false;
             } else
             for (int it = 0; it < ScaleSearchIterations; ++it) {
-                if (hi <= sBase || hi - lo <= 0.005 * sBase)
+                if (hi <= sBase || hi - lo <= STOL * sBase)
                     break;
                 double mid = 0.5 * (lo + hi);
                 BinarySearchSteps++;

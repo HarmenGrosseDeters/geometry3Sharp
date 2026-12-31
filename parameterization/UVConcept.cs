@@ -337,6 +337,7 @@ public partial class UVAtlasGenerator {
     }
     static double VA = env("UVC_VA", 30), VH = env("UVC_VH", 180), VR = env("UVC_VR", 0);
     static double W1 = env("UVC_W1", 0), W2 = env("UVC_W2", 0), HW = env("UVC_HW", 0), BXH = env("UVC_BXH", .2);
+    static double EM = env("UVC_EM", 0), EM2 = env("UVC_EM2", 1.2), PF = env("UVC_PF", 0); double areaSum; double sumArea() { if (areaSum > 0) return areaSum; double a = 0; foreach (double x in cArea) a += x; return areaSum = a; }
     static int BATCH = (int)env("UVC_BATCH", 0);
     // several joins are carried out on paper, then each piece that came out is flattened once; one that is refused sends all back, and fewer are tried
     class Plan { public List<Chart> Parts = new List<Chart>(); public double Gain, Sh; }
@@ -485,6 +486,8 @@ public partial class UVAtlasGenerator {
     Chart refit(Chart A, Chart B, List<int> bord, Func<int, double> len) {
         double sh = 0; foreach (int e in bord) sh += len(e);
         var L = new List<int>(A.ToWorkT); L.AddRange(B.ToWorkT); L.Sort(); string err; Chart M; err = null;
+        if (EM > 0) { double miss, worst, l0, pl, pa, la, ba, lb, bb; Vector2d[] all; place(A, B, bord, out miss, out worst, out l0, out all); boxOf(all, out pl, out pa); boxOf(A.UV, out la, out ba); boxOf(B.UV, out lb, out bb); double sqT = Math.Sqrt(sumArea()); if (pa - ba - bb > EM * BX * sh * sqT || (pl > EM2 * sqT && pl > EM2 * LG * Math.Max(la, lb))) { why("outline", sh); return null; } }
+        if (PF > 0) { Chart q = planar(L); if (q != null && q.Injective && q.Info.WithinLimits && p99(q) <= PF && q.Info.Distortion.MeanConformal <= CM && q.Info.Distortion.MeanAreaDistortion <= AM) { cnt("projected"); double b0 = 0, f0 = 0; for (int k = 0; k < q.ToWorkT.Length; ++k) { int w = q.ToWorkT[k]; if (!cRigid[w]) continue; f0 += cArea[w]; if (stretch(q, k) > 1.02) b0 += cArea[w]; } if (!(b0 > .02 * f0)) return q; } }
         if (AHEAD > 0) { // what refuses the joined map anyway is asked before the exact overlap test
             try {
                 early = c => { var q = c.Info.Distortion; return q == null || !(q.MeanConformal <= MaxConformalDistortion) || !(q.MeanAreaDistortion <= MaxAreaDistortion); };
