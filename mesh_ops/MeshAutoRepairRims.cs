@@ -58,6 +58,12 @@ namespace gs
                     // (the same corners twice is one rim of a surface stored twice, not a second rim with corners of its own)
                     if (rims[i].SameCorners(rims[k]) || rims[i].SameSurface(rims[k]))
                         continue;
+                    // (a plate that lacks a patch on both sides: each opening gets its own fill)
+                    if (rims[i].Faces(rims[k])) {
+                        ++partners[i];
+                        ++partners[k];
+                        continue;
+                    }
                     // (a wall stands between them already: the two are a pair, and neither is joined to a third one)
                     if (wall_between(rims[i], rims[k], gap)) {
                         ++partners[i];
@@ -296,6 +302,58 @@ namespace gs
                         return false;
                 }
                 return true;
+            }
+
+            // does the surface go on in the plane n along a part of the rim? (not at the mouth of a tube or of a pocket, whose walls leave that plane; a
+            // patch at the edge of a plate still has a face beside a quarter of its rim)
+            bool goes_on(Vector3d n)
+            {
+                double along = 0;
+                for (int i = 0; i < Points.Length; ++i) {
+                    if (Math.Abs(normal[i].Dot(n)) > 0.95)
+                        along += Points[i].Distance(Points[(i + 1) % Points.Length]);
+                }
+                return along > 0.2 * Length;
+            }
+
+            // the direction of the plane of this rim; false: its corners do not lie in one plane
+            bool flat(out Vector3d n, out Vector3d centre, double off)
+            {
+                n = AreaVector();
+                centre = Vector3d.Zero;
+                foreach (Vector3d p in Points)
+                    centre += p;
+                centre /= Points.Length;
+                if (n.Length == 0)
+                    return false;
+                n = n.Normalized;
+                for (int i = 0; i < Points.Length; ++i) {
+                    if (Math.Abs((Points[i] - centre).Dot(n)) > off)
+                        return false;
+                }
+                return true;
+            }
+
+            // are the two rims two openings in flat surfaces, one behind the other, that a flat fill each would close? (a thin plate that lacks a patch on both sides; a window
+            // without its side walls looks the same, and the two cannot be told apart. Two rims of one seam differ along their surface, not out of its plane)
+            public bool Faces(Rim other)
+            {
+                double apart = 0;
+                foreach (Vector3d p in Points)
+                    apart = Math.Max(apart, distance_to(other, p));
+                if (apart == 0)
+                    return false;
+                return flat(out Vector3d n, out Vector3d a, 0.25 * apart) && other.flat(out Vector3d m, out Vector3d b, 0.25 * apart)
+                    && goes_on(n) && other.goes_on(m)
+                    && Math.Abs(n.Dot(m)) > 0.95 && Math.Abs((b - a).Dot(n)) > 0.5 * apart;
+            }
+
+            static double distance_to(Rim rim, Vector3d p)
+            {
+                double best = double.MaxValue;
+                for (int i = 0; i < rim.Points.Length; ++i)
+                    best = Math.Min(best, segment_distance(p, rim.Points[i], rim.Points[(i + 1) % rim.Points.Length]));
+                return best;
             }
 
             // (Along has built the tree)

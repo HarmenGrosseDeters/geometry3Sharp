@@ -522,5 +522,44 @@ namespace geometry3Sharp.Tests
                 Quad(V(4, 0, k), V(4, 1, k), V(4, 1, k + 1), V(4, 0, k + 1));
             }
         }
+
+        // a thin plate that lacks the same patch above and below, in its middle or at its edge: two flat openings one behind the other are filled each, no window is left
+        [Theory]
+        [InlineData(1, false)]
+        [InlineData(1, true)]
+        [InlineData(0, false)]
+        [InlineData(0, true)]
+        public void TheSamePatchMissingOnBothSidesOfAThinPlate_IsFilled(int cell, bool split)
+        {
+            var m = new DMesh3();
+            var id = new int[4, 4, 2];
+            for (int x = 0; x < 4; ++x)
+                for (int y = 0; y < 4; ++y)
+                    for (int k = 0; k < 2; ++k)
+                        id[x, y, k] = m.AppendVertex(new Vector3d(x, y, 0.001 * k));
+            void Quad(int a, int b, int c, int d)
+            {
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            for (int x = 0; x < 3; ++x) {
+                for (int y = 0; y < 3; ++y) {
+                    if (x == cell && y == 1)
+                        continue;
+                    Quad(id[x, y, 0], id[x, y + 1, 0], id[x + 1, y + 1, 0], id[x + 1, y, 0]);
+                    Quad(id[x, y, 1], id[x + 1, y, 1], id[x + 1, y + 1, 1], id[x, y + 1, 1]);
+                }
+                Quad(id[x, 0, 0], id[x + 1, 0, 0], id[x + 1, 0, 1], id[x, 0, 1]);
+                Quad(id[x, 3, 0], id[x, 3, 1], id[x + 1, 3, 1], id[x + 1, 3, 0]);
+                Quad(id[0, x, 0], id[0, x, 1], id[0, x + 1, 1], id[0, x + 1, 0]);
+                Quad(id[3, x, 0], id[3, x + 1, 0], id[3, x + 1, 1], id[3, x, 1]);
+            }
+            if (split)
+                SplitRims(m);
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.InRange(Volume(repair.Mesh) / 0.009, 0.999, 1.001);
+        }
     }
 }
