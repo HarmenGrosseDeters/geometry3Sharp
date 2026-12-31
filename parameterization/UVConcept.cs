@@ -20,9 +20,13 @@ public partial class UVAtlasGenerator {
         if (copt("labels")) { conceptFromLabels(); if (copt("glue")) { List<FlatRegion> fl; List<InteriorWorkEdge> ie; precomputeWorkGeometry(totalArea, out cArea, out cN, out fl, out ie); markFaces(fl, totalArea); cFlatT = new bool[work.MaxTriangleID]; foreach (var f in fl) foreach (int t in f.Tris) cFlatT[t] = true; charts = glueAll(charts, totalArea); } }
         else if (copt("uv")) conceptFromUV();
         else {
-            conceptBuild(totalArea);
-            if (BEST2 > 0 && hadRest) { // the curved rest started another way too; the shorter seams stay
-                var c0 = charts; double s0 = seamScore(c0); int m0 = MaxCharts; charts = new List<Chart>(); DC = 1; try { conceptBuild(totalArea); } finally { DC = 0; } double s1 = seamScore(charts); CT["score0"] = s0; CT["score1"] = s1; if (!(s1 < s0 * (1 - BEST2))) charts = c0; else cnt("second start kept"); MaxCharts = Math.Max(m0, MaxCharts);
+            if (env("UVC_NA", 0) > 0) MaxNormalAngle = env("UVC_NA", 0);
+            string st = BEST2 > 0 ? Environment.GetEnvironmentVariable("UVC_STARTS") ?? "20" : null;
+            if (st == null) conceptBuild(totalArea);
+            else { // smooth parts are started in two ways, on two cores; the shorter seams stay
+                var other = (UVAtlasGenerator)MemberwiseClone(); other.charts = new List<Chart>(); other.second = true; if (st != "dc") other.MaxNormalAngle = double.Parse(st, System.Globalization.CultureInfo.InvariantCulture); else other.useDC = true;
+                var both = new[] { this, other }; System.Threading.Tasks.Parallel.For(0, 2, k => both[k].conceptBuild(totalArea));
+                if (hadRest && other.charts.Count > 0) { double s0 = seamScore(charts), s1 = seamScore(other.charts); if (s1 < s0 * (1 - BEST2)) { charts = other.charts; cnt("second start kept"); } MaxCharts = Math.Max(MaxCharts, other.MaxCharts); }
             }
         }
         if (copt("cut2")) { tick("before cut", sw); sw.Restart(); int n0 = charts.Count; charts = cutLong(charts, totalArea); CT["cut2"] = charts.Count - n0; tick("cutlong", sw); }
@@ -253,7 +257,7 @@ public partial class UVAtlasGenerator {
         double xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0; foreach (int t in tris) { Vector3d d = cN[t] - m; double a = cArea[t] / w; xx += a * d.x * d.x; xy += a * d.x * d.y; xz += a * d.x * d.z; yy += a * d.y * d.y; yz += a * d.y * d.z; zz += a * d.z * d.z; }
         var es = new SymmetricEigenSolver(3, 100); es.Solve(new[] { xx, xy, xz, xy, yy, yz, xz, yz, zz }, SymmetricEigenSolver.SortType.Increasing); var ev = es.GetEigenvector(0); N = new Vector3d(ev[0], ev[1], ev[2]); if (!(N.Length > 0)) { N = m.Normalized; c = m.Length; return true; } N.Normalize(); c = m.Dot(N); return true;
     }
-    static double BEST2 = env("UVC_BEST2", 0), BW = env("UVC_BW", .2); bool hadRest;
+    static double BEST2 = env("UVC_BEST2", 0), BW = env("UVC_BW", .2); bool hadRest, second, useDC;
     double seamScore(List<Chart> L) { double c30 = Math.Cos(30 * MathUtil.Deg2Rad), s = 0; foreach (var c in L) foreach (int e in c.Disc.BoundaryEdgeIndices()) { Index2i ev = c.Disc.GetEdgeV(e); int w = work.FindEdge(c.ToWorkV[ev.a], c.ToWorkV[ev.b]); if (w < 0) continue; Index2i et = work.GetEdgeT(w); if (et.b < 0) continue; bool hid = cArea[et.a] > 0 && cArea[et.b] > 0 && cN[et.a].Dot(cN[et.b]) < c30; s += .5 * edgeLen(work, w) * (hid ? BW : 1); } return s; }
     int dcharts(List<int> comp, double totalArea) {
         string err; Chart one = flattenHoles(comp) ?? flattenDisc(comp, out err); if (one != null && one.Injective && one.Info.WithinLimits) { charts.Add(one); return 0; }
@@ -295,9 +299,9 @@ public partial class UVAtlasGenerator {
         foreach (var fr in flat) { Chart c = onePlane(fr.Tris) ? planar(fr.Tris) : null; if (c == null) { cnt("flat_refused"); continue; } charts.Add(c); foreach (int t in fr.Tris) isAtom[t] = cFlatT[t] = true; }
         markFaces(flat, totalArea); tick("flat", sw); sw.Restart();
         var rest = new List<int>(); foreach (int t in work.TriangleIndices()) if (!isAtom[t]) rest.Add(t);
-        int splits = 0; hadRest = rest.Count > 0; foreach (var comp in connectedParts(rest)) {
+        int splits = 0; hadRest = rest.Count > 0; if (second && !hadRest) return; foreach (var comp in connectedParts(rest)) {
             int used; int before = charts.Count;
-            if (DC > 0) { splits += dcharts(comp, totalArea); continue; }
+            if (DC > 0 || useDC) { splits += dcharts(comp, totalArea); continue; }
             if (!flattenCharts(comp, Math.Max(1, FREE ? MaxCharts - splits : MaxCharts - charts.Count), LocalFrom, null, totalArea, out used, false)) charts.AddRange(unfoldToCharts(comp, ref globalUnfoldSteps));
             // a part over the limits only because the limit on splits is used up: laid out whole if that is within the limits
             if (FREE && charts.GetRange(before, charts.Count - before).Exists(c => !c.Info.WithinLimits)) { Chart w = flattenCones(comp, new ConeAttempt { Triangles = comp.Count }); if (w != null && w.Injective && w.Info.WithinLimits) { charts.RemoveRange(before, charts.Count - before); charts.Add(w); cnt("whole"); } }

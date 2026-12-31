@@ -19,6 +19,12 @@ def weld(raw,out):
         for t in f: h.write('f %d %d %d\n'%tuple(a+1 for a in t))
     subprocess.run(['dotnet','/tmp/b/new/UVAtlasBenchmark.dll','to-obj',o,out],capture_output=True,timeout=100); os.remove(o); return len(f)
 def one(a):
+    import time
+    for w in (15,30,60,0):   # the host asks for fewer requests: wait and ask again
+        r=one0(a); time.sleep(.5)
+        if '429' not in str(r[1]) or not w: return r
+        time.sleep(w)
+def one0(a):
     k,r,name=a
     try:
         p=f"/tmp/m/raw/{name}{os.path.splitext(r['path'])[1]}"

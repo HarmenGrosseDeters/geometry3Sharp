@@ -180,6 +180,14 @@ static class Program
             var sw = Stopwatch.StartNew();
             gen.Compute();
             r["ms"] = sw.Elapsed.TotalMilliseconds;
+            if (Environment.GetEnvironmentVariable("UVB_WARM") is string wn) {   // the same map again in the warm process: median of the clock and of the processor time
+                var wt = new List<double>(); var ct = new List<double>(); var all = Stopwatch.StartNew(); int want = int.Parse(wn);
+                for (int k = 0; k < want + 2 && all.Elapsed.TotalSeconds < 12; ++k) {
+                    var g2 = new UVAtlasGenerator(mesh); g2.Padding = gen.Padding; var c0 = Process.GetCurrentProcess().TotalProcessorTime; sw.Restart(); g2.Compute(); double t = sw.Elapsed.TotalMilliseconds; if (k < 2 && sw.Elapsed.TotalSeconds < 3) continue;
+                    wt.Add(t); ct.Add((Process.GetCurrentProcess().TotalProcessorTime - c0).TotalMilliseconds);
+                }
+                wt.Sort(); ct.Sort(); if (wt.Count > 0) { r["ms_warm"] = wt[wt.Count / 2]; r["cpu_warm"] = ct[ct.Count / 2]; }
+            }
             r["status"] = gen.Status.ToString();
             r["ct"] = UVAtlasGenerator.CT; r["maperr"] = gen.Error;
             r["float_defects"] = gen.FloatRoundingDefects;

@@ -70,13 +70,22 @@ def atlas(g,f):
     else: r['bent']=0.
     return r
 def run(m,t):
-    i=f'/tmp/m/in/{m}.obj'; o=f"{O}{m}_{t.replace('+','_').replace(':','_').replace('.','p').replace('=','')}.obj"
+    i=f'/tmp/m/in/{m}.obj'; o=f"{O}{m}_{t.replace('+','_').replace('@','_').replace(':','_').replace('.','p').replace('=','')}.obj"
     if t=='xbest': pr=lj(sh(['/tmp/b/xatlas_best',i,o,'--res','1024','--pad','4']))
+    elif t=='xatlass':   # scaled by a power of two to an area of about 1000, then scaled back
+        import math
+        v,_,F,_=load(i); T=v[F]; ar=np.linalg.norm(np.cross(T[:,1]-T[:,0],T[:,2]-T[:,0]),axis=1).sum()/2; k=2.0**round(math.log2(1000/ar)/2); si=o+'.in'
+        with open(si,'w') as h:
+            for l in open(i): q=l.split(); h.write('v '+' '.join(repr(float(x)*k) for x in q[1:4])+'\n' if q and q[0]=='v' else l)
+        pr=lj(sh(['/tmp/b/xatlas_driver',si,o,'--res','1024','--pad','4'])); L=open(o).read().splitlines()
+        with open(o,'w') as h:
+            for l in L: q=l.split(); h.write(('v '+' '.join(repr(float(x)/k) for x in q[1:4]) if q and q[0]=='v' else l)+'\n')
+        os.remove(si)
     elif t=='xatlas': pr=lj(sh(['/tmp/b/xatlas_driver',i,o,'--res','1024','--pad','4']))
     else:
         env={}; b=t
         if t not in('master','new'):
-            b='exp'; q=t.split(':'); env['UVC']=q[0].replace('+',',')
+            b=os.environ.get('EXP','exp'); u=t.split('@'); b=u[0] if len(u)>1 else b; q=u[-1].split(':'); env['UVC']=q[0].replace('+',',')
             for z in q[1:]:
                 if '=' in z: env['UVC_'+z.split('=')[0]]=z.split('=')[1]
                 else: env['UVC_SIDE']=z
@@ -84,6 +93,7 @@ def run(m,t):
             if 'uv' in q[0].split('+'): env['UVC_ARG']=f'{O}{m}_xatlas.obj'
         pr=lj(sh(['dotnet',f'/tmp/b/{b}/UVAtlasBenchmark.dll','atlas',i,o,'--padding','0.00390625'],env))
     pr=pr or {'status':'timeout'}; r={'m':m,'t':t,'st':pr.get('status'),'ms':pr.get('ms'),'ct':pr.get('ct'),'err':pr.get('error'),'frd':pr.get('float_defects')}
+    r.update(ms_warm=pr.get('ms_warm'),cpu_warm=pr.get('cpu_warm'),out=o)
     if not os.path.exists(o): return r
     e=lj(sh(['dotnet','/tmp/b/new/UVAtlasBenchmark.dll','measures',i,o,'--samples','50000'])) or {}
     r.update({k:e.get(k) for k in('coverage','tex_rms','seam_visible','overlap_pairs','inverted','degenerate_uv','dist_conf_p95','dist_area_p95','geom_class','faces')}); r.update(atlas(geom(i),o)); return r
@@ -93,4 +103,4 @@ def show(r):
 if __name__=='__main__':
     J=[(m,t) for m in sys.argv[3:] for t in sys.argv[2].split(',')]
     with cf.ThreadPoolExecutor(3) as ex, open(sys.argv[1],'a') as h:
-        for r in ex.map(lambda a:run(*a),J): show(r); h.write(json.dumps(r)+'\n')
+        for r in ex.map(lambda a:run(*a),J): show(r); (h.write(json.dumps(r)+'\n'),h.flush())
