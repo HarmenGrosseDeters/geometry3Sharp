@@ -261,6 +261,60 @@ def print_lfs_summary(rs):
                 dstr = "hi=worse" if hi_worse else "lo=worse"
                 print(f"| {mode} | {frac} | {cname} | `{key}` | {dstr} | {len(pv)} | {len(nv)} | {pm:.3f} [{p25:.3f}, {p75:.3f}] | {nm:.3f} [{n25:.3f}, {n75:.3f}] | {tail:.3f} | {auc:.3f} | {v} |")
 
+def versions(paths):
+    """#4492: the four versions of the defaults (Versions.cs). A version that was not run has A's numbers. The rules are those of the registration on the issue."""
+    rs, seen = [], set()
+    for r in base.load_rows(paths):
+        if r["case"] not in seen:
+            seen.add(r["case"]); rs.append(r)
+    good = [r for r in rs if r.get("A_status") == "Success"]
+    print(f"## Four versions of the MeshOffset defaults ({len(rs)} offsets of {len({r['id'] for r in rs})} models, {len(good)} with a result)\n")
+    print("Other verdicts: " + (", ".join(f"{k} {n}" for k, n in Counter(r["verdict"] for r in rs if r not in good).most_common()) or "none") + "\n")
+    def v(r, n, k):
+        return r.get(f"A_{k}") if r.get(n + "_same") else r.get(f"{n}_{k}")
+    def judge(r, n):
+        if r.get(n + "_same") or n == "A":
+            return "same"
+        if v(r, n, "status") != "Success" or v(r, n, "false_complete") or v(r, n, "clean") not in ("", "skipped") or not v(r, n, "closed") or not v(r, n, "free"):
+            return "WRONG"
+        a, b = r["A_missing_pct"], v(r, n, "missing_pct")
+        if (r["A_complete"] and not v(r, n, "complete")) or (r["A_cert"] and not v(r, n, "cert")) or b >= a + 0.1:
+            return "worse"
+        if (not r["A_complete"] and v(r, n, "complete")) or (b <= 0.5 * a and b <= a - 0.1):
+            return "better"
+        return "same"
+    N = ("A", "D", "K", "DK")
+    t0 = sum(r["A_ms"] for r in good) or 1
+    print("| version | run | complete | certified | missing > 0.1 % | > 1 % | false complete | better | worse | WRONG | time s | factor | slowest s | extra s, largest | peak MB, largest |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for n in N:
+        c = Counter(judge(r, n) for r in good)
+        t = [v(r, n, "ms") for r in good]
+        share = lambda q: sum(1 for r in good if (v(r, n, "missing_pct") or 0) > q)
+        print(f"| {n} | {sum(1 for r in good if not r.get(n + '_same'))} | {sum(1 for r in good if v(r, n, 'complete'))} | {sum(1 for r in good if v(r, n, 'cert'))} | {share(.1)} | {share(1)} | "
+              f"{sum(1 for r in good if v(r, n, 'false_complete'))} | {c['better']} | {c['worse']} | {c['WRONG']} | {sum(t) / 1000:.0f} | {sum(t) / t0:.2f} | {max(t, default=0) / 1000:.0f} | "
+              f"{max((x - r['A_ms'] for x, r in zip(t, good)), default=0) / 1000:.0f} | {max((v(r, n, 'mb') for r in good), default=0):.0f} |")
+    # K only where surface is missing: from the same rows
+    for n in ("K", "DK"):
+        t = [r["A_ms"] if r["A_complete"] and r.get("D_same") else v(r, n, "ms") for r in good]
+        c = Counter(judge(r, n) for r in good if not r["A_complete"])
+        print(f"\n{n} only where surface is missing: time factor {sum(t) / t0:.2f}, better {c['better']}, worse {c['worse']}, WRONG {c['WRONG']}")
+    print("\n### Offsets that are not complete with A, or not the same with another version\n")
+    print("| id | tris | mode | fraction | " + " | ".join(f"{n}: missing %, bound / d, s, MB" for n in N) + " | reason (A) |")
+    print("|---|---|---|---|" + "---|" * (len(N) + 1))
+    def cell(r, n):
+        if r.get(n + "_same"):
+            return "as A"
+        if v(r, n, "status") != "Success":
+            return str(v(r, n, "status"))
+        mark = "certified" if v(r, n, "cert") else "complete" if v(r, n, "complete") else "lacks"
+        j = judge(r, n)
+        return f"{mark} {v(r, n, 'missing_pct'):.2f}, {v(r, n, 'bound'):.2f}, {v(r, n, 'ms') / 1000:.1f}, {v(r, n, 'mb'):.0f}" + ("" if j == "same" else f" **{j}**")
+    for r in sorted(good, key=lambda r: (int(r["id"]), r["mode"], float(r["fraction"]))):
+        if not r["A_complete"] or any(judge(r, n) != "same" for n in N):
+            print(f"| {r['id']} | {r['tris']} | {r['mode']} | {r['fraction']} | " + " | ".join(cell(r, n) for n in N) + f" | {r.get('A_reason', '')} |")
+    return 0
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "summary":
         a = sys.argv[2:]
@@ -268,6 +322,8 @@ def main():
         if i == 0:
             sys.exit("summary needs rows")
         return summary(a[:i], a[i + 1:])
+    if len(sys.argv) > 1 and sys.argv[1] == "versions":
+        return versions(sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] == "run" and "--tool" not in sys.argv:
         sys.argv += ["--tool", os.path.join(HERE, "bin", "Release", "net10.0", "MeshOffsetThingi.dll")]
     base.main()

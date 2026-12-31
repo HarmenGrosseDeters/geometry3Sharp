@@ -369,7 +369,9 @@ namespace gs
         }
 
         // (FallbackToFinerCell) the same offset on a grid of half the cell with the tolerance of the requested cell; kept only if it is within the band and lacks no more surface,
-        // and in place of a result that is within the band already only if it is certified (four times the triangles for a part of what was missing is no gain)
+        // and in place of a result that is within the band already only if it is certified or the farthest missing part is at most half as far (four times the triangles for a small part
+        // of what was missing is no gain)
+        const double MuchLess = 0.5;
         void finer_cell_fallback()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -388,7 +390,7 @@ namespace gs
             if (SelfIntersectionFree && !o.SelfIntersectionFree) return;
             // (the band side says nothing about surface that is missing: the finer run has the same limit of the repair on smaller cells and can lose what the first had)
             if (!o.SurfaceComplete && (SurfaceComplete || o.MissingBound > MissingBound)) return;
-            if (bandWithin && !o.BandCertified) return;
+            if (bandWithin && !o.BandCertified && !(o.MissingBound <= MuchLess * MissingBound)) return;
             long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;
             new Snapshot(o).Restore(this);
             PhaseMilliseconds["first"] = firstMs;

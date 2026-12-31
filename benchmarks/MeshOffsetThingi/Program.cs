@@ -53,6 +53,8 @@ static class Program
             optCoarser = Array.IndexOf(args, "--coarser") >= 0;
             return RunCanaries();
         }
+        if (args.Length > 0 && args[0] == "--versions-canary")
+            return Versions.Canary();
         if (args.Length < 3) {
             Console.Error.WriteLine("usage: MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S] [--dump f] [--refine] [--fallback] [--coarser] [--repair-first] [--lfs]  |  --canary [--refine] [--fallback] [--coarser]  |  --lfs-canary  |  --notclean-selftest  |  --selfint <file.g3m1>");
             return 1;
@@ -100,8 +102,15 @@ static class Program
         }
         double diag = mesh.CachedBounds.DiagonalLength;
         double d = frac * diag;
+        int fixedAt = Array.IndexOf(args, "--distance");      // (instead of the fraction)
+        if (fixedAt >= 0 && fixedAt + 1 < args.Length) d = double.Parse(args[fixedAt + 1], ci);
         row["tris"] = mesh.TriangleCount;
         row["distance"] = d;
+        if (Array.IndexOf(args, "--versions") >= 0) {
+            try { Emit(row, Versions.Run(mesh, outward ? d : -d, row, Array.IndexOf(args, "--all") >= 0)); }
+            catch (Exception e) { row["error"] = Head(e.GetType().Name + ": " + e.Message); Emit(row, "error"); }
+            Environment.Exit(0);
+        }
         try {
             int bt = Array.IndexOf(args, "--band-tol");
             if (bt >= 0 && bt + 1 < args.Length) bandTolOverD = double.Parse(args[bt + 1], ci);     // (a test hook: a tight tolerance makes a band-uncertified case)
