@@ -105,7 +105,7 @@ jobs:
     timeout-minutes: 345
     strategy:
       fail-fast: false
-      max-parallel: 3   # (measuring branch: while merge builds run, all measurements together use 4 jobs)
+      max-parallel: 4   # (measuring branch: while merge builds run, all measurements together use 4 jobs)
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:

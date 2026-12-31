@@ -58,6 +58,12 @@ namespace gs
                     // (the same corners twice is one rim of a surface stored twice, not a second rim with corners of its own)
                     if (rims[i].SameCorners(rims[k]) || rims[i].SameSurface(rims[k]))
                         continue;
+                    // (a plate that lacks a patch on both sides: each opening gets its own fill)
+                    if (rims[i].Faces(rims[k])) {
+                        ++partners[i];
+                        ++partners[k];
+                        continue;
+                    }
                     // (a wall stands between them already: the two are a pair, and neither is joined to a third one)
                     if (wall_between(rims[i], rims[k], gap)) {
                         ++partners[i];
@@ -296,6 +302,83 @@ namespace gs
                         return false;
                 }
                 return true;
+            }
+
+            // are the two rims two openings in surfaces one behind the other, that a fill each would close? (a thin plate or shell, flat or curved, that lacks a patch on both sides; a window
+            // without its side walls looks the same, and the two cannot be told apart. Two rims of one seam differ along their surface, not out of it, and at the mouth of a tube
+            // or of a pocket the walls leave the opening upright)
+            public bool Faces(Rim other)
+            {
+                return behind(other) && other.behind(this) || beside(other) && other.beside(this);
+            }
+
+            // does the surface go on beside this rim, much as the opening lies, and is the other rim always on the same side of it?
+            // (a patch at the edge of a plate still has a face beside a quarter of its rim)
+            bool behind(Rim other)
+            {
+                Vector3d n = AreaVector();
+                if (n.Length == 0)
+                    return false;
+                n = n.Normalized;
+                double along = 0, side = 0, off = 0, apart = 0;
+                for (int i = 0; i < Points.Length; ++i) {
+                    Vector3d mid = (Points[i] + Points[(i + 1) % Points.Length]) * 0.5;
+                    double length = Points[i].Distance(Points[(i + 1) % Points.Length]);
+                    // (a hole runs the other way round than the edge of a sheet: against its normal)
+                    if (normal[i].Dot(n) > -0.6)
+                        continue;
+                    Vector3d d = other.nearest(mid) - mid;
+                    along += length;
+                    side += length * d.Dot(normal[i]);
+                    off += length * Math.Abs(d.Dot(normal[i]));
+                    apart += length * d.Length;
+                }
+                return along > 0.2 * Length && Math.Abs(side) > 0.8 * off && off > 0.1 * apart;
+            }
+
+            Vector3d nearest(Vector3d p)
+            {
+                Vector3d best = Points[0];
+                for (int i = 0; i < Points.Length; ++i) {
+                    Vector3d a = Points[i], d = Points[(i + 1) % Points.Length] - a;
+                    double len = d.LengthSquared;
+                    Vector3d q = a + d * (len > 0 ? MathUtil.Clamp((p - a).Dot(d) / len, 0, 1) : 0);
+                    if (p.DistanceSquared(q) < p.DistanceSquared(best))
+                        best = q;
+                }
+                return best;
+            }
+
+            // does the surface beside this rim go on around the opening, and that beside the other rim leave its own the same way? (the two sides of a seam leave it to opposite sides,
+            // and the walls of a pocket or a tube do not go on around the mouth. A patch at the edge of a plate still has a face beside a quarter of its rim)
+            bool beside(Rim other)
+            {
+                int n = Points.Length;
+                Vector3d centre = Vector3d.Zero;
+                foreach (Vector3d p in Points)
+                    centre += p;
+                centre /= n;
+                double along = 0;
+                for (int i = 0; i < n; ++i) {
+                    Vector3d mid = (Points[i] + Points[(i + 1) % n]) * 0.5;
+                    if (inward[i].Dot((mid - centre).Normalized) > 0.2 && inward[i].Dot(other.inward[other.nearest_edge(mid)]) > 0.8)
+                        along += Points[i].Distance(Points[(i + 1) % n]);
+                }
+                return along > 0.2 * Length;
+            }
+
+            int nearest_edge(Vector3d p)
+            {
+                double best = double.MaxValue;
+                int k = 0;
+                for (int i = 0; i < Points.Length; ++i) {
+                    double distance = segment_distance(p, Points[i], Points[(i + 1) % Points.Length]);
+                    if (distance < best) {
+                        best = distance;
+                        k = i;
+                    }
+                }
+                return k;
             }
 
             // (Along has built the tree)

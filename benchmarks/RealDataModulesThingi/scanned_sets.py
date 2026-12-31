@@ -83,6 +83,10 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
         unknown = [k for k in pool if k not in sel]
         if unknown:
             sys.exit(f"ids not usable (licence, size or unknown): {unknown[:5]}")
+        # (review of 4756 and 4763 only: three files known to change first, then the places after the 600 of run 52973713044)
+        if meta_shard == "all" and not ids:
+            known = ["32f680a7559a4a56a4d99625df3108b4", "de03db7f49834992bb236151a68afcbc", "36791fc610aa484a8ada2a952ada9b75"]
+            pool = known + [k for k in pool[600:] if k not in known]
         pool = pool[:count] if count > 0 else pool
         for k in pool:
             for m in modules:
