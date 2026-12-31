@@ -84,11 +84,15 @@ namespace g3
             public int WordsPerRow;
             public ulong[] Data;
             public NonZeroWord[] NonZero; // sorted by descending popcount for fast early rejection
+            public int RunRow, RunCol, RunLen; // the longest run of cells in a row of the mask
             public int ProbeRow;
             public int ProbeCol;
         }
 
         internal static int GRIDN = int.Parse(System.Environment.GetEnvironmentVariable("UVC_GRIDN") ?? "0"), GRIDR = int.Parse(System.Environment.GetEnvironmentVariable("UVC_GRIDR") ?? "512");
+        internal double UsefulCoverage; // a trial pack that can't get above this coverage stops and returns the baseline
+        internal static bool FAST = System.Environment.GetEnvironmentVariable("UVC_FASTPACK") == "1";
+        internal bool Serial;
         public ParameterizationResult Compute()
         {
             var baseline = new UVPacker(Mesh) {
@@ -244,6 +248,25 @@ namespace g3
             bool unitDilation = padCellsF > 0 && padCellsF <= 1.0;
             var rowFreeX = new int[G];
             var swS = System.Diagnostics.Stopwatch.StartNew();
+            if (FAST) {
+                int P = Serial || gParallel.SerialOnThisThread ? 1 : System.Environment.ProcessorCount;
+                for (int it = 0; it < ScaleSearchIterations; ) {
+                    if (hi <= sBase || hi - lo <= 0.005 * sBase) break;
+                    if (hi * hi * baseArea < UsefulCoverage * (1 - 1e-9)) break;
+                    // the next two levels of the search at once: mid, and the mid of both halves; the path taken is the one of the serial search
+                    double m0 = 0.5 * (lo + hi); var q = P >= 3 ? new[] { m0, 0.5 * (lo + m0), 0.5 * (m0 + hi) } : new[] { m0 };
+                    var ok = new bool[q.Length]; var X = new int[q.Length][]; var Y = new int[q.Length][]; var RR = new int[q.Length][];
+                    Action<int> go = k => { X[k] = new int[charts.Count]; Y[k] = new int[charts.Count]; RR[k] = new int[charts.Count]; ok[k] = TryPackFast(charts, q[k], G, margin, atlasWords, dilateOffsets, unitDilation, rotCount, X[k], Y[k], RR[k]); };
+                    if (q.Length == 1) go(0); else System.Threading.Tasks.Parallel.For(0, q.Length, go);
+                    int at = 0;
+                    for (int lev = 0; lev < (q.Length == 1 ? 1 : 2); ++lev) {
+                        if (lev > 0 && (it >= ScaleSearchIterations || hi <= sBase || hi - lo <= 0.005 * sBase)) break;
+                        BinarySearchSteps++; ++it;
+                        if (ok[at]) { haveBest = true; bestScale = q[at]; bestX = X[at]; bestY = Y[at]; bestRot = RR[at]; lo = q[at]; at = 2; } else { hi = q[at]; at = 1; }
+                    }
+                }
+                if (haveBest && bestScale * bestScale * baseArea < UsefulCoverage * (1 - 1e-9)) haveBest = false;
+            } else
             for (int it = 0; it < ScaleSearchIterations; ++it) {
                 if (hi <= sBase || hi - lo <= 0.005 * sBase)
                     break;
@@ -596,6 +619,180 @@ namespace g3
             return true;
         }
 
+        bool TryPackFast(
+            List<Chart> charts, double scale, int G, int margin, int atlasWords,
+            List<Index2i> dilateOffsets, bool unitDilation, int rotCount, int[] outX, int[] outY, int[] outRot)
+        {
+            var atlas = new ulong[G * atlasWords]; var rowFreeX = new int[G]; var rowRun = new int[G]; for (int i = 0; i < G; ++i) rowRun[i] = G; // upper bound of the longest free run of each row
+            var seen = new Dictionary<MaskKey, Start>();
+            for (int i = 0; i < G; ++i) rowFreeX[i] = margin;
+            int dilatePadY = 1;
+            if (!unitDilation) {
+                dilatePadY = 0;
+                for (int i = 0; i < dilateOffsets.Count; ++i) {
+                    int ay = dilateOffsets[i].b < 0 ? -dilateOffsets[i].b : dilateOffsets[i].b;
+                    if (ay > dilatePadY) dilatePadY = ay;
+                }
+            }
+            double sg = scale * G;
+            int maxCoord = G - margin;
+            int usedW = margin;
+            int usedH = margin;
+
+            var masks = new Mask[rotCount];
+            for (int ci = 0; ci < charts.Count; ++ci) {
+                Chart c = charts[ci];
+                double wF = c.W * sg;
+                double hF = c.H * sg;
+                int w0 = Math.Max(1, (int)Math.Ceiling(wF));
+                int h0 = Math.Max(1, (int)Math.Ceiling(hF));
+                if (margin + w0 > maxCoord && margin + h0 > maxCoord) return false;
+                if (margin + Math.Min(w0, h0) > maxCoord) return false;
+
+                // 1x1 charts are invariant under rotation.
+                int rc = (w0 == 1 && h0 == 1) ? 1 : rotCount;
+
+                // Build masks for rotations (0, 90, 180, 270 deg).
+                masks[0] = RasterizeChart(c, sg, w0, h0, 0);
+                int have = 1;
+
+                // First chart goes directly at (margin, margin).
+                if (ci == 0) {
+                    int r0 = (margin + w0 <= maxCoord && margin + h0 <= maxCoord) ? 0 : 1; if (r0 == 1) { masks[1] = RotateMask(masks[0], 1); }
+                    Mask m0 = masks[r0];
+                    if (margin + m0.W > maxCoord || margin + m0.H > maxCoord) return false;
+                    outX[0] = margin;
+                    outY[0] = margin;
+                    outRot[0] = r0;
+                    if (unitDilation) StampDilatedUnit(atlas, atlasWords, G, m0, margin, margin);
+                    else StampDilated(atlas, atlasWords, G, m0, margin, margin, dilateOffsets);
+                    UpdateRowFreeX(atlas, atlasWords, G, rowFreeX, margin - dilatePadY, margin + m0.H - 1 + dilatePadY, maxCoord); UpdateRuns(atlas, atlasWords, G, rowRun, margin - dilatePadY, margin + m0.H - 1 + dilatePadY, margin, maxCoord);
+                    usedW = margin + m0.W;
+                    usedH = margin + m0.H;
+                    continue;
+                }
+
+                // Step 1: fast early-exit pass looking for any position strictly inside [margin, usedW] x [margin, usedH].
+                bool placed = false;
+                int bx = 0, by = 0, br = 0;
+                int bestArea = int.MaxValue;
+                int bestMax = int.MaxValue;
+
+                // an equal outline was placed before and the used area hasn't grown since: everything before its place is taken
+                var key = new MaskKey(masks[0]); Start st; int sr = 0, sy = margin, sx = 0; if (seen.TryGetValue(key, out st) && st.UW == usedW && st.UH == usedH) { sr = st.R; sy = st.Y; sx = st.X; }
+                for (int r = sr; r < rc && !placed; ++r) {
+                    if (r >= have) { for (; have <= r; ++have) masks[have] = RotateMask(masks[0], have); }
+                    Mask m = masks[r];
+                    int limX = usedW - m.W;
+                    int limY = usedH - m.H;
+                    if (limX < margin || limY < margin) continue;
+                    int pRow = m.RunRow, pCol = m.RunCol, pLen = m.RunLen;
+                    for (int y = r == sr ? sy : margin; y <= limY && !placed; ++y) {
+                        if (rowRun[y + pRow] < pLen) continue;
+                        int x = Math.Max(margin, rowFreeX[y + pRow] - pCol); if (r == sr && y == sy && sx > x) x = sx;
+                        if (x > limX) continue;
+                        int aRowBase = (y + pRow) * atlasWords;
+                        while (x <= limX) {
+                            int nx = NextRun(atlas, aRowBase, x + pCol, limX + pCol, pLen) - pCol;
+                            if (nx > limX) break;
+                            if (CanPlace(atlas, atlasWords, m, nx, y)) {
+                                bx = nx; by = y; br = r;
+                                placed = true;
+                                break;
+                            }
+                            x = nx + 1;
+                        }
+                    }
+                }
+
+                if (placed) seen[key] = new Start { UW = usedW, UH = usedH, R = br, Y = by, X = bx };
+                // Step 2: if no interior gap fit, search only the expansion border minimizing max(usedW, x+w)*max(usedH, y+h).
+                if (!placed) {
+                    for (; have < rc; ++have) masks[have] = RotateMask(masks[0], have);
+                    for (int r = 0; r < rc; ++r) {
+                        Mask m = masks[r];
+                        int maxX = maxCoord - m.W;
+                        int maxY = maxCoord - m.H;
+                        if (maxX < margin || maxY < margin) continue;
+                        int pRow = m.RunRow, pCol = m.RunCol, pLen = m.RunLen;
+                        int intLimY = usedH - m.H;
+                        int intSkipX = Math.Max(margin, usedW - m.W + 1);
+                        for (int y = margin; y <= maxY; ++y) {
+                            int nh = Math.Max(usedH, y + m.H) - margin;
+                            int xStart = y <= intLimY ? intSkipX : margin;
+                            if (xStart > maxX) continue;
+                            int minNw = Math.Max(usedW, xStart + m.W) - margin;
+                            if (nh * minNw > bestArea) { if (y > intLimY) break; continue; }
+                            if (rowRun[y + pRow] < pLen) continue;
+                            int x = Math.Max(xStart, rowFreeX[y + pRow] - pCol);
+                            if (x > maxX) continue;
+                            int aRowBase = (y + pRow) * atlasWords;
+                            while (x <= maxX) {
+                                int nw = Math.Max(usedW, x + m.W) - margin;
+                                int area = nw * nh;
+                                if (area > bestArea) break;
+                                int mx = Math.Max(nw, nh);
+                                if (area == bestArea && mx >= bestMax) { x++; continue; }
+                                int nx = NextRun(atlas, aRowBase, x + pCol, maxX + pCol, pLen) - pCol;
+                                if (nx > maxX) break;
+                                if (nx != x) { x = nx; continue; }
+                                    if (CanPlace(atlas, atlasWords, m, x, y)) {
+                                    bestArea = area;
+                                    bestMax = mx;
+                                    bx = x; by = y; br = r;
+                                    placed = true;
+                                    break;
+                                }
+                                x++;
+                            }
+                        }
+                    }
+                }
+
+                if (!placed) return false;
+                Mask chosen = masks[br];
+                outX[ci] = bx;
+                outY[ci] = by;
+                outRot[ci] = br;
+                if (unitDilation) StampDilatedUnit(atlas, atlasWords, G, chosen, bx, by);
+                else StampDilated(atlas, atlasWords, G, chosen, bx, by, dilateOffsets);
+                UpdateRowFreeX(atlas, atlasWords, G, rowFreeX, by - dilatePadY, by + chosen.H - 1 + dilatePadY, maxCoord); UpdateRuns(atlas, atlasWords, G, rowRun, by - dilatePadY, by + chosen.H - 1 + dilatePadY, margin, maxCoord);
+                if (bx + chosen.W > usedW) usedW = bx + chosen.W;
+                if (by + chosen.H > usedH) usedH = by + chosen.H;
+            }
+            return true;
+        }
+
+        struct Start { public int UW, UH, R, Y, X; }
+        struct MaskKey : IEquatable<MaskKey> {
+            readonly int W, H, Hash; readonly ulong[] D;
+            public MaskKey(Mask m) { W = m.W; H = m.H; D = m.Data; ulong h = (ulong)(W * 65537 + H); foreach (ulong d in D) h = (h ^ d) * 0x9E3779B97F4A7C15UL ^ (h >> 29); Hash = (int)(h ^ (h >> 32)); }
+            public bool Equals(MaskKey o) { if (W != o.W || H != o.H || Hash != o.Hash || D.Length != o.D.Length) return false; for (int i = 0; i < D.Length; ++i) if (D[i] != o.D[i]) return false; return true; }
+            public override bool Equals(object o) { return o is MaskKey && Equals((MaskKey)o); }
+            public override int GetHashCode() { return Hash; }
+        }
+        // first x' in [x, xMax] with len free cells from x' on; xMax + 1 if there is none
+        static int NextRun(ulong[] atlas, int rowBase, int x, int xMax, int len) {
+            while (true) {
+                x = NextFreeX(atlas, rowBase, x, xMax); if (x > xMax) return xMax + 1;
+                int p = x, end = x + len;
+                while (p < end) { ulong b = atlas[rowBase + (p >> 6)] >> (p & 63); if (b != 0) { p += BitIndex(b & (ulong)-(long)b); break; } p = ((p >> 6) + 1) << 6; }
+                if (p >= end) return x; x = p;
+            }
+        }
+        static void UpdateRuns(ulong[] atlas, int atlasWords, int G, int[] rowRun, int y0, int y1, int x0, int x1) {
+            if (y0 < 0) y0 = 0; if (y1 >= G) y1 = G - 1;
+            for (int y = y0; y <= y1; ++y) {
+                int rb = y * atlasWords, best = 0, x = x0;
+                while (x < x1) {
+                    x = NextFreeX(atlas, rb, x, x1 - 1); if (x >= x1) break; int p = x;
+                    while (p < x1) { ulong b = atlas[rb + (p >> 6)] >> (p & 63); if (b != 0) { p += BitIndex(b & (ulong)-(long)b); break; } p = ((p >> 6) + 1) << 6; }
+                    if (p > x1) p = x1; if (p - x > best) best = p - x; x = p;
+                }
+                rowRun[y] = best;
+            }
+        }
+
         static void UpdateRowFreeX(ulong[] atlas, int atlasWords, int G, int[] rowFreeX, int y0, int y1, int maxCoord)
         {
             if (y0 < 0) y0 = 0;
@@ -724,8 +921,10 @@ namespace g3
                     probeCol = firstCol;
                 }
             }
+            int rr = 0, rc0 = 0, rl = 0;
+            for (int y = 0; y < h; ++y) { int rb = y * wpr, run = 0; for (int x = 0; x < w; ++x) { if ((data[rb + (x >> 6)] >> (x & 63) & 1) != 0) { if (++run > rl) { rl = run; rr = y; rc0 = x - run + 1; } } else run = 0; } }
             nz.Sort((a, b) => PopCount(b.Bits).CompareTo(PopCount(a.Bits)));
-            return new Mask() { W = w, H = h, WordsPerRow = wpr, Data = data, NonZero = nz.ToArray(), ProbeRow = bestRow, ProbeCol = probeCol };
+            return new Mask() { W = w, H = h, WordsPerRow = wpr, Data = data, NonZero = nz.ToArray(), ProbeRow = bestRow, ProbeCol = probeCol, RunRow = rr, RunCol = rc0, RunLen = rl };
         }
 
         static int NextFreeX(ulong[] atlas, int rowBase, int x, int xMax)
