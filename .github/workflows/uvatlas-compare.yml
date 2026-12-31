@@ -7,6 +7,10 @@ name: UV unfold & slow9 verification (bench-g7-uv-unfold-verify)
 # Downloads Objaverse GLBs at run time outside the repository and uploads JSONL/text metrics only (no meshes/atlases/pictures).
 on:
   workflow_dispatch:
+    inputs:
+      only_mutant:
+        description: 'Run only mutant_m1 (true/false)'
+        default: 'true'
 
 env:
   DOTNET_NOLOGO: true
@@ -21,6 +25,7 @@ permissions:
 
 jobs:
   unseen8:
+    if: inputs.only_mutant != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -88,6 +93,7 @@ jobs:
           if-no-files-found: warn
 
   slow9_xatlas:
+    if: inputs.only_mutant != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -193,7 +199,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Verify M1_NO_CHART_UNFOLD is killed by deep-capped-tube test
+      - name: Verify M1_NO_CHART_UNFOLD is killed by scale-jump-strip test
         run: |
           mkdir -p results
           python3 - <<'PY'
@@ -206,7 +212,7 @@ jobs:
           PY
           set +e
           dotnet test tests/geometry3Sharp.Tests/geometry3Sharp.Tests.csproj -f net10.0 -c Release \
-            --filter "FullyQualifiedName~ChartCannotBeFlattened_DeepCappedTube_UnfoldsOnlyFailedChart" > results/mutant_m1.txt 2>&1
+            --filter "FullyQualifiedName~ChartCannotBeFlattened_ScaleJumpStrip_UnfoldsOnlyFailedChart" > results/mutant_m1.txt 2>&1
           RC=$?
           set -e
           cat results/mutant_m1.txt | tail -n 30
