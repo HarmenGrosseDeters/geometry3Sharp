@@ -396,8 +396,8 @@ namespace gs
                 okf = o.Compute();
             } catch (Exception e) when (OutOfMemory(e)) { FinerCellStatus = Status.GridTooLarge; return; }      // (the first result needed a fraction of it and is there)
             FinerCellStatus = o.ResultStatus;
-            // (the two guards below are the acceptance contract; no known input reaches them (a certified Success result is closed and manifold; a finer result that
-            // self-intersects where the first is free is conceivable in a far frame), so no test covers them without a hook)
+            // (the two guards below are the acceptance contract; a Success result is closed and manifold, so no known input reaches the first; a finer
+            // result that self-intersects where the first is free is made with a hook: MeshOffsetRefineUncertifiedTests.SelfIntersectingRefinedMesh_IsRefused)
             if (!okf || o.ResultStatus != Status.Success || o.Result == null || !o.bandWithin || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return;
             if (SelfIntersectionFree && !o.SelfIntersectionFree) return;
             // (the band side says nothing about surface that is missing: the finer run has the same limit of the repair on smaller cells and can lose what the first had)
