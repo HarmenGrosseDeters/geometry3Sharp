@@ -241,6 +241,45 @@ public partial class UVAtlasGenerator {
         return c.Injective ? c : null;
     }
 
+    // ---- D-Charts (Julius, Kraevoy, Sheffer 2005) in place of the splits by normals: pieces grow round an axis with a constant angle to the normals ----
+    static double DC = env("UVC_DC", 0), DCF = env("UVC_DCF", .2), DCB = env("UVC_DCB", .7), DCG = env("UVC_DCG", .5), DCM = env("UVC_DCM", 1);
+    bool dcProxy(List<int> tris, out Vector3d N, out double c) {
+        Vector3d m = Vector3d.Zero; double w = 0; foreach (int t in tris) { m += cArea[t] * cN[t]; w += cArea[t]; } N = Vector3d.AxisZ; c = 1; if (!(w > 0)) return false; m /= w; if (m.Length > .9999) { N = m.Normalized; c = 1; return true; }
+        double xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0; foreach (int t in tris) { Vector3d d = cN[t] - m; double a = cArea[t] / w; xx += a * d.x * d.x; xy += a * d.x * d.y; xz += a * d.x * d.z; yy += a * d.y * d.y; yz += a * d.y * d.z; zz += a * d.z * d.z; }
+        var es = new SymmetricEigenSolver(3, 100); es.Solve(new[] { xx, xy, xz, xy, yy, yz, xz, yz, zz }, SymmetricEigenSolver.SortType.Increasing); var ev = es.GetEigenvector(0); N = new Vector3d(ev[0], ev[1], ev[2]); if (!(N.Length > 0)) { N = m.Normalized; c = m.Length; return true; } N.Normalize(); c = m.Dot(N); return true;
+    }
+    int dcharts(List<int> comp, double totalArea) {
+        string err; Chart one = flattenHoles(comp) ?? flattenDisc(comp, out err); if (one != null && one.Injective && one.Info.WithinLimits) { charts.Add(one); return 0; }
+        var cen = new Dictionary<int, Vector3d>(); foreach (int t in comp) cen[t] = work.GetTriCentroid(t); var lab = new Dictionary<int, int>(); List<Chart> best = null; int cap = Math.Max(2, Math.Min(comp.Count, 256));
+        for (int k = 2; ; k = Math.Min(cap, k * 2)) {
+            // seeds as far apart as possible, along the surface
+            var dist = new Dictionary<int, double>(); foreach (int t in comp) dist[t] = double.PositiveInfinity; var seeds = new List<int>(); int cur = comp[0]; for (int i = 0; i < k + 1; ++i) { if (i > 0) seeds.Add(cur); dcDist(cur, cen, dist); if (i == 0) foreach (int t in comp) if (double.IsInfinity(dist[t])) dist[t] = 0; double bd = -1; int b = cur; foreach (int t in comp) if (dist[t] > bd) { bd = dist[t]; b = t; } if (i == 0) foreach (int t in comp) dist[t] = double.PositiveInfinity; cur = b; }
+            var ax = new Vector3d[k]; var co = new double[k]; for (int i = 0; i < k; ++i) { double be = double.PositiveInfinity; Index3i q = work.GetTriangle(seeds[i]); for (int j = 0; j < 3; ++j) { var L = new List<int>(); foreach (int t in work.VtxTrianglesItr(q[j])) if (cen.ContainsKey(t)) L.Add(t); Vector3d N; double c; if (!dcProxy(L, out N, out c)) continue; double e = N.Dot(cN[seeds[i]]) - c; if (e * e < be) { be = e * e; ax[i] = N; co[i] = c; } } if (double.IsInfinity(be)) { ax[i] = cN[seeds[i]]; co[i] = 1; } }
+            Dictionary<int, int> old = null; var reg = new List<int>[k];
+            for (int iter = 0; iter < 12; ++iter) {
+                lab = dcGrow(seeds, ax, co, cen, DCF); for (int i = 0; i < k; ++i) reg[i] = new List<int>(); foreach (int t in comp) { int l; if (lab.TryGetValue(t, out l)) reg[l].Add(t); }
+                int ch = 0; if (old != null) foreach (int t in comp) { int x, y; if (!old.TryGetValue(t, out x)) x = -1; if (!lab.TryGetValue(t, out y)) y = -1; if (x != y) ++ch; } if (old != null && ch < .05 * comp.Count) break; old = lab;
+                for (int i = 0; i < k; ++i) { dcProxy(reg[i], out ax[i], out co[i]); Vector3d m = Vector3d.Zero; double w = 0; foreach (int t in reg[i]) { m += cArea[t] * cen[t]; w += cArea[t]; } if (w > 0) m /= w; var O = new List<(double, int)>(); foreach (int t in reg[i]) { double e = ax[i].Dot(cN[t]) - co[i]; O.Add((e * e, t)); } O.Sort(); int bt = seeds[i]; double bd = double.PositiveInfinity; for (int j = 0; j < Math.Min(10, O.Count); ++j) { double d = cen[O[j].Item2].DistanceSquared(m); if (d < bd) { bd = d; bt = O[j].Item2; } } seeds[i] = bt; }
+            }
+            // what fits nowhere goes to its neighbours
+            var all = new Dictionary<int, int>(lab); var rest = new Queue<int>(comp); int idle = 0; while (rest.Count > 0 && idle <= rest.Count) { int t = rest.Dequeue(); if (all.ContainsKey(t)) { idle = 0; continue; } Index3i nb = work.GetTriNeighbourTris(t); int bl = -1; double be = double.PositiveInfinity; for (int j = 0; j < 3; ++j) { int l; if (nb[j] >= 0 && all.TryGetValue(nb[j], out l)) { double e = ax[l].Dot(cN[t]) - co[l]; if (e * e < be) { be = e * e; bl = l; } } } if (bl >= 0) { all[t] = bl; idle = 0; } else { rest.Enqueue(t); ++idle; } }
+            for (int i = 0; i < k; ++i) reg[i] = new List<int>(); foreach (int t in comp) { int l; if (all.TryGetValue(t, out l)) reg[l].Add(t); else reg[0].Add(t); }
+            var res = new List<Chart>(); var bad = new List<List<int>>(); double badA = 0; foreach (var r in reg) { if (r.Count == 0) continue; foreach (var part in connectedParts(r)) { Chart c = flattenHoles(part) ?? flattenDisc(part, out err); if (c != null && c.Injective && c.Info.WithinLimits) res.Add(c); else { bad.Add(part); foreach (int t in part) badA += cArea[t]; } } }
+            double ca = 0; foreach (int t in comp) ca += cArea[t];
+            if (badA > .1 * ca && k < cap && k < 64) continue; // more pieces
+            int n0 = charts.Count; charts.AddRange(res); foreach (var part in bad) { int used; if (!flattenCharts(part, MaxCharts, LocalFrom, null, totalArea, out used, false)) charts.AddRange(unfoldToCharts(part, ref globalUnfoldSteps)); } cnt("dc parts"); return charts.Count - n0 - 1;
+        }
+    }
+    void dcDist(int from, Dictionary<int, Vector3d> cen, Dictionary<int, double> dist) { var q = new SortedSet<(double, int)>(); dist[from] = 0; q.Add((0, from)); while (q.Count > 0) { var x = q.Min; q.Remove(x); if (x.Item1 > dist[x.Item2]) continue; Index3i nb = work.GetTriNeighbourTris(x.Item2); for (int j = 0; j < 3; ++j) { int o = nb[j]; double d0; if (o < 0 || !dist.TryGetValue(o, out d0)) continue; double d = x.Item1 + cen[o].Distance(cen[x.Item2]); if (d < d0) { dist[o] = d; q.Add((d, o)); } } } }
+    Dictionary<int, int> dcGrow(List<int> seeds, Vector3d[] ax, double[] co, Dictionary<int, Vector3d> cen, double fmax) {
+        var lab = new Dictionary<int, int>(); var area = new double[seeds.Count]; var D = new Dictionary<int, double>(); var q = new SortedSet<(double, int, int, int)>(); // cost, triangle, piece, from
+        Action<int, int> push = (t, l) => { Index3i nb = work.GetTriNeighbourTris(t); for (int j = 0; j < 3; ++j) { int o = nb[j]; if (o < 0 || !cen.ContainsKey(o) || lab.ContainsKey(o)) continue; double e = ax[l].Dot(cN[o]) - co[l], F = e * e; if (cArea[o] > 0 && F >= fmax) continue; double d = D[t] + cen[o].Distance(cen[t]); double inn = 0, ou = 0; Index3i no = work.GetTriNeighbourTris(o), te = work.GetTriEdges(o); for (int i = 0; i < 3; ++i) { int z; double el = edgeLen(work, te[i]); if (no[i] >= 0 && lab.TryGetValue(no[i], out z) && z == l) inn += el; else ou += el; }
+            double C = area[l] > 0 ? Math.PI * d * d / area[l] : 1; q.Add(((F + 1e-6) * Math.Pow(Math.Max(C, 1e-9), DCB) * Math.Pow(inn > 0 ? ou / inn + 1e-3 : 1, DCG), o, l, t)); } };
+        for (int i = 0; i < seeds.Count; ++i) if (!lab.ContainsKey(seeds[i])) { lab[seeds[i]] = i; area[i] = cArea[seeds[i]]; D[seeds[i]] = 0; } for (int i = 0; i < seeds.Count; ++i) if (lab[seeds[i]] == i) push(seeds[i], i);
+        while (q.Count > 0) { var x = q.Min; q.Remove(x); if (lab.ContainsKey(x.Item2)) continue; int l = x.Item3; lab[x.Item2] = l; area[l] += cArea[x.Item2]; D[x.Item2] = D[x.Item4] + cen[x.Item2].Distance(cen[x.Item4]); push(x.Item2, l); }
+        return lab;
+    }
+
     void conceptBuild(double totalArea) {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         List<FlatRegion> flat; List<InteriorWorkEdge> ie; precomputeWorkGeometry(totalArea, out cArea, out cN, out flat, out ie);
@@ -251,6 +290,7 @@ public partial class UVAtlasGenerator {
         var rest = new List<int>(); foreach (int t in work.TriangleIndices()) if (!isAtom[t]) rest.Add(t);
         int splits = 0; foreach (var comp in connectedParts(rest)) {
             int used; int before = charts.Count;
+            if (DC > 0) { splits += dcharts(comp, totalArea); continue; }
             if (!flattenCharts(comp, Math.Max(1, FREE ? MaxCharts - splits : MaxCharts - charts.Count), LocalFrom, null, totalArea, out used, false)) charts.AddRange(unfoldToCharts(comp, ref globalUnfoldSteps));
             // a part over the limits only because the limit on splits is used up: laid out whole if that is within the limits
             if (FREE && charts.GetRange(before, charts.Count - before).Exists(c => !c.Info.WithinLimits)) { Chart w = flattenCones(comp, new ConeAttempt { Triangles = comp.Count }); if (w != null && w.Injective && w.Info.WithinLimits) { charts.RemoveRange(before, charts.Count - before); charts.Add(w); cnt("whole"); } }
@@ -264,10 +304,72 @@ public partial class UVAtlasGenerator {
 
     sealed class G { public Chart C; public int Id; }
     [ThreadStatic] static Func<Chart, bool> early; static bool early0(Chart c) { return !c.Injective && lastWhy != "ok"; }
+    static string LOGJ = Environment.GetEnvironmentVariable("UVC_LOGJ"); static bool lastTried; double[] workK; bool[] workB;
+    void workCurv() { if (workK != null) return; var k = new double[work.MaxVertexID]; foreach (int v in work.VertexIndices()) k[v] = 2 * Math.PI; foreach (int t in work.TriangleIndices()) { Index3i q = work.GetTriangle(t); for (int j = 0; j < 3; ++j) { Vector3d x = work.GetVertex(q[(j + 1) % 3]) - work.GetVertex(q[j]), y = work.GetVertex(q[(j + 2) % 3]) - work.GetVertex(q[j]); k[q[j]] -= Math.Atan2(x.Cross(y).Length, x.Dot(y)); } } workK = k; }
+    // the best rigid placement of B along the whole border: mean miss, and the outline of both together
+    void place(Chart A, Chart B, List<int> bord, out double miss, out double worst, out double L, out Vector2d[] all) {
+        var ia = wtIndex(A); var ib = wtIndex(B); int n = bord.Count; Vector2d ca = Vector2d.Zero, cb = Vector2d.Zero; double w = 0; var P = new List<(Vector2d, Vector2d, double)>();
+        foreach (int e in bord) { var x = onEdge(A, ia, e); var y = onEdge(B, ib, e); double l = A.UV[x.a].Distance(A.UV[x.b]); P.Add((A.UV[x.a], B.UV[y.a], l)); P.Add((A.UV[x.b], B.UV[y.b], l)); }
+        foreach (var q in P) { ca += q.Item3 * q.Item1; cb += q.Item3 * q.Item2; w += q.Item3; } if (w > 0) { ca /= w; cb /= w; } double c = 0, s = 0; foreach (var q in P) { c += q.Item3 * (q.Item2 - cb).Dot(q.Item1 - ca); s += q.Item3 * (q.Item2 - cb).Cross(q.Item1 - ca); }
+        double r = Math.Sqrt(c * c + s * s); if (r > 0) { c /= r; s /= r; } else { c = 1; s = 0; } Func<Vector2d, Vector2d> f = v => { Vector2d d = v - cb; return new Vector2d(c * d.x - s * d.y, s * d.x + c * d.y) + ca; };
+        miss = 0; worst = 0; L = w / 2; foreach (var q in P) { double d = f(q.Item2).Distance(q.Item1); miss += q.Item3 * d; worst = Math.Max(worst, d); } if (w > 0) miss /= w;
+        all = new Vector2d[A.UV.Length + B.UV.Length]; Array.Copy(A.UV, all, A.UV.Length); for (int i = 0; i < B.UV.Length; ++i) all[A.UV.Length + i] = f(B.UV[i]);
+    }
+    static void boxOf(Vector2d[] p, out double longSide, out double area) { Box2d b = new ContMinBox2(p, 1e-10, QueryNumberType.QT_DOUBLE, false).MinBox; longSide = 2 * Math.Max(b.Extent.x, b.Extent.y); area = 4 * b.Extent.x * b.Extent.y; }
+    void logJoin(Chart A, Chart B, List<int> bord, Chart M, string wh, Func<int, double> len, double sq) {
+        workCurv(); double sh = 0; foreach (int e in bord) sh += len(e); var set = new HashSet<int>(A.ToWorkT); set.UnionWith(B.ToWorkT); double ar = 0, arS = double.MaxValue; foreach (int t in set) ar += cArea[t]; { double q = 0; foreach (int t in B.ToWorkT) q += cArea[t]; arS = Math.Min(q, ar - q); }
+        var inA = new HashSet<int>(A.ToWorkT); var inB = new HashSet<int>(B.ToWorkT); double kn = 0, knMax = 0, kAll = 0, kPos = 0; int nn = 0; var vs = new HashSet<int>(); foreach (int t in set) { Index3i q = work.GetTriangle(t); for (int j = 0; j < 3; ++j) vs.Add(q[j]); }
+        foreach (int v in vs) { if (work.IsBoundaryVertex(v)) continue; bool a = false, b = false, o = false; foreach (int t in work.VtxTrianglesItr(v)) { if (inA.Contains(t)) a = true; else if (inB.Contains(t)) b = true; else { o = true; break; } } if (o) continue; double k = workK[v]; kAll += Math.Abs(k); kPos += k; if (a && b) { ++nn; kn += Math.Abs(k); knMax = Math.Max(knMax, Math.Abs(k)); } }
+        double miss, worst, L; Vector2d[] all; place(A, B, bord, out miss, out worst, out L, out all); double pl, pa; boxOf(all, out pl, out pa); double la, ba, lb, bb; boxOf(A.UV, out la, out ba); boxOf(B.UV, out lb, out bb); double lm = -1, bm = -1; if (M != null) boxOf(M.UV, out lm, out bm);
+        var inv = System.Globalization.CultureInfo.InvariantCulture; Func<double, string> F = x => x.ToString("G5", inv); double ca = A.Info.Distortion == null ? 1 : A.Info.Distortion.MeanConformal, cb = B.Info.Distortion == null ? 1 : B.Info.Distortion.MeanConformal, sa = p99(A), sb = p99(B);
+        lock (CT) File.AppendAllText(LOGJ, string.Join("\t", new[] { wh, set.Count.ToString(), F(sh / sq), F(ar / (sq * sq)), F(arS / (sq * sq)), nn.ToString(), F(kn), F(knMax), F(kAll), F(kPos), F(miss / sq), F(worst / sq), F(ca), F(cb), F(sa), F(sb), F(pl / sq), F(pa / sq / sq), F(la / sq), F(ba / sq / sq), F(lb / sq), F(bb / sq / sq), F(lm / sq), F(bm / sq / sq), M == null ? "0" : F(p99(M)), M == null ? "0" : F(M.Info.Distortion.MeanConformal), F(work.TriangleCount) }) + "\n");
+    }
+    static double VA = env("UVC_VA", 30);
+    static double W1 = env("UVC_W1", 0), W2 = env("UVC_W2", 0), HW = env("UVC_HW", 0), BXH = env("UVC_BXH", .2);
+    static int BATCH = (int)env("UVC_BATCH", 0);
+    // several joins are carried out on paper, then each piece that came out is flattened once; one that is refused sends all back, and fewer are tried
+    class Plan { public List<Chart> Parts = new List<Chart>(); public double Gain, Sh; }
+    void glueBatches(SortedDictionary<int, Chart> act, int[] tc, Dictionary<int, int> lin, Dictionary<(int, int), List<int>> pair, Dictionary<int, HashSet<int>> nbr, SortedSet<(double, int, int)> queue, HashSet<(int, int)> rejBig, ref int next, Func<int, bool> visible, Func<int, double> len, Func<List<int>, double> gain, Func<List<int>, double> gainH, double tol, double sq, double maxSide) {
+        Func<int, int> li = i => { int r; return lin.TryGetValue(i, out r) ? r : i; }; int k = 1; var plan = new Dictionary<int, Plan>(); var known = new Dictionary<string, (Chart, string)>();
+        Func<Chart, Plan, bool, bool> shapeOk = (M, p, count) => { double ls, mn, mx; Vector2d ax; if (measureChartLongSide(M, sq, out ls, out ax, out mn, out mx) && ls > maxSide) { double l0 = 0; foreach (var c in p.Parts) { double l; if (measureChartLongSide(c, sq, out l, out ax, out mn, out mx)) l0 = Math.Max(l0, l); } if (ls > LG * l0) return false; }
+            double b = boxArea(M); foreach (var c in p.Parts) b -= boxArea(c); return !(b > BX * p.Gain * sq); };
+        while (queue.Count > 0) {
+            Dictionary<int, Chart> sAct = null; Dictionary<(int, int), List<int>> sPair = null; Dictionary<int, HashSet<int>> sNbr = null; SortedSet<(double, int, int)> sQ = null; int sNext = 0; Dictionary<int, int> sLin = null; (double, int, int) sTop = (0, 0, 0);
+            plan.Clear(); int made = 0; (int, int) lastKey = (0, 0); 
+            while (queue.Count > 0 && made < k) {
+                var top = queue.Min; queue.Remove(top); int a = top.Item2, b = top.Item3; Chart A, B; if (!act.TryGetValue(a, out A) || !act.TryGetValue(b, out B)) continue; List<int> bord = pair[(a, b)]; Plan pa, pb; plan.TryGetValue(a, out pa); plan.TryGetValue(b, out pb);
+                if ((pa == null && (!A.Injective || A.UV == null)) || (pb == null && (!B.Injective || B.UV == null))) continue; Chart M = null; Plan P = null;
+                if (pa == null && pb == null) { M = rigid(A, B, bord, tol, visible); if (M != null) { cnt("n_rigid"); if (!shapeOk(M, new Plan { Parts = { A, B }, Gain = gain(bord) }, true)) continue; } }
+                if (M == null) {
+                    if (rejBig.Contains(lineageKey(li(a), li(b)))) continue;
+                    if (made == 0) { sAct = new Dictionary<int, Chart>(act); sPair = new Dictionary<(int, int), List<int>>(pair); sNbr = new Dictionary<int, HashSet<int>>(); foreach (var q in nbr) sNbr[q.Key] = new HashSet<int>(q.Value); sQ = new SortedSet<(double, int, int)>(queue); sNext = next; sLin = new Dictionary<int, int>(lin); sTop = top; }
+                    P = new Plan(); foreach (var q in new[] { (A, pa), (B, pb) }) if (q.Item2 == null) P.Parts.Add(q.Item1); else { P.Parts.AddRange(q.Item2.Parts); P.Gain += q.Item2.Gain; P.Sh += q.Item2.Sh; } P.Gain += gain(bord); P.Sh += gainH(bord);
+                    var L = new List<int>(A.ToWorkT); L.AddRange(B.ToWorkT); L.Sort(); M = new Chart { ToWorkT = L.ToArray() }; ++made; lastKey = lineageKey(li(a), li(b));
+                }
+                int id = next++; act.Remove(a); act.Remove(b); plan.Remove(a); plan.Remove(b); act[id] = M; if (P != null) plan[id] = P; lin[id] = A.ToWorkT.Length >= B.ToWorkT.Length ? li(a) : li(b);
+                var h = new HashSet<int>(nbr[a]); h.UnionWith(nbr[b]); h.Remove(a); h.Remove(b); nbr[id] = h; pair.Remove((a, b));
+                foreach (int o in h) { var L = new List<int>(); List<int> q; if (pair.TryGetValue(lineageKey(a, o), out q)) { L.AddRange(q); pair.Remove(lineageKey(a, o)); } if (pair.TryGetValue(lineageKey(b, o), out q)) { L.AddRange(q); pair.Remove(lineageKey(b, o)); }
+                    pair[lineageKey(o, id)] = L; nbr[o].Remove(a); nbr[o].Remove(b); nbr[o].Add(id); double x = gain(L); if (x > 1e-6 * sq) queue.Add((-x, Math.Min(o, id), Math.Max(o, id))); }
+                nbr.Remove(a); nbr.Remove(b);
+            }
+            if (made == 0) break; // only rigid joins were left
+            var ids = new List<int>(plan.Keys); ids.Sort(); var got = new Chart[ids.Count]; var why0 = new string[ids.Count]; bool shapeOnly = false; var sB = System.Diagnostics.Stopwatch.StartNew();
+            Action<int> go = i => { var P = plan[ids[i]]; string key = string.Join(",", act[ids[i]].ToWorkT) + "|" + P.Parts.Count; (Chart, string) hit; lock (known) if (known.TryGetValue(key, out hit)) { got[i] = hit.Item1; why0[i] = hit.Item2; return; } lastWhy = "ok"; Chart M = refitParts(P.Parts, P.Sh, len); why0[i] = lastWhy; if (M != null && !shapeOk(M, P, true)) { M = null; why0[i] = "shape"; } got[i] = M; lock (known) known[key] = (M, why0[i]); cnt("flattened"); cnt("batch " + why0[i]); };
+            if (ids.Count == 1) go(0); else System.Threading.Tasks.Parallel.For(0, ids.Count, go); tick("refit", sB); cnt("batches");
+            bool all = true; for (int i = 0; i < got.Length; ++i) { if (got[i] == null) { all = false; shapeOnly |= why0[i] == "shape"; } }
+            if (all) { for (int i = 0; i < got.Length; ++i) act[ids[i]] = got[i]; k = Math.Min(BATCH, 2 * k); continue; }
+            // back
+            act.Clear(); foreach (var q in sAct) act[q.Key] = q.Value; pair.Clear(); foreach (var q in sPair) pair[q.Key] = q.Value; nbr.Clear(); foreach (var q in sNbr) nbr[q.Key] = q.Value; queue.Clear(); queue.UnionWith(sQ); lin.Clear(); foreach (var q in sLin) lin[q.Key] = q.Value; next = sNext;
+            if (made == 1) { // this very pair is refused
+                if (!shapeOnly) rejBig.Add(lastKey);
+            } else queue.Add(sTop);
+            k = Math.Max(1, made / 2);
+        }
+    }
     class Ahead { public Chart M; public bool Rigid; public string Why; public double Ms; }
     static int AHEAD = (int)env("UVC_AHEAD", 0) > 0 ? Math.Max(1, Environment.ProcessorCount) : 0;
     List<Chart> glueAll(List<Chart> input, double totalArea) {
-        double sq = Math.Sqrt(totalArea), tol = 0.1 * sq / 1024, cosVis = Math.Cos(30 * MathUtil.Deg2Rad);
+        double sq = Math.Sqrt(totalArea), tol = 0.1 * sq / 1024, cosVis = Math.Cos(VA * MathUtil.Deg2Rad);
         double maxSide = 1.0; { double x; var s = Environment.GetEnvironmentVariable("UVC_SIDE"); if (s != null && double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out x)) maxSide = x; }
         var act = new SortedDictionary<int, Chart>(); var tc = new int[work.MaxTriangleID]; var side = new Dictionary<int, double>(); int next = 0;
         foreach (var c in input) { foreach (int t in c.ToWorkT) tc[t] = next; act[next++] = c; }
@@ -278,47 +380,51 @@ public partial class UVAtlasGenerator {
         foreach (int e in work.EdgeIndices()) { Index2i et = work.GetEdgeT(e); if (et.b < 0) continue; int a = tc[et.a], b = tc[et.b]; if (a == b) continue; var k = lineageKey(a, b); List<int> L; if (!pair.TryGetValue(k, out L)) pair[k] = L = new List<int>(); L.Add(e); }
         foreach (var k in pair.Keys) foreach (var q in new[] { (k.Item1, k.Item2), (k.Item2, k.Item1) }) { HashSet<int> h; if (!nbr.TryGetValue(q.Item1, out h)) nbr[q.Item1] = h = new HashSet<int>(); h.Add(q.Item2); }
         bool alsoHidden = copt("hidden");
-        Func<List<int>, double> gain = L => { double s = 0; foreach (int e in L) if (visible(e)) s += len(e); return s; };
+        Func<List<int>, double> gain = L => { double s = 0; foreach (int e in L) if (visible(e)) s += len(e); else s += HW * len(e); return s; };
         Func<List<int>, double> gainH = L => { double s = 0; foreach (int e in L) s += len(e); return s; };
         for (int phase = 0; phase < (alsoHidden ? 2 : 1); ++phase) {
             var g = phase == 0 ? gain : gainH; var queue = new SortedSet<(double, int, int)>();
             foreach (var kv in pair) { double x = g(kv.Value); if (x > 1e-6 * sq) queue.Add((-x, kv.Key.Item1, kv.Key.Item2)); }
             var ahead = new Dictionary<(int, int), Ahead>(); var rejBig = new HashSet<(int, int)>(); var lin = new Dictionary<int, int>();
             Func<int, int> li = i => { int r; return lin.TryGetValue(i, out r) ? r : i; };
+            Func<Chart, Chart, List<int>, double> prio = (P, Q, L) => { double x = g(L); if (HW > 0 && phase == 0) x += 0; if ((W1 > 0 || W2 > 0) && P.UV != null && Q.UV != null) { double miss, worst, l0, pl, pa; Vector2d[] all; place(P, Q, L, out miss, out worst, out l0, out all); boxOf(all, out pl, out pa); double grow = Math.Max(0, pa - boxArea(P) - boxArea(Q)); x -= W1 * grow / sq + W2 * miss; } return x; };
+            if (W1 > 0 || W2 > 0) { queue.Clear(); foreach (var kv in pair) { double x = g(kv.Value); if (x > 1e-6 * sq) queue.Add((-prio(act[kv.Key.Item1], act[kv.Key.Item2], kv.Value), kv.Key.Item1, kv.Key.Item2)); } }
             if (ORD > 0) { queue.Clear(); foreach (var kv in pair) { double x = g(kv.Value); if (x > 1e-6 * sq) queue.Add((-benefit(act[kv.Key.Item1], act[kv.Key.Item2], gainH(kv.Value)), kv.Key.Item1, kv.Key.Item2)); } }
+            if (BATCH > 1 && phase == 0) { glueBatches(act, tc, lin, pair, nbr, queue, rejBig, ref next, visible, len, gain, gainH, tol, sq, maxSide); continue; }
             while (queue.Count > 0) {
                 var top = queue.Min; queue.Remove(top); int a = top.Item2, b = top.Item3; Chart A, B; if (!act.TryGetValue(a, out A) || !act.TryGetValue(b, out B)) continue;
                 List<int> bord = pair[(a, b)];
                 if (!A.Injective || !B.Injective || A.UV == null || B.UV == null) continue;
-                Chart M = null; lastRefit = 0; Ahead got = null;
+                Chart M = null; lastRefit = 0; Ahead got = null; lastTried = false;
                 if (AHEAD > 0 && phase == 0) {
                     if (!ahead.TryGetValue((a, b), out got)) {
                         // this pair and the next ones in the queue that share no piece with an earlier one are tried at once; each result is used only when its turn comes
                         var todo = new List<(int, int)> { (a, b) }; var busy = new HashSet<int> { a, b }; int look = 0;
                         foreach (var t in queue) { if (todo.Count >= AHEAD || ++look > 16 * AHEAD) break; int x = t.Item2, y = t.Item3; if (!act.ContainsKey(x) || !act.ContainsKey(y)) continue; Ahead h0; if (ahead.TryGetValue((x, y), out h0)) { if (h0.M != null) { busy.Add(x); busy.Add(y); } continue; }
                             if (busy.Contains(x) || busy.Contains(y)) { busy.Add(x); busy.Add(y); continue; } busy.Add(x); busy.Add(y); if (!act[x].Injective || !act[y].Injective || act[x].UV == null || act[y].UV == null) continue; todo.Add((x, y)); }
-                        var res = new Ahead[todo.Count]; Action<int> go = k => { var pq = todo[k]; Chart P = act[pq.Item1], Q = act[pq.Item2]; var bd = pair[pq]; var r = new Ahead(); r.M = rigid(P, Q, bd, tol, visible); r.Rigid = r.M != null;
-                            if (!r.Rigid && !rejBig.Contains(lineageKey(li(pq.Item1), li(pq.Item2)))) { lastWhy = "ok"; var s1 = System.Diagnostics.Stopwatch.StartNew(); r.M = refit(P, Q, bd, len); r.Why = lastWhy; r.Ms = s1.Elapsed.TotalMilliseconds; } res[k] = r; };
+                        var res = new Ahead[todo.Count]; Action<int> go = k => { var pq = todo[k]; Chart P = act[pq.Item1], Q = act[pq.Item2]; var bd = pair[pq]; var r = new Ahead(); r.M = rigid(P, Q, bd, tol, e => HW > 0 || visible(e)); r.Rigid = r.M != null;
+                            if (!r.Rigid && (HW == 0 || bd.Exists(e => visible(e))) && !rejBig.Contains(lineageKey(li(pq.Item1), li(pq.Item2)))) { lastWhy = "ok"; var s1 = System.Diagnostics.Stopwatch.StartNew(); r.M = refit(P, Q, bd, len); r.Why = lastWhy; r.Ms = s1.Elapsed.TotalMilliseconds; } res[k] = r; };
                         var sA = System.Diagnostics.Stopwatch.StartNew(); if (todo.Count == 1) go(0); else System.Threading.Tasks.Parallel.For(0, todo.Count, go); tick("refit", sA); cnt("ahead rounds");
                         for (int k = 0; k < res.Length; ++k) { ahead[todo[k]] = res[k]; cnt("ahead tried"); } got = res[0];
                     }
                     ahead.Remove((a, b)); cnt("ahead used");
                 }
                 if (got != null) { if (got.Rigid) { M = got.M; cnt("n_rigid"); } }
-                else { var s1 = System.Diagnostics.Stopwatch.StartNew(); M = rigid(A, B, bord, tol, e => phase == 1 || visible(e)); tick("rigid", s1); if (M != null) cnt("n_rigid"); }
-                if (M == null && phase == 0 && !copt("norefit") && !rejBig.Contains(lineageKey(li(a), li(b)))) {
-                    var s1 = System.Diagnostics.Stopwatch.StartNew(); lastWhy = "ok"; if (got != null) { M = got.M; lastWhy = got.Why; } else { M = refit(A, B, bord, len); tick("refit", s1); tick("refit t " + lastWhy, s1); } cnt("refit n " + lastWhy); cnt(M != null ? "n_refit_ok" : "n_refit_no"); if (M != null) lastRefit = s1.Elapsed.TotalMilliseconds; else lastRefit = 0;
+                else { var s1 = System.Diagnostics.Stopwatch.StartNew(); M = rigid(A, B, bord, tol, e => phase == 1 || HW > 0 || visible(e)); tick("rigid", s1); if (M != null) cnt("n_rigid"); }
+                if (M == null && phase == 0 && (HW == 0 || bord.Exists(e => visible(e))) && !copt("norefit") && !rejBig.Contains(lineageKey(li(a), li(b)))) {
+                    var s1 = System.Diagnostics.Stopwatch.StartNew(); lastWhy = "ok"; lastTried = true; if (got != null) { M = got.M; lastWhy = got.Why; } else { M = refit(A, B, bord, len); tick("refit", s1); tick("refit t " + lastWhy, s1); } cnt("refit n " + lastWhy); cnt(M != null ? "n_refit_ok" : "n_refit_no"); if (M != null) lastRefit = s1.Elapsed.TotalMilliseconds; else lastRefit = 0;
                     if (M == null) rejBig.Add(lineageKey(li(a), li(b)));
                 }
+                if (LOGJ != null && lastTried) logJoin(A, B, bord, M, lastWhy, len, sq);
                 if (M == null) continue;
                 double ls, mn, mx; Vector2d ax; if (measureChartLongSide(M, sq, out ls, out ax, out mn, out mx) && ls > maxSide) { double la = 0, lb = 0; measureChartLongSide(A, sq, out la, out ax, out mn, out mx); measureChartLongSide(B, sq, out lb, out ax, out mn, out mx); if (ls > LG * Math.Max(la, lb)) { why("long", gainH(bord)); continue; } }
                 if (SHARE > 0 && gainH(bord) < SHARE * Math.Min(perim(A), perim(B))) { why("share", gainH(bord)); continue; }
                 if (GAM > 0 && gam(M) > GAM * Math.Max(1, Math.Max(gam(A), gam(B)))) { why("gam", gainH(bord)); continue; }
-                if (BX < 1e8 && boxArea(M) - boxArea(A) - boxArea(B) > BX * g(bord) * sq) { why("box", g(bord)); continue; }
+                if ((phase == 1 ? BXH : BX) < 1e8 && boxArea(M) - boxArea(A) - boxArea(B) > (phase == 1 ? BXH : BX) * g(bord) * sq) { why("box", g(bord)); continue; }
                 int id = next++; act.Remove(a); act.Remove(b); act[id] = M; foreach (int t in M.ToWorkT) tc[t] = id; lin[id] = A.ToWorkT.Length >= B.ToWorkT.Length ? li(a) : li(b);
                 var h = new HashSet<int>(nbr[a]); h.UnionWith(nbr[b]); h.Remove(a); h.Remove(b); nbr[id] = h; pair.Remove((a, b));
                 foreach (int o in h) { var L = new List<int>(); List<int> q; if (pair.TryGetValue(lineageKey(a, o), out q)) { L.AddRange(q); pair.Remove(lineageKey(a, o)); } if (pair.TryGetValue(lineageKey(b, o), out q)) { L.AddRange(q); pair.Remove(lineageKey(b, o)); }
-                    pair[lineageKey(o, id)] = L; nbr[o].Remove(a); nbr[o].Remove(b); nbr[o].Add(id); double x = g(L); if (x > 1e-6 * sq) queue.Add((ORD > 0 ? -benefit(act[o], M, gainH(L)) : -x, Math.Min(o, id), Math.Max(o, id))); }
+                    pair[lineageKey(o, id)] = L; nbr[o].Remove(a); nbr[o].Remove(b); nbr[o].Add(id); double x = g(L); if (x > 1e-6 * sq) queue.Add((ORD > 0 ? -benefit(act[o], M, gainH(L)) : W1 > 0 || W2 > 0 ? -prio(act[o], M, L) : -x, Math.Min(o, id), Math.Max(o, id))); }
                 nbr.Remove(a); nbr.Remove(b);
             }
         }
@@ -381,6 +487,24 @@ public partial class UVAtlasGenerator {
         if (d == null || !(d.MeanConformal <= CM) || !(d.MeanAreaDistortion <= AM)) { why("mean", sh); return null; }
         if (p99(M) > PX) { why("max", sh); return null; }
         var sa = new HashSet<int>(A.ToWorkT); var sb = new HashSet<int>(B.ToWorkT); var sm = new HashSet<int>(L); if (cutInside(M, sm, len) > cutInside(A, sa, len) + cutInside(B, sb, len) + .99 * sh) { why("cut", sh); return null; }
+        double fa = 0, bent = 0; for (int i = 0; i < M.ToWorkT.Length; ++i) { int w = M.ToWorkT[i]; if (!cRigid[w]) continue; fa += cArea[w]; if (stretch(M, i) > 1.02) bent += cArea[w]; }
+        if (bent > .02 * fa) { why("bent", sh); return null; } return M;
+    }
+    Chart refitParts(List<Chart> parts, double sh, Func<int, double> len) {
+        var L = new List<int>(); foreach (var c in parts) L.AddRange(c.ToWorkT); L.Sort(); string err; Chart M; err = null;
+        { // what refuses the joined map anyway is asked before the exact overlap test
+            try {
+                early = c => { var q = c.Info.Distortion; return q == null || !(q.MeanConformal <= MaxConformalDistortion) || !(q.MeanAreaDistortion <= MaxAreaDistortion); };
+                M = flattenHoles(L); if (M == null) { early = c => { var q = c.Info.Distortion; if (q == null || !(q.MeanConformal <= CM) || !(q.MeanAreaDistortion <= AM)) { why("mean", sh); return true; } if (p99(c) > PX) { why("max", sh); return true; }
+                    double f0 = 0, b0 = 0; for (int i = 0; i < c.ToWorkT.Length; ++i) { int w = c.ToWorkT[i]; if (!cRigid[w]) continue; f0 += cArea[w]; if (stretch(c, i) > 1.02) b0 += cArea[w]; } if (b0 > .02 * f0) { why("bent", sh); return true; } return false; };
+                    M = flattenDisc(L, out err); }
+            } finally { early = null; }
+            if (M != null && early0(M)) return null;
+        }
+        if (M == null || !M.Injective || M.UV == null) { why("overlap", sh); return null; } var d = M.Info.Distortion;
+        if (d == null || !(d.MeanConformal <= CM) || !(d.MeanAreaDistortion <= AM)) { why("mean", sh); return null; }
+        if (p99(M) > PX) { why("max", sh); return null; }
+        double cp = 0; foreach (var c in parts) cp += cutInside(c, new HashSet<int>(c.ToWorkT), len); var sm = new HashSet<int>(L); if (cutInside(M, sm, len) > cp + .99 * sh) { why("cut", sh); return null; }
         double fa = 0, bent = 0; for (int i = 0; i < M.ToWorkT.Length; ++i) { int w = M.ToWorkT[i]; if (!cRigid[w]) continue; fa += cArea[w]; if (stretch(M, i) > 1.02) bent += cArea[w]; }
         if (bent > .02 * fa) { why("bent", sh); return null; } return M;
     }
