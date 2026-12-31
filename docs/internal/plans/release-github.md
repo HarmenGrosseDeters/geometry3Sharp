@@ -4,6 +4,10 @@ List of 2026-12-22 for the owner; nothing here has been released. Direction (own
 [week-2026-12-21.md, section 13](week-2026-12-21.md#13-core-first-owner-2026-12-22). Checked on master `7fba879ef`: `dotnet pack` works (API check against 1.0.324 included), there is no release
 of the library (the tags are the five old `nuget-*` ones and a pre-release that only holds test data).
 
+**Released 2026-12-30, 17:41 (Berlin):** [v2.0.0-beta.1](https://github.com/HarmenGrosseDeters/geometry3Sharp/releases/tag/v2.0.0-beta.1), a GitHub pre-release on commit `e0b12561`, with the
+`geometry3Sharp.Robust` and Clipper2 packages and the symbol package. Nothing went to NuGet. The text below is the
+plan as it stood before; section 4 stays the steps for a later release.
+
 **2026-12-30:** the owner releases the beta today with named limits. A green full build of the released commit is the
 gate; open measurements follow in beta 2.
 
@@ -15,7 +19,7 @@ gate; open measurements follow in beta 2.
 | G2 | Licence notice of the vendored code in the package | `math/CoreMath` is MIT (CORE-MATH, CoreMathSharp, musl), and so are a few older ports; MIT asks for the notice in every copy | PR #3296 adds the notices and names MIT in the licence field (approved by the owner 2026-12-22) |
 | G2b | Three ports with unclear or other terms | done with PR #3315: `MeshICP` and `MeshRepairMetrics.erfc` are written again from published mathematics, `gParallel.for_each` is removed | none |
 | G3 | Package identity | Decided by the owner (2026-12-22): package `geometry3Sharp.Robust` (assembly and namespaces unchanged), authors "Ryan Schmidt, geometry3Sharp.Robust contributors, Claude", copyright notices unchanged, no owner name. No NuGet publication before the core functions are robust; a GitHub release is not urgent either | prepared in PR #3327 |
-| G4 | Version and tag | Decided by the owner (2026-12-22): `2.0.0-beta.1`, without the beta label once the core is robust. No tag yet | version prepared in PR #3327; tag: owner |
+| G4 | Version and tag | Decided by the owner (2026-12-22): `2.0.0-beta.1`, without the beta label once the core is robust. Tag `v2.0.0-beta.1` set on 2026-12-30 | done |
 | G5 | Support table in the README | the README listed every class in the same tone. The owner agreed to the groups of section 2 (2026-12-22) | PR #3327 |
 | G6 | Release notes | `docs/UPSTREAM_CHANGES.md` covers changed behaviour; new operations and known limits need one page | this thread |
 | G7 | A green nightly run | the four runs of 2026-12-19 to 2026-12-21 all failed; the open nightly issues are both about MiteredOffset (#2363, #3194) | MiteredOffset threads; the causes of the last four are not checked here |
