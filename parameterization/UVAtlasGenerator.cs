@@ -275,6 +275,9 @@ namespace g3
         }
 
         // the atlas with at most MaxCharts charts; limitReached: a computation used all of them
+        public static bool DisableP1;   // MEASUREMENT ONLY (#4727)
+        public static int P1Runs;       // MEASUREMENT ONLY (#4727)
+
         bool computeAtMaxCharts(out bool limitReached)
         {
             limitReached = false;
@@ -287,6 +290,8 @@ namespace g3
             limitReached = limitStopped;
             if (MeshChartSegmentation.LocalPasses == localPasses)
                 return false;
+            if (DisableP1) return false;   // MEASUREMENT ONLY (#4727): variant B skips P1
+            P1Runs++;
             if (compute(int.MaxValue))
                 return true;
             limitReached |= limitStopped;
