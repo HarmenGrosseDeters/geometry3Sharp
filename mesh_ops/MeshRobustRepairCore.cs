@@ -389,6 +389,10 @@ namespace gs
                 return true;
             if (CancelF())
                 return false;
+            if (TwoAnswers) {
+                stoppedBeforeNewSurface = true;
+                return false;
+            }
             if (stopBeforeSolidify || NewSurfaceFallback == false) {
                 stoppedBeforeNewSurface = NewSurfaceFallback == false;
                 return false;

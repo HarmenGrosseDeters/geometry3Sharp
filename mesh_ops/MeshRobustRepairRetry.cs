@@ -125,6 +125,8 @@ namespace gs
             lostPartCheckedStamp = 0;
             try {
                 ok = keep_exact_on_loss(apply_core());
+                if (TwoAnswers && ok == false && stoppedBeforeNewSurface)
+                    ok = keep_refused_exact(coreInput);
                 if (ok && AfterApplyCoreTestHook != null)
                     AfterApplyCoreTestHook(Mesh);
                 // components far apart compared to their size: a closed part of the input that is not in the result is not repaired
