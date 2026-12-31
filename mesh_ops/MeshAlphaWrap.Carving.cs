@@ -27,12 +27,12 @@ namespace gs
             split_phase(null);
             rule1 = rule2 = rulePassage = carved = rejected = rejected1 = rejected2 = popped = 0;
             insertions = 0;
-            staleGates = requeuedGates = postponedGates = 0;
+            staleGates = requeuedGates = postponedGates = nearGates = 0;
             steiner = 0;
         }
 
         // gates whose Phi(f) changed after they were queued (see refine_and_carve): dropped, queued again
-        long staleGates, requeuedGates, postponedGates;
+        long staleGates, requeuedGates, postponedGates, nearGates;
 
         // rounds: the main carving (most of the wrap's time); the carving after the pinch and quality points stays serial
         WrapStatus refine_and_carve(bool rounds = false)
@@ -72,6 +72,8 @@ namespace gs
                     double r = facet_empty_ball(c, i, out from, out to);
                     if (!(r > alpha_at(c, i))) { staleGates++; continue; }
                     if (r != key && -1 / r != key) { requeuedGates++; gates.Push(r, c, i, stampC); continue; }
+                    // (a postponed gate, key < 0, was tested before it was postponed)
+                    if (key > 0 && stays_near(c, i)) { nearGates++; continue; }
                 } else {
                     dual_edge(c, i, out from, out to);
                 }
@@ -135,6 +137,7 @@ namespace gs
         {
             Counts["steiner_points"] = steiner;
             if (staleGates > 0) Counts["gates_stale"] = staleGates;
+            if (nearGates > 0) Counts["gates_near"] = nearGates;
             if (requeuedGates > 0) Counts["gates_requeued"] = requeuedGates;
             if (postponedGates > 0) Counts["gates_postponed"] = postponedGates;
             Counts["steiner_intersection"] = rule1;
@@ -169,7 +172,7 @@ namespace gs
         // one after the other (the note's lemma), so the wrap's guarantees hold; the schedule and every write depend on the
         // state only, so the result is the same for every MaxThreads.
 
-        const int GateDrop = 0, GateRequeue = 1, GateRejected = 2, GateInsert = 3, GateCarve = 4;
+        const int GateDrop = 0, GateRequeue = 1, GateRejected = 2, GateInsert = 3, GateCarve = 4, GateNear = 5;
         // rounds smaller than this run in a plain loop (a constant: the result does not depend on it)
         const int MinParallelRound = 16;
 
@@ -357,6 +360,7 @@ namespace gs
                     }
                     if (g.Fallback) projectionFallbacks++;
                     if (g.Kind == GateDrop) { staleGates++; continue; }
+                    if (g.Kind == GateNear) { nearGates++; continue; }
                     if (g.Kind == GateRequeue) { if (!(g.NewKey > 0)) postponedGates++; else requeuedGates++; roundKept.Add(g); continue; }
                     if (g.Kind == GateRejected) { rejected++; rejected2++; continue; }
                     if (g.Kind == GateInsert) {
@@ -563,6 +567,7 @@ namespace gs
                 double r = facet_empty_ball(c, i, out from, out to);
                 if (!(r > alpha_at(c, i))) { g.Kind = GateDrop; return; }
                 if (r != g.Key && -1 / r != g.Key) { g.Kind = GateRequeue; g.NewKey = r; return; }
+                if (g.Key > 0 && stays_near(c, i)) { g.Kind = GateNear; return; }
             } else {
                 dual_edge(c, i, out from, out to);
             }

@@ -47,7 +47,7 @@ namespace gs
             var pinch = new List<int>();
             var stamps = new List<int>();
             WrapStatus status = WrapStatus.Success;
-            for (int round = 0; round < MaxNonManifoldRounds && status == WrapStatus.Success; ++round) {
+            for (int round = 0; round < (SkipNearFacets ? MaxNonManifoldRoundsNear : MaxNonManifoldRounds) && status == WrapStatus.Success; ++round) {
                 if (cancelled())
                     return WrapStatus.Cancelled;
                 long tt = Stopwatch.GetTimestamp();
@@ -82,6 +82,7 @@ namespace gs
                 foreach (int c in pinch)
                     stamps.Add(dt.CellStamp(c));
                 int inserted = 0;
+                bool marked = false;
                 for (int k = 0; k < pinch.Count; ++k) {
                     int c = pinch[k];
                     // (an earlier point of this round can have replaced the cell, or carving relabelled it)
@@ -95,12 +96,16 @@ namespace gs
                         inserted++;
                         if (lastPinchPulled) pulled++;
                     }
-                    else
+                    else {
                         skipped++;
+                        // (SkipNearFacets: the cell can be large, and the manifold step would fill it with a flat bridge)
+                        if (SkipNearFacets && dt.IsCell(c)) marked |= mark_full_rule(c);
+                    }
                 }
                 points += inserted;
-                if (inserted == 0)
+                if (inserted == 0 && !marked)
                     break;
+                if (marked) push_full_rule_gates();
                 rounds++;
                 WrapStatus refined = refine_and_carve();
                 if (refined != WrapStatus.Success)

@@ -1,0 +1,80 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using g3;
+
+namespace gs
+{
+    // the test of MeshAlphaWrap.SkipNearFacets: does a facet stay near the input?
+    internal partial class AlphaWrapOracle
+    {
+        const int MaxNearSplits = 500;
+
+        /// <summary>
+        /// Is some point of the triangle abc farther than d from the input? false is certain (up to the rounding of single
+        /// distances): the distance to one primitive (point, segment, triangle: convex) is a convex function, so three corners within d of the same
+        /// primitive settle the triangle; and the distance to the input changes by at most the way moved, so it is at most the
+        /// largest corner value plus longest edge / sqrt(3) (no point of a triangle is farther than that from its nearest corner).
+        /// Otherwise the triangle is split in four. true: a point farther than d was found, or MaxNearSplits was reached (limit), which only
+        /// makes the wrap refine a facet it could have left.
+        /// na, nb, nc: the primitive nearest to each corner, -1 if not known yet (then it is found and set)
+        /// </summary>
+        internal bool FacetReachesBeyond(Vector3d a, Vector3d b, Vector3d c, double d, out bool limit, ref int na, ref int nb, ref int nc)
+        {
+            limit = false;
+            if (kind.Length == 0) return true;
+            // (na, nb, nc: the primitive nearest to each corner, found once per vertex, -1: not yet)
+            if (na < 0) nearest_primitive(a, ref na);
+            if (nb < 0) nearest_primitive(b, ref nb);
+            if (nc < 0) nearest_primitive(c, ref nc);
+            int ia = na, ib = nb, ic = nc;
+            if (within_of_primitive(ia, a, b, c, d) || (ib != ia && within_of_primitive(ib, a, b, c, d)) || (ic != ia && ic != ib && within_of_primitive(ic, a, b, c, d))) return false;
+            int hint = ia, work = 0;
+            if (nearest_primitive((a + b + c) / 3.0, ref hint) > d) return true;
+            if (hint != ia && hint != ib && hint != ic && within_of_primitive(hint, a, b, c, d)) return false;
+            double da = closest_on_primitive(ia, a).Distance(a), db = closest_on_primitive(ib, b).Distance(b), dc = closest_on_primitive(ic, c).Distance(c);
+            return reaches_beyond(a, b, c, da, db, dc, ia, ib, ic, d, ref work, ref limit);
+        }
+        bool reaches_beyond(Vector3d a, Vector3d b, Vector3d c, double da, double db, double dc, int ia, int ib, int ic, double d, ref int work, ref bool limit)
+        {
+            if (da > d || db > d || dc > d) return true;
+            if (within_of_primitive(ia, a, b, c, d) || (ib != ia && within_of_primitive(ib, a, b, c, d)) || (ic != ia && ic != ib && within_of_primitive(ic, a, b, c, d))) return false;
+            double e = Math.Sqrt(Math.Max(a.DistanceSquared(b), Math.Max(b.DistanceSquared(c), c.DistanceSquared(a))));
+            if (Math.Max(da, Math.Max(db, dc)) + e / Math.Sqrt(3) <= d) return false;
+            if (++work > MaxNearSplits) { limit = true; return true; }
+            Vector3d ab = 0.5 * (a + b), bc = 0.5 * (b + c), ca = 0.5 * (c + a);
+            int x = ia, y = ib, z = ic;
+            double dx = nearest_primitive(ab, ref x), dy = nearest_primitive(bc, ref y), dz = nearest_primitive(ca, ref z);
+            if (dx > d || dy > d || dz > d) return true;
+            return reaches_beyond(ab, bc, ca, dx, dy, dz, x, y, z, d, ref work, ref limit) || reaches_beyond(a, ab, ca, da, dx, dz, ia, x, z, d, ref work, ref limit)
+                || reaches_beyond(ab, b, bc, dx, db, dy, x, ib, y, d, ref work, ref limit) || reaches_beyond(ca, bc, c, dz, dy, dc, z, y, ic, d, ref work, ref limit);
+        }
+        bool within_of_primitive(int i, Vector3d a, Vector3d b, Vector3d c, double d)
+        {
+            double r2 = d * d;
+            return closest_on_primitive(i, a).DistanceSquared(a) <= r2 && closest_on_primitive(i, b).DistanceSquared(b) <= r2 && closest_on_primitive(i, c).DistanceSquared(c) <= r2;
+        }
+        double nearest_primitive(Vector3d p, ref int hint)
+        {
+            double best = double.MaxValue;
+            if (hint >= 0) best = closest_on_primitive(hint, p).DistanceSquared(p);
+            nearest_primitive_in(0, p, ref best, ref hint);
+            return Math.Sqrt(best);
+        }
+        void nearest_primitive_in(int node, Vector3d p, ref double best, ref int at)
+        {
+            if (nd[node].Count > 0) {
+                int end = nd[node].Start + nd[node].Count;
+                for (int k = nd[node].Start; k < end; ++k) {
+                    double d = closest_on_primitive(order[k], p).DistanceSquared(p);
+                    if (d < best) { best = d; at = order[k]; }
+                }
+                return;
+            }
+            int c0 = nd[node].Start, c1 = c0 + 1;
+            double d0 = box_dist_sqr(c0, p), d1 = box_dist_sqr(c1, p);
+            if (d1 < d0) { int t = c0; c0 = c1; c1 = t; double td = d0; d0 = d1; d1 = td; }
+            if (d0 < best) nearest_primitive_in(c0, p, ref best, ref at);
+            if (d1 < best) nearest_primitive_in(c1, p, ref best, ref at);
+        }
+    }
+}
