@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -1695,6 +1695,16 @@ namespace gs
                 }
                 bool contourFree = contourSelfIntersectionFree && (liveModified == null || liveModified.Count == 0);
                 if (UseLocalizedReplay) {
+                    int cancelHit = 0;
+                    Func<bool> userCancel = cancelF;
+                    Func<bool> latchedCancel = userCancel == null ? (Func<bool>)(() => false) : () => {
+                        if (System.Threading.Volatile.Read(ref cancelHit) != 0) return true;
+                        if (userCancel()) {
+                            System.Threading.Volatile.Write(ref cancelHit, 1);
+                            return true;
+                        }
+                        return false;
+                    };
                     LastReplayStats = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
                         mesh,
                         tol * tol,
@@ -1702,13 +1712,13 @@ namespace gs
                             r.AreaWeightedQuadrics = false;
                             r.EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad);
                             r.MinCollapseTriangleQuality = 0.05;
-                            r.Progress = new ProgressCancel(cancelF);
+                            r.Progress = new ProgressCancel(latchedCancel);
                         },
-                        MeshRepairMetrics.SelfIntersectionPairs,
+                        (m) => MeshRepairMetrics.SelfIntersectionPairsAtMost(m, int.MaxValue, default(System.Threading.CancellationToken), latchedCancel),
                         baselineSelfIntersections: contourFree ? 0 : -1,
                         marginRings: 3,
                         maxReplayRounds: 2,
-                        cancelF: cancelF,
+                        cancelF: latchedCancel,
                         replayLog: ReplayReductionLog);
                     if (contourFree && LastReplayStats.InitialSelfIntersections > 0)
                         LastPostProcessContourSICheck = 1;
@@ -1821,7 +1831,7 @@ namespace gs
         {
             Reducer reducer = new Reducer(mesh) {
                 AreaWeightedQuadrics = false, EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad), MinCollapseTriangleQuality = 0.05,
-                PreventSelfIntersections = preventSelfIntersections, CheckSelfIntersections = false
+                PreventSelfIntersections = preventSelfIntersections, CheckSelfIntersections = false, PatchMode = ReducerPatchMode.Off
             };
             reducer.ReduceToMaxQuadricError(tol * tol);
         }

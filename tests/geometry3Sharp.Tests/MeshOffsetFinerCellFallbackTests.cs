@@ -233,7 +233,7 @@ namespace geometry3Sharp.Tests
 
         static MeshOffset RunPlate(DMesh3 m, double d, int cells, bool fallback, bool parallel = true)
         {
-            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5, BandTolerance = 0.05 * Math.Abs(d), MaxMissingRefineCells = cells, FallbackToFinerCell = fallback, UseParallel = parallel };
+            var o = new MeshOffset(m, d) { RelativeCellSize = 0.5, BandTolerance = 0.05 * Math.Abs(d), MaxMissingRefineCells = cells, FallbackToFinerCell = fallback, UseParallel = parallel, GradedRounds = false };      // (with the steps the finer cell is complete too)
             o.Compute();
             return o;
         }

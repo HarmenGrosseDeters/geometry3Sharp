@@ -164,7 +164,7 @@ namespace gs
         // three triangles (leaveOut: such a triangle is left out). With it (the triangles per edge) every triangle is kept: at an edge of three or more only two that agree in orientation share
         // it, and a triangle that cannot be attached keeps corners of its own. Left out, the solid would have a hole there
         // ids (one per triangle of tris): the ids of those left out are removed
-        static DMesh3 welded_copy(DMesh3 input, int[] rep, List<Index3i> tris, Dictionary<Index2i, int> edgeCount, bool leaveOut = false, List<int> ids = null)
+        internal static DMesh3 welded_copy(DMesh3 input, int[] rep, List<Index3i> tris, Dictionary<Index2i, int> edgeCount, bool leaveOut = false, List<int> ids = null)
         {
             var m = new DMesh3(false, false, false);
             var newId = new int[input.MaxVertexID];

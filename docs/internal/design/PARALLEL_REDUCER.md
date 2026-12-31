@@ -25,21 +25,19 @@ making them on one core keeps the result bit for bit, but was only 1.04 to 1.27 
 7. No round, and no patch of it, goes below 4 triangles for each held vertex, and a round ends when the limit rises 4,096 times for less than 2 % of the triangles. One queue does
    the rest.
 8. A mesh that has become small, and the last few collapses, go to the common queue.
-9. A patch takes no collapse with an error (to the planes) above 1/1600 of the diagonal: a sixteenth of the error that a run which misses its count goes back to
-   (`Reducer.StepBack.cs`). The common queue does those. It matters where many small parts keep most of the triangles and few are left for a large one: a ground of 540,800 triangles
-   under 40,000 tetrahedra, reduced to 1 % above the fewest triangles possible, was 0.065 % of the diagonal off on average with patches, 0.022 % on one core, and is 0.024 % off now, in the same
-   time. On 100 made scenes with parts of mixed sizes that miss their count the ground was over 1.5 times as far off as on one core in 65, now in 6 (nearer in 52). A web model of
-   699,930 triangles and 88,089 parts at 25 %: 1.4 times as far off on average before, 1.07 now. On 12 real models at 10 and 2 % of the triangles, 18 of 24 results are the same bit for bit and the other 6 equally good.
-   Known weakness (#4714): at small counts some models are still farther off than on one core, on average 1.27 times on one of 593,347 triangles at 2 % (count missed) and 1.37 times on
-   one of 195,994 at 25 %; the mean over ten models at 25, 5 and 2 % is 1.04 to 1.07 times. A limit of 1/64 brings the mean to 1.00 to 1.01, but makes others worse: what a patch refuses counts as
-   not done, so the limit of the step rises and the patches do dearer collapses instead.
+9. A patch takes no collapse with an error (to the planes) above 1/6400 of the diagonal: 1/64 of the error that a run which misses its count goes back to
+   (`Reducer.StepBack.cs`). The common queue does those. It matters where few triangles are left for a large part or the count can't be reached: patches spend them inside while cheap
+   collapses wait at their borders. The queue goes by the error times the area, the limit by the error alone. So the edges that a patch refuses count as done when the next limit is chosen.
+   Else the limit rises until dear collapses of large area take their place (3.4 times as far off on a ground under small rough balls). In a run of three variants on 37 unused models at 50, 25,
+   10 and 2 % (3 copies each) no model was then over 1.1 times as far off on average as on one core in all its copies; with 1/16 up to two were, with 1/64 and nothing counted up to five (#4714).
 
 With `PreventSelfIntersections` each patch checks itself, and the whole result is checked at the end. If two patches crossed, the input is reduced again on one core.
 
 The rules of one core hold in the patches too: rims of two-sided sheets count as borders of the whole mesh (#4622), the limit on far vertices goes by the box of the
 whole mesh, flat areas and fixed vertices have the same order (#4644, #4663), and `LargestErrorEstimate` covers all rounds.
 
-`Automatic` starts at 500,000 triangles. On 98 web models that was the size from which 4 cores gave 1.70 to 2.04 times the speed and one core lost at most 11 %. It
+`Automatic` is the default (owner decision 2026-12-30, #4714) and starts at 500,000 triangles. The size was chosen with an earlier version of this code, on 98 web
+models: from there on the gain on 4 cores was clear and the loss on one core small. The figures of the code as it is are below; smaller sizes were not measured again. It
 stays on one core where a collapse asks a projection target: that is the caller's code and may keep a state between two calls.
 
 ## What went wrong on the way
@@ -65,20 +63,26 @@ stays on one core where a collapse asks a projection target: that is the caller'
 
 ## Limits
 
-- A result differs from that of one core, so switching the mode on changes output.
+- A result differs from that of one core, so the default changed the output of `Reducer` from 500,000 triangles on. Reductions inside other operations keep one core
+  (`Reducer.OnOneCore`): several of them run at once already, and their results were judged with it.
 - A reduction that gets stuck on one core, because a large area limit refuses most collapses, can go further in patches, as each round tries again.
 - The largest distance of one run is noisy. One place decides it, and random points miss it, so measure it with `MeshHausdorffDistance`. On one core, moving each
   vertex by up to a thousandth of an edge changed it by up to 1.17 times on two web models, and a count 1 % smaller by up to 1.6 times. Another order of the
   triangles changes nothing on one core and so hides this. Averaged over eight moved copies the patches were at 1.00 to 1.05 times that of one core.
 
-## Measured on large models (2026-12-29)
+## Measured on large models (2026-12-30)
 
-40 real models of 500,000 to 1,500,000 triangles that no run had used before, three copies each, GitHub runners with 4 cores (#2229). Medians of 39 models; one, known before, is counted apart.
+40 real models of 500,000 to 1,500,000 triangles, three copies each, GitHub runners with 4 cores (#2229). Medians of 39 models; one, known before, is counted apart. Without `CheckSelfIntersections`; with all defaults 0.89x, 1.10x and 1.39x at 25 % on 1, 2 and 4 cores.
 
 | Kept | 1 core | 2 cores | 4 cores | Mean distance against one core |
 |---|---|---|---|---|
-| 50 % | 0.78x | 1.06x | 1.48x | 1.03 (0.99 without one outlier) |
-| 25 % | 0.91x | 1.19x | 1.67x | 1.00 |
-| 10 % | 0.99x | 1.25x | 1.82x | 1.00 |
+| 50 % | 0.78x | 1.02x | 1.31x | 0.99 |
+| 25 % | 0.86x | 1.13x | 1.50x | 1.00 |
+| 10 % | 0.94x | 1.20x | 1.63x | 0.99 |
+| 2 % | | | | 1.00 |
 
-The same bits on 1, 2 and 4 cores, no new crossings and no new defects. One damaged model got more needles at 50 %. More than 4 cores are not measured.
+The same bits on 1, 2 and 4 cores, no new crossings and no new defects. No model is over 1.1 times as far off on average over its copies at 50, 25 and 10 %. At 2 % two are, both where the
+count is missed. With 12 more copies one was chance (0.99) and the other stays at 1.24: one core stopped 76 % above the count, the patches reached it in 11 of 12 copies.
+
+At 50 % the gain is smallest, because setting up, cutting, copying the patches and writing them back take as long however little is removed. The limit of point 9 costs time too:
+with 1/16 4 cores were faster at 25 and 10 % (about a tenth), but more models came out worse at 10 and 2 %. More than 4 cores are not measured.

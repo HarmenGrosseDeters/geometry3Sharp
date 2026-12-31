@@ -230,6 +230,21 @@ namespace g3cli.Tests
             AssertOk(exit, r);
             Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("does not store UVs"));
 
+            // inconsistently wound interior edge: succeeds with a warning
+            var twisted = new g3.DMesh3();
+            int v0 = twisted.AppendVertex(new g3.Vector3d(0, 0, 0));
+            int v1 = twisted.AppendVertex(new g3.Vector3d(1, 0, 0));
+            int v2 = twisted.AppendVertex(new g3.Vector3d(1, 1, 0));
+            int v3 = twisted.AppendVertex(new g3.Vector3d(0, 1, 0));
+            twisted.AppendTriangle(v0, v1, v2);
+            twisted.AppendTriangle(v0, v3, v2); // same edge direction on (v0, v2)
+            string twistedPath = m.Path_("twisted.obj");
+            g3.StandardMeshWriter.WriteMesh(twistedPath, twisted, g3.WriteOptions.Defaults);
+            (exit, r) = Run("uv", twistedPath, m.Path_("twisted_atlas.obj"));
+            AssertOk(exit, r);
+            Assert.Equal("success", S(r["atlas_status"]));
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("inconsistently wound interior edge"));
+
             (exit, r) = Run("uv", m.Cube, m.Path_("a.obj"), "--max_charts", "0");
             AssertError(exit, r, "invalid_arguments", 2);
             (exit, r) = Run("uv", m.Cube, m.Path_("a.obj"), "--padding", "0.5");
@@ -543,8 +558,7 @@ namespace g3cli.Tests
                 AssertOk(exit, r);
                 Assert.True(B(r["surface_lost"]), r.ToJsonString());
                 Assert.True(D(r["input_distance_found"]) > 0.05 && D(r["volume_ratio"]) < 0.9);
-                if (fallback == "true") Assert.True(Math.Abs(D(r["worst_part_volume_ratio"]) - D(r["volume_ratio"])) < 1e-9 && r["parts_not_measured"].GetValue<int>() == 0 && r["parts_lost"].GetValue<int>() == (D(r["volume_ratio"]) < 0.75 ? 1 : 0));
-                else Assert.True(r["parts_lost"] == null && r["worst_part_volume_ratio"] == null);
+                Assert.True(Math.Abs(D(r["worst_part_volume_ratio"]) - D(r["volume_ratio"])) < 1e-9 && r["parts_not_measured"].GetValue<int>() == 0 && r["parts_lost"].GetValue<int>() == (D(r["volume_ratio"]) < 0.75 ? 1 : 0));
                 Assert.Contains("lost part of the input's shape", r["warnings"].ToJsonString().Replace("\\u0027", "'"));
                 var (exitKept, kept) = Run("remesh", plate, m.Path_("thin_plate_kept.obj"), "--edge-length", "0.05", "--guard-fallback", fallback);
                 AssertOk(exitKept, kept);

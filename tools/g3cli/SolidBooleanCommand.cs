@@ -994,6 +994,7 @@ namespace g3cli
                         ["unclear_shells_filled"] = r.UnclearShellsFilled,
                         ["walls_across_bodies"] = r.WallsAcrossBodies,
                         ["walls_under_a_hole"] = r.WallsUnderAHole,
+                        ["hollow_spaces_doubtful"] = r.DoubtfulHollowSpaces,
                         ["hollow_spaces_put_back"] = r.HollowSpacesPutBack,
                     };
                     AddLosses(o, LossesOf(r));

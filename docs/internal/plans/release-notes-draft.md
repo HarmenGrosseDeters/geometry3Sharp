@@ -1,8 +1,8 @@
-# Release notes, first GitHub release (draft)
+# Release notes, first GitHub release (2.0.0-beta.1)
 
-Draft for the owner; nothing is released. Name, version and authors are decided
-([release-github.md](release-github.md), G3 and G4); the release waits until every core feature is rated robust (owner 2026-12-25).
-The text below the line is what would go into the GitHub release. **[open: ...]** marks a number that waits for a run.
+The owner releases this beta on 2026-12-30 with its limits named; further measurements follow and their fixes go into
+beta 2. This replaces the rule of 2026-12-25 to wait for every core feature. The text below the line, up to the next
+line, is the text of the GitHub release.
 
 ---
 
@@ -14,9 +14,11 @@ exceptions: `Util.ParseInt` returns `int` instead of `float`, the fields `DMeshA
 `Remesher.vModifiedV` (all `protected`) have other types, and there is no .NET Framework 4.5 build (`netstandard2.0` needs
 4.6.1 or later). One break in behaviour: `StandardMeshReader.ReadMesh` now throws for 3MF, glTF and GLB files and for
 files with several meshes, where it returned the first mesh and dropped the rest; call `ReadMeshes` (one mesh per object)
-or `ReadMergedMesh` (all as one) instead. Some behaviour changed, mostly bug fixes: read [Changes for users of 1.0.324](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/UPSTREAM_CHANGES.md)
+or `ReadMergedMesh` (all as one) instead. Some behaviour changed, mostly bug fixes: read [Changes for users of 1.0.324](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/v2.0.0-beta.1/docs/UPSTREAM_CHANGES.md)
 before you upgrade. Remove a reference to upstream's
 `geometry3Sharp` package first: both contain `geometry3Sharp.dll`.
+
+**This is a beta.** Read "Not measured yet", "Where this beta falls short of its goals" and "Known limits" before you rely on a result.
 
 ### New since 1.0.324
 
@@ -30,47 +32,59 @@ before you upgrade. Remove a reference to upstream's
 - `g3cli`, a command-line tool and MCP server.
 - Targets `net10.0` and `netstandard2.0`.
 
+### Not measured yet
+
+How often repair gives a wrong result on large real files has not been measured for this release. A random sample runs
+after the release, and its fixes go into beta 2.
+
+**`MeshRobustRepair` can lose or change parts of a damaged model without a warning, on small files too. Compare the
+result with the input.** Some small models take minutes, so give a repair a time limit of your own.
+
+### Where this beta falls short of its goals
+
+- **Tetrahedral meshing:** the volume of the tetrahedra can differ noticeably from the input. Compare the two volumes if
+  that matters.
+- **`SolidBooleanPipeline`:** on damaged inputs it refuses often, also where repairing the files with other tools first
+  would give a usable result. It prefers a refusal to a doubtful result.
+- **`MeshConvexDecomposition`:** fails on some models, mostly large or damaged ones, and says so.
+- **`MeshAlphaWrap`:** at default sizes the wrap is coarse and slow for what it gives. The loss mark also marks some
+  results that are right, mostly on open inputs, and misses some losses. Choose `Alpha` for the detail you need.
+
 ### What you can rely on
 
 "Supported" is a promise about defects: a wrong result is fixed first, and the API stays compatible. It does not say that
 nothing fails. "Clean" means closed, manifold, no self-intersection, no degenerate triangle.
 
-| Supported | Measured on real files | Main limit |
-|---|---|---|
-| Reading and writing OBJ, STL, OFF, PLY, 3MF, glTF/GLB | 467 print files read without lost area **[open: recheck of attributes]** | Reading drops a repeated triangle; STL also drops triangles whose corners weld. glTF is not axis- or unit-converted |
-| `ExactMeshBoolean` | 3,300 of 3,300 operations on clean print pairs clean or consistently empty (November, `AllowOpenMeshes = true`); 60 of 60 with plain defaults on 28 December | Input must be closed and outward |
-| `SolidBooleanPipeline` | 100 random pairs of web models: 122 of 204 judged operations right, none known wrong | Refuses 4 of 10 judged operations on web models (see below) |
-| `MeshRobustRepair` | **[open: fresh random files, by degree of damage, beside MeshFix]** | 17 of 300 web results are wrong without a mark. Can lose thin walls; some files take more than 20 s |
-| `MeshAlphaWrap` | **[open: comparison run beside CGAL]** | Goes inside through wide openings. Through a gap narrower than the ball it can still reach a space thinner than twice `Alpha`; `GuardNarrowPassages` does nothing where `Alpha` is at most twice `Offset` |
-| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | `QualityMesh2` on print-file cross-sections given as plain points and segments stops at its point limit on 17 of 100 and reports it (status `PointLimit`); many triangles can then stay below the asked angle. With closed outlines passed as `Mesh2Ring`: 0 of 86 |
-| Winding numbers | No sign mismatch between fast and exact on 300 clean models | Near the surface of self-intersecting models a few points differ |
+| Supported | Main limit |
+|---|---|
+| Reading and writing OBJ, STL, OFF, PLY, 3MF, glTF/GLB | Reading drops a repeated triangle; STL also drops triangles whose corners weld. glTF is not axis- or unit-converted |
+| `ExactMeshBoolean` | Input must be closed and outward |
+| `SolidBooleanPipeline` | Often refuses damaged inputs, above all those with large openings |
+| `MeshRobustRepair` | Can lose or change parts of a damaged model without a warning, on small files too. Some files take minutes, small ones too |
+| `MeshAlphaWrap` | Coarse at default sizes. Goes inside through wide openings. A space behind a narrow gap that is itself thinner than `2 * Alpha` is not guarded, and `GuardNarrowPassages` does nothing where `Alpha` is at most `2 * Offset` |
+| 2D triangulation and polygons | `QualityMesh2` on outlines given as plain points and segments can stop at its point limit (status `PointLimit`), with triangles below the asked angle. Pass closed outlines as `Mesh2Ring` |
+| Winding numbers | Near the surface of self-intersecting models a few points differ between the fast and the exact way |
 
 **Booleans of damaged files:** `SolidBooleanPipeline` repairs a defective input by itself, checks the result against the
-inputs as given, and refuses it where the check cannot confirm it. On 100 random pairs of web models (204 operations that
-could be judged) it answered 122, none of them wrong, and refused 82 (40 %). All 27 operations on closed files were
-answered. With a small opening (less than 1 % of the surface) 9 of 48 were refused, with large ones (above 20 %) 30 of 33.
-`Error` gives the first refusal, and `Report.Route` says what the repair did.
+inputs as given, and refuses it where the check cannot confirm it. The larger the openings, the more often it refuses.
+`Error` gives the first refusal, and `Report.Route` says what the repair did. Two settings return a result with a warning
+instead of a refusal: `RepairOnRefusalRefuseNotConfirmed = false`, and `RepairOnRefusalNewSurface = true`, which also
+closes openings by a guess. The warning `Report.RepairVolumeNotConfirmed` does not tell right from wrong, so check such a
+result yourself.
 
-Two settings return a result with a warning instead of a refusal: `RepairOnRefusalRefuseNotConfirmed = false`, and
-`RepairOnRefusalNewSurface = true`, which also closes openings by a guess. The warning `Report.RepairVolumeNotConfirmed`
-does not tell right from wrong: on 10 refused pairs these settings gave 23 right and 6 wrong results out of 30 operations,
-nearly all with the warning. Check such a result yourself
-([#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786), measured on `8c5fe36f0`).
-
-**Usable with a stated limit:** hole filling **[open: run with larger holes]**; `MeshOffset` **[open: run beside OpenVDB]**
-(slow at small distances); tetrahedral meshing **[open: run on 200 models]** (closed inputs are meshed without an
-alpha wrap by default, 48 of 49 fresh closed models right against 37 with the wrap, #4466; open inputs use the wrap); `Remesher` (use `GuardedRemesh`, which checks its result); `Reducer` (checks for crossings only); 2D quality meshing (17 of 100 cross-sections given as plain segments stop at the point limit, with status `PointLimit`); deformation (a motion can cross
-the mesh over itself); TPMS lattices (some domains refused; on 20 of 100 real domains too little solid or loose pieces with status `Ok`); exact geodesics (97 of 100 answered; needs triangles with
-area); heat geodesics (approximate); UV atlas (38 of 100 real models beyond our own limits for charts or distortion, with success); plane cut; terrain (243 of 253 slope designs right on 100 tiles without
-`LocalFrame`); convex decomposition (slow on some models); sweep along a line (120 of 120 clean); Minkowski sum with one
-convex operand (40 of 40 clean, large sums are slow).
+**Usable with a stated limit:** `MeshOffset` (slow, above all at small distances), hole filling (a large fill can have
+the wrong shape without a mark), tetrahedral meshing (open inputs go through an alpha wrap, and their volume can drift on
+thin parts), `Remesher` (use `GuardedRemesh`, which checks its result), `Reducer` (checks for crossings only),
+deformation (a motion can cross the mesh over itself), TPMS lattices, exact geodesics (needs triangles with area; some
+runs are refused), heat geodesics (approximate), UV atlas (can be slow and make many seams), plane cut, terrain (some
+slope designs do not come out right, fewer with `LocalFrame`), convex decomposition, sweep along a line and Minkowski
+sum with one convex operand (large sums are slow).
 
 **Experimental** (may change or go in any version; classes of upstream 1.0.324 keep their API): `MeshMiteredOffset`,
 `QuadRemesher`, hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights`, `MeshSlicer`,
-`MeshSheetExtension`, `OverhangAnalysis`, `Nesting2d`, subdivision surfaces, glTF PBR materials, `MeshTangents`,
-`MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter and every other new class without a rate on real data.
-
-Sources of the supported rows are in [What is supported](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/README.md#what-is-supported). The `SolidBooleanPipeline` row is newer than that page (the run of #1786 above). Other rates come from the project's feature rating.
+`MeshSheetExtension`, `OverhangAnalysis`, `Nesting2d`, subdivision surfaces, glTF PBR materials and texture baking,
+`TerrainTilePyramid`, `MeshTangents`, `MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter and every other new
+class without a rate on real data.
 
 ### Defaults that may surprise you
 
@@ -79,6 +93,12 @@ now be refused or differ.
 
 - `Reducer.CheckSelfIntersections` is on: if a `ReduceTo...` method made new crossings, the input is reduced again with
   `PreventSelfIntersections`. Set it to `false` for the old results.
+- `Reducer.PatchMode` is `Automatic`: meshes from 500,000 triangles on are reduced on all cores. The result is another one than on
+  one core, of the same quality in the mean, and the same on every machine. It is faster on several cores, a bit slower on
+  one, needs more memory, and gains nothing when several large meshes are reduced at the same time. Where the asked count
+  can't be reached (`TargetReached` is false), single models can end farther from the input than on one core. `Off` gives
+  the old results. `SolidOps.Simplify`, `MeshOps.Simplify` and `g3cli simplify` change too and have no switch: use
+  `Reducer` with `Off`.
 
 - `Remesher.SeparateSweeps` is on, also in `RemesherPro` and `RegionRemesher` (off in `EdgeLoopRemesher`): all splits run first,
   then all collapses, then all flips.
@@ -103,81 +123,53 @@ now be refused or differ.
 - `MeshRobustRepair` repairs a result that lost an inside-out part once more (`ResolveLostParts`).
 - `SmoothedHoleFill` fills inside the hole and leaves the surrounding triangles alone where it can (`KeepSurroundings`).
 - `PolyhedralGeodesicDistance` counts a run whose stated error is above 1e-4 of the mesh size as failed.
+- `MeshConvexDecomposition` falls back to overlapping hulls where it cannot keep them apart and says so
+  (`UsedOverlapFallback`); set `AllowOverlapFallback = false` to get the failure instead.
 - `Box3d.Contain(points)` keeps what the box held before, like `Contain(point)` and every other box type. In 1.0.324 it
   fitted the box to the new points only; `Box3d.FitExtents(points)` does that now.
 
 ### Known limits
 
-Cases where the library reports success and the result can be wrong:
+#### Wrong results although the call reports success
 
-- `MeshRobustRepair` can lose an open part that is inside out and lies beside another part.
-- `MeshRobustRepair` can fill a narrow gap or put a flat lid on an open shell, without a mark in `ResultLosses`: its
-  grid closes what is narrower than a cell, eg slots of 0.14 % of the diagonal. A bowl of one sheet comes back as a solid
-  with a flat top. Look at such results; `AddedSurfaceShare` (with `MeasureAddedSurface`) shows a lid as new surface, a
-  filled gap has no sure sign ([#3719](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3719)).
-- `MeshRobustRepair` can end in the alpha wrap with only a thin skin around the surface and most of the solid missing (up
-  to 98 % on a built case, 73 to 89 % on two web files). The result is marked `EnclosedSpace` in `ResultLosses`. The mark
-  also appears on usable results around enclosed air, eg a lampshade (all 5 marks among 16 wraps of random web models). Check marked results, or set
-  `RefuseWrapMissingVolume` to refuse them ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
-- `MeshRobustRepair` and `MeshAutoRepair`: in a file that has triangles stored twice and also gaps or turned triangles, an
-  edge of the surface can be turned.
-- `MeshRobustRepair`, when it falls back to its grid: a body with walls thinner than a grid cell can lose walls. Such
-  bodies are put back where possible; `BodiesLost` counts only those that are more than half missing.
-- `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
-  wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this.
-- `MeshRobustRepair`: much of a small part can be missing with no mark when it is a body inside a hollow space, has
-  turned triangles, or is a shattered remnant of the same volume (repair guide, `PartsChanged`).
-- `ExactMeshPartition`: where faces of two solids lie in one plane, a material can touch itself along an edge that the
-  rounding made, and the result still says `RoundingClean`. About 50 of 28,000 generated scenes had one, none of 335 real
-  scenes. Where this matters, move one solid slightly so that no faces share a plane
-  ([#4397](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4397)).
-- `Reducer` at plain defaults can report success with a result far from the input. On 200 fresh web models 31 of 592
-  results were more than 5 % of the diagonal away, 28 of them at counts that can't be reached (run before #4703, which
-  changed such results). With the count reached, 6 were more than 2 % away without a sign in `LargestErrorEstimate`.
-  `SolidOps.Simplify` warns where it finds more than 2 % ([#4622](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4622), [#4686](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4686)).
-- `TerrainSlopeDesign`: a wall that a toe reaches only at its start stays by design. `TerrainLeftAtToe` and `Message` name
-  such places within `Tolerance` of the toe; the status is `Success`.
-- `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
-  `BandCertified` are then false, except for parts thinner than about 0.02 cells and at most a cell away
-  ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).
-- `PointCloudNormals`: two thin slabs with a narrow gap, or a wall sampled much more sparsely on one side, can give
-  confident normals that point the wrong way. This is a limit of the method (see the point cloud guide).
-- `MeshRobustRepair` can remove thin walls of web and game models (up to 10 % of the surface) and still report success.
-  `ResultLosses` says so from 0.1 % of the input's surface on (`SmallLossMarkShare`); smaller losses have no mark.
-- `MeshRobustRepair` can fill a hollow space or cover grooves without a mark: a bug search on small web files found 2 such
-  results among 646 repaired ([#4098](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4098#issuecomment-8199907861), round 2 with the fixes of
-  [PR 4707](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/4707)).
-- `MeshAutoRepair` can turn tiny, far apart or flat parts inside out or collapse them, without a mark ([#4675](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4675) to
-  [#4678](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4678)). `MeshRobustRepair` fills the space between close walls without a mark ([#4680](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4680)). Fixes for both are proposed
-  in [PR 4707](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/4707).
-- Repair can seal an open recess or through-hole into an inner cavity (1 to 3 of 20 looked-at web files, [#4679](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4679)).
-- Also reported by the same search and being worked on: the wrap inflates a very thin plate ([#4681](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4681)), and an outer shell
-  with many turned triangles around a second shell gives a hollow result in repair and tetrahedral meshing ([#4695](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4695) on a
-  made shape, [#4698](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4698), [#4699](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4699)).
-- `ExactMeshBoolean` can bend or drop features below about 2e-6 of the diagonal while `RoundingClean` stays true
-  (booleans options page; [#4682](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4682), [#4688](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4688)).
+| When | What you get | What you can do |
+|---|---|---|
+| `MeshRobustRepair`: walls or copies lie almost on top of each other | The space between them can be filled, or a very thin plate comes out much thicker. Most such results carry `ThickenedSurface` or `NarrowSpace`, not all ([#4680](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4680), [#4681](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4681)) | Compare the volume with what you expect |
+| `MeshRobustRepair`: narrow gaps or slots, open shells | A gap can be filled, or an open shell gets a flat lid ([#3719](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3719)) | Look at the result; `MeasureAddedSurface` shows a lid as new surface, a filled gap has no sure sign |
+| `MeshRobustRepair`, `MeshAutoRepair`: a recess or through-hole in a damaged file | It can be closed into a hollow space. Larger lids are marked, small ones are not ([#4679](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4679)) | Check for hollow spaces you do not expect |
+| `MeshRobustRepair`: thin walls, small or damaged parts, an inside-out part beside another | Parts can be missing or come out flat ([#4386](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4386)). Many losses are marked in `ResultLosses`, but much of a small part can be missing with no mark (inside a hollow space, turned triangles, shattered). After the grid step `BodiesLost` counts only bodies more than half missing | Compare the parts and the surface with the input |
+| `MeshRobustRepair`, `MeshAutoRepair`: triangles stored twice together with gaps or turned triangles | An edge of the surface can be turned | Look at sharp edges |
+| `MeshAutoRepair` used alone: cracks a bit wider than the welding distance | It can drop most of the surface and return `true` | Compare the area with the input, or use `SolidBooleanPipeline` with `InputRepair` |
+| `ExactMeshBoolean`: features very small compared with the whole model | They can be bent or dropped while `RoundingClean` stays true ([#4682](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4682)) | Run small parts on their own |
+| `ExactMeshPartition`: faces of two solids in one plane | A material can touch itself along an edge while `RoundingClean` stays true ([#4397](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4397)) | Move one solid slightly |
+| `Reducer`: strong reduction, above all of models with many parts or a count that cannot be reached | The result can lie far from the input with status success, and `LargestErrorEstimate` need not show it, also when the count is reached | Check `TargetReached`; `SolidOps.Simplify` warns |
+| `MeshOffset`: surface or gaps thinner than about a grid cell | They can be left out with status `Success`. `SurfaceComplete` and `BandCertified` are then mostly false ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)) | Read both flags, or use a finer cell |
+| `TpmsLattice`: coarse cells or small bodies in the domain | Status `Ok` with loose parts, a volume fraction off the asked one, or a body left empty ([#4739](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4739)) | Check `LoosePartCount` and `RealizedVolumeFraction`, use smaller cells |
+| `AutoHoleFill`: a crack in a mesh that already has a triangle of no area | The crack is "filled" with a triangle of no area and `true` ([#4683](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4683)) | Check the result for such triangles |
+| `PointCloudNormals`: thin slabs with a narrow gap, or uneven sampling | Confident normals that point the wrong way | A limit of the method, see the point cloud guide |
+| `TerrainSlopeDesign`: a wall that a toe reaches only at its start | The wall stays by design; status `Success` | Read `TerrainLeftAtToe` and `Message` |
 
-A check of the less used classes is still running and finds wrong results in some of them
-([#3930](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3930)).
+Less used classes are less checked; more wrong results are likely there.
 
-Other limits:
+#### Limits that the library shows
 
-- `GeoTiffReader` marks positions in degrees (`GeographicPositions`, with a note). Heights in feet beside positions in
-  metres, and a LAS `CrsWkt` in degrees, are not flagged ([#4480](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4480)).
-- `TerrainSlopeDesign` without `LocalFrame`, at map coordinates, can refuse a design because of a pinched vertex;
-  `LocalFrame` avoids it.
-- `SmoothedHoleFill.OffsetDistance` has almost no effect with the default settings, as in 1.0.324: on a test box the fill
-  rose 0.04 for any offset from 0.05 to 0.5. To keep the offset, set `EnableLaplacianSmooth = false` and `SmoothAlpha = 0`,
-  with a `TargetEdgeLength` of at most a quarter of the hole's width
-  ([#4191](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4191)).
-- Exact booleans: some results with parts that touch along an edge still cross themselves there. They are reported as not
-  clean ([#3379](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3379)).
-- Nearly coplanar terrain sheets can, rarely, give results that are reported as not clean.
-- A plain `Remesher` can shrink thin walls from their edges; `LostVolume` reports a loss above 25 % of the closed parts, and
-  `GuardedRemesh` keeps the walls.
-- `MeshOffset` is slow at small distances ([#3201](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3201)).
-- `MeshConvexDecomposition` takes more than 20 s on a few print files (17 of 600 random models) ([#3130](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3130)).
-- `MeshMiteredOffset` and `QuadRemesher` are experimental.
+| When | What you see | What you can do |
+|---|---|---|
+| `MeshRobustRepair` ends in the alpha wrap | A thin skin with most of the solid missing, marked `EnclosedSpace`; the mark also appears around wanted hollow air ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)) | Check marked results, or set `RefuseWrapMissingVolume` |
+| `MeshAutoRepair` on a broken file | The result keeps your triangles and need not be clean or have the right shape; it usually warns of crossings, not always. A hollow space thinner than the welding distance can be lost | Use `MeshRobustRepair` for a clean solid |
+| Exact booleans: parts that touch along an edge, or nearly coplanar terrain sheets | Sometimes reported as not clean ([#3379](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3379)) | Move an operand slightly |
+| `MeshTetrahedralization`: some damaged closed shells that touch or lie in a hollow | Refused ([#4729](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4729)) | Repair the file first |
+| Plain `Remesher` on thin walls or thin parts | They can shrink; `LostVolume` and `PartsLost` report large losses | Use `GuardedRemesh` |
+| `TerrainSlopeDesign` at map coordinates without `LocalFrame` | A design can be refused | Set `LocalFrame` |
+| `GeoTiffReader` with positions in degrees | Marked `GeographicPositions`; heights in feet and a LAS `CrsWkt` in degrees are not flagged ([#4480](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4480)) | Check the units |
+| `SmoothedHoleFill.OffsetDistance` with default settings | Almost no effect ([#4191](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4191)) | Set `EnableLaplacianSmooth = false` and `SmoothAlpha = 0`, with a `TargetEdgeLength` of at most a quarter of the hole's width |
+
+#### Time, memory and formats
+
+- `MeshRobustRepair` can take minutes, also on small models. One of its steps does not react to `Cancel`
+  ([#4731](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4731)), so where a time limit must hold, run the repair in a process that you can stop.
+- `ExactMeshSweptVolume` can run out of memory on large models ([#4570](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4570)).
+- `MeshOffset` is slow at small distances ([#3201](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3201)); `MeshConvexDecomposition` is slow on some models ([#3130](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3130)).
 - glTF and GLB: coordinates stay Y-up in metres; materials, Draco and meshopt are not supported.
 
 ### Licence
@@ -187,8 +179,8 @@ add-on also contains code under BSD-2-Clause terms.
 
 ### Files
 
-`geometry3Sharp.Robust.<version>.nupkg`, its symbol package and, separately, `geometry3Sharp.Clipper2.<version>.nupkg`. The packages are
-not on NuGet. The assembly is still `geometry3Sharp.dll` with the namespaces `g3` and `gs`.
+`geometry3Sharp.Robust.2.0.0-beta.1.nupkg`, its symbol package and, separately, `geometry3Sharp.Clipper2.2.0.0-beta.1.nupkg`.
+The packages are not on NuGet. The assembly is still `geometry3Sharp.dll` with the namespaces `g3` and `gs`.
 
 ---
 
@@ -201,6 +193,4 @@ For `<Description>` of `geometry3Sharp_netstandard.csproj` (now "C# library for 
 
 ## Before publishing (not part of the notes)
 
-- Fill the **[open: ...]** places from the verdict runs ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466)),
-  then give the README's "What is supported" the same numbers.
-- Update the limits against the released commit. Last checked on 2026-12-30 against `9fbe7914`.
+The steps are in [release-github.md](release-github.md), section 4. Limits last checked on 2026-12-30 against `3ecfd45d8` and pull request #4740 (`891acefa`).

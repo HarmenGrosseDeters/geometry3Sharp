@@ -286,7 +286,8 @@ namespace geometry3Sharp.Tests
             calls -= MeshRobustRepairDividedSpaceTests.Questions(input, all);
             calls -= MeshRobustRepairLostPiecesTests.Questions(input, all);
             calls -= MeshRobustRepairLostSolidTests.Questions(input, all);
-            --calls;    // (whether to look for changed parts)
+            calls -= MeshRobustRepairDoubtfulSpacesTests.Questions(input, all);
+            calls -= 2;    // (whether to look for changed parts, and for filled spaces between close walls)
             if (all.ResultPath == MeshRobustRepair.ResultPaths.Repair || all.ResultPath == MeshRobustRepair.ResultPaths.ExactResolve)
                 MeshRobustRepair.thin_parts_not_kept(input, all.Mesh, () => { --calls; return false; }, out _, out _);
             MeshRobustRepair.shrunk_parts(input, all.Mesh, () => { --calls; return false; });

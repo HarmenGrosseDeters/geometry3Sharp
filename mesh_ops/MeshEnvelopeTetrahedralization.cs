@@ -59,7 +59,7 @@ namespace gs
         static readonly Func<bool> NeverCancel = () => false;
 
         /// <summary>
-        /// Success; InputNotSupported (no triangles, a coordinate that is not finite, an open surface, no volume); InputNotFollowed (a limit on the shape is missed: Result has the tets, Error says why); TetsTooFlat (Result has the
+        /// Success; InputNotSupported (no triangles, a coordinate that is not finite, an open surface, no volume, or an ambiguous closed-shell orientation); InputNotFollowed (a limit on the shape is missed: Result has the tets, Error says why); TetsTooFlat (Result has the
         /// tets); WorkLimitReached and Cancelled (no Result)
         /// </summary>
         public MeshTetrahedralization.TetStatus Status { get; private set; }
@@ -104,10 +104,13 @@ namespace gs
             public bool FinerMayHelp;
         }
 
+        bool nestedOrientationRefused;
+        internal bool NestedShellOrientationRefused => nestedOrientationRefused;
+
         /// <summary> true with Status Success </summary>
         public bool Compute()
         {
-            Result = null; Fidelity = null; Quality = null; Error = null; UsedTolerance = 0; SmallPartsKept = null; Counts = new Dictionary<string, long>(); shared = new TetInputStructures();
+            Result = null; Fidelity = null; Quality = null; Error = null; UsedTolerance = 0; SmallPartsKept = null; Counts = new Dictionary<string, long>(); shared = new TetInputStructures(); nestedOrientationRefused = false;
             bool serial = gParallel.SerialOnThisThread; if (MaxThreads == 1) gParallel.SerialOnThisThread = true;
             several = !gParallel.SerialOnThisThread && Environment.ProcessorCount > 1;
             try {

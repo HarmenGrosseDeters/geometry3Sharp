@@ -207,6 +207,11 @@ namespace g3
             Cut = new MeshDiscCut(Mesh) { RequiredVertices = ConeVertices, FeatureWeight = FeatureWeight };
             if (!Cut.Compute())
                 return Result = ParameterizationResult.Failure(Cut.Status, "cut through the cones: " + Cut.Error);
+            if (Cut.Components > 1 && Cut.InconsistentWindingEdges > 0)
+                return Result = ParameterizationResult.Failure(ParameterizationStatus.InvalidTopology,
+                    "input mesh has " + Cut.InconsistentWindingEdges + " inconsistently wound interior edge"
+                    + (Cut.InconsistentWindingEdges == 1 ? "" : "s")
+                    + ", splitting it into " + Cut.Components + " components; orient it consistently or use UVAtlasGenerator");
             DMesh3 disc = Cut.CutMesh;
             var bff = new BoundaryFirstFlattening(disc) {
                 BoundaryMode = BoundaryFirstFlattening.BoundaryModes.TargetScaleFactors,

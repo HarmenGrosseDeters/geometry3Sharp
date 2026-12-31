@@ -126,7 +126,7 @@ namespace g3
         public TpmsStatus Status;
         /// <summary>
         /// Why the status is not Ok, or for NotResolved what to change (an Enclosure that fills at least <see cref="EnclosureRefusalFraction"/> of the box grown by the margin; a Sheet that realized less than <see cref="SheetRefusalRatio"/> of the requested fraction: a wall thinner than about two cubes, see TwoLevelSheet).
-        /// Can also be non-empty when Status is Ok: with explicit <see cref="TwoLevelSheet"/> = true, a plain constant-fraction sheet that falls outside the 5 % volume-fraction or loose-part acceptance rule keeps Status Ok and reports the realized volume fraction, loose parts, and suggested Divisions here. Empty otherwise.
+        /// Can also be non-empty when Status is Ok: when at least one domain piece has a loose part it reports the loose part count and share of positive-shell volume (on domains with several positive-volume bodies, counted and weighed per domain piece—merging intersecting, touching within 1e-6 of the domain diagonal, or solid-nested bodies—alongside the overall count beyond the largest shell; cavities are not subtracted), and when <see cref="TwoLevelSheet"/> = true explicitly puts a plain sheet outside the 5 % volume-fraction or loose-part acceptance rule, it includes both that diagnostic and the loose-part summary when present. Empty otherwise.
         /// </summary>
         public string Message = "";
         /// <summary> The lattice mesh in world coordinates; null unless Status == Ok. </summary>
@@ -218,18 +218,273 @@ namespace g3
         // signed distance to the closed domain mesh (negative inside), for FieldFunction.DomainDistance
         static Func<Vector3d, double> MeshDomainDistance(DMeshAABBTree3 tree, AxisAlignedBox3d bounds)
         {
-            return p => {
-                // outside the bounds the winding number is 0 (a closed mesh): the distance is the one to the nearest triangle
-                if (!bounds.Contains(p)) {
-                    int tid0 = tree.FindNearestTriangle(p, out double d20);
-                    return tid0 >= 0 ? Math.Sqrt(d20) : double.MaxValue;
+            return p => EvalDirectDomainDistance(tree, bounds, p);
+        }
+
+        static double EvalDirectDomainDistance(DMeshAABBTree3 tree, AxisAlignedBox3d bounds, Vector3d p)
+        {
+            // outside the bounds the winding number is 0 (a closed mesh): the distance is the one to the nearest triangle
+            if (!bounds.Contains(p)) {
+                int tid0 = tree.FindNearestTriangle(p, out double d20);
+                return tid0 >= 0 ? Math.Sqrt(d20) : double.MaxValue;
+            }
+            double dist = double.MaxValue;
+            int tid = tree.FindNearestTriangle(p, out double d2);
+            if (tid >= 0) dist = Math.Sqrt(d2);
+            bool inside = tree.FastWindingNumber(p) > 0.5;
+            return inside ? -dist : dist;
+        }
+
+        // Test hook and per-run domain block filter counters (#4639).
+        internal static bool DisableDomainBlocks;
+        internal long DomainDirectCalls;
+        internal long DomainSignOnlyCalls;
+        internal long DomainSkippedCalls;
+
+        // Three-level (8 -> 4 -> 2 node) 1-Lipschitz coarse block filter for closed DomainMesh signed distance (#4639).
+        // Profiling showed FastWindingNumber dominates domain queries (51-93%), especially inside empty cores of meshes
+        // with long triangles. Each block center proves a sound [DMin, DMax] interval and sign (only when FWN < 0.15 or
+        // > 0.85, or outside bounds). Queries skip FindNearest+FWN when strictly outside/inside or when dMax < g, and
+        // skip FWN whenever the ball around a sub-block center proves the sign for all nodes in that sub-block.
+        internal sealed class DomainBlockCache
+        {
+            sealed class BlockEntry
+            {
+                public double DMin;
+                public double DMax;
+                public sbyte Sign; // +1 outside, -1 inside, 0 uncertain
+                public BlockEntry[] Sub;
+            }
+
+            readonly DMeshAABBTree3 tree;
+            readonly AxisAlignedBox3d bounds;
+            readonly double min0, min1, min2, h;
+            readonly int nx, ny, nz;
+            readonly int nb1x, nb1y, nb1z;
+            readonly double r1, r2, r3;
+            internal readonly double UlpPad;
+            readonly BlockEntry[] b1;
+
+            // Counts for tests verifying skipping actually fired.
+            internal long DirectCalls;
+            internal long SignOnlyCalls;
+            internal long SkippedCalls;
+
+            internal DomainBlockCache(DMeshAABBTree3 tree, AxisAlignedBox3d bounds, Vector3d min, double h, int nx, int ny, int nz)
+            {
+                this.tree = tree;
+                this.bounds = bounds;
+                this.min0 = min.x; this.min1 = min.y; this.min2 = min.z;
+                this.h = h;
+                this.nx = nx; this.ny = ny; this.nz = nz;
+                nb1x = (nx + 7) >> 3;
+                nb1y = (ny + 7) >> 3;
+                nb1z = (nz + 7) >> 3;
+                double maxAbs = 0.0;
+                for (int d = 0; d < 3; ++d) {
+                    maxAbs = Math.Max(maxAbs, Math.Abs(bounds.Min[d]));
+                    maxAbs = Math.Max(maxAbs, Math.Abs(bounds.Max[d]));
+                    maxAbs = Math.Max(maxAbs, Math.Abs(min[d]));
                 }
-                double dist = double.MaxValue;
+                double span = h * Math.Max(nx, Math.Max(ny, nz));
+                UlpPad = 64.0 * 1.1102230246251565e-16 * Math.Max(maxAbs, span);
+                double rt3 = Math.Sqrt(3.0);
+                r1 = 3.5 * rt3 * h + UlpPad;
+                r2 = 1.5 * rt3 * h + UlpPad;
+                r3 = 0.5 * rt3 * h + UlpPad;
+                b1 = new BlockEntry[checked(nb1x * nb1y * nb1z)];
+            }
+
+            int Find(double m, int count, double x)
+            {
+                double q = (x - m) / h + 0.5;
+                if (q >= 0 && q < count) {
+                    int i = (int)q;
+                    if (m + h * i == x) return i;
+                }
+                return -1;
+            }
+
+            BlockEntry EvalBlock(int i0, int j0, int k0, double halfOff, double r)
+            {
+                var c = new Vector3d(min0 + (i0 + halfOff) * h, min1 + (j0 + halfOff) * h, min2 + (k0 + halfOff) * h);
+                int tid = tree.FindNearestTriangle(c, out double d2);
+                if (tid < 0)
+                    return new BlockEntry { Sign = 0, DMin = double.NegativeInfinity, DMax = double.PositiveInfinity };
+                double dist = Math.Sqrt(d2);
+                sbyte sign;
+                if (!bounds.Contains(c)) {
+                    sign = 1;
+                } else {
+                    double w = tree.FastWindingNumber(c);
+                    if (w < 0.15) sign = 1;
+                    else if (w > 0.85) sign = -1;
+                    else sign = 0;
+                }
+                if (sign == 0)
+                    return new BlockEntry { Sign = 0, DMin = double.NegativeInfinity, DMax = double.PositiveInfinity };
+                double sc = sign > 0 ? dist : -dist;
+                return new BlockEntry { Sign = sign, DMin = sc - r, DMax = sc + r };
+            }
+
+            BlockEntry GetB1(int bx, int by, int bz)
+            {
+                int idx = (bx * nb1y + by) * nb1z + bz;
+                BlockEntry e = System.Threading.Volatile.Read(ref b1[idx]);
+                if (e == null) {
+                    BlockEntry created = EvalBlock(bx << 3, by << 3, bz << 3, 3.5, r1);
+                    e = System.Threading.Interlocked.CompareExchange(ref b1[idx], created, null) ?? created;
+                }
+                return e;
+            }
+
+            BlockEntry GetSub(BlockEntry parent, int subIdx, int i0, int j0, int k0, double halfOff, double r)
+            {
+                BlockEntry[] arr = System.Threading.Volatile.Read(ref parent.Sub);
+                if (arr == null) {
+                    var created = new BlockEntry[8];
+                    BlockEntry[] prev = System.Threading.Interlocked.CompareExchange(ref parent.Sub, created, null);
+                    arr = prev ?? created;
+                }
+                BlockEntry e = System.Threading.Volatile.Read(ref arr[subIdx]);
+                if (e == null) {
+                    BlockEntry created = EvalBlock(i0, j0, k0, halfOff, r);
+                    e = System.Threading.Interlocked.CompareExchange(ref arr[subIdx], created, null) ?? created;
+                }
+                return e;
+            }
+
+            double EvalWithKnownSign(ref Vector3d p, sbyte sign)
+            {
+                if (CountTableLookups) System.Threading.Interlocked.Increment(ref SignOnlyCalls);
                 int tid = tree.FindNearestTriangle(p, out double d2);
-                if (tid >= 0) dist = Math.Sqrt(d2);
-                bool inside = tree.FastWindingNumber(p) > 0.5;
-                return inside ? -dist : dist;
-            };
+                if (tid < 0) return double.MaxValue;
+                double dist = Math.Sqrt(d2);
+                return sign > 0 ? dist : -dist;
+            }
+
+            static bool SignProven(BlockEntry e)
+            {
+                return (e.Sign > 0 && e.DMin > 0.0) || (e.Sign < 0 && e.DMax < 0.0);
+            }
+
+            // Evaluates max(g, d(p)) preserving exact bits wherever d(p) <= g or on any edge that crosses isoValue.
+            internal double EvalMaxWithG(ref Vector3d p, double g, bool gIs1Lipschitz, double skipPad)
+            {
+                int ix = Find(min0, nx, p.x);
+                int iy = ix >= 0 ? Find(min1, ny, p.y) : -1;
+                int iz = iy >= 0 ? Find(min2, nz, p.z) : -1;
+                if (iz < 0) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref DirectCalls);
+                    return MathUtil.MaxExact(g, EvalDirectDomainDistance(tree, bounds, p));
+                }
+
+                int bx = ix >> 3, by = iy >> 3, bz = iz >> 3;
+                BlockEntry e1 = GetB1(bx, by, bz);
+                if (e1.DMin > skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return MathUtil.MaxExact(g, e1.DMin);
+                }
+                if (e1.Sign != 0 && e1.DMax < g) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return g;
+                }
+                if (gIs1Lipschitz && e1.DMax < -skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return g;
+                }
+
+                int s4x = (ix >> 2) & 1, s4y = (iy >> 2) & 1, s4z = (iz >> 2) & 1;
+                int i4 = (bx << 3) + (s4x << 2), j4 = (by << 3) + (s4y << 2), k4 = (bz << 3) + (s4z << 2);
+                BlockEntry e2 = GetSub(e1, (s4x << 2) | (s4y << 1) | s4z, i4, j4, k4, 1.5, r2);
+                if (e2.DMin > skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return MathUtil.MaxExact(g, e2.DMin);
+                }
+                if (e2.Sign != 0 && e2.DMax < g) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return g;
+                }
+                if (gIs1Lipschitz && e2.DMax < -skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return g;
+                }
+                if (SignProven(e2))
+                    return MathUtil.MaxExact(g, EvalWithKnownSign(ref p, e2.Sign));
+
+                int s2x = (ix >> 1) & 1, s2y = (iy >> 1) & 1, s2z = (iz >> 1) & 1;
+                int i2 = i4 + (s2x << 1), j2 = j4 + (s2y << 1), k2 = k4 + (s2z << 1);
+                BlockEntry e3 = GetSub(e2, (s2x << 2) | (s2y << 1) | s2z, i2, j2, k2, 0.5, r3);
+                if (e3.DMin > skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return MathUtil.MaxExact(g, e3.DMin);
+                }
+                if (e3.Sign != 0 && e3.DMax < g) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return g;
+                }
+                if (gIs1Lipschitz && e3.DMax < -skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return g;
+                }
+                if (SignProven(e3))
+                    return MathUtil.MaxExact(g, EvalWithKnownSign(ref p, e3.Sign));
+
+                if (CountTableLookups) System.Threading.Interlocked.Increment(ref DirectCalls);
+                return MathUtil.MaxExact(g, EvalDirectDomainDistance(tree, bounds, p));
+            }
+
+            // Evaluates d(p) alone (for TwoLevelMarchingTetrahedra).
+            internal double EvalDomainOnly(ref Vector3d p, double skipPad)
+            {
+                int ix = Find(min0, nx, p.x);
+                int iy = ix >= 0 ? Find(min1, ny, p.y) : -1;
+                int iz = iy >= 0 ? Find(min2, nz, p.z) : -1;
+                if (iz < 0) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref DirectCalls);
+                    return EvalDirectDomainDistance(tree, bounds, p);
+                }
+
+                int bx = ix >> 3, by = iy >> 3, bz = iz >> 3;
+                BlockEntry e1 = GetB1(bx, by, bz);
+                if (e1.DMin > skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return e1.DMin;
+                }
+                if (e1.DMax < -skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return e1.DMax;
+                }
+
+                int s4x = (ix >> 2) & 1, s4y = (iy >> 2) & 1, s4z = (iz >> 2) & 1;
+                int i4 = (bx << 3) + (s4x << 2), j4 = (by << 3) + (s4y << 2), k4 = (bz << 3) + (s4z << 2);
+                BlockEntry e2 = GetSub(e1, (s4x << 2) | (s4y << 1) | s4z, i4, j4, k4, 1.5, r2);
+                if (e2.DMin > skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return e2.DMin;
+                }
+                if (e2.DMax < -skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return e2.DMax;
+                }
+                if (SignProven(e2)) return EvalWithKnownSign(ref p, e2.Sign);
+
+                int s2x = (ix >> 1) & 1, s2y = (iy >> 1) & 1, s2z = (iz >> 1) & 1;
+                int i2 = i4 + (s2x << 1), j2 = j4 + (s2y << 1), k2 = k4 + (s2z << 1);
+                BlockEntry e3 = GetSub(e2, (s2x << 2) | (s2y << 1) | s2z, i2, j2, k2, 0.5, r3);
+                if (e3.DMin > skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return e3.DMin;
+                }
+                if (e3.DMax < -skipPad) {
+                    if (CountTableLookups) System.Threading.Interlocked.Increment(ref SkippedCalls);
+                    return e3.DMax;
+                }
+                if (SignProven(e3)) return EvalWithKnownSign(ref p, e3.Sign);
+
+                if (CountTableLookups) System.Threading.Interlocked.Increment(ref DirectCalls);
+                return EvalDirectDomainDistance(tree, bounds, p);
+            }
         }
 
         sealed class PartFunction : ImplicitFunction3d
@@ -253,6 +508,7 @@ namespace g3
             Mesh = null; Message = ""; NotCleanReason = ""; Level = 0; RealizedVolumeFraction = 0; MeanWallThickness = 0;
             ComponentCount = 0; LoosePartCount = 0; TwoLevelSheetUsed = false;
             SelfIntersectionsFound = 0; CellsEvaluated = 0; GridShiftsUsed = 0; IsoValueUsed = 0; MinLocalCellSize = 0; LipschitzBoundUsed = 0; SecondLevel = 0;
+            DomainDirectCalls = 0; DomainSignOnlyCalls = 0; DomainSkippedCalls = 0;
             Status = TpmsStatus.InvalidOptions;
 
             // ---- options ----
@@ -416,23 +672,25 @@ namespace g3
             };
 
             if (explicitTwoLevel) {
-                PassOutcome twoExplicit = RunContourPass(true, box, tree, domainVolume, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
+                PassOutcome twoExplicit = RunContourPass(true, box, tree, domainVolume, domainBodies, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
                 if (plainConstantSheet && twoExplicit.Status == TpmsStatus.Ok && !IsSheetAccepted(in twoExplicit, domainBodies, fraction)) {
                     string advice = FormatTwoCellAdvice(Divisions, minDivisionsForTwoCells, wallInCubes, WallThickness > 0, includeFallback: false);
+                    string looseNote = !string.IsNullOrEmpty(twoExplicit.Message) ? "; " + twoExplicit.Message : "";
                     twoExplicit.Message = "TwoLevelSheet: kept with Status Ok, but outside sheet acceptance (realized volume fraction "
                         + Inv(twoExplicit.RealizedVolumeFraction) + " vs requested " + Inv(fraction)
                         + ", loose parts " + twoExplicit.LoosePartCount + ", domain bodies " + domainBodies + ")"
-                        + (advice.Length > 0 ? "; " + advice : "");
+                        + (advice.Length > 0 ? "; " + advice : "")
+                        + looseNote;
                 }
                 ApplyOutcome(twoExplicit);
                 return;
             }
-            PassOutcome mc = RunContourPass(false, box, tree, domainVolume, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
+            PassOutcome mc = RunContourPass(false, box, tree, domainVolume, domainBodies, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
             if (!autoFallbackEligible || mc.Status == TpmsStatus.Cancelled || IsSheetAccepted(in mc, domainBodies, fraction)) {
                 ApplyOutcome(mc);
                 return;
             }
-            PassOutcome two = RunContourPass(true, box, tree, domainVolume, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
+            PassOutcome two = RunContourPass(true, box, tree, domainVolume, domainBodies, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
             if (two.Status == TpmsStatus.Cancelled) {
                 ApplyOutcome(two);
                 return;
@@ -522,18 +780,317 @@ namespace g3
 
         static int CountSolidBodies(DMesh3 mesh, out int componentCount)
         {
+            return CountSolidBodies(mesh, out componentCount, out _, out _, out _, null);
+        }
+
+        static int CountSolidBodies(DMesh3 mesh, out int componentCount, out double totalPosVol, out double maxPosVol, out double secondPosVol, List<KeyValuePair<int[], double>> posShells = null)
+        {
             var comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
             componentCount = comps.Count;
             int solidCount = 0;
+            totalPosVol = 0.0;
+            maxPosVol = 0.0;
+            secondPosVol = 0.0;
             for (int ci = 0; ci < comps.Count; ++ci) {
                 int[] tris = comps.Components[ci].Indices;
                 if (tris.Length == 0) continue;
                 Vector3d o = mesh.GetVertex(mesh.GetTriangle(tris[0]).a);
-                if (MeshMeasurements.VolumeArea(mesh, tris, vid => mesh.GetVertex(vid) - o).x > 0)
+                double vol = MeshMeasurements.VolumeArea(mesh, tris, vid => mesh.GetVertex(vid) - o).x;
+                if (vol > 0) {
                     ++solidCount;
+                    totalPosVol += vol;
+                    if (posShells != null) posShells.Add(new KeyValuePair<int[], double>(tris, vol));
+                    if (vol >= maxPosVol) {
+                        secondPosVol = maxPosVol;
+                        maxPosVol = vol;
+                    } else if (vol > secondPosVol) {
+                        secondPosVol = vol;
+                    }
+                }
             }
             return solidCount;
+        }
+
+        static string FormatLoosePercent(double pct)
+        {
+            if (pct > 0 && pct < 0.0001) return "<0.0001";
+            return pct.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        static string FormatLoosePartsMessage(int looseParts, double totalPosVol, double maxPosVol, double secondPosVol)
+        {
+            double looseVol = Math.Max(0.0, totalPosVol - maxPosVol);
+            double loosePct = totalPosVol > 0 ? 100.0 * looseVol / totalPosVol : 0.0;
+            double largestPct = totalPosVol > 0 ? 100.0 * secondPosVol / totalPosVol : 0.0;
+            string sPct = FormatLoosePercent(loosePct);
+            string sMax = FormatLoosePercent(largestPct);
+            string noun = looseParts == 1 ? "loose part" : "loose parts";
+            return "Result has " + looseParts + " " + noun + " (" + sPct + "% of solid volume, largest " + sMax + "%); kept as generated";
+        }
+
+        static string FormatMultiBodyLoosePartsMessage(
+            DMesh3 result,
+            List<KeyValuePair<int[], double>> resultShells,
+            DMeshAABBTree3 domainTree,
+            Vector3d origin,
+            Matrix3d toLocal,
+            int overallLoose,
+            double totalPosVol)
+        {
+            DMesh3 local = domainTree.Mesh;
+            var dComps = new MeshConnectedComponents(local);
+            dComps.FindConnectedT();
+            var posBodies = new List<int[]>();
+            var posVols = new List<double>();
+            var bodyBoxes = new List<AxisAlignedBox3d>();
+            var negBodies = new List<int[]>();
+            var negVols = new List<double>();
+            var triToBody = new int[local.MaxTriangleID];
+            for (int i = 0; i < triToBody.Length; ++i) triToBody[i] = -1;
+
+            for (int ci = 0; ci < dComps.Count; ++ci) {
+                int[] tris = dComps.Components[ci].Indices;
+                if (tris.Length == 0) continue;
+                Vector3d o = local.GetVertex(local.GetTriangle(tris[0]).a);
+                double vol = MeshMeasurements.VolumeArea(local, tris, vid => local.GetVertex(vid) - o).x;
+                if (vol > 0) {
+                    int bi = posBodies.Count;
+                    posBodies.Add(tris);
+                    posVols.Add(vol);
+                    AxisAlignedBox3d bb = AxisAlignedBox3d.Empty;
+                    for (int k = 0; k < tris.Length; ++k) {
+                        Index3i t = local.GetTriangle(tris[k]);
+                        triToBody[tris[k]] = bi;
+                        bb.Contain(local.GetVertex(t.a));
+                        bb.Contain(local.GetVertex(t.b));
+                        bb.Contain(local.GetVertex(t.c));
+                    }
+                    bodyBoxes.Add(bb);
+                } else if (vol < 0) {
+                    negBodies.Add(tris);
+                    negVols.Add(vol);
+                }
+            }
+
+            int B = posBodies.Count;
+            if (B <= 1) {
+                double maxV = 0, secV = 0;
+                for (int i = 0; i < resultShells.Count; ++i) {
+                    double v = resultShells[i].Value;
+                    if (v >= maxV) { secV = maxV; maxV = v; }
+                    else if (v > secV) { secV = v; }
+                }
+                return FormatLoosePartsMessage(overallLoose, totalPosVol, maxV, secV);
+            }
+
+            var bodyTrees = new DMeshAABBTree3[B];
+            DMeshAABBTree3 EnsureBodyTree(int bi)
+            {
+                if (bodyTrees[bi] == null) {
+                    var bt = new DMeshAABBTree3(BuildSubmesh(local, posBodies[bi]), true);
+                    bt.FastWindingNumber(bodyBoxes[bi].Center);
+                    bodyTrees[bi] = bt;
+                }
+                return bodyTrees[bi];
+            }
+
+            var cavTrees = new DMeshAABBTree3[negBodies.Count];
+            DMeshAABBTree3 EnsureCavTree(int ci)
+            {
+                if (cavTrees[ci] == null) {
+                    int[] tris = negBodies[ci];
+                    var ct = new DMeshAABBTree3(BuildSubmesh(local, tris), true);
+                    ct.FastWindingNumber(local.GetVertex(local.GetTriangle(tris[0]).a));
+                    cavTrees[ci] = ct;
+                }
+                return cavTrees[ci];
+            }
+
+            // Assign each cavity shell to its smallest enclosing positive body so result shells near a cavity wall map to their owner body.
+            List<int>[] ownedCavities = negBodies.Count > 0 ? new List<int>[B] : null;
+            if (negBodies.Count > 0) {
+                var posOrder = new int[B];
+                for (int i = 0; i < B; ++i) posOrder[i] = i;
+                Array.Sort(posOrder, (a, b) => {
+                    int cmp = posVols[a].CompareTo(posVols[b]);
+                    return cmp != 0 ? cmp : a.CompareTo(b);
+                });
+                for (int ci = 0; ci < negBodies.Count; ++ci) {
+                    int[] ctris = negBodies[ci];
+                    Vector3d v0 = local.GetVertex(local.GetTriangle(ctris[0]).a);
+                    int owner = -1;
+                    for (int k = 0; k < B; ++k) {
+                        int bi = posOrder[k];
+                        if (!bodyBoxes[bi].Contains(v0)) continue;
+                        if (EnsureBodyTree(bi).FastWindingNumber(v0) > 0.5) {
+                            owner = bi;
+                            break;
+                        }
+                    }
+                    if (owner >= 0) {
+                        for (int k = 0; k < ctris.Length; ++k) triToBody[ctris[k]] = owner;
+                        if (ownedCavities[owner] == null) ownedCavities[owner] = new List<int>();
+                        ownedCavities[owner].Add(ci);
+                    }
+                }
+            }
+
+            // Merge intersecting/touching bodies (including gaps within 1e-6 of the domain diagonal from round-off)
+            // and bodies nested strictly inside another body's solid (not inside a cavity).
+            AxisAlignedBox3d domainBounds = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < B; ++i) domainBounds.Contain(bodyBoxes[i]);
+            double touchGap = 1e-6 * domainBounds.DiagonalLength;
+            bool checkGap = touchGap > 0 && touchGap * touchGap > 0 && MathUtil.IsFinite(touchGap * touchGap);
+
+            var parent = new int[B];
+            for (int i = 0; i < B; ++i) parent[i] = i;
+            int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+            void Union(int a, int b)
+            {
+                int ra = Find(a), rb = Find(b);
+                if (ra == rb) return;
+                if (ra < rb) parent[rb] = ra; else parent[ra] = rb;
+            }
+
+            var bxOrder = new int[B];
+            for (int i = 0; i < B; ++i) bxOrder[i] = i;
+            Array.Sort(bxOrder, (a, b) => {
+                int cmp = bodyBoxes[a].Min.x.CompareTo(bodyBoxes[b].Min.x);
+                return cmp != 0 ? cmp : a.CompareTo(b);
+            });
+            for (int a = 0; a < B; ++a) {
+                int i = bxOrder[a];
+                AxisAlignedBox3d bi = bodyBoxes[i];
+                AxisAlignedBox3d pbi = bi;
+                pbi.Expand(touchGap);
+                for (int b = a + 1; b < B; ++b) {
+                    int j = bxOrder[b];
+                    AxisAlignedBox3d bj = bodyBoxes[j];
+                    if (bj.Min.x > pbi.Max.x) break;
+                    if (Find(i) == Find(j) || !pbi.IntersectsOrTouches(bj)) continue;
+                    bool boxTouches = bi.IntersectsOrTouches(bj);
+                    if (boxTouches && EnsureBodyTree(i).TestIntersection(EnsureBodyTree(j))) {
+                        Union(i, j);
+                        continue;
+                    }
+                    if (checkGap && EnsureBodyTree(i).FindNearestTriangles(EnsureBodyTree(j), null, out _, touchGap) != Index2i.Max) {
+                        Union(i, j);
+                        continue;
+                    }
+                    if (!boxTouches) continue;
+                    int inner = posVols[i] <= posVols[j] ? i : j;
+                    int outer = inner == i ? j : i;
+                    if (bodyBoxes[outer].Contains(bodyBoxes[inner])) {
+                        Vector3d vi = local.GetVertex(local.GetTriangle(posBodies[inner][0]).a);
+                        double w = EnsureBodyTree(outer).FastWindingNumber(vi);
+                        if (w > 0.5 && ownedCavities != null && ownedCavities[outer] != null) {
+                            List<int> cavs = ownedCavities[outer];
+                            for (int c = 0; c < cavs.Count; ++c)
+                                w += EnsureCavTree(cavs[c]).FastWindingNumber(vi);
+                        }
+                        if (w > 0.5) Union(i, j);
+                    }
+                }
+            }
+
+            var groupOf = new int[B];
+            for (int i = 0; i < B; ++i) groupOf[i] = -1;
+            int bodyGroups = 0;
+            for (int i = 0; i < B; ++i) {
+                int r = Find(i);
+                if (groupOf[r] < 0) groupOf[r] = bodyGroups++;
+                groupOf[i] = groupOf[r];
+            }
+
+            var gCount = new int[bodyGroups];
+            var gSum = new double[bodyGroups];
+            var gMax = new double[bodyGroups];
+            var gSecond = new double[bodyGroups];
+            var votes = new Dictionary<int, int>();
+
+            for (int ri = 0; ri < resultShells.Count; ++ri) {
+                int[] tris = resultShells[ri].Key;
+                double vol = resultShells[ri].Value;
+                int samples = tris.Length < 16 ? tris.Length : 16;
+                votes.Clear();
+                for (int s = 0; s < samples; ++s) {
+                    int tid = tris[(int)((long)s * tris.Length / samples)];
+                    Index3i t = result.GetTriangle(tid);
+                    Vector3d c = (result.GetVertex(t.a) + result.GetVertex(t.b) + result.GetVertex(t.c)) * (1.0 / 3.0);
+                    Vector3d lp = toLocal * (c - origin);
+                    int dt = domainTree.FindNearestTriangle(lp);
+                    if (dt < 0 || dt >= triToBody.Length) continue;
+                    int owner = triToBody[dt];
+                    if (owner < 0) continue;
+                    int g = groupOf[owner];
+                    votes.TryGetValue(g, out int cnt);
+                    votes[g] = cnt + 1;
+                }
+                int bestG = 0, bestV = -1;
+                foreach (var kv in votes) {
+                    if (kv.Value > bestV || (kv.Value == bestV && kv.Key < bestG)) {
+                        bestG = kv.Key;
+                        bestV = kv.Value;
+                    }
+                }
+                gCount[bestG]++;
+                gSum[bestG] += vol;
+                if (vol >= gMax[bestG]) {
+                    gSecond[bestG] = gMax[bestG];
+                    gMax[bestG] = vol;
+                } else if (vol > gSecond[bestG]) {
+                    gSecond[bestG] = vol;
+                }
+            }
+
+            int perBodyLoose = 0;
+            double perBodyLooseVol = 0.0;
+            double largestLoose = 0.0;
+            for (int g = 0; g < bodyGroups; ++g) {
+                if (gCount[g] > 1) {
+                    perBodyLoose += gCount[g] - 1;
+                    perBodyLooseVol += Math.Max(0.0, gSum[g] - gMax[g]);
+                    if (gSecond[g] > largestLoose) largestLoose = gSecond[g];
+                }
+            }
+
+            string bodyLabel = bodyGroups == B
+                ? bodyGroups + " domain bodies"
+                : bodyGroups + (bodyGroups == 1 ? " domain piece (" : " domain pieces (") + B + " bodies)";
+            string overallNote = overallLoose != perBodyLoose
+                ? overallLoose + " beyond largest overall"
+                : "";
+            if (perBodyLoose == 0)
+                return "";
+            double loosePct = totalPosVol > 0 ? 100.0 * perBodyLooseVol / totalPosVol : 0.0;
+            double largestPct = totalPosVol > 0 ? 100.0 * largestLoose / totalPosVol : 0.0;
+            string sPct = FormatLoosePercent(loosePct);
+            string sMax = FormatLoosePercent(largestPct);
+            string noun = perBodyLoose == 1 ? "loose part" : "loose parts";
+            return "Result has " + perBodyLoose + " " + noun + " within " + bodyLabel
+                + " (" + sPct + "% of solid volume, largest " + sMax + "%"
+                + (overallNote.Length > 0 ? "; " + overallNote : "")
+                + "); kept as generated";
+        }
+
+        static DMesh3 BuildSubmesh(DMesh3 src, int[] tris)
+        {
+            var sub = new DMesh3(MeshComponents.None);
+            var map = new Dictionary<int, int>();
+            int MapV(int vid)
+            {
+                if (!map.TryGetValue(vid, out int nv)) {
+                    nv = sub.AppendVertex(src.GetVertex(vid));
+                    map[vid] = nv;
+                }
+                return nv;
+            }
+            for (int i = 0; i < tris.Length; ++i) {
+                Index3i t = src.GetTriangle(tris[i]);
+                sub.AppendTriangle(MapV(t.a), MapV(t.b), MapV(t.c));
+            }
+            return sub;
         }
 
         struct PassOutcome
@@ -580,6 +1137,7 @@ namespace g3
             AxisAlignedBox3d box,
             DMeshAABBTree3 tree,
             double domainVolume,
+            int domainBodies,
             double fraction,
             double level,
             double level2,
@@ -697,6 +1255,9 @@ namespace g3
 
             // ---- contouring, with grid shifts when a sample lies on the level or a sliver appears ----
             // The first grid is moved by half a cube so that the planes of an aligned box fall between nodes.
+            DomainDirectCalls = 0;
+            DomainSignOnlyCalls = 0;
+            DomainSkippedCalls = 0;
             DMesh3 result = null;
             Vector3i gridCells = Vector3i.Zero;
             Vector2d vol = Vector2d.Zero;
@@ -717,6 +1278,23 @@ namespace g3
                 field.Grid = DisableAxisTables ? null
                     : new GridTrig(min, h, cells[0] + 4, cells[1] + 4, cells[2] + 4, field.K, NeedsDoubleAngle(Type) || (hybrid && NeedsDoubleAngle(SecondType.Value)),
                                    map == null, map != null && !DisableNodeValues && (cells[0] + 4.0) * (cells[1] + 4.0) * (cells[2] + 4.0) <= NodeValueCacheMaxNodes);
+                DomainBlockCache blocks = null;
+                if (tree != null) {
+                    if (!DisableDomainBlocks) {
+                        blocks = new DomainBlockCache(tree, box, min, h, cells[0] + 4, cells[1] + 4, cells[2] + 4);
+                        double skipPad = 2.0 * h + Math.Abs(isoValue) + snap + blocks.UlpPad;
+                        bool gIs1Lipschitz = map == null && !hybrid && levelAt == null;
+                        DomainBlockCache localBlocks = blocks;
+                        field.DomainDistance = p => localBlocks.EvalDomainOnly(ref p, skipPad);
+                        field.DomainMaxWithG = (p, g) => localBlocks.EvalMaxWithG(ref p, g, gIs1Lipschitz, skipPad);
+                    } else {
+                        field.DomainDistance = MeshDomainDistance(tree, box);
+                        field.DomainMaxWithG = (p, g) => MathUtil.MaxExact(g, EvalDirectDomainDistance(tree, box, p));
+                    }
+                } else {
+                    field.DomainDistance = null;
+                    field.DomainMaxWithG = null;
+                }
                 var max = new Vector3d(min.x + h * (cells[0] - 0.5), min.y + h * (cells[1] - 0.5), min.z + h * (cells[2] - 0.5));
                 try {
                     if (useTwoLevel) {
@@ -741,6 +1319,12 @@ namespace g3
                     last = e.Message; result = null; continue;
                 } catch (ArgumentException e) {
                     o.Status = TpmsStatus.ContouringFailed; o.Message = e.Message; return o;
+                } finally {
+                    if (CountTableLookups && blocks != null) {
+                        DomainDirectCalls += blocks.DirectCalls;
+                        DomainSignOnlyCalls += blocks.SignOnlyCalls;
+                        DomainSkippedCalls += blocks.SkippedCalls;
+                    }
                 }
                 if (cancel() || result == null) { o.Status = TpmsStatus.Cancelled; o.Message = "cancelled"; return o; }
                 if (field.WeightNaN) { o.Status = TpmsStatus.ContouringFailed; o.Message = "the blend weight returned NaN"; return o; }
@@ -810,8 +1394,15 @@ namespace g3
                     + ": the wall is thinner than about two cubes (CellSize / Divisions) and marching cubes loses it; set TwoLevelSheet = true or raise Divisions";
                 return o;
             }
-            o.SolidBodyCount = CountSolidBodies(result, out o.ComponentCount);
+            var posShells = (domainBodies > 1 && tree != null) ? new List<KeyValuePair<int[], double>>() : null;
+            o.SolidBodyCount = CountSolidBodies(result, out o.ComponentCount, out double totalPosVol, out double maxPosVol, out double secondPosVol, posShells);
             o.LoosePartCount = o.SolidBodyCount > 1 ? o.SolidBodyCount - 1 : 0;
+            if (o.LoosePartCount > 0) {
+                if (posShells != null)
+                    o.Message = FormatMultiBodyLoosePartsMessage(result, posShells, tree, Origin, Rotation.Transpose(), o.LoosePartCount, totalPosVol);
+                else
+                    o.Message = FormatLoosePartsMessage(o.LoosePartCount, totalPosVol, maxPosVol, secondPosVol);
+            }
             o.TwoLevelSheetUsed = useTwoLevel;
             o.Mesh = result;
             o.Status = TpmsStatus.Ok;

@@ -40,7 +40,7 @@ namespace g3
         // on the threads.
 
         /// <summary>
-        /// Off (default), Automatic or On: reduce in patches on all cores. For ReduceToTriangleCount and ReduceToMaxQuadricError. The collapses come in another order than
+        /// Automatic (default), Off or On: reduce in patches on all cores. For ReduceToTriangleCount and ReduceToMaxQuadricError. The collapses come in another order than
         /// on one core, so the result is another one, of the same quality in the mean; it is the same, bit for bit, on every machine and with
         /// any number of cores. The triangle count is met as on one core; vertex and triangle ids, attributes and constraints are kept as on one core. A
         /// projection target and constraint targets are asked from several threads at the same time (as in Remesher).
@@ -49,7 +49,7 @@ namespace g3
         /// projection target that a collapse asks.
         /// With PreventSelfIntersections the result is checked as a whole; if two patches crossed each other, the input is reduced again on one core.
         /// </summary>
-        public ReducerPatchMode PatchMode = ReducerPatchMode.Off;
+        public ReducerPatchMode PatchMode = ReducerPatchMode.Automatic;
 
         /// <summary> the smallest mesh that PatchMode Automatic reduces in patches, in triangles </summary>
         public const int AutoPatchTriangles = 500000;
@@ -145,10 +145,13 @@ namespace g3
         // count can't be reached, the common queue can go back (Reducer.StepBack.cs), the patches can't
         double patchErrorLimit = double.PositiveInfinity;
         /// <summary> the largest error in a patch, as a share of the one that a run which misses its count goes back to (StepBackError); infinite: any (tests) </summary>
-        internal double PatchErrorShare = 1.0 / 16;
+        internal double PatchErrorShare = 1.0 / 64;
 
         // the error limit is already in the frame of the quadrics
         bool limitInFrame;
+
+        // a Reducer for a step inside another operation: on one core, whatever the size. Those run several reductions at once themselves, and their results were judged with this one
+        internal static Reducer OnOneCore(DMesh3 mesh) { return new Reducer(mesh) { PatchMode = ReducerPatchMode.Off }; }
 
         // why the patches can't be used with these settings, or null
         string patches_not_supported()
@@ -365,14 +368,21 @@ namespace g3
                     to.Add(errors[(int)((long)(errors.Count - 1) * i / 63)]);
             }
 
-            /// <summary> how many edges have an error up to the limit </summary>
-            public int EdgesBelow(double limit)
+            /// <summary>
+            /// how many edges have an error up to the limit: cheap, those that the patch may take, and left, those above patchErrorLimit, which wait for the common queue
+            /// </summary>
+            public void CountBelow(double limit, out int cheap, out int left)
             {
-                int n = 0;
-                foreach (int e in mesh.EdgeIndices())
-                    if (EdgeQueue.Contains(e) && evaluate(ref EdgeQuadrics[e].q, EdgeQuadrics[e].collapse_pt) <= limit)
-                        ++n;
-                return n;
+                cheap = left = 0;
+                foreach (int e in mesh.EdgeIndices()) {
+                    Vector3d at = EdgeQuadrics[e].collapse_pt;
+                    if (!(evaluate(ref EdgeQuadrics[e].q, at) <= limit))
+                        continue;
+                    if (patchErrorLimit < double.PositiveInfinity && error_estimate(ref EdgeQuadrics[e].q, at) > patchErrorLimit)
+                        ++left;
+                    else if (EdgeQueue.Contains(e))
+                        ++cheap;
+                }
             }
 
             /// <summary>
@@ -589,18 +599,20 @@ namespace g3
                     goal = Math.Max(1, goal);
                     double factor = 4, levelError = error;
                     int beforeLimit = total, level = total;
-                    var cheap = new int[K]; var held = new bool[K]; var full = new bool[K];
+                    var cheap = new int[K]; var left = new int[K]; var held = new bool[K]; var full = new bool[K];
                     for (int step = 0; step < 200 && total > goal; ++step) {
                         double limit = error;
                         // each patch may take a part of what is left to do that goes by its number of edges below the limit, so the sum never passes the goal
-                        for_each_patch(K, k => { cheap[k] = patches[k].EdgesBelow(limit); });
+                        for_each_patch(K, k => { patches[k].CountBelow(limit, out cheap[k], out left[k]); });
                         // A patch that has reached its own lowest count (a dense part of which the whole mesh would keep few triangles) waits for the next round, with
-                        // other cuts. What it would still give up to this limit counts as done, else the others would have to give it
+                        // other cuts. What it would still give up to this limit counts as done, else the others would have to give it.
+                        // So do the collapses left to the common queue: else the limit rises until dear ones, which one core would not do at this count, take their place
                         long sum = 0, waiting = 0;
                         for (int k = 0; k < K; ++k) {
                             full[k] = !nearBorders && patches[k].Triangles <= TrianglesPerBorderVertex * patches[k].seamVertices;
                             if (full[k]) waiting += 2L * cheap[k] / 3;      // (a collapse takes 2 triangles and 3 edges)
                             else sum += cheap[k];
+                            waiting += 2L * left[k] / 3;
                         }
                         if (waiting > 0) {
                             wholeWay = false;

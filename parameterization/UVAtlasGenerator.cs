@@ -70,7 +70,8 @@ namespace g3
         /// chart budget; every component gets at least one chart, so meshes with more components get more. It is a
         /// limit, not a target: charts are only added where the normals or the distortion limits ask for them. More
         /// charts mean longer seams and less coverage. At the default, DefaultMaxCharts, a computation that fails at the
-        /// limit is tried once more with four times as many charts (see ChartLimit); any other value is never exceeded
+        /// limit is tried once more with four times as many charts unless the mesh already has 4 * DefaultMaxCharts or
+        /// more components (see ChartLimit); any other value is never exceeded
         /// </summary>
         public int MaxCharts = DefaultMaxCharts;
 
@@ -79,8 +80,9 @@ namespace g3
 
         /// <summary>
         /// the chart limit of the result: MaxCharts, or 4 * DefaultMaxCharts where MaxCharts is the default, the atlas at it
-        /// exceeded the distortion limits with the limit reached and at most a quarter of its charts over them, and the try
-        /// with the higher limit was a Success (#4205). Where that try fails too, the result at MaxCharts is kept
+        /// exceeded the distortion limits with the limit reached, at most a quarter of its charts were over them,
+        /// ComponentCount was below 4 * DefaultMaxCharts, and the try with the higher limit was a Success (#4205, #4727).
+        /// Where that try is skipped or fails too, the result at MaxCharts is kept
         /// </summary>
         public int ChartLimit;
         /// <summary> seams prefer sharp edges (MeshDiscCut.FeatureWeight) </summary>
@@ -118,14 +120,21 @@ namespace g3
         public int ChartsOverLimit;
         /// <summary> cone singularities used (Cones and Auto) </summary>
         public int ConeCount;
-        /// <summary> connected components (through edges, after splitting bowtie vertices) </summary>
+        /// <summary> connected components (through edges, after splitting bowtie vertices and inconsistently wound interior edges) </summary>
         public int ComponentCount;
+        /// <summary> interior edges of the input whose two incident triangles traverse the edge in the same direction (split into seams before component and chart splitting) </summary>
+        public int InconsistentWindingEdges { get; private set; }
         /// <summary> components flattened with cones </summary>
         public int ConeComponents;
         /// <summary> total length of the seams (input edges that became boundary edges); infinity if out of the double range </summary>
         public double SeamLength;
         /// <summary> UV triangles of zero area whose surface triangle is not degenerate (0 unless Status is Failed) </summary>
         public int CollapsedTriangleCount;
+        /// <summary>
+        /// with Pack = true, triangles whose UVs had exact zero area before packing (UVPacker.ZeroAreaInputTriangles, which includes collapsed triangles on non-degenerate surface triangles when Status is Failed);
+        /// with Pack = false, Overlap.DegenerateTriangles minus CollapsedTriangleCount (excludes collapsed triangles)
+        /// </summary>
+        public int ZeroAreaInputTriangles;
         /// <summary>
         /// the same test of the UVs as stored in AtlasMesh (rounded to float). Rounding moves each UV by at most
         /// half a float ulp (6e-8 in the packed [0,1]^2; relative to the chart size with Pack = false), so its
@@ -224,15 +233,18 @@ namespace g3
 
         public bool Compute()
         {
+            Retries = 0;
             bool limitReached;
             if (computeAtMaxCharts(out limitReached))
                 return true;
             // Where most charts are over the limits, four times as many do not cure them either, and the try costs a
-            // multiple of the time already spent (#4205)
+            // multiple of the time already spent (#4205). Where the component count already meets or exceeds RetryLimit,
+            // every component would still get budget = 1 so retrying cannot split anything (#4727).
             if (Status != UVAtlasStatus.DistortionLimitExceeded || MaxCharts != RetryLimitFrom || Method == Methods.SingleChart
-                || !limitReached || 4L * ChartsOverLimit > ChartCount)
+                || !limitReached || 4L * ChartsOverLimit > ChartCount || ComponentCount >= RetryLimit)
                 return false;
             // a copy computes, so that a failure leaves the result at MaxCharts
+            Retries++;
             var more = (UVAtlasGenerator)MemberwiseClone();
             more.MaxCharts = RetryLimit;
             if (!more.compute(LocalFrom))
@@ -246,16 +258,19 @@ namespace g3
         internal int RetryLimitFrom = DefaultMaxCharts;
         /// <summary> the limit of that try (tests lower it) </summary>
         internal int RetryLimit = 4 * DefaultMaxCharts;
+        /// <summary> number of retry attempts run by the last Compute() call (0 or 1; tests inspect it) </summary>
+        internal int Retries;
 
         // the result of another computation on the same input
-        void take(UVAtlasGenerator other)
+        internal void take(UVAtlasGenerator other)
         {
             Status = other.Status; Error = other.Error; AtlasMesh = other.AtlasMesh; UV = other.UV;
             AtlasToInputVertex = other.AtlasToInputVertex; AtlasToInputTriangle = other.AtlasToInputTriangle;
             TriangleChart = other.TriangleChart; ChartCount = other.ChartCount; ChartsOverLimit = other.ChartsOverLimit;
             ChartLimit = other.ChartLimit; ConeCount = other.ConeCount; ComponentCount = other.ComponentCount;
+            InconsistentWindingEdges = other.InconsistentWindingEdges;
             ConeComponents = other.ConeComponents; SeamLength = other.SeamLength;
-            CollapsedTriangleCount = other.CollapsedTriangleCount; StoredOverlap = other.StoredOverlap;
+            CollapsedTriangleCount = other.CollapsedTriangleCount; ZeroAreaInputTriangles = other.ZeroAreaInputTriangles; StoredOverlap = other.StoredOverlap;
             FloatRoundingDefects = other.FloatRoundingDefects; Overlap = other.Overlap; Distortion = other.Distortion;
             Coverage = other.Coverage; AchievedPadding = other.AchievedPadding; PaddingLowered = other.PaddingLowered;
             Charts = other.Charts; ConeAttempts = other.ConeAttempts; SlimSkipped = other.SlimSkipped;
@@ -291,7 +306,7 @@ namespace g3
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
             UsedOutlinePacking = false;
             MergedChartCount = 0;
-            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
+            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = InconsistentWindingEdges = CollapsedTriangleCount = ZeroAreaInputTriangles = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
             AtlasToInputVertex = AtlasToInputTriangle = TriangleChart = null;
@@ -318,7 +333,14 @@ namespace g3
             }
             if (maxCoord > 0)
                 scaleExp = Math.Max(scaleExp, MathUtil.FloorLog2(maxCoord) - 500);
-            work = MeshDiscCut.SplitAlongEdges(Mesh, null, out workToV, out workToT);
+            bool[] inconsistent = new bool[Mesh.MaxEdgeID];
+            foreach (int eid in Mesh.EdgeIndices()) {
+                if (MeshDiscCut.HasInconsistentWinding(Mesh, eid)) {
+                    inconsistent[eid] = true;
+                    InconsistentWindingEdges++;
+                }
+            }
+            work = MeshDiscCut.SplitAlongEdges(Mesh, eid => inconsistent[eid], out workToV, out workToT);
             if (work == null)
                 return fail(UVAtlasStatus.InvalidMesh, "could not split the bowtie vertices");
             if (scaleExp != 0)
@@ -1747,6 +1769,7 @@ namespace g3
             public UVOverlap Overlap;
             public UVOverlap StoredOverlap;
             public int Collapsed;
+            public int ZeroAreaInputTriangles;
             public int FloatRoundingDefects;
             public int MergedCount;
             public bool Overflow;
@@ -1795,6 +1818,7 @@ namespace g3
             Vector2d[] unitUV = null;           // unpacked UVs at unit scale, for Distortion (both sides of it at unit scale)
             UVOverlap preOverlap = null;
             int preCollapsed = 0;
+            int? packZeroArea = null;
             ParameterizationDistortion preDistortion = null;
             if (Pack) {
                 var packer = new UVPacker(atlas) { UV = st.UV, Padding = Padding, ScaleChartsToSurfaceArea = true };
@@ -1805,6 +1829,7 @@ namespace g3
                     st.Coverage = packer.Coverage;
                     st.AchievedPadding = packer.AchievedPadding;
                     st.PaddingLowered = !pr.Converged;
+                    packZeroArea = packer.ZeroAreaInputTriangles;
                     if (Method != Methods.SingleChart && Method != Methods.Cones) {
                         List<Chart> sCharts; DMesh3 sAtlas; Vector2d[] sBaseUV, sUV; int[] sToV, sToT, sChartOf; List<int[]> sDiscToT; List<ChartInfo> sInfos;
                         int sOverLimit; double sCov, sPad; bool sPadLow; UVOverlap sOv; UVPacker sPacker; ParameterizationResult sPr;
@@ -1828,6 +1853,7 @@ namespace g3
                             precomputedOverlap = sOv;
                             packer = sPacker;
                             pr = sPr;
+                            packZeroArea = sPacker.ZeroAreaInputTriangles;
                         }
                     }
                     if (UseOutlinePacking) {
@@ -1884,6 +1910,7 @@ namespace g3
                 }
             }
             st.Collapsed = preOverlap != null ? preCollapsed : CollapsedTriangles(atlas, st.Overlap);
+            st.ZeroAreaInputTriangles = Pack ? (packZeroArea ?? 0) : st.Overlap.DegenerateTriangles - st.Collapsed;
             st.FloatRoundingDefects = st.StoredOverlap.OverlappingPairs + st.StoredOverlap.InvertedTriangles + CollapsedTriangles(atlas, st.StoredOverlap);
             bool overflow = false;
             foreach (int v in atlas.VertexIndices()) {
@@ -1901,8 +1928,16 @@ namespace g3
                     + (overflow ? ", UVs out of the float range" : "");
             } else if (st.OverLimit > 0) {
                 st.Status = UVAtlasStatus.DistortionLimitExceeded;
-                st.Error = st.OverLimit + " of " + st.FinalCharts.Count + " charts exceed the distortion limits"
-                    + (Method != Methods.SingleChart && st.FinalCharts.Count >= MaxCharts ? "; the chart limit MaxCharts = " + MaxCharts + " is reached, a higher one may help" : "");
+                string why;
+                if (Method == Methods.SingleChart)
+                    why = "";
+                else if (ComponentCount > 1 && ComponentCount >= MaxCharts)
+                    why = "; the mesh has " + ComponentCount + " components, so MaxCharts = " + MaxCharts + " leaves none for splits; a value above " + ComponentCount + " may help";
+                else if (st.FinalCharts.Count >= MaxCharts)
+                    why = "; the chart limit MaxCharts = " + MaxCharts + " is reached, a higher one may help";
+                else
+                    why = "";
+                st.Error = st.OverLimit + " of " + st.FinalCharts.Count + " charts exceed the distortion limits" + why;
             } else
                 st.Error = null;
             return st;
@@ -2084,6 +2119,7 @@ namespace g3
             Overlap = best.Overlap;
             StoredOverlap = best.StoredOverlap;
             CollapsedTriangleCount = best.Collapsed;
+            ZeroAreaInputTriangles = best.ZeroAreaInputTriangles;
             FloatRoundingDefects = best.FloatRoundingDefects;
             MergedChartCount = best.MergedCount;
             Status = best.Status;

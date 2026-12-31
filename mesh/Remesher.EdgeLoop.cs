@@ -358,6 +358,7 @@ namespace g3 {
                 COUNT_SPLITS++;
 				MeshResult result = mesh.SplitEdge(edgeID, out splitInfo);
 				if ( result == MeshResult.Ok ) {
+                    partLoss?.AddVertex(splitInfo.vNew, a, b, c);
                     if (PartOfVertex != null)
                         set_part_of_split(splitInfo.vNew, a, b, c);
                     forget_folds_back(splitInfo.vNew);
