@@ -1679,7 +1679,7 @@ namespace g3
             int effectiveBudget = Math.Max(MaxCharts, ComponentCount);
             bool overChartBudget = ChartCount > effectiveBudget;
             string roundingNote = FloatRoundingDefects > 0
-                ? FloatRoundingDefects + " stored-float UV rounding defect" + (FloatRoundingDefects == 1 ? "" : "s") + " remain (double UVs are valid)"
+                ? FloatRoundingDefects + " stored-float UV rounding defect" + (FloatRoundingDefects == 1 ? " remains" : "s remain") + " (double UVs are valid)"
                 : null;
             if (packError != null) {
                 Status = UVAtlasStatus.Failed;
