@@ -614,21 +614,36 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ChunksOfAStraightSweep_CountTheirDrift()
         {
-            var unions = new List<ExactMeshBoolean>();
-            var op = new ExactMeshSweptVolume(NearCopies(1.1e-6), Enumerable.Range(0, 7).Select(i => new Vector3d(0.2 * i, 0.05 * i * i, 0.01 * i)).ToArray()) { BatchSegments = 2, BooleanCreatedHook = unions.Add };
-            Assert.True(op.Compute(), op.Error);
-            Assert.True(op.UsedBatchedTree);
-            Assert.Equal(7, unions.Count);           // the check of the tool, its union, three chunks, two merges
-            double scale = Math.Pow(2, op.WorkExponent);
-            Func<int, double> moved = i => unions[i].Rounding == null ? 0 : unions[i].Rounding.MaxDrift;
-            double least = scale * (moved(1) + Math.Max(Math.Max(moved(2), moved(3)) + moved(5), moved(4)) + moved(6));
-            Assert.True(moved(1) > 0 && moved(2) + moved(3) + moved(4) + moved(5) + moved(6) >= 0);
-            Assert.InRange(op.MaxRoundingDrift, 0.999 * least, least + 1e-13);
+            int leftMore = 0, rightMore = 0;
+            foreach (double e in new[] { 1.1e-6, 5e-6 })
+                foreach (int batch in new[] { 2, 3 })
+                    foreach (bool reversed in new[] { false, true }) {
+                        Vector3d[] way = Enumerable.Range(0, 7).Select(i => new Vector3d(0.2 * i, 0.05 * i * i, 0.01 * i)).ToArray();
+                        if (reversed) Array.Reverse(way);
+                        var unions = new List<ExactMeshBoolean>();
+                        var op = new ExactMeshSweptVolume(NearCopies(e), way) { BatchSegments = batch, BooleanCreatedHook = unions.Add };
+                        Assert.True(op.Compute(), op.Error);
+                        Assert.True(op.UsedBatchedTree);
+                        // the check of the tool, its union, the chunks (three of two pieces, or two of three), the merges: the first two chunks, then the third
+                        Assert.Equal(batch == 2 ? 7 : 5, unions.Count);
+                        double scale = Math.Pow(2, op.WorkExponent);
+                        Func<int, double> moved = i => unions[i].Rounding == null ? 0 : scale * unions[i].Rounding.MaxDrift;
+                        double left = batch == 2 ? Math.Max(moved(2), moved(3)) + moved(5) : moved(2), right = batch == 2 ? moved(4) : moved(3);
+                        double least = moved(1) + Math.Max(left, right) + moved(unions.Count - 1);
+                        output.WriteLine($"chunks {e} {batch} {reversed}: left {left:E1} right {right:E1} sum {least:E1}");
+                        Assert.True(moved(1) > 0);
+                        Assert.InRange(op.MaxRoundingDrift, 0.999 * least, least + 1e-13);
+                        if (left > 1.1 * right) leftMore++;
+                        if (right > 1.1 * left) rightMore++;
+                    }
+            Assert.True(leftMore > 0 && rightMore > 0, "one side always moved more: the test cannot tell them apart");
         }
 
         // far from the origin the way back to the caller's coordinates rounds, and what that breaks is repaired
-        [Fact]
-        public void FarFromTheOrigin_TheLastRoundingCounts()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void FarFromTheOrigin_TheLastRoundingCounts(bool turns)
         {
             int repaired = 0;
             for (int i = 1; i < 9; ++i) {
@@ -640,7 +655,7 @@ namespace geometry3Sharp.Tests
                 double angle = i % 2 == 0 ? 0.4 : 0.05;
                 Quaterniond q = Turn(new Vector3d(1, 2, 3 + i), angle);
                 Frame3d[] poses = { new Frame3d(far, Quaterniond.Identity), new Frame3d(far + new Vector3d(1, 0.5, 0.25), q) };
-                var op = new ExactMeshSweptVolume(tool, poses) { Tolerance = 0.03 };
+                var op = turns ? new ExactMeshSweptVolume(tool, poses) { Tolerance = 0.03 } : new ExactMeshSweptVolume(tool, poses.Select(f => f.Origin).ToArray());
                 if (!op.Compute()) {
                     output.WriteLine(op.Error);
                     continue;
@@ -649,6 +664,14 @@ namespace geometry3Sharp.Tests
                 double digit = Math.Pow(2, -16);         // of 7e10
                 Assert.InRange(op.MaxRoundingDrift, 4 * digit + op.worldRepairDrift, 1e-3);
                 if (op.worldRepairDrift > 0) repaired++;
+                if (!turns) {
+                    // so large that the last repair works on a scaled copy: its drift is scaled back
+                    double large = Math.Pow(2, 120);
+                    foreach (int v in tool.VertexIndices()) tool.SetVertex(v, large * tool.GetVertex(v));
+                    var scaled = new ExactMeshSweptVolume(tool, poses.Select(f => large * f.Origin).ToArray());
+                    Assert.True(scaled.Compute(), scaled.Error);
+                    Assert.Equal(large * op.MaxRoundingDrift, scaled.MaxRoundingDrift);
+                }
             }
             Assert.True(repaired > 0, "no sweep needed the last repair");
         }
