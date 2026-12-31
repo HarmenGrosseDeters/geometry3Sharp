@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshAlphaWrap.SkipNearFacets (internal, #4708): facets that stay within two offsets of the input are not refined. The wrap
+    /// MeshAlphaWrap.SkipNearFacets (internal, on by default, #4708): facets that stay within two offsets of the input are not refined. The wrap
     /// has to enter the same gaps with far fewer triangles.
     /// </summary>
     public class AlphaWrapNearFacetsTests
@@ -244,6 +244,102 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(a.Result, b.Result));
         }
 
+        // the defaults: alpha and offset a hundredth and a three thousandth of the diagonal, with the option on
+        [Fact]
+        public void Defaults_FineAndWithTheOption()
+        {
+            DMesh3 m = Slotted(new double[] { 3 });
+            var w = new MeshAlphaWrap(m);
+            Assert.True(w.Compute(), w.Error);
+            double diagonal = m.CachedBounds.DiagonalLength;
+            Assert.Equal(diagonal / 100, w.UsedAlpha, 12);
+            Assert.Equal(diagonal / 3000, w.UsedOffset, 12);
+            Assert.True(Count(w, "gates_near") > 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
+            Assert.False(Inside(w.Result, Middle(new double[] { 3 }, 0)));
+            AssertNoPlaceOutOfReach(m, w);
+            // the way back to a coarse block, as the guide gives it
+            var coarse = new MeshAlphaWrap(m) { RelativeAlpha = 20, RelativeOffset = 600 };
+            Assert.True(coarse.Compute(), coarse.Error);
+            Assert.True(Inside(coarse.Result, Middle(new double[] { 3 }, 0)));
+        }
+
+        // the classes that make a wrap of their own keep the refinement of every facet
+        [Fact]
+        public void Tetrahedralization_WrapWithoutTheOption()
+        {
+            DMesh3 m = Slotted(new double[] { 5 });
+            Assert.True(Count(Wrap(m, 2, 0.07, true), "gates_near") > 0);
+
+            var tets = new MeshTetrahedralization(m) { RelativeAlpha = 15, RelativeOffset = 300 };
+            tets.Compute();
+            Assert.NotNull(tets.Wrap);
+            Assert.True(Count(tets.Wrap, "steiner_points") > 0);
+            Assert.Equal(0, Count(tets.Wrap, "gates_near"));
+        }
+
+        [Fact]
+        public void RobustRepair_WrapWithoutTheOption()
+        {
+            DMesh3 m = Slotted(new double[] { 5 });
+            var repair = new MeshRobustRepair(AlphaWrapTests.RandomSoup(3)) { WrapRelativeAlpha = 20, WrapRelativeOffset = 600 };
+            repair.Apply();
+            Assert.NotNull(repair.AlphaWrap);
+            Assert.True(Count(repair.AlphaWrap, "steiner_points") > 0);
+            Assert.Equal(0, Count(repair.AlphaWrap, "gates_near"));
+            // the wrap of the file as given (WrapInput)
+            MeshAlphaWrap given = new MeshRobustRepair(m).wrap_of(m, m.CachedBounds.DiagonalLength, 6);
+            Assert.True(Count(given, "steiner_points") > 0);
+            Assert.Equal(0, Count(given, "gates_near"));
+        }
+
+        [Fact]
+        public void PassageWrap_WrapWithoutTheOption()
+        {
+            var passage = new PassageWrap(PassageWrapTests.Part("cross"));
+            passage.Pins.Add(new PassagePin(PassageWrapTests.Axis("cross"), 1.5));
+            Assert.True(passage.Compute(), passage.Error);
+            Assert.True(passage.WrapCounts["steiner_points"] > 0);
+            Assert.False(passage.WrapCounts.ContainsKey("gates_near"));
+        }
+
+        [Fact]
+        public void PointCloudNormals_WrapWithoutTheOption()
+        {
+            var points = new List<Vector3d>();
+            for (int i = 0; i <= 10; ++i)
+                for (int j = 0; j <= 10; ++j)
+                    for (int k = 0; k <= 10; ++k)
+                        if (i % 10 == 0 || j % 10 == 0 || k % 10 == 0) points.Add(new Vector3d(i, j, k));
+            // (an offset at which the wrap between the points is within two offsets of them, else the option has nothing to do)
+            var normals = new PointCloudNormals(points) { Alpha = 1, Offset = 0.4 };
+            normals.Compute();
+            Assert.NotNull(normals.Wrap);
+            DMesh3 own(bool near) {
+                var w = new MeshAlphaWrap(points) { Alpha = normals.UsedAlpha, Offset = normals.UsedOffset, SkipNearFacets = near };
+                Assert.True(w.Compute(), w.Error);
+                return w.Result;
+            }
+            Assert.Equal("", Invariance.Difference(own(false), normals.Wrap));
+            Assert.NotEqual("", Invariance.Difference(own(true), normals.Wrap));
+        }
+
+        // the triangle budget with the option: kept, and the second pass uses more of it
+        [Fact]
+        public void TriangleBudget_IsKept_TheSecondPassUsesMoreOfIt()
+        {
+            DMesh3 m = Slotted(new double[] { 5, 8 });
+            const int budget = 3000;
+            var one = new MeshAlphaWrap(m) { MaxEstimatedTriangles = budget };
+            var two = new MeshAlphaWrap(m) { MaxEstimatedTriangles = budget, TwoPassBudget = true };
+            Assert.True(one.Compute(), one.Error);
+            Assert.True(two.Compute(), two.Error);
+            Assert.True(one.Result.TriangleCount <= budget && one.AlphaCoarsening > 1, $"{one.Result.TriangleCount} triangles, factor {one.AlphaCoarsening}");
+            Assert.True(two.Result.TriangleCount <= 1.3 * budget, $"{two.Result.TriangleCount} triangles");
+            Assert.True(two.AlphaCoarsening < 0.8 * one.AlphaCoarsening, $"{two.AlphaCoarsening} after {one.AlphaCoarsening}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(two.Result));
+        }
+
         // the bound of the class: large triangles near the input don't raise it
         [Fact]
         public void ResultDistanceBound_IsNotRaisedByLargeNearTriangles()
@@ -257,8 +353,8 @@ namespace geometry3Sharp.Tests
             Assert.True(w.ResultDistanceBound <= 1.1 * (2 + 0.07), $"bound {w.ResultDistanceBound}");
         }
 
-        // FitToInput: without the check, a flip takes a large triangle off the end of the sheet it covers, a place of the input is left more than
-        // 8 offsets away, and the comparison at the end returns the plain wrap
+        // FitToInput: without the check, a flip takes a large triangle off the end of the sheet it covers, a place of the input is left farther
+        // away than the plain wrap leaves any, and the comparison at the end returns the plain wrap
         [Theory]
         [InlineData(218, 2)]
         [InlineData(293, 6)]
@@ -279,7 +375,8 @@ namespace geometry3Sharp.Tests
                 Assert.True(w.Compute(), w.Error);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
                 Assert.Equal(!check, w.FitReport.KeptPlainWrap);
-                Assert.Equal(check, w.FitReport.InputToFittedMax < 2 * w.UsedOffset);
+                // (not a number of offsets: seed 57 has a slot that the plain wrap closes, 4.6 offsets deep, and the fitted one too, 4 offsets)
+                Assert.Equal(check, w.FitReport.InputToFittedMax <= w.FitReport.InputToWrapMax);
             }
         }
 

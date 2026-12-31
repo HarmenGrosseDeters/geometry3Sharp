@@ -52,8 +52,8 @@ namespace g3cli.Tests
             Assert.Equal(0, exit);
             Assert.Equal("success", S(r["wrap_status"]));
             double diag = 2 * Math.Sqrt(3);
-            Assert.Equal(diag / 20, D(r["used_alpha"]), 9);                 // RelativeAlpha 20
-            Assert.Equal(diag / 600, D(r["used_offset"]), 9);               // RelativeOffset 600
+            Assert.Equal(diag / 100, D(r["used_alpha"]), 9);                // RelativeAlpha 100
+            Assert.Equal(diag / 3000, D(r["used_offset"]), 9);              // RelativeOffset 3000
             Assert.True(B(r["mesh"]["closed"]));
             Assert.True(B(r["mesh"]["clean"]), r["mesh"].ToJsonString());
             Assert.Equal(1, I(r["mesh"]["components"]));
@@ -136,10 +136,15 @@ namespace g3cli.Tests
         [Fact]
         public void Wrap_RefinementOptions_EachChangeTheResult()
         {
+            // two cubes that overlap at a corner: inner corners, where facets lie off the input (near ones are not refined, whatever the angle)
+            DMesh3 corner = TestMeshes.CubeMesh(Vector3d.Zero);
+            new MeshEditor(corner).AppendMesh(TestMeshes.CubeMesh(new Vector3d(1, 1, 1)));
+            string input = m.Path_("corner.off");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, corner, WriteOptions.Defaults).code);
             string[] common = { "--alpha", "0.3", "--offset", "0.02", "--compact" };
             int Tris(params string[] more)
             {
-                var (e, r) = Run(new[] { "wrap", m.Overlapping, m.Path_("wr.obj") }.Concat(common).Concat(more).ToArray());
+                var (e, r) = Run(new[] { "wrap", input, m.Path_("wr.obj") }.Concat(common).Concat(more).ToArray());
                 Assert.Equal(0, e);
                 Assert.True(B(r["mesh"]["closed"]));
                 return I(r["mesh"]["triangles"]);
@@ -151,7 +156,7 @@ namespace g3cli.Tests
             Assert.NotEqual(Tris("--refine-min-angle", "0"), Tris("--refine-min-angle", "30"));
             // refine_non_manifold only acts where the carved surface is non-manifold, which none of the small generated inputs produces
             // (no triangle count changes with it): here it is only checked that the switch is accepted and the wrap stays closed
-            var (en, rn) = Run(new[] { "wrap", m.Overlapping, m.Path_("wn.obj"), "--no-refine-non-manifold" }.Concat(common).ToArray());
+            var (en, rn) = Run(new[] { "wrap", input, m.Path_("wn.obj"), "--no-refine-non-manifold" }.Concat(common).ToArray());
             Assert.Equal(0, en);
             Assert.True(B(rn["mesh"]["closed"]));
         }

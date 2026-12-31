@@ -61,9 +61,9 @@ namespace geometry3Sharp.Tests
             return a;
         }
 
-        static MeshAlphaWrap Wrap(DMesh3 m, double relativeAlpha, double relativeOffset, int budget = 0)
+        static MeshAlphaWrap Wrap(DMesh3 m, double relativeAlpha, double relativeOffset, int budget = 0, bool near = true)
         {
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = relativeAlpha, RelativeOffset = relativeOffset, MaxEstimatedTriangles = budget };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = near, RelativeAlpha = relativeAlpha, RelativeOffset = relativeOffset, MaxEstimatedTriangles = budget };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -83,7 +83,7 @@ namespace geometry3Sharp.Tests
         public void Estimate_BoundsTheWrap_OnSheetsPlatesAndCubes(string shape, double relativeAlpha, double relativeOffset)
         {
             DMesh3 m = shape == "sheet" ? Sheet(16) : shape == "two cubes" ? TwoCubes(1e-2) : Plate(shape == "plate 1e-4" ? 1e-4 : 1e-12);
-            MeshAlphaWrap w = Wrap(m, relativeAlpha, relativeOffset);
+            MeshAlphaWrap w = Wrap(m, relativeAlpha, relativeOffset, near: false);
             double ratio = w.Result.TriangleCount / w.EstimatedTriangles;
             output.WriteLine($"{shape} alpha {relativeAlpha} offset {relativeOffset}: estimate {w.EstimatedTriangles:F0} result {w.Result.TriangleCount}, ratio {ratio:F2}");
             Assert.InRange(ratio, 0.4, 1.3);
@@ -109,7 +109,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Sheet(16);
             const int budget = 2000;
-            MeshAlphaWrap w = Wrap(m, 20, 600, budget);
+            MeshAlphaWrap w = Wrap(m, 20, 600, budget, near: false);
             output.WriteLine($"estimate {w.EstimatedTriangles:F0}, coarsening {w.AlphaCoarsening:F2}, result {w.Result.TriangleCount}");
             Assert.True(w.AlphaCoarsening > 1.5);
             Assert.InRange(w.Result.TriangleCount / (double)budget, 0.3, 1.0);       // (the budget bounds the size: 4674 = 2.3 times it on master)
