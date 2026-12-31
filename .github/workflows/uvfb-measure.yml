@@ -1,0 +1,47 @@
+# MEASUREMENT ONLY (#4727): UV fallback (P1) on web models, both variants per row. Manual dispatch. Not for merging.
+name: uvfb-measure
+on:
+  workflow_dispatch:
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/project-thread-qvh5n5
+      - id: m
+        run: echo "matrix=$(python3 -c 'import json;print(json.dumps({"row":[l.strip() for l in open("tools/uvfb-measure/rows.txt") if l.strip()]}))')" >> "$GITHUB_OUTPUT"
+  row:
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/project-thread-qvh5n5
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Log SHA
+        run: git rev-parse HEAD
+      - name: Build measurement program
+        run: dotnet build tools/uvfb-measure/uvfb-measure.csproj -c Release -o tools/uvfb-measure/bin/Release/net10.0 -p:RunAnalyzers=false -v q
+      - name: Canary cube
+        run: |
+          printf 'v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\nf 1 3 2\nf 1 4 3\nf 5 6 7\nf 5 7 8\nf 1 2 6\nf 1 6 5\nf 2 3 7\nf 2 7 6\nf 3 4 8\nf 3 8 7\nf 4 1 5\nf 4 5 8\n' > /tmp/cube.obj
+          dotnet tools/uvfb-measure/bin/Release/net10.0/uvfb-measure.dll /tmp/cube.obj 0 > canary.jsonl
+      - name: Row ${{ matrix.row }}
+        run: bash tools/uvfb-measure/run_row.sh ${{ matrix.row }} results.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uvfb-row-${{ matrix.row }}
+          path: |
+            results.jsonl
+            canary.jsonl
