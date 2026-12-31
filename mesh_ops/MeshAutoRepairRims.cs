@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -54,8 +55,14 @@ namespace gs
                     if (rims[i].Along(rims[k], gap) == false || rims[k].Along(rims[i], gap) == false)
                         continue;
                     // (the same corners twice is one rim of a surface stored twice, not a second rim with corners of its own)
-                    if (rims[i].SameCorners(rims[k]) || rims[i].SameSurface(rims[k]) || band_between(rims[i], rims[k], gap))
+                    if (rims[i].SameCorners(rims[k]) || rims[i].SameSurface(rims[k]))
                         continue;
+                    // (a wall stands between them already: the two are a pair, and neither is joined to a third one)
+                    if (wall_between(rims[i], rims[k], gap)) {
+                        ++partners[i];
+                        ++partners[k];
+                        continue;
+                    }
                     partner[i] = k;
                     partner[k] = i;
                     ++partners[i];
@@ -63,10 +70,15 @@ namespace gs
                 }
             }
             int joined = 0;
+            Surroundings around = null;
             for (int i = 0; i < rims.Count; ++i) {
                 // (three or more rims at one place: which two belong together is a guess)
                 int k = partner[i];
                 if (partners[i] != 1 || partners[k] != 1 || k < i)
+                    continue;
+                // (loose sheets inside a solid: joined they would be a plate that is counted a second time, and no opening to the outside is there to keep)
+                around = around ?? new Surroundings(Mesh);
+                if (around.Inside(rims[i], rims[k]))
                     continue;
                 if (join(rims[i], rims[k], gap_of(rims[i], rims[k])))
                     ++joined;
@@ -74,36 +86,101 @@ namespace gs
             return joined;
         }
 
+        // do the two rims lie inside a solid that the rest of the mesh makes, ie without the parts that they belong to?
+        class Surroundings
+        {
+            readonly DMesh3 mesh;                       // as it was before the first strip
+            readonly DMeshAABBTree3 all;
+            readonly int[] part;                        // of each triangle
+            readonly List<List<int>> parts = new List<List<int>>();
+            readonly Dictionary<int, DMeshAABBTree3> trees = new Dictionary<int, DMeshAABBTree3>();
+
+            public Surroundings(DMesh3 m)
+            {
+                mesh = new DMesh3(m);
+                all = new DMeshAABBTree3(mesh, true);
+                part = new int[mesh.MaxTriangleID];
+                var todo = new Stack<int>();
+                foreach (int start in mesh.TriangleIndices()) {
+                    if (part[start] != 0)
+                        continue;
+                    var list = new List<int>();
+                    parts.Add(list);
+                    part[start] = parts.Count;
+                    todo.Push(start);
+                    while (todo.Count > 0) {
+                        int t = todo.Pop();
+                        list.Add(t);
+                        Index3i n = mesh.GetTriNeighbourTris(t);
+                        for (int k = 0; k < 3; ++k) {
+                            if (n[k] != DMesh3.InvalidID && part[n[k]] == 0) {
+                                part[n[k]] = parts.Count;
+                                todo.Push(n[k]);
+                            }
+                        }
+                    }
+                }
+            }
+
+            DMeshAABBTree3 tree_of(int p)
+            {
+                if (trees.TryGetValue(p, out DMeshAABBTree3 tree) == false)
+                    trees[p] = tree = new DMeshAABBTree3(new DSubmesh3(mesh, parts[p - 1]).SubMesh, true);
+                return tree;
+            }
+
+            // at a few corners of both
+            public bool Inside(Rim a, Rim b)
+            {
+                int pa = part[mesh.VtxTrianglesItr(a.Vertices[0]).First()], pb = part[mesh.VtxTrianglesItr(b.Vertices[0]).First()];
+                foreach (Rim rim in new[] { a, b }) {
+                    for (int i = 0; i < 4; ++i) {
+                        Vector3d p = rim.Points[i * rim.Points.Length / 4];
+                        double w = all.FastWindingNumber(p) - tree_of(pa).FastWindingNumber(p) - (pb != pa ? tree_of(pb).FastWindingNumber(p) : 0);
+                        // (well inside: beside a torn body the number is between)
+                        if (Math.Abs(w) < 0.75)
+                            return false;
+                    }
+                }
+                return true;
+            }
+        }
+
         static double gap_of(Rim a, Rim b)
         {
             return Math.Min(RimGapOfEdge * Math.Max(a.MedianEdge, b.MedianEdge), RimGapOfSize * Math.Min(a.Box.DiagonalLength, b.Box.DiagonalLength));
         }
 
-        // are the two rims the two sides of one narrow band (the side wall of a thin plate whose faces are missing)? A strip would double the band, and the plate is lost
-        bool band_between(Rim a, Rim b, double gap)
+        // does a narrow wall run from one rim to the other somewhere (the side wall of a thin plate whose faces are missing)? A strip would double that wall, and the plate is lost
+        bool wall_between(Rim a, Rim b, double gap)
         {
-            double area = 0, limit = 2 * gap * Math.Max(a.Length, b.Length);
+            var others = new HashSet<int>(b.Vertices);
             var todo = new Stack<int>();
             var seen = new HashSet<int>();
-            foreach (int t in Mesh.VtxTrianglesItr(a.Vertices[0])) {
-                if (seen.Add(t))
-                    todo.Push(t);
+            var narrow = new Dictionary<int, bool>();
+            bool Narrow(int v)
+            {
+                if (narrow.TryGetValue(v, out bool near) == false)
+                    narrow[v] = near = b.Near(Mesh.GetVertex(v), 2 * gap);
+                return near;
             }
-            var others = new HashSet<int>(b.Vertices);
-            bool reached = false;
+            foreach (int v in a.Vertices)
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    if (seen.Add(t))
+                        todo.Push(t);
             while (todo.Count > 0) {
                 int t = todo.Pop();
-                area += Mesh.GetTriArea(t);
-                if (area > limit)
-                    return false;
                 Index3i tv = Mesh.GetTriangle(t), n = Mesh.GetTriNeighbourTris(t);
+                if (Narrow(tv.a) == false || Narrow(tv.b) == false || Narrow(tv.c) == false)
+                    continue;
                 for (int k = 0; k < 3; ++k) {
-                    reached |= others.Contains(tv[k]);
+                    if (others.Contains(tv[k]))
+                        return true;
                     if (n[k] != DMesh3.InvalidID && seen.Add(n[k]))
                         todo.Push(n[k]);
                 }
             }
-            return reached;
+            return false;
         }
 
         // a strip from rim a to rim b. Each corner of b has its place along a, at the nearest point of a, and the strip takes the corners of both in the order of
@@ -210,19 +287,25 @@ namespace gs
                     }
                     other.edges = new TriangleBoxTree(boxes);
                 }
-                var hits = new List<int>();
                 foreach (Vector3d p in Points) {
-                    var query = new AxisAlignedBox3d(p);
-                    query.Expand(gap);
-                    hits.Clear();
-                    other.edges.Query(query, hits);
-                    bool near = false;
-                    for (int h = 0; h < hits.Count && near == false; ++h)
-                        near = segment_distance(p, other.Points[hits[h]], other.Points[(hits[h] + 1) % other.Points.Length]) <= gap;
-                    if (near == false)
+                    if (other.Near(p, gap) == false)
                         return false;
                 }
                 return true;
+            }
+
+            // (Along has built the tree)
+            public bool Near(Vector3d p, double gap)
+            {
+                var query = new AxisAlignedBox3d(p);
+                query.Expand(gap);
+                var hits = new List<int>();
+                edges.Query(query, hits);
+                foreach (int h in hits) {
+                    if (segment_distance(p, Points[h], Points[(h + 1) % Points.Length]) <= gap)
+                        return true;
+                }
+                return false;
             }
 
             // has each corner a corner of the other rim at its place, and the other none more
