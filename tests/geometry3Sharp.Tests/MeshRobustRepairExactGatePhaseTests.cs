@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Security.Cryptography;
 using g3;
 using gs;
 using Xunit;
@@ -41,7 +40,7 @@ namespace geometry3Sharp.Tests
             Assert.True(repair.PhaseMilliseconds.ContainsKey("exact.gate"));
             Assert.True(repair.PhaseMilliseconds["exact.gate"] >= 0);
             Assert.True(repair.PhaseMilliseconds.ContainsKey("exact.resolve"));
-            string firstHash = HashMesh(repair.Mesh);
+            byte[] firstHash = MeshFingerprint.Sha256(repair.Mesh);
 
             // Reuse on a fresh intersecting mesh clears stale PhaseMilliseconds and reproduces bit-identically
             repair.Mesh = MakeIntersectingBoxes();
@@ -50,7 +49,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh, true));
             Assert.True(repair.PhaseMilliseconds.ContainsKey("exact.gate"));
             Assert.True(repair.PhaseMilliseconds["exact.gate"] >= 0);
-            Assert.Equal(firstHash, HashMesh(repair.Mesh));
+            Assert.Equal(firstHash, MeshFingerprint.Sha256(repair.Mesh));
 
             // Reuse with gate disabled proves stale "exact.gate" key is cleared on Apply()
             repair.Mesh = MakeIntersectingBoxes();
@@ -58,7 +57,7 @@ namespace geometry3Sharp.Tests
             Assert.True(repair.Apply());
             Assert.True(repair.UsedExactResolve);
             Assert.False(repair.PhaseMilliseconds.ContainsKey("exact.gate"));
-            Assert.Equal(firstHash, HashMesh(repair.Mesh));
+            Assert.Equal(firstHash, MeshFingerprint.Sha256(repair.Mesh));
         }
 
         [Fact]
@@ -97,7 +96,7 @@ namespace geometry3Sharp.Tests
             Assert.True(withGate.PhaseMilliseconds.ContainsKey("exact.gate"));
             Assert.False(withoutGate.PhaseMilliseconds.ContainsKey("exact.gate"));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(withoutGate.Mesh, true));
-            Assert.Equal(HashMesh(withGate.Mesh), HashMesh(withoutGate.Mesh));
+            Assert.Equal(MeshFingerprint.Sha256(withGate.Mesh), MeshFingerprint.Sha256(withoutGate.Mesh));
         }
 
         [Fact]
@@ -109,7 +108,7 @@ namespace geometry3Sharp.Tests
                 AlphaWrapFallback = false,
             };
             Assert.True(idRepair.Apply());
-            string idHash = HashMesh(idRepair.Mesh);
+            byte[] idHash = MeshFingerprint.Sha256(idRepair.Mesh);
             int exactFrames = 0;
 
             foreach (Similarity sim in Similarity.All()) {
@@ -128,7 +127,7 @@ namespace geometry3Sharp.Tests
                     exactFrames++;
                     DMesh3 unmoved = new DMesh3(r.Mesh);
                     MeshTransforms.PerVertexTransform(unmoved, p => sim.Inverse(p));
-                    Assert.Equal(idHash, HashMesh(unmoved));
+                    Assert.Equal(idHash, MeshFingerprint.Sha256(unmoved));
                 }
             }
             Assert.True(exactFrames >= 3);
@@ -220,27 +219,6 @@ namespace geometry3Sharp.Tests
             }.Generate().MakeDMesh();
             MeshEditor.Append(a, b);
             return a;
-        }
-
-        static string HashMesh(DMesh3 mesh)
-        {
-            var compacted = new DMesh3(mesh, true);
-            using (var sha = SHA256.Create()) {
-                var bytes = new List<byte>(compacted.VertexCount * 24 + compacted.TriangleCount * 12);
-                foreach (int vid in compacted.VertexIndices()) {
-                    Vector3d v = compacted.GetVertex(vid);
-                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.x)));
-                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.y)));
-                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.z)));
-                }
-                foreach (int tid in compacted.TriangleIndices()) {
-                    Index3i t = compacted.GetTriangle(tid);
-                    bytes.AddRange(BitConverter.GetBytes(t.a));
-                    bytes.AddRange(BitConverter.GetBytes(t.b));
-                    bytes.AddRange(BitConverter.GetBytes(t.c));
-                }
-                return BitConverter.ToString(sha.ComputeHash(bytes.ToArray())).Replace("-", "");
-            }
         }
     }
 }
