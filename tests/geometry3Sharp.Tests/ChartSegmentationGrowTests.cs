@@ -168,5 +168,173 @@ namespace geometry3Sharp.Tests
             Assert.Equal(8, n);
             Assert.Equal(15919497963139559721UL, Hash(labels, n));
         }
+
+        static double BucketCostAtJ(int j)
+        {
+            long bits = ((long)j << 12) << 44;
+            return BitConverter.Int64BitsToDouble(bits);
+        }
+
+        [Fact]
+        public void GrowBuckets_TopLevelBitmask_EdgesAndSpecialValues()
+        {
+            // Cover j = 0, 63 (last bit of usedTop0), 64 (first bit of usedTop1), 127 (last bit of usedTop1)
+            // plus special values including NaN, -0.0, +0.0, Epsilon, MaxValue, +Infinity.
+            double[] vals = {
+                0.0, -0.0, double.NaN, double.PositiveInfinity, double.Epsilon, double.MaxValue,
+                BucketCostAtJ(0), BucketCostAtJ(1), BucketCostAtJ(63), BucketCostAtJ(64), BucketCostAtJ(127),
+                Math.BitIncrement(BucketCostAtJ(63)), Math.BitDecrement(BucketCostAtJ(64)),
+                1.0, 1.0 + 1e-15, 0.5
+            };
+            var buckets = new MeshChartSegmentation.GrowBuckets();
+            var heap = new MeshChartSegmentation.GrowHeap(16);
+
+            // Empty Peek / Pop
+            Assert.False(buckets.Peek(out _, out _, out _));
+            Assert.False(buckets.Pop(out _, out _, out _));
+
+            // Push all boundary & special values with ties, verify Peek matches Pop and matches GrowHeap
+            var rng = new Random(20261231);
+            for (int i = 0; i < 600; ++i) {
+                double c = vals[rng.Next(vals.Length)];
+                int t = rng.Next(7), k = rng.Next(5);
+                buckets.Push(c, t, k);
+                heap.Push(c, t, k);
+                if (i % 5 == 0) {
+                    Assert.True(buckets.Peek(out double pc, out int pt, out int pk));
+                    Assert.True(heap.Pop(out double hc, out int ht, out int hk));
+                    Assert.True(buckets.Pop(out double bc, out int bt, out int bk));
+                    Assert.Equal(Tuple.Create(hc, ht, hk), Tuple.Create(pc, pt, pk));
+                    Assert.Equal(Tuple.Create(hc, ht, hk), Tuple.Create(bc, bt, bk));
+                }
+            }
+            while (buckets.Peek(out double pc, out int pt, out int pk)) {
+                Assert.True(heap.Pop(out double hc, out int ht, out int hk));
+                Assert.True(buckets.Pop(out double bc, out int bt, out int bk));
+                Assert.Equal(Tuple.Create(hc, ht, hk), Tuple.Create(pc, pt, pk));
+                Assert.Equal(Tuple.Create(hc, ht, hk), Tuple.Create(bc, bt, bk));
+            }
+            Assert.False(heap.Pop(out _, out _, out _));
+            Assert.False(buckets.Pop(out _, out _, out _));
+
+            // Test Clear() across both usedTop0 and usedTop1, then reuse
+            buckets.Push(BucketCostAtJ(63), 1, 2);
+            buckets.Push(BucketCostAtJ(64), 3, 4);
+            buckets.Push(BucketCostAtJ(127), 5, 6);
+            buckets.Push(double.NaN, 0, 0);
+            buckets.Push(double.PositiveInfinity, 9, 9);
+            buckets.Clear();
+            Assert.False(buckets.Peek(out _, out _, out _));
+            Assert.False(buckets.Pop(out _, out _, out _));
+
+            buckets.Push(BucketCostAtJ(64), 2, 1);
+            buckets.Push(BucketCostAtJ(127), 4, 3);
+            Assert.True(buckets.Peek(out double c1, out int t1, out int k1));
+            Assert.Equal(Tuple.Create(BucketCostAtJ(64), 2, 1), Tuple.Create(c1, t1, k1));
+            Assert.True(buckets.Pop(out double c2, out int t2, out int k2));
+            Assert.Equal(Tuple.Create(BucketCostAtJ(64), 2, 1), Tuple.Create(c2, t2, k2));
+            Assert.True(buckets.Pop(out double c3, out int t3, out int k3));
+            Assert.Equal(Tuple.Create(BucketCostAtJ(127), 4, 3), Tuple.Create(c3, t3, k3));
+            Assert.False(buckets.Pop(out _, out _, out _));
+        }
+
+        static DMesh3 BumpySphere(int sub, double bumpAmp)
+        {
+            DMesh3 m = UVAtlasTests.Sphere(sub);
+            for (int vid = 0; vid < m.MaxVertexID; ++vid) {
+                if (!m.IsVertex(vid)) continue;
+                Vector3d p = m.GetVertex(vid);
+                double s = 1.0 + bumpAmp * PortableMath.Sin(5 * p.x) * PortableMath.Cos(5 * p.y) * PortableMath.Sin(5 * p.z);
+                m.SetVertex(vid, p * s);
+            }
+            return m;
+        }
+
+        static DMesh3 FlatGrid(int nx, int ny)
+        {
+            var mesh = new DMesh3();
+            for (int j = 0; j <= ny; ++j)
+                for (int i = 0; i <= nx; ++i)
+                    mesh.AppendVertex(new Vector3d(i, j, 0));
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    int a = j * (nx + 1) + i;
+                    mesh.AppendTriangle(a, a + 1, a + nx + 2);
+                    mesh.AppendTriangle(a, a + nx + 2, a + nx + 1);
+                }
+            return mesh;
+        }
+
+        static DMesh3 ScaleMesh(DMesh3 src, double s)
+        {
+            var m = new DMesh3(src);
+            for (int vid = 0; vid < m.MaxVertexID; ++vid)
+                if (m.IsVertex(vid))
+                    m.SetVertex(vid, m.GetVertex(vid) * s);
+            return m;
+        }
+
+        static int AssertIncrementalMatchesFull(DMesh3 mesh, double maxAngleDeg, int maxCharts, double compactness, int minCharts, int localFrom)
+        {
+            var tris = new List<int>(mesh.TriangleIndices());
+            Assert.True(tris.Count >= MeshChartSegmentation.BucketQueueFrom);
+            bool saved = MeshChartSegmentation.UseIncrementalFull;
+            try {
+                MeshChartSegmentation.UseIncrementalFull = false;
+                int kFull = MeshChartSegmentation.Segment(mesh, tris, maxAngleDeg, maxCharts, compactness, 4, minCharts, out int[] lFull, out double aFull, localFrom);
+
+                MeshChartSegmentation.IncrementalGrowHits = 0;
+                MeshChartSegmentation.UseIncrementalFull = true;
+                int kInc = MeshChartSegmentation.Segment(mesh, tris, maxAngleDeg, maxCharts, compactness, 4, minCharts, out int[] lInc, out double aInc, localFrom);
+                int hits = MeshChartSegmentation.IncrementalGrowHits;
+
+                Assert.Equal(kFull, kInc);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(aFull), BitConverter.DoubleToInt64Bits(aInc));
+                Assert.Equal(lFull, lInc);
+                return hits;
+            } finally {
+                MeshChartSegmentation.UseIncrementalFull = saved;
+            }
+        }
+
+        [Fact]
+        public void IncrementalFullGrowth_BitIdenticalToFullGrow()
+        {
+            DMesh3 torus = PortableTorus(2, 0.7, 128, 80); // 20,480 tris
+            int torusHits = AssertIncrementalMatchesFull(torus, 10, 48, 0.1, 1, int.MaxValue);
+            Assert.True(torusHits > 0, $"expected incremental grow hits on torus, got {torusHits}");
+            AssertIncrementalMatchesFull(torus, 10, 48, 0.1, 1, MeshChartSegmentation.LocalFrom);
+
+            // Bumpy sphere with >50k tris (exercises both global-only and LocalGrowth + Incremental mix)
+            DMesh3 bumpy = BumpySphere(65, 0.18); // ~50k tris? ensure >= 50000
+            if (bumpy.TriangleCount < MeshChartSegmentation.LocalFrom)
+                bumpy = BumpySphere(80, 0.18);
+            Assert.True(bumpy.TriangleCount >= MeshChartSegmentation.LocalFrom);
+            int bumpyHits = AssertIncrementalMatchesFull(bumpy, 20, 64, 0.1, 1, int.MaxValue);
+            Assert.True(bumpyHits >= 20, $"expected >= 20 incremental grow hits on bumpy sphere, got {bumpyHits}");
+            AssertIncrementalMatchesFull(bumpy, 20, 64, 0.1, 1, MeshChartSegmentation.LocalFrom);
+
+            // Flat grid >= 20,000 tris with Compactness = 0 (massive exact cost ties)
+            DMesh3 flat = FlatGrid(101, 101); // 20,402 tris
+            int flatHits = AssertIncrementalMatchesFull(flat, 50, 12, 0.0, 12, int.MaxValue);
+            Assert.True(flatHits > 0, $"expected incremental grow hits on flat grid, got {flatHits}");
+
+            // Power-of-two scale invariance and reuse check
+            var tris = new List<int>(torus.TriangleIndices());
+            int k1 = MeshChartSegmentation.Segment(torus, tris, 10, 48, 0.1, 4, 1, out int[] l1, out double a1, int.MaxValue);
+            int k2 = MeshChartSegmentation.Segment(torus, tris, 10, 48, 0.1, 4, 1, out int[] l2, out double a2, int.MaxValue);
+            Assert.Equal(k1, k2);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(a1), BitConverter.DoubleToInt64Bits(a2));
+            Assert.Equal(l1, l2);
+
+            DMesh3 torusScaled = ScaleMesh(torus, 8.0);
+            int ks = MeshChartSegmentation.Segment(torusScaled, tris, 10, 48, 0.1, 4, 1, out int[] ls, out double asd, int.MaxValue);
+            Assert.Equal(k1, ks);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(a1), BitConverter.DoubleToInt64Bits(asd));
+            Assert.Equal(l1, ls);
+
+            // Verify pinned hash still matches original binary heap / SortedSet output
+            Assert.Equal(12583241830944746744UL, SegmentHash(torus, 10, 48));
+        }
     }
 }
