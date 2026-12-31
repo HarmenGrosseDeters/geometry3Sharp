@@ -12,10 +12,10 @@ speed claims.
 
 | # | Idea | Use beyond the siege | In the library today | Small trial that decides | Starts when |
 |---|---|---|---|---|---|
-| 1 | [Mesh fingerprint](#1-mesh-fingerprint) | own tests and benchmarks (108 private copies), stored models, network play | internal and private helpers only | done in part, see below; the rest is ten test files moved to it | a lane is free, after the two siege tasks |
+| 1 | [Mesh fingerprint](#1-mesh-fingerprint) | own tests and benchmarks (108 private copies), stored models, network play | no stable mesh hash (`HashBuilder` is 32-bit, built on `double.GetHashCode`) | done in part, see below; the rest is ten test files moved to it | a lane is free, after the two tasks now planned for the siege |
 | 2 | [Standing check](#2-standing-check) | print orientation (`PrintSplit`), Cleavestone, siege | `MeshSlicer`, `MeshMeasurements.MassProperties`, `ConvexHull2` | the same rule on 10 `PrintSplit` parts, judged by pictures | the siege has its version of the rule and it holds |
-| 3 | [Z-up option for Godot](#3-z-up-option-for-godot) | every Godot front end with Z-up data, terrain tiles | winding flip only | none needed | a lane is free, after the two siege tasks |
-| 4 | [Normals at sharp edges](#4-normals-at-sharp-edges) | CAD models in any viewer, glTF export | `MeshTangents.BuildRenderReadyLayout` splits at given corner normals; nothing finds the sharp edges | pictures of 5 CAD models with and without | the pictures show a gain a user would see |
+| 3 | [Z-up option for Godot](#3-z-up-option-for-godot) | every Godot front end with Z-up data, terrain tiles | winding flip only | none needed | a lane is free, after the two tasks now planned for the siege |
+| 4 | [Normals at sharp edges](#4-normals-at-sharp-edges) | CAD models in any viewer, glTF export | `MeshTangents.BuildRenderReadyLayout` splits at given corner normals; `MeshTopology` finds crease edges, but nothing builds normals from them | pictures of 5 CAD models with and without | the pictures show a gain a user would see |
 | 5 | [Path costs and unit width](#5-path-costs-and-unit-width) | villa and village levels, lignite routes | `NavMeshPath2d` has neither | one villa level with doors of two widths; is growing the walls first enough? | growing the walls is not enough |
 | 6 | [Contact point and direction](#6-contact-point-and-direction) | lignite excavator, any moving part | `MeshSweepCollision` gives time and feature pair | lignite excavator against terrain | the caller cannot get both in a few lines; else an example |
 | 7 | [All neighbours within a radius](#7-all-neighbours-within-a-radius) | point clouds, crowds | `PointHashGrid2d` / `3d` return the nearest only | find two places in the library that get shorter | two places are found |
@@ -123,8 +123,8 @@ Edits are accepted in a fixed order, so a parallel run equals a serial one.
 
 - **Why it waits.** In the siege, cuts run one at a time, so a cut only goes stale when a block is placed. Lignite has the same idea
   in its own `PrepareCut` / `CommitPreparedCut`; it is the user that decides.
-- **Correction to the note (#4765).** Its "911 ms per hit" is only the first hit after start (0.7 to 1.2 s in the check). Later hits
-  took 78 ms and 115 ms (median, two levels), at most 242 ms. A warm-up call at load time cures the first one.
+- **Correction to the note (#4765).** Its "911 ms per hit" is only the first hit after start (0.5 to 1.2 s in the check). Later hits
+  took 78 ms and 115 ms (median, two levels), at most 242 ms. A warm-up call at load time should cure most of the first one (not measured).
 
 ## 9. Both halves of a cut at once
 
@@ -145,6 +145,9 @@ most 1e-14 larger), but that test is strict and returns false for practically al
 
 - **Curved shot paths:** short straight steps with the existing ray search are enough.
 - **Noise, rock generator, cloth cutting:** no second user, and noise is not geometry.
+- **Walkable polygons per slope class (#4772), region queries and off-mesh links (#4768), group ids in a Godot custom channel
+  (#4770):** no user named beyond one game. A game can drop steep triangles before meshing, search over `ConstrainedMesh2.Neighbours`,
+  and export one surface per face group (`SplitByFaceGroups`).
 
 ## Reading list
 
