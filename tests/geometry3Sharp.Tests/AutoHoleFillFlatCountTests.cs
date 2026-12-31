@@ -55,6 +55,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(5, m.TriangleCount);
         }
 
+        // flat is judged by the triangle's own shape, degenerate by NotCleanReason by its area in the model: a very narrow slit of a
+        // clean mesh is filled, counted, and passes NotCleanReason
+        [Fact]
+        public void NarrowSlitOfACleanMeshIsCountedAndPasses()
+        {
+            DMesh3 m = Crack(false);
+            m.SetVertex(4, new Vector3d(1, 1e-8, 0));
+            var fill = new AutoHoleFill(m, CrackLoop(m));
+            Assert.True(fill.Apply(), fill.FailureReason);
+            Assert.Equal(1, fill.FlatTriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            var repair = new MeshRobustRepair(m);
+            Assert.True(repair.Apply());
+            Assert.Equal(6, m.TriangleCount);
+        }
+
         // what the docs advise where flat triangles must not remain
         [Fact]
         public void RobustRepairRemovesTheNamedTriangle()

@@ -47,9 +47,11 @@ namespace gs
 
         /// <summary>
         /// Triangles of <see cref="FillTriangles"/> that are flat, as <see cref="SmoothedHoleFill.FlatTriangleCount"/>: the altitude is less than a
-        /// millionth of the longest edge. 0 after a false Apply(). Usually 0; a mesh that has degenerate triangles already can get a slit closed by
-        /// flat ones (on a mesh without them such a fill is refused). The hole is closed then, but the mesh is not clean: run
-        /// <see cref="MeshRobustRepair"/> on it where flat triangles must not remain
+        /// millionth of the longest edge. 0 after a false Apply(), usually 0 after a true one. A very narrow slit can be closed by such a
+        /// needle on a clean mesh too: flat is judged by the triangle's own shape, <see cref="MeshRobustRepair.NotCleanReason"/> by its area
+        /// in the model, so the result can pass that check (and <see cref="MeshRobustRepair"/> keeps the needle). A mesh that has degenerate
+        /// triangles already can get a slit closed by zero-area ones (on a mesh without them such a fill is refused): where NotCleanReason
+        /// reports degenerate triangles, run <see cref="MeshRobustRepair"/>
         /// </summary>
         public int FlatTriangleCount { get; private set; }
 

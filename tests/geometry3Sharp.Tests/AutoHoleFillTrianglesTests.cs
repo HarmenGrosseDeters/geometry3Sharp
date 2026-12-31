@@ -32,6 +32,7 @@ namespace geometry3Sharp.Tests
             Assert.NotEmpty(fill.FillTriangles);
             var added = m.TriangleIndices().Where(t => before.Contains(m.GetTriangle(t)) == false).OrderBy(t => t);
             Assert.Equal(added, fill.FillTriangles.OrderBy(t => t));
+            Assert.Equal(0, fill.FlatTriangleCount);
         }
     }
 }
