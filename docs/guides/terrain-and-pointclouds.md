@@ -131,6 +131,21 @@ TerrainTile finest = pyramid.GetTile(0, 0, 0);
 
 ---
 
+## Balanced Building Pads (`TerrainBuildingPad`)
+
+- **Experimental:** needs `#pragma warning disable G3EXP008` (see the README).
+- **Namespace & classes:** `gs.TerrainBuildingPad`, `gs.TerrainBuildingPadStatus`
+- **Example:** [TerrainBuildingPadExample.cs](../examples/TerrainBuildingPadExample.cs)
+- **Inputs:** `Grid` (`HeightGrid`, never mutated), `Polygon` (simple non-self-intersecting `Polygon2d`, >= 3 finite vertices, non-zero area), `CutSlope` / `FillSlope` (`SlopeSpec`, defaults `1:1` and `1:1.5`), optional `FixedElevation`, `SwellFactor` (bank cut to placed fill multiplier, default `1.0`), `ElevationTolerance` (default `1e-6`), and `CancelF`.
+- **Guarantees & limits:**
+  - Every corner of every `HeightGrid` triangle overlapped by the polygon (plus edge endpoints where the outline crosses or touches a grid edge) is fixed at the pad elevation, so the surface is identically level over the entire polygon—including sub-cell pads and thin strips between rows.
+  - Cut and fill propagate from the flattened pad footprint using the exact 2D Euclidean distance transform (Felzenszwalb and Huttenlocher 2012) and 8-connected BFS. Single pure-cut or pure-fill grid triangles along a diagonal can be up to `sqrt(2)` (~`1.41`) times as steep as `CutSlope` or `FillSlope`; mixed cut-to-fill transition triangles can reach up to `sqrt(s^2 + (sCut + sFill)^2)` (~`2.24` times `max(CutSlope, FillSlope)`). Disconnected valleys/hills behind ridges remain untouched.
+  - Balance may not exist: `FillVolume(h) - CutVolume(h) * SwellFactor` is monotonically non-decreasing in `h`, so there is at most one balanced elevation, but it can jump discontinuously across zero when a slope spills into terrain steeper than itself. `Compute()` returns `NoBalancedElevation` (with both bracket sides in `JumpLow*` and `JumpHigh*`) only when the jump exceeds the continuous derivative bound and both sides exceed their own leftover tolerance `max(continuousBound, 1e-3 * max(sideCut * SwellFactor, sideFill))`.
+  - Never silently clips: returns `PadOutOfBounds`, `PadHitsNoData`, `SlopeRunsOffMap`, or `SlopeHitsNoData` if the pad or graded slope leaves valid data, clearing `PadElevation`, volumes, and change-window outputs on every non-`Ok` status.
+  - Integrates exact cut and fill volumes on `HeightGrid`'s fixed `(i, j)-(i+1, j+1)` diagonal triangulation, matching `TerrainVolumeDifference`. `ApplyTo(HeightGrid)` and `BuildModifiedGrid(source)` write only the changed nodes, leaving unrelated edits inside `ChangedWindow` untouched. `CancelF` is polled during validation, scanline pad collection, slope solving, and bisection.
+
+---
+
 ## Certified Slope Design (`TerrainSlopeDesign`)
 
 - **Namespace & classes:** `gs.TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec`, `SlopePiece`, `SlopeRamp`, `CatchLine`, `TargetHeightLine`
