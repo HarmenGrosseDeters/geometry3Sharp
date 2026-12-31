@@ -300,20 +300,61 @@ namespace g3
                     return;
             }
 
-            int[] winding = new int[nm];
+            classify_decisions(output, stack, representative, piecePatch, patchWinding, openWinding, sheetFront, sheetBack, nm, keep, flip);
+            steps.LapMicroseconds("classification.decisions");
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void dec_add(int[] winding, bool[] isTouched, List<int> touched, int m, int d)
+        {
+            if (isTouched[m] == false) {
+                isTouched[m] = true;
+                touched.Add(m);
+            }
+            winding[m] += d;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        bool dec_inside_with(int[] winding, bool[] isTouched, List<int> touched, int m, int value)
+        {
+            dec_add(winding, isTouched, touched, m, 0);
+            int saved = winding[m];
+            winding[m] = value;
+            bool result = inside(winding, touched);
+            winding[m] = saved;
+            return result;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        bool dec_inside_turned(int[] winding, List<int> touched, List<int> negative, int[] given)
+        {
+            foreach (int m in negative) {
+                given[m] = winding[m];
+                winding[m] = Math.Abs(winding[m]);
+            }
+            bool result = inside(winding, touched);
+            foreach (int m in negative)
+                winding[m] = given[m];
+            return result;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void dec_note_alone(int[] winding, bool[] isTouched, List<int> touched, List<int> negative, bool[] alone, bool givenResult)
+        {
+            foreach (int m in negative)
+                alone[m] = alone[m] || (winding[m] < 0 && dec_inside_with(winding, isTouched, touched, m, -winding[m]) != givenResult);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void classify_decisions(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative,
+            int[] piecePatch, int[][] patchWinding, int[][] openWinding, sbyte[][] sheetFront, sbyte[][] sheetBack,
+            int nm, bool[] keep, bool[] flip)
+        {
+            int n = output.Count;
             // (the closed inputs whose winding number leaves {0, 1} on a side of a piece, read from the numbers the classification has anyway)
             bool[] outsideZeroOne = new bool[nm];
             // (RetainClassification: only the pieces with a coplanar stack, for the contact regions of BooleanVolumeGradient)
             int[][] front = (RecordCertificate || RetainClassification) ? new int[n][] : null;
-            bool[] isTouched = new bool[nm];
-            var touched = new List<int>();
-            Action<int, int> add = (m, d) => {
-                if (isTouched[m] == false) {
-                    isTouched[m] = true;
-                    touched.Add(m);
-                }
-                winding[m] += d;
-            };
             // OpenInputsWithoutEffect: the open inputs (not sheets), whether the result depends on each at one of its own pieces
             // (matters), and whether any decision changes when its winding number is taken as 0 (effect). The built-in
             // operations only read whether a winding number is positive, so a piece is evaluated again only where the
@@ -323,137 +364,244 @@ namespace g3
                 for (int m = 0; m < nm; ++m)
                     if (ExactWinding[m] == false && (sheetRole == null || sheetRole[m] == false))
                         openInputs.Add(m);
-            bool[] matters = new bool[nm], effect = new bool[nm], mine = new bool[nm], zeroFront = new bool[nm];
-            // the operation with the winding number of m replaced by value
-            Func<int, int, bool> insideWith = (m, value) => {
-                add(m, 0);
-                int saved = winding[m];
-                winding[m] = value;
-                bool result = inside(winding, touched);
-                winding[m] = saved;
-                return result;
-            };
+            bool[] matters = new bool[nm], effect = new bool[nm], alone = new bool[nm];
             // (RefuseInsideOutInputs: the closed inputs with a negative winding number on a side of the piece, and the operation with the absolute values of those)
             bool askInsideOut = RefuseInsideOutInputs && WindingPredicate is null && TriangleWeights == null;
             insideOutEffect = null;
-            var negative = new List<int>();
-            int[] given = new int[nm], changeFront = new int[nm], changeBack = new int[nm];
-            Func<bool> insideTurned = () => {
-                foreach (int m in negative) {
-                    given[m] = winding[m];
-                    winding[m] = Math.Abs(winding[m]);
-                }
-                bool result = inside(winding, touched);
-                foreach (int m in negative)
-                    winding[m] = given[m];
-                return result;
-            };
-            // (the inputs whose number changes the operation without those of the others)
-            var alone = new bool[nm];
-            Action<bool> noteAlone = given_ => {
-                foreach (int m in negative)
-                    alone[m] = alone[m] || (winding[m] < 0 && insideWith(m, -winding[m]) != given_);
-            };
-            for (int i = 0; i < n; ++i) {
-                if (representative[i] == false)
-                    continue;
-                var ot = output[i];
-                int[] w = patchWinding[piecePatch[i]];
-                for (int k = 0; k < w.Length; k += 2)
-                    add(w[k], w[k + 1]);
-                if (openWinding != null) {
-                    w = openWinding[i];
+
+            int blocks = (WindingPredicate is null) ? ExactMeshEdgeGroups.Blocks(n) : 1;
+            int per = ExactMeshEdgeGroups.Per(n, blocks);
+            var blkOutside = new bool[blocks][];
+            var blkMatters = new bool[blocks][];
+            var blkEffect = new bool[blocks][];
+            var blkAlone = new bool[blocks][];
+            var blkInsideOut = (blocks > 1 && askInsideOut) ? new List<int>[blocks] : null;
+            bool recordFront = front != null;
+            bool hasOpenInputs = openInputs.Count > 0;
+            bool parallel = blocks > 1;
+
+            ExactMeshEdgeGroups.ForBlocks(blocks, [MethodImpl(JitHints.Optimize)] (int b) => {
+                int lo = b * per, hi = Math.Min(n, lo + per);
+                int[] winding = new int[nm];
+                bool[] isTouched = new bool[nm];
+                var touched = new List<int>();
+                bool[] bOutside = parallel ? new bool[nm] : outsideZeroOne;
+                bool[] bMatters = parallel ? new bool[nm] : matters;
+                bool[] bEffect = parallel ? new bool[nm] : effect;
+                bool[] bAlone = parallel ? new bool[nm] : alone;
+                bool[] mine = hasOpenInputs ? new bool[nm] : null;
+                bool[] zeroFront = hasOpenInputs ? new bool[nm] : null;
+                var negative = askInsideOut ? new List<int>() : null;
+                int[] given = askInsideOut ? new int[nm] : null;
+                int[] changeFront = (!parallel && askInsideOut) ? new int[nm] : null;
+                int[] changeBack = (!parallel && askInsideOut) ? new int[nm] : null;
+                List<int> bInsideOut = null;
+
+                for (int i = lo; i < hi; ++i) {
+                    if (representative[i] == false)
+                        continue;
+                    var ot = output[i];
+                    int[] w = patchWinding[piecePatch[i]];
                     for (int k = 0; k < w.Length; k += 2)
-                        add(w[k], w[k + 1]);
-                }
-                if (sheetFront != null)
-                    for (int m = 0; m < nm; ++m)
-                        if (sheetFront[m] != null && sheetFront[m][i] != 0)
-                            add(m, sheetFront[m][i]);
-                if (front != null && (RecordCertificate || stack[i] != null))
-                    front[i] = (int[])winding.Clone();
-                foreach (int m in touched)
-                    if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1)) {
-                        outsideZeroOne[m] = true;
-                        if (askInsideOut && winding[m] < 0 && negative.Contains(m) == false)
-                            negative.Add(m);
+                        dec_add(winding, isTouched, touched, w[k], w[k + 1]);
+                    if (openWinding != null) {
+                        w = openWinding[i];
+                        for (int k = 0; k < w.Length; k += 2)
+                            dec_add(winding, isTouched, touched, w[k], w[k + 1]);
                     }
-                bool inFront = inside(winding, touched);
-                int negativeInFront = negative.Count;
-                bool frontTurned = negativeInFront > 0 ? insideTurned() : inFront;
-                if (frontTurned != inFront)
-                    noteAlone(inFront);
-                foreach (int m in openInputs) {
-                    mine[m] = ot.Mesh == m;
-                    if (stack[i] != null)
-                        foreach (int ti in stack[i])
-                            mine[m] |= arr.Triangles[ti].Mesh == m;
-                    zeroFront[m] = winding[m] > 0 ? insideWith(m, 0) : inFront;
-                    if (mine[m] && matters[m] == false)
-                        matters[m] = insideWith(m, 0) != insideWith(m, 1);
-                }
-                // back side: crossing the stack from the back to the front changes the winding number of a
-                // mesh by -1 for each of its triangles oriented like the piece, +1 for opposite ones
-                // (a sheet's entry is the label of the cell on each side, not a count of crossings)
-                if (stack[i] == null) {
-                    if (sheetRole == null || sheetRole[ot.Mesh] == false)
-                        add(ot.Mesh, arr.WeightOf(ot.Source));
-                } else {
-                    var src = arr.Triangles[ot.Source];
-                    foreach (int ti in stack[i]) {
-                        var U = arr.Triangles[ti];
-                        if (sheetRole != null && sheetRole[U.Mesh])
-                            continue;
-                        if (RegionClipping && region_listed_before(stack[i], ti))
-                            continue;
-                        int dot = ExactLimbSigns.Dot(src.NX, src.NY, src.NZ, U.NX, U.NY, U.NZ);
-                        add(U.Mesh, (dot > 0) ? arr.WeightOf(ti) : -arr.WeightOf(ti));
-                    }
-                }
-                if (sheetFront != null)
-                    for (int m = 0; m < nm; ++m)
-                        if (sheetFront[m] != null && sheetFront[m][i] != sheetBack[m][i])
-                            add(m, sheetBack[m][i] - sheetFront[m][i]);
-                foreach (int m in touched)
-                    if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1)) {
-                        outsideZeroOne[m] = true;
-                        if (askInsideOut && winding[m] < 0 && negative.Contains(m) == false)
-                            negative.Add(m);
-                    }
-                bool inBack = inside(winding, touched);
-                keep[i] = inFront != inBack;
-                flip[i] = inFront;
-                if (negative.Count > 0) {
-                    bool backTurned = insideTurned();
-                    if (backTurned != inBack)
-                        noteAlone(inBack);
-                    if (frontTurned != inFront || backTurned != inBack) {
-                        // (per input and side: what changes there where the number of that input is negative)
-                        int changedFront = (frontTurned ? 1 : 0) - (inFront ? 1 : 0), changedBack = (backTurned ? 1 : 0) - (inBack ? 1 : 0);
-                        for (int k = 0; k < negative.Count; ++k) {
-                            changeFront[negative[k]] = k < negativeInFront ? changedFront : 0;
-                            changeBack[negative[k]] = winding[negative[k]] < 0 ? changedBack : 0;
+                    if (sheetFront != null)
+                        for (int m = 0; m < nm; ++m)
+                            if (sheetFront[m] != null && sheetFront[m][i] != 0)
+                                dec_add(winding, isTouched, touched, m, sheetFront[m][i]);
+                    if (recordFront && (RecordCertificate || stack[i] != null))
+                        front[i] = (int[])winding.Clone();
+                    foreach (int m in touched)
+                        if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1)) {
+                            bOutside[m] = true;
+                            if (askInsideOut && winding[m] < 0 && negative.Contains(m) == false)
+                                negative.Add(m);
                         }
-                        add_inside_out_effect(ot, stack[i], changeFront, changeBack, negative, alone);
+                    bool inFront = inside(winding, touched);
+                    int negativeInFront = askInsideOut ? negative.Count : 0;
+                    bool frontTurned = negativeInFront > 0 ? dec_inside_turned(winding, touched, negative, given) : inFront;
+                    if (frontTurned != inFront)
+                        dec_note_alone(winding, isTouched, touched, negative, bAlone, inFront);
+                    if (hasOpenInputs) {
+                        foreach (int m in openInputs) {
+                            mine[m] = ot.Mesh == m;
+                            if (stack[i] != null)
+                                foreach (int ti in stack[i])
+                                    mine[m] |= arr.Triangles[ti].Mesh == m;
+                            zeroFront[m] = winding[m] > 0 ? dec_inside_with(winding, isTouched, touched, m, 0) : inFront;
+                            if (mine[m] && bMatters[m] == false)
+                                bMatters[m] = dec_inside_with(winding, isTouched, touched, m, 0) != dec_inside_with(winding, isTouched, touched, m, 1);
+                        }
                     }
-                    negative.Clear();
+                    // back side: crossing the stack from the back to the front changes the winding number of a
+                    // mesh by -1 for each of its triangles oriented like the piece, +1 for opposite ones
+                    // (a sheet's entry is the label of the cell on each side, not a count of crossings)
+                    if (stack[i] == null) {
+                        if (sheetRole == null || sheetRole[ot.Mesh] == false)
+                            dec_add(winding, isTouched, touched, ot.Mesh, arr.WeightOf(ot.Source));
+                    } else {
+                        foreach (int ti in stack[i]) {
+                            var U = arr.Triangles[ti];
+                            if (sheetRole != null && sheetRole[U.Mesh])
+                                continue;
+                            if (RegionClipping && region_listed_before(stack[i], ti))
+                                continue;
+                            int dot = same_plane_normal_dot_sign(ot.Source, ti);
+                            dec_add(winding, isTouched, touched, U.Mesh, (dot > 0) ? arr.WeightOf(ti) : -arr.WeightOf(ti));
+                        }
+                    }
+                    if (sheetFront != null)
+                        for (int m = 0; m < nm; ++m)
+                            if (sheetFront[m] != null && sheetFront[m][i] != sheetBack[m][i])
+                                dec_add(winding, isTouched, touched, m, sheetBack[m][i] - sheetFront[m][i]);
+                    foreach (int m in touched)
+                        if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1)) {
+                            bOutside[m] = true;
+                            if (askInsideOut && winding[m] < 0 && negative.Contains(m) == false)
+                                negative.Add(m);
+                        }
+                    bool inBack = inside(winding, touched);
+                    keep[i] = inFront != inBack;
+                    flip[i] = inFront;
+                    if (askInsideOut && negative.Count > 0) {
+                        bool backTurned = dec_inside_turned(winding, touched, negative, given);
+                        if (backTurned != inBack)
+                            dec_note_alone(winding, isTouched, touched, negative, bAlone, inBack);
+                        if (frontTurned != inFront || backTurned != inBack) {
+                            if (parallel) {
+                                (bInsideOut ?? (bInsideOut = new List<int>())).Add(i);
+                            } else {
+                                // (per input and side: what changes there where the number of that input is negative)
+                                int changedFront = (frontTurned ? 1 : 0) - (inFront ? 1 : 0), changedBack = (backTurned ? 1 : 0) - (inBack ? 1 : 0);
+                                for (int k = 0; k < negative.Count; ++k) {
+                                    changeFront[negative[k]] = k < negativeInFront ? changedFront : 0;
+                                    changeBack[negative[k]] = winding[negative[k]] < 0 ? changedBack : 0;
+                                }
+                                add_inside_out_effect(ot, stack[i], changeFront, changeBack, negative, bAlone);
+                            }
+                        }
+                        negative.Clear();
+                    }
+                    if (hasOpenInputs) {
+                        foreach (int m in openInputs) {
+                            bool zeroBack = winding[m] > 0 ? dec_inside_with(winding, isTouched, touched, m, 0) : inBack;
+                            if (mine[m] && bMatters[m] == false)
+                                bMatters[m] = dec_inside_with(winding, isTouched, touched, m, 0) != dec_inside_with(winding, isTouched, touched, m, 1);
+                            // (with the input enclosing nothing the piece is kept where the two sides differ. Its facing cannot be the only
+                            // change: each built-in operation is monotone in every winding number, so if the piece is kept both ways,
+                            // taking m as 0 moves the two sides the same way and they cannot swap)
+                            if ((zeroFront[m] != zeroBack) != keep[i])
+                                bEffect[m] = true;
+                        }
+                    }
+                    foreach (int m in touched) {
+                        winding[m] = 0;
+                        isTouched[m] = false;
+                    }
+                    touched.Clear();
                 }
-                foreach (int m in openInputs) {
-                    bool zeroBack = winding[m] > 0 ? insideWith(m, 0) : inBack;
-                    if (mine[m] && matters[m] == false)
-                        matters[m] = insideWith(m, 0) != insideWith(m, 1);
-                    // (with the input enclosing nothing the piece is kept where the two sides differ. Its facing cannot be the only
-                    // change: each built-in operation is monotone in every winding number, so if the piece is kept both ways,
-                    // taking m as 0 moves the two sides the same way and they cannot swap)
-                    if ((zeroFront[m] != zeroBack) != keep[i])
-                        effect[m] = true;
+
+                if (parallel) {
+                    blkOutside[b] = bOutside;
+                    blkMatters[b] = bMatters;
+                    blkEffect[b] = bEffect;
+                    blkAlone[b] = bAlone;
+                    if (blkInsideOut != null)
+                        blkInsideOut[b] = bInsideOut;
                 }
-                foreach (int m in touched) {
-                    winding[m] = 0;
-                    isTouched[m] = false;
+            });
+
+            if (parallel) {
+                for (int b = 0; b < blocks; ++b) {
+                    bool[] bo = blkOutside[b], bm = blkMatters[b], be = blkEffect[b], ba = blkAlone[b];
+                    for (int m = 0; m < nm; ++m) {
+                        if (bo[m]) outsideZeroOne[m] = true;
+                        if (bm[m]) matters[m] = true;
+                        if (be[m]) effect[m] = true;
+                        if (ba[m]) alone[m] = true;
+                    }
                 }
-                touched.Clear();
+                if (blkInsideOut != null) {
+                    bool anyIo = false;
+                    for (int b = 0; b < blocks; ++b)
+                        if (blkInsideOut[b] != null) { anyIo = true; break; }
+                    if (anyIo) {
+                        // Replay affected pieces strictly in ascending piece index order so insideOutEffect is bit-identical to serial.
+                        int[] winding = new int[nm];
+                        bool[] isTouched = new bool[nm];
+                        var touched = new List<int>();
+                        var negative = new List<int>();
+                        int[] given = new int[nm], changeFront = new int[nm], changeBack = new int[nm];
+                        for (int b = 0; b < blocks; ++b) {
+                            List<int> list = blkInsideOut[b];
+                            if (list == null)
+                                continue;
+                            for (int li = 0; li < list.Count; ++li) {
+                                int i = list[li];
+                                var ot = output[i];
+                                int[] w = patchWinding[piecePatch[i]];
+                                for (int k = 0; k < w.Length; k += 2)
+                                    dec_add(winding, isTouched, touched, w[k], w[k + 1]);
+                                if (openWinding != null) {
+                                    w = openWinding[i];
+                                    for (int k = 0; k < w.Length; k += 2)
+                                        dec_add(winding, isTouched, touched, w[k], w[k + 1]);
+                                }
+                                if (sheetFront != null)
+                                    for (int m = 0; m < nm; ++m)
+                                        if (sheetFront[m] != null && sheetFront[m][i] != 0)
+                                            dec_add(winding, isTouched, touched, m, sheetFront[m][i]);
+                                foreach (int m in touched)
+                                    if (ExactWinding[m] && winding[m] < 0 && negative.Contains(m) == false)
+                                        negative.Add(m);
+                                bool inFront = inside(winding, touched);
+                                int negativeInFront = negative.Count;
+                                bool frontTurned = negativeInFront > 0 ? dec_inside_turned(winding, touched, negative, given) : inFront;
+                                if (stack[i] == null) {
+                                    if (sheetRole == null || sheetRole[ot.Mesh] == false)
+                                        dec_add(winding, isTouched, touched, ot.Mesh, arr.WeightOf(ot.Source));
+                                } else {
+                                    foreach (int ti in stack[i]) {
+                                        var U = arr.Triangles[ti];
+                                        if (sheetRole != null && sheetRole[U.Mesh])
+                                            continue;
+                                        if (RegionClipping && region_listed_before(stack[i], ti))
+                                            continue;
+                                        int dot = same_plane_normal_dot_sign(ot.Source, ti);
+                                        dec_add(winding, isTouched, touched, U.Mesh, (dot > 0) ? arr.WeightOf(ti) : -arr.WeightOf(ti));
+                                    }
+                                }
+                                if (sheetFront != null)
+                                    for (int m = 0; m < nm; ++m)
+                                        if (sheetFront[m] != null && sheetFront[m][i] != sheetBack[m][i])
+                                            dec_add(winding, isTouched, touched, m, sheetBack[m][i] - sheetFront[m][i]);
+                                foreach (int m in touched)
+                                    if (ExactWinding[m] && winding[m] < 0 && negative.Contains(m) == false)
+                                        negative.Add(m);
+                                bool inBack = inside(winding, touched);
+                                bool backTurned = dec_inside_turned(winding, touched, negative, given);
+                                int changedFront = (frontTurned ? 1 : 0) - (inFront ? 1 : 0), changedBack = (backTurned ? 1 : 0) - (inBack ? 1 : 0);
+                                for (int k = 0; k < negative.Count; ++k) {
+                                    changeFront[negative[k]] = k < negativeInFront ? changedFront : 0;
+                                    changeBack[negative[k]] = winding[negative[k]] < 0 ? changedBack : 0;
+                                }
+                                add_inside_out_effect(ot, stack[i], changeFront, changeBack, negative, alone);
+                                negative.Clear();
+                                foreach (int m in touched) {
+                                    winding[m] = 0;
+                                    isTouched[m] = false;
+                                }
+                                touched.Clear();
+                            }
+                        }
+                    }
+                }
             }
+
             // (published by Compute with Status Success only: a run that fails or throws after this leaves the list empty)
             classifiedWithoutEffect = new List<int>();
             foreach (int m in openInputs)
@@ -461,7 +609,6 @@ namespace g3
                     classifiedWithoutEffect.Add(m);
             CertificateFront = front;
             WindingOutsideZeroOneOfInput = outsideZeroOne;
-            steps.LapMicroseconds("classification.decisions");
         }
 
         // The label of the cell in front of and behind every representative piece, per sheet (null for the other meshes): 0 outside the tool,
