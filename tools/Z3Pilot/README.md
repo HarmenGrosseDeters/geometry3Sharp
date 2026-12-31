@@ -1220,7 +1220,7 @@ python3 -m unittest discover -s tools/Z3Pilot -p test_topology_winding_morton.py
 `winding_decision_blocks.py`: the decision loop of the boolean (`ExactMeshBoolean.classify_decisions`) runs in blocks of pieces on
 several threads. The rows say that its results are those of the serial loop, for any number of pieces, blocks and meshes. The
 models read the C# text; each planted fault (`__mutant_*`) is a change of that text, which is read again and must give a
-counterexample. A form the reader does not know is refused, and the whole method is pinned by its hash.
+counterexample. A form the reader does not know is refused, and the whole method is pinned by its hash, as are `ForBlocks`, `Blocks` and `Per` of `ExactMeshEdgeGroups`.
 
 * **Blocks.** Every piece is in exactly one block, no block leaves the pieces, the bounds fit an int32 (up to 2^31 / 3
   pieces, the limit of the edge array), and there is one block with a `WindingPredicate`, so the caller's function stays on its thread.
@@ -1240,8 +1240,7 @@ counterexample. A form the reader does not know is refused, and the whole method
 
 Not shown: that the decision at one piece is the right one beyond `inside`. A fault that the serial loop has too is seen by the hash only: a
 wrong `keep` or `flip`, a wrong sign at the back side in both copies, wrong questions behind `matters` and `effect`. Not shown either: the parallel part of `classify_cell_graph` (radial order, chains, union-find), which has no solver row;
-that equal `CanonicalPlane` keys mean one plane. Assumed: the block count of `ExactMeshEdgeGroups` (`Blocks`, `Per`) is the copy in
-the module, so a change there is not noticed here; `ForBlocks` runs every block once and returns after the last one; the methods in
+that equal `CanonicalPlane` keys mean one plane. Assumed: `ForBlocks` runs every block once and returns after the last one; the methods in
 `READ_ONLY` change nothing that a second thread reads (a cached plane is stored with the same values by every thread).
 
 ```sh

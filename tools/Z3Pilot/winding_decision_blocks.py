@@ -7,12 +7,11 @@ the partition into blocks, the slots written by two blocks, what a piece reads a
 
 The models read the C# text: the arithmetic and the conditions are translated (`translate`), a missing statement (a reset, a merge
 line, a store) is missing in the model. Every row is about arbitrary pieces, blocks and meshes and any number of them; nothing is
-unrolled. A `__mutant_*` row plants its fault in the C# text, not in the model, reads that text again and must be `sat`
-(the block count is a copy, `BLOCK_COUNT`: its faults only show that the rows need it). A text the
+unrolled. A `__mutant_*` row plants its fault in the C# text, not in the model, reads that text again and must be `sat`. A text the
 reader does not know is refused (ValueError). A fault that the serial loop has too (a wrong `keep`) is seen by no row;
 `DECISION_ANCHORS` pins the whole method, so it is a drift detector for the rest.
 
-Assumed: the block count is `BLOCK_COUNT`; `ForBlocks` runs every block once and returns after the last one (or throws, then no result is read); a thread sees what was
+Assumed: `ForBlocks` (pinned, `GROUPS_ANCHORS`) runs every block once and returns after the last one (or throws, then no result is read); a thread sees what was
 written before the loop, and the merge sees what the blocks wrote; the methods in `READ_ONLY` change nothing a second thread reads
 (`same_plane_normal_dot_sign` may fill the plane of a triangle, `compute_planes`: every thread stores the same values);
 no winding number overflows int32 (also a premise of topology_winding_morton.py).
@@ -25,19 +24,17 @@ import z3 as z
 from check_pilot_obligations import ROOT, check_expr, read_source, report, source_contract
 
 BOOLEAN = 'mesh_ops/ExactMeshBoolean.cs'
+GROUPS = 'mesh_ops/ExactMeshEdgeGroups.cs'
 DECISION_ANCHORS = [
     ('static void dec_add(int[] winding,', '// The label of the cell in front of and behind every representative piece',
      '65b1974df91742c1031bc3a36aec6715d5a84baa047511a19cff52382bd64070'),
     ('internal int same_plane_normal_dot_sign(', 'internal struct BigVec3',
      '0cf21ecd273db768f0a8f934216093fb0216c5f3fbbad861632349026c425043'),
 ]
-# A copy of the block count of ExactMeshEdgeGroups, which every parallel loop of the boolean uses. It is an assumption: nothing here notices a
-# change there (that source does not start the Z3 run in .github/workflows/z3-pilot.yml, and tools/test_ci_scope.py wants that of every source a proof reads).
-BLOCK_COUNT = '''
-internal static int ParallelFrom = 1 << 16; internal static int BlockSize = 1 << 13;
-internal static int Blocks(int count) { return (count < ParallelFrom) ? 1 : (count + BlockSize - 1) / BlockSize; }
-internal static int Per(int count, int blocks) { return Math.Max(1, (count + blocks - 1) / blocks); }
-'''
+GROUPS_ANCHORS = [
+    ('internal static void ForBlocks(', '/// <summary>\n        /// the undirected edges of n triangles',
+     'c1093636f7e8401972146595e58b5bc3be3d1c99b479da5dadf95008c6f15ee9'),
+]
 MAX_INT = 2**31 - 1
 # the edge keys of the pieces are one array of 3 n entries (ExactMeshEdgeGroups.GroupEdges), made before the decisions
 MAX_PIECES = MAX_INT // 3
@@ -143,12 +140,12 @@ def constants(text):
 
 def read_code(root=ROOT):
     code = clean(read_source(BOOLEAN, root))
-    groups = clean(BLOCK_COUNT)
+    groups = clean(read_source(GROUPS, root))
     return dict(constants=constants(groups),
                 helpers=between(code, 'static void dec_add(int[] winding,', 'void classify_decisions('),
                 method=between(code, 'void classify_decisions(', 'void label_sheets('),
                 sign=between(code, 'internal int same_plane_normal_dot_sign(', 'internal struct BigVec3'),
-                groups=groups)
+                groups=between(groups, 'internal static int Blocks(', 'internal static void GroupEdges('))
 
 
 class Code:
@@ -808,4 +805,5 @@ def decision_rows(code, timeout_ms, names=None, faults=True):
 
 def decision_blocks(timeout_ms):
     source_contract(BOOLEAN, DECISION_ANCHORS)
+    source_contract(GROUPS, GROUPS_ANCHORS)
     return report(decision_rows(read_code(), timeout_ms))

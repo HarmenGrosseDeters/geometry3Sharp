@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import winding_decision_blocks as w
-from check_pilot_obligations import ROOT, run_test, source_contract
+from check_pilot_obligations import ROOT, read_source, run_test, source_contract
 
 TIMEOUT = int(os.environ.get('Z3_PILOT_TIMEOUT_MS', '120000'))
 _RUN = []
@@ -49,13 +49,26 @@ class WindingDecisionBlocksTests(unittest.TestCase):
                 self.assertIn(before, text)
                 root = Path(directory)
                 (root / 'mesh_ops').mkdir()
-                for file in (ROOT / 'mesh_ops').glob('ExactMeshBoolean*.cs'):
+                for file in [*(ROOT / 'mesh_ops').glob('ExactMeshBoolean*.cs'), ROOT / w.GROUPS]:
                     (root / 'mesh_ops' / file.name).write_text(file.read_text(encoding='utf-8-sig'), encoding='utf-8')
                 (root / path).write_text(text.replace(before, after, 1), encoding='utf-8')
                 with self.assertRaisesRegex(ValueError, 'review the solver transcription'):
                     source_contract(w.BOOLEAN, w.DECISION_ANCHORS, root=root)
                 self.assertEqual(['sat'], [r['result'] for r in w.decision_rows(w.read_code(root), TIMEOUT, {row}, faults=False)
                                            if r['name'] == row])
+
+    def test_a_changed_block_count_or_scheduler_is_refused(self):
+        text = read_source(w.GROUPS)
+        for before, after in (('gParallel.ForRangeCapped(blocks, body, 0);', 'gParallel.ForRangeCapped(blocks - 1, body, 0);'),
+                              ('(count + blocks - 1) / blocks', 'count / blocks'),
+                              ('(count + BlockSize - 1) / BlockSize', 'count / BlockSize')):
+            with self.subTest(fault=before), TemporaryDirectory() as directory:
+                self.assertIn(before, text)
+                copy = Path(directory) / w.GROUPS
+                copy.parent.mkdir()
+                copy.write_text(text.replace(before, after, 1), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'review the solver transcription'):
+                    source_contract(w.GROUPS, w.GROUPS_ANCHORS, root=Path(directory))
 
     def test_unknown_forms_are_refused(self):
         """A text the models do not cover raises, it does not count as proved."""
