@@ -119,6 +119,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MESHING2D_PROVENANCE.md](MESHING2D_PROVENANCE.md) | Routine provenance record (clean-room verification) |
 | [MESHING2D_SMALL_ANGLES.md](MESHING2D_SMALL_ANGLES.md) | Small input angles in constrained-quality mode |
 | [MESHING2D_SMALL_ANGLES_CONFORMING.md](MESHING2D_SMALL_ANGLES_CONFORMING.md) | Small input angles in conforming mode |
+| [GAME_NAVMESH_INCREMENTAL.md](GAME_NAVMESH_INCREMENTAL.md) | Proposal (2026-12-31) for the lantern-lane siege: mesh footprints, tiled CDT navmesh with local rebuild, clearance layers, flow field, regions, off-mesh links (clean-room) |
 
 ---
 
