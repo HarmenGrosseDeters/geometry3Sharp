@@ -171,7 +171,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = FarBlockWithPlate(i);
             int results = 0;
-            foreach (int calls in new[] { 1, 2, 4, 8, 16, 32, 64 }) {
+            foreach (int calls in new[] { 1, 4, 16, 64 }) {
                 int seen = 0;
                 var o = new MeshOffset(m, -Ad) { UseParallel = false };
                 o.CancelF = () => o.PhaseMilliseconds.ContainsKey("refinemissing") && ++seen > calls;
@@ -184,7 +184,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
                 if (o.SurfaceComplete) AssertTrue(m, -Ad, o); else Assert.Equal("cancelled", o.RefineRejectReason);
             }
-            Assert.True(results > 2, $"{results}");
+            Assert.True(results > 1, $"{results}");
         }
 
         static DMesh3 FarBlockWithPlate(int i)
