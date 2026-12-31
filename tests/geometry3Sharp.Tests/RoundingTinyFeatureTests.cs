@@ -65,6 +65,18 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(Invariance.Volume(Computed(Unit(), tool, Ops.Difference, true).Result) - 1) > 1e-8);
         }
 
+        /// <summary> a tolerance of the caller raises the bound, not the size from which a face counts as large </summary>
+        [Theory]
+        [InlineData(1e-4)]
+        [InlineData(1e-3)]
+        public void WithAnAbsoluteTolerance_TheFaceStaysFlatToo(double tolerance)
+        {
+            var x = new ExactMeshBoolean(Unit(), Cube(new Vector3d(0.5, 0.5, 1), 1e-6), Ops.Union) { RoundingAbsoluteTolerance = tolerance };
+            Assert.True(x.Compute(), x.Error);
+            Clean(x);
+            Assert.True(Math.Abs(Invariance.Volume(x.Result) - 1) < 1e-14);
+        }
+
         /// <summary> in a chain the change of volume grew from step to step </summary>
         [Fact]
         public void AChain_DoesNotDrift()

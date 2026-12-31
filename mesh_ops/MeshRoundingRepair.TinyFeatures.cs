@@ -21,7 +21,8 @@ namespace g3
         {
             if (InputCornerAlwaysStaysOnThisThread)
                 return false;
-            double drag = swept(free, isFixed), diagonal = maxLength_of(free) / MaxDisplacement;
+            // (the size of the mesh itself, not of the bound: AbsoluteTolerance and coarse coordinates raise that)
+            double drag = swept(free, isFixed), diagonal = largestDiagonal;
             return drag > TinyFeatureMinSwept * diagonal * diagonal * diagonal && drag > TinyFeatureRatio * swept(isFixed, free);
         }
 
