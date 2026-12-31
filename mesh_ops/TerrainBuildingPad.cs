@@ -47,8 +47,9 @@ namespace gs
     /// Slope enforcement: cut and fill propagate outward from the flattened pad footprint using the exact 2D
     /// Euclidean distance transform (Felzenszwalb and Huttenlocher 2012) over the local window and 8-connected BFS.
     /// Single pure-cut or pure-fill grid triangles on a diagonal can reach up to <c>sqrt(2)</c> (~<c>1.41</c>) times
-    /// the requested <see cref="CutSlope"/> or <see cref="FillSlope"/>; mixed cut-to-fill transition triangles can
-    /// reach up to <c>sqrt(s^2 + (sCut + sFill)^2)</c> (~<c>2.24</c> times <c>max(CutSlope, FillSlope)</c>).
+    /// the requested <see cref="CutSlope"/> or <see cref="FillSlope"/>. Triangles that join cut to fill have no fixed
+    /// limit: on ground that is already steep they can be several times as steep as asked, and somewhat steeper than
+    /// the ground was.
     /// Disconnected valleys or hills behind ungraded ridges are never modified.
     /// </para>
     /// <para>
