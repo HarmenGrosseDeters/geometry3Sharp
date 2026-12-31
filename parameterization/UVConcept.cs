@@ -211,6 +211,11 @@ public partial class UVAtlasGenerator {
             foreach (int t in fr.Tris) { Index3i te = work.GetTriEdges(t); for (int j = 0; j < 3; ++j) { Index2i et = work.GetEdgeT(te[j]); int o = et.a == t ? et.b : et.a; if (o >= 0 && set.Contains(o)) continue; Index2i ev = work.GetEdgeV(te[j]); double l = work.GetVertex(ev.a).Distance(work.GetVertex(ev.b)); all += l; if (o < 0 || cN[t].Dot(cN[o]) < c30) sharp += l; } }
             if (Environment.GetEnvironmentVariable("UVC_RALL") != null || fr.Area > .01 * total || (fr.Tris.Count > 1 && sharp >= .5 * all)) foreach (int t in fr.Tris) cRigid[t] = true; }
     }
+    // neighbours within 0.1 degrees can add up to a round surface: every normal must also be within 1 degree of the region's
+    bool onePlane(List<int> tris) {
+        Vector3d n = Vector3d.Zero; foreach (int t in tris) n += cArea[t] * cN[t]; if (!(n.Length > 0)) return false; n.Normalize(); double c1 = Math.Cos(MathUtil.Deg2Rad);
+        foreach (int t in tris) if (cArea[t] > 0 && cN[t].Dot(n) < c1) return false; return true;
+    }
     Chart planar(List<int> tris) {
         int[] sv, st; DMesh3 sub = extract(tris, out sv, out st);
         Vector3d n = Vector3d.Zero; foreach (int t in tris) n += cArea[t] * cN[t]; if (!(n.Length > 0)) return null; n.Normalize();
@@ -227,12 +232,14 @@ public partial class UVAtlasGenerator {
         List<FlatRegion> flat; List<InteriorWorkEdge> ie; precomputeWorkGeometry(totalArea, out cArea, out cN, out flat, out ie);
         if (env("UVC_F2", 0) > 1) { markFaces(flat, totalArea); flat.RemoveAll(f => !(f.Area > .001 * totalArea) && !cRigid[f.Tris[0]]); }
         cFlatT = new bool[work.MaxTriangleID]; var isAtom = new bool[work.MaxTriangleID];
-        foreach (var fr in flat) { Chart c = planar(fr.Tris); if (c == null) { cnt("flat_refused"); continue; } charts.Add(c); foreach (int t in fr.Tris) isAtom[t] = cFlatT[t] = true; }
+        foreach (var fr in flat) { Chart c = onePlane(fr.Tris) ? planar(fr.Tris) : null; if (c == null) { cnt("flat_refused"); continue; } charts.Add(c); foreach (int t in fr.Tris) isAtom[t] = cFlatT[t] = true; }
         markFaces(flat, totalArea); tick("flat", sw); sw.Restart();
         var rest = new List<int>(); foreach (int t in work.TriangleIndices()) if (!isAtom[t]) rest.Add(t);
         int splits = 0; foreach (var comp in connectedParts(rest)) {
             int used; int before = charts.Count;
             if (!flattenCharts(comp, Math.Max(1, FREE ? MaxCharts - splits : MaxCharts - charts.Count), LocalFrom, null, totalArea, out used, false)) charts.AddRange(unfoldToCharts(comp, ref globalUnfoldSteps));
+            // a part over the limits only because the limit on splits is used up: laid out whole if that is within the limits
+            if (FREE && charts.GetRange(before, charts.Count - before).Exists(c => !c.Info.WithinLimits)) { Chart w = flattenCones(comp, new ConeAttempt { Triangles = comp.Count }); if (w != null && w.Injective && w.Info.WithinLimits) { charts.RemoveRange(before, charts.Count - before); charts.Add(w); cnt("whole"); } }
             splits += Math.Max(0, charts.Count - before - 1);
         }
         tick("segment+flatten rest", sw); sw.Restart(); CT["atoms"] = charts.Count;
