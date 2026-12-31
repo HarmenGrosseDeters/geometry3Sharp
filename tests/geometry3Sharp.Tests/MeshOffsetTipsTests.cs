@@ -197,13 +197,13 @@ namespace geometry3Sharp.Tests
 
         // where the part to make again has more than three quarters of the round's fine cells, the whole grid was contoured instead: the same triangles for twice the cells, which used up the limit
         [Theory]
-        [InlineData(1.8948766896011664, 1.1998235879465118, 0.15615699052631715, 0.044483637308927085, 3, 0.125, 6858)]
-        [InlineData(1.6970684985616564, 0.8596885133812616, 0.08927340256482055, 0.01624015041451908, 14, 0.06, 10705)]
+        [InlineData(1.8948766896011664, 1.1998235879465118, 0.15615699052631715, 0.044483637308927085, 3, 0.125, 6409)]
+        [InlineData(1.6970684985616564, 0.8596885133812616, 0.08927340256482055, 0.01624015041451908, 14, 0.06, 10014)]
         public void ARepeatedRound_OfNearlyAllItsCells_IsStillMadeAgainAsAPart(double length, double width, double slopeX, double slopeY, int turn, double tolerance, int cells)
         {
             DMesh3 m = TiltedLid(length, width, slopeX, slopeY, turn);
             Func<long, MeshOffset> run = (limit) => {
-                var o = new MeshOffset(m, -Ad) { RefineMissingSurface = true, BandTolerance = tolerance * Ad, MaxMissingRefineCells = limit };
+                var o = new MeshOffset(m, -Ad) { RefineMissingSurface = true, GradedRounds = false, BandTolerance = tolerance * Ad, MaxMissingRefineCells = limit };
                 Assert.True(o.Compute(), o.ResultStatus.ToString());
                 return o;
             };
@@ -281,7 +281,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = TiltedLid(1.5797709692641027, 1.1309211456826522, 0.14198283784183807, 0.02511861146666045, 6);
             Func<long, bool, MeshOffset> run = (limit, foresee) => {
-                var o = new MeshOffset(m, -Ad) { BandTolerance = 0.1 * Ad, MaxMissingRefineCells = limit, RefineMissingSurface = true, ForeseeWork = foresee };
+                var o = new MeshOffset(m, -Ad) { BandTolerance = 0.1 * Ad, MaxMissingRefineCells = limit, RefineMissingSurface = true, GradedRounds = false, ForeseeWork = foresee };
                 Assert.True(o.Compute(), o.ResultStatus.ToString());
                 return o;
             };
@@ -332,7 +332,7 @@ namespace geometry3Sharp.Tests
         public void TheForecast_CountsASampleForAllCells()
         {
             var o = new MeshOffset(TiltedLid(2.038823976432357, 1.5458526532844887, 0.11337797817465754, 0.008903901059601411, 158), -Ad)
-                { BandTolerance = 0.08 * Ad, MaxMissingRefineCells = 6000, RefineMissingSurface = true };
+                { BandTolerance = 0.08 * Ad, MaxMissingRefineCells = 6000, RefineMissingSurface = true, GradedRounds = false };
             Assert.True(o.Compute(), o.ResultStatus.ToString());
             Assert.Equal(("work limit", 2, 1), (o.RefineRejectReason, o.MissingRefineFactor, o.RoundsForeseen));
         }
@@ -342,7 +342,7 @@ namespace geometry3Sharp.Tests
         public void ARoundAfterARejectedOne_IsSearched()
         {
             var o = new MeshOffset(TiltedLid(1.874283366452103, 1.2389866506862393, 0.09677948748542903, 0.07983128409824859, 157), -Ad)
-                { BandTolerance = 0.1 * Ad, MaxMissingRefineCells = 12000, RefineMissingSurface = true };
+                { BandTolerance = 0.1 * Ad, MaxMissingRefineCells = 12000, RefineMissingSurface = true, GradedRounds = false };
             Assert.True(o.Compute(), o.ResultStatus.ToString());
             Assert.Equal(("work limit", 2, 0), (o.RefineRejectReason, o.MissingRefineFactor, o.RoundsForeseen));
         }
@@ -375,7 +375,7 @@ namespace geometry3Sharp.Tests
             const double Gap = 2 * Ad + 0.05 * Ad / 4;
             DMesh3 m = Plate(0, 0.3);
             MeshEditor.Append(m, Plate(0.3 + Gap, 0.6 + Gap));
-            var o = new MeshOffset(m, Ad) { RefineMissingSurface = true, MaxStoredNodes = 1000000 };
+            var o = new MeshOffset(m, Ad) { RefineMissingSurface = true, GradedRounds = false, MaxStoredNodes = 1000000 };
             Assert.True(o.Compute(), o.ResultStatus.ToString());
             Assert.False(o.SurfaceComplete || o.BandCertified);
             Assert.Equal("node limit", o.RefineRejectReason);

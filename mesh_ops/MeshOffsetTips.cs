@@ -59,15 +59,15 @@ namespace gs
             return true;
         }
 
-        // the cells of the grid within margin cells (of the finest round) of the given ones that are not in region
-        internal static List<Vector3i> outside(List<Vector3i> cells, int margin, HashSet<Vector3i> region)
+        // the cells of the grid within margin finer cells (per of them to one of the grid) of the given ones that are not in region
+        internal static List<Vector3i> outside(List<Vector3i> cells, int margin, HashSet<Vector3i> region, int per = FinestRound)
         {
             var found = new List<Vector3i>();
             var seen = new HashSet<Vector3i>();
             foreach (Vector3i c in cells)
-                for (int l = Math.Max(0, c.z - margin) / FinestRound; l <= (c.z + margin) / FinestRound; ++l)
-                    for (int j = Math.Max(0, c.y - margin) / FinestRound; j <= (c.y + margin) / FinestRound; ++j)
-                        for (int i = Math.Max(0, c.x - margin) / FinestRound; i <= (c.x + margin) / FinestRound; ++i) {
+                for (int l = Math.Max(0, c.z - margin) / per; l <= (c.z + margin) / per; ++l)
+                    for (int j = Math.Max(0, c.y - margin) / per; j <= (c.y + margin) / per; ++j)
+                        for (int i = Math.Max(0, c.x - margin) / per; i <= (c.x + margin) / per; ++i) {
                             var o = new Vector3i(i, j, l);
                             if (!region.Contains(o) && seen.Add(o)) found.Add(o);
                         }

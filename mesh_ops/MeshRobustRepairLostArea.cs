@@ -105,6 +105,17 @@ namespace gs
         {
             if (double.IsNaN(tolerance) || tolerance < 0)
                 throw new ArgumentOutOfRangeException("tolerance", "the tolerance of the lost-area report must be a number of at least 0");
+            int cancelled = 0;
+            Func<bool> isCancelled = cancel == null ? null : (Func<bool>)(() => {
+                if (System.Threading.Volatile.Read(ref cancelled) != 0) return true;
+                if (cancel()) {
+                    System.Threading.Volatile.Write(ref cancelled, 1);
+                    return true;
+                }
+                return false;
+            });
+            if (isCancelled != null && isCancelled())
+                return null;
             var report = new Report();
             int n = input.TriangleCount;
             int kBase = report.Subdivisions = SubdivisionsFor(n);
@@ -127,6 +138,8 @@ namespace gs
             var ks = new int[n];
             for (int i = 0; i < n; ++i)
                 ks[i] = SubdivisionsOf(areas[i], mean, kBase);
+            if (isCancelled != null && isCancelled())
+                return null;
             if (classify && unchanged == null)
                 unchanged = new Unchanged(input, result);
             // (the rounding of a distance: a sample on its own triangle is no farther. A tolerance below it can count one as lost, so that no triangle is left out then)
@@ -140,8 +153,10 @@ namespace gs
                 else if (skip(input, unchanged, ids, ks) == false && (classify || farthest == false))
                     return report;
             }
+            if (isCancelled != null && isCancelled())
+                return null;
             DMeshAABBTree3 tree = result.TriangleCount > 0 ? resultTree ?? new DMeshAABBTree3(result, true) : null;
-            var options = new BatchOptions() { Parallel = parallel };
+            var options = new BatchOptions() { Parallel = parallel, CancelF = isCancelled };
             if (farthest == false && tree != null)
                 options.MaxDistance = search_limit(Math.Max(tolerance, classify ? moved : 0), input, result, tolerance, out options.StopDistance);
             bool outsideFirst = farthest && classify && tree != null && result.IsClosed();
@@ -156,7 +171,7 @@ namespace gs
                     samples += ks[first + count] * ks[first + count];
                     count++;
                 }
-                if (cancel != null && cancel())
+                if (isCancelled != null && isCancelled())
                     return null;
                 var points = new Vector3d[samples];
                 int p = 0;
@@ -172,7 +187,9 @@ namespace gs
                 int[] asked = null;
                 Vector3d[] ask = points;
                 if (outsideFirst) {
-                    bool[] isOutside = outside_of(tree, points, parallel);
+                    bool[] isOutside = outside_of(tree, points, parallel, isCancelled);
+                    if (isOutside == null)
+                        return null;
                     asked = new int[samples];
                     int open = 0;
                     for (int j = 0; j < samples; ++j)
@@ -185,7 +202,9 @@ namespace gs
                 NearestPointResult[] found = null;
                 if (tree != null && ask.Length > 0) {
                     found = new NearestPointResult[ask.Length];
-                    MeshBatchQueries.NearestPointBatch(tree, ask, found, null, options);
+                    BatchStatus bs = MeshBatchQueries.NearestPointBatch(tree, ask, found, null, options);
+                    if (bs == BatchStatus.Cancelled)
+                        return null;
                 }
                 Func<int, double> distance = (j) => asked == null ? sample_distance(found, points, j) : asked[j] < 0 ? 0 : sample_distance(found, ask, asked[j]);
                 report.Samples += samples;
@@ -204,7 +223,9 @@ namespace gs
                 } else if (outsideArea == false && classify == false) {
                     outside = new bool[lostPoints.Count];
                 } else {
-                    outside = outside_of(tree, lostPoints, parallel);
+                    outside = outside_of(tree, lostPoints, parallel, isCancelled);
+                    if (outside == null)
+                        return null;
                 }
                 int nextLost = 0;
                 p = 0;
@@ -239,10 +260,10 @@ namespace gs
                 first += count;
             }
             if (unchanged != null && classify == false && farthest && (maxDist > rounding) == false)
-                return Measure(input, result, tolerance, parallel, cancel, false, moved, outsideArea, true, tree, lostShare);
+                return Measure(input, result, tolerance, parallel, isCancelled, false, moved, outsideArea, true, tree, lostShare);
             report.LostArea = lost;
             report.LostOutsideArea = lostOutside;
-            if (gone != null && gone.Count > 0 && sort_gone(report, input, tree, gone, tolerance, moved, parallel, cancel) == false)
+            if (gone != null && gone.Count > 0 && sort_gone(report, input, tree, gone, tolerance, moved, parallel, isCancelled) == false)
                 return null;
             report.MaxDistance = farthest ? maxDist : 0;
             return report;
@@ -264,20 +285,49 @@ namespace gs
             return far > limit && far < double.MaxValue ? far : double.MaxValue;
         }
 
-        // for each point: outside the solid of the tree's mesh, by its winding number (the same flags for any thread count)
-        static bool[] outside_of(DMeshAABBTree3 tree, IList<Vector3d> points, bool parallel)
+        // for each point: outside the solid of the tree's mesh, by its winding number (the same flags for any thread count); null if cancelled
+        static bool[] outside_of(DMeshAABBTree3 tree, IList<Vector3d> points, bool parallel, Func<bool> cancel = null)
         {
             var outside = new bool[points.Count];
             if (outside.Length == 0)
                 return outside;
-            Action<int> wn = (j) => { outside[j] = !(tree.WindingNumber(points[j]) > 0.5); };
+            if (cancel == null) {
+                Action<int> wn = (j) => { outside[j] = !(tree.WindingNumber(points[j]) > 0.5); };
+                if (parallel) {
+                    tree.WindingNumber(points[0]);      // (its cache, before the parallel queries)
+                    gParallel.ForEach(Interval1i.Range(outside.Length), wn);
+                } else {
+                    for (int j = 0; j < outside.Length; ++j) wn(j);
+                }
+                return outside;
+            }
+            int stop = 0;
+            Func<bool> cancelled = () => {
+                if (System.Threading.Volatile.Read(ref stop) != 0) return true;
+                if (cancel()) {
+                    System.Threading.Volatile.Write(ref stop, 1);
+                    return true;
+                }
+                return false;
+            };
+            if (cancelled())
+                return null;
+            Action<int> wnc = (j) => {
+                if (System.Threading.Volatile.Read(ref stop) != 0 || ((j & 63) == 0 && cancelled())) return;
+                outside[j] = !(tree.WindingNumber(points[j]) > 0.5);
+            };
             if (parallel) {
                 tree.WindingNumber(points[0]);      // (its cache, before the parallel queries)
-                gParallel.ForEach(Interval1i.Range(outside.Length), wn);
+                if (cancelled())
+                    return null;
+                gParallel.ForEach(Interval1i.Range(outside.Length), wnc);
             } else {
-                for (int j = 0; j < outside.Length; ++j) wn(j);
+                for (int j = 0; j < outside.Length; ++j) {
+                    if (System.Threading.Volatile.Read(ref stop) != 0 || ((j & 63) == 0 && cancelled())) return null;
+                    wnc(j);
+                }
             }
-            return outside;
+            return System.Threading.Volatile.Read(ref stop) != 0 ? null : outside;
         }
 
         /// <summary> the triangles with the same three corners in two meshes </summary>
@@ -353,27 +403,44 @@ namespace gs
         // LostOpenArea and MovedArea of the report: the shares of the samples in gone, of the area LostOutsideArea. false if cancelled
         static bool sort_gone(Report report, DMesh3 input, DMeshAABBTree3 result, List<GoneSample> gone, double tolerance, double moved, bool parallel, Func<bool> cancel)
         {
+            if (cancel != null && cancel())
+                return false;
             int stride = (gone.Count + MaxSorted - 1) / MaxSorted, n = (gone.Count + stride - 1) / stride;
             var tree = new DMeshAABBTree3(input, true);
+            if (cancel != null && cancel())
+                return false;
             var winding = new SolidBooleanPipeline.ResultCheck.WindingNumber(tree);     // (its caches, before the parallel queries; that of the result is there since the samples were sorted by it)
             double step = 1e-9 * MeshRepairMetrics.TriangleBounds(input).DiagonalLength;
             var behind = new Behind[n];
             var sheet = new bool[n];
+            int stop = 0;
             Action<int> look = (k) => {
+                if (cancel != null && (System.Threading.Volatile.Read(ref stop) != 0 || ((k & 15) == 0 && cancel()))) {
+                    System.Threading.Volatile.Write(ref stop, 1);
+                    return;
+                }
                 GoneSample g = gone[k * stride];
                 behind[k] = behind_of(input, tree, winding, result, g.Triangle, g.Point, step, moved);
                 sheet[k] = g.Near && lost_both_sides(input, tree, result, g.Triangle, g.Point, step, tolerance) == false && (behind[k] == Behind.NoSolid || (behind[k] == Behind.Gone && lost_a_wall(input, tree, result, g.Triangle, g.Point, step, moved) == false));
             };
             const int batch = 1024;
             for (int first = 0; first < n; first += batch) {
-                if (cancel != null && cancel())
+                if (System.Threading.Volatile.Read(ref stop) != 0 || (cancel != null && cancel()))
                     return false;
                 int end = Math.Min(n, first + batch);
                 if (parallel)
                     gParallel.ForEach(new Interval1i(first, end - 1), look);
                 else
-                    for (int k = first; k < end; ++k) look(k);
+                    for (int k = first; k < end; ++k) {
+                        if (System.Threading.Volatile.Read(ref stop) != 0 || (cancel != null && ((k & 15) == 0) && cancel()))
+                            return false;
+                        look(k);
+                    }
+                if (System.Threading.Volatile.Read(ref stop) != 0 || (cancel != null && cancel()))
+                    return false;
             }
+            if (System.Threading.Volatile.Read(ref stop) != 0 || (cancel != null && cancel()))
+                return false;
             double all = 0, open = 0, kept = 0, layer = 0;
             for (int k = 0; k < n; ++k) {
                 double a = gone[k * stride].Area;

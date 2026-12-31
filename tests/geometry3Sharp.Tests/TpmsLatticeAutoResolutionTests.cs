@@ -170,6 +170,8 @@ namespace geometry3Sharp.Tests
             string vfText = t.RealizedVolumeFraction.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
             Assert.Contains(vfText, t.Message);
             Assert.Contains("loose parts 1", t.Message);
+            Assert.Contains("Result has 1 loose part (", t.Message);
+            Assert.Contains("% of solid volume, largest ", t.Message);
             Assert.Contains("Divisions to at least ", t.Message);
 
             // Reusing the same instance on an accepted explicit TwoLevelSheet clears Message.
@@ -666,6 +668,235 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(TpmsStatus.Ok, empty.Status);
             Assert.Null(empty.Mesh);
             Assert.False(empty.TwoLevelSheetUsed);
+        }
+
+        [Fact]
+        public void LooseParts_AreReportedInMessage_WithVolumeShareAndDomainBodies()
+        {
+            // Clean lattice: no loose parts -> empty Message.
+            var clean = new TpmsLattice {
+                CellSize = 18, WallThickness = 0.9, Divisions = 24,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(18, 18, 18))
+            };
+            clean.Compute();
+            Assert.Equal(TpmsStatus.Ok, clean.Status);
+            Assert.Equal(0, clean.LoosePartCount);
+            Assert.Equal("", clean.Message);
+
+            // #4640 reproducer: 2 tiny clipped corner crumbs (each ~0.000046% of solid volume).
+            var crumbs = new TpmsLattice {
+                CellSize = 18, WallThickness = 0.9, Divisions = 45,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(18, 18, 18))
+            };
+            crumbs.Compute();
+            Assert.Equal(TpmsStatus.Ok, crumbs.Status);
+            Assert.Equal(3, crumbs.ComponentCount);
+            Assert.Equal(2, crumbs.LoosePartCount);
+            Assert.Contains("2 loose parts", crumbs.Message);
+            Assert.Contains("% of solid volume", crumbs.Message);
+            Assert.Contains("largest ", crumbs.Message);
+            Assert.DoesNotContain("domain has", crumbs.Message);
+            Assert.Contains("0.000", crumbs.Message);
+
+            // Dimensionless percentage message is identical under 2^k scaling.
+            var crumbsScaled = new TpmsLattice {
+                CellSize = 18 * 1024.0, WallThickness = 0.9 * 1024.0, Divisions = 45,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(18 * 1024.0, 18 * 1024.0, 18 * 1024.0))
+            };
+            crumbsScaled.Compute();
+            Assert.Equal(TpmsStatus.Ok, crumbsScaled.Status);
+            Assert.Equal(crumbs.Message, crumbsScaled.Message);
+
+            // Disconnected 2-body domain: ~50% in the second body and domain body count reported.
+            DMesh3 twoBoxes = new TrivialBox3Generator {
+                Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                NoSharedVertices = false
+            }.Generate().MakeDMesh();
+            DMesh3 b2 = new TrivialBox3Generator {
+                Box = new Box3d(new Vector3d(3.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                NoSharedVertices = false
+            }.Generate().MakeDMesh();
+            MeshEditor.Append(twoBoxes, b2);
+            var split = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16, VolumeFraction = 0.30,
+                DomainMesh = twoBoxes, VerifySelfIntersections = false
+            };
+            split.Compute();
+            Assert.Equal(TpmsStatus.Ok, split.Status);
+            Assert.Equal(1, split.LoosePartCount);
+            Assert.Equal("", split.Message);
+        }
+
+        static DMesh3 MakeBoxMesh(Vector3d min, Vector3d max)
+        {
+            return new TrivialBox3Generator {
+                Box = new Box3d(0.5 * (min + max), 0.5 * (max - min)),
+                NoSharedVertices = false
+            }.Generate().MakeDMesh();
+        }
+
+        static DMesh3 FlipCopy(DMesh3 src)
+        {
+            var m = new DMesh3(src, false, false, false, false);
+            foreach (int tid in m.TriangleIndices()) {
+                Index3i t = m.GetTriangle(tid);
+                m.SetTriangle(tid, new Index3i(t.a, t.c, t.b));
+            }
+            return m;
+        }
+
+        [Fact]
+        public void LooseParts_PerDomainBody_ReportsOnlyActualBreaksAndGroupsCrossingBodies()
+        {
+            // 1. Three similar disjoint boxes where nothing breaks inside any body; invariant under 2^k scaling and translation.
+            DMesh3 MakeThree(double s, Vector3d shift)
+            {
+                DMesh3 m = MakeBoxMesh(shift, shift + new Vector3d(s, s, s));
+                MeshEditor.Append(m, MakeBoxMesh(shift + new Vector3d(2.5 * s, 0, 0), shift + new Vector3d(3.5 * s, s, s)));
+                MeshEditor.Append(m, MakeBoxMesh(shift + new Vector3d(5.0 * s, 0, 0), shift + new Vector3d(6.0 * s, s, s)));
+                return m;
+            }
+            var three = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 14, VolumeFraction = 0.30,
+                DomainMesh = MakeThree(1.0, Vector3d.Zero), VerifySelfIntersections = false
+            };
+            three.Compute();
+            Assert.Equal(TpmsStatus.Ok, three.Status);
+            Assert.Equal(2, three.LoosePartCount);
+            Assert.Equal("", three.Message);
+
+            var threeScaled = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1024.0, Divisions = 14, VolumeFraction = 0.30,
+                Origin = new Vector3d(4096.0, -2048.0, 1024.0),
+                DomainMesh = MakeThree(1024.0, new Vector3d(4096.0, -2048.0, 1024.0)), VerifySelfIntersections = false
+            };
+            threeScaled.Compute();
+            Assert.Equal(TpmsStatus.Ok, threeScaled.Status);
+            Assert.Equal("", threeScaled.Message);
+
+            // 2. Two crossing boxes plus one disjoint box (2 solid domain pieces from 3 bodies): nothing breaks.
+            DMesh3 crossPlusOne = MakeBoxMesh(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1));
+            MeshEditor.Append(crossPlusOne, MakeBoxMesh(new Vector3d(0.5, 0.5, 0), new Vector3d(1.5, 1.5, 1)));
+            MeshEditor.Append(crossPlusOne, MakeBoxMesh(new Vector3d(3.5, 0, 0), new Vector3d(4.5, 1, 1)));
+            var cross = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 14, VolumeFraction = 0.30,
+                DomainMesh = crossPlusOne, VerifySelfIntersections = false
+            };
+            cross.Compute();
+            Assert.Equal(TpmsStatus.Ok, cross.Status);
+            Assert.Equal(1, cross.LoosePartCount);
+            Assert.Equal("", cross.Message);
+
+            // 3. Two disjoint boxes where one body actually breaks (SchwarzP SkeletalLow cuts off a second smaller lobe at x = 1.0).
+            DMesh3 oneBreaks = MakeBoxMesh(new Vector3d(-0.4, -0.4, -0.4), new Vector3d(1.2, 0.4, 0.4));
+            MeshEditor.Append(oneBreaks, MakeBoxMesh(new Vector3d(3.6, -0.4, -0.4), new Vector3d(4.4, 0.4, 0.4)));
+            var broken = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.25,
+                DomainMesh = oneBreaks, VerifySelfIntersections = false
+            };
+            broken.Compute();
+            Assert.Equal(TpmsStatus.Ok, broken.Status);
+            Assert.True(broken.LoosePartCount >= 2, $"expected >= 2 overall loose parts, got {broken.LoosePartCount}");
+            Assert.Contains(" within 2 domain bodies (", broken.Message);
+            Assert.Contains("% of solid volume, largest ", broken.Message);
+            Assert.Contains(broken.LoosePartCount + " beyond largest overall", broken.Message);
+
+            // 4. Hollow box (outer + inward cavity) plus one separate solid box: cavity maps to its outer body.
+            DMesh3 hollowPlusOne = MakeBoxMesh(new Vector3d(0, 0, 0), new Vector3d(2.0, 2.0, 2.0));
+            MeshEditor.Append(hollowPlusOne, FlipCopy(MakeBoxMesh(new Vector3d(0.6, 0.6, 0.6), new Vector3d(1.4, 1.4, 1.4))));
+            MeshEditor.Append(hollowPlusOne, MakeBoxMesh(new Vector3d(4.0, 0, 0), new Vector3d(5.2, 1.2, 1.2)));
+            var hollow = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.35,
+                DomainMesh = hollowPlusOne, VerifySelfIntersections = false
+            };
+            hollow.Compute();
+            Assert.Equal(TpmsStatus.Ok, hollow.Status);
+            Assert.Equal(1, hollow.LoosePartCount);
+            Assert.Equal("", hollow.Message);
+
+            // 5. Nested solid box inside a larger solid box (no crossing, not in a cavity): merges to 1 domain piece (2 bodies).
+            DMesh3 nested = MakeBoxMesh(new Vector3d(-0.4, -0.4, -0.4), new Vector3d(1.2, 0.4, 0.4));
+            MeshEditor.Append(nested, MakeBoxMesh(new Vector3d(-0.2, -0.2, -0.2), new Vector3d(0.2, 0.2, 0.2)));
+            var nestedLat = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.25,
+                DomainMesh = nested, VerifySelfIntersections = false
+            };
+            nestedLat.Compute();
+            Assert.Equal(TpmsStatus.Ok, nestedLat.Status);
+            Assert.True(nestedLat.LoosePartCount >= 1);
+            Assert.Contains(" within 1 domain piece (2 bodies) (", nestedLat.Message);
+        }
+
+        [Fact]
+        public void LooseParts_SharedFaceAndRoundOffGap_MergeDomainBodies()
+        {
+            // SchwarzP SkeletalLow at CellSize 1.0, Fraction 0.25 produces 12 disconnected lobes across the two boxes
+            // (LoosePartCount == 11 overall: 6 in each box). Merged into 1 domain piece: 11 loose parts.
+            // Kept as 2 separate domain bodies: 5 + 5 = 10 loose parts.
+            DMesh3 TwoBoxesWithGap(double gap, double scale = 1.0)
+            {
+                DMesh3 m = MakeBoxMesh(new Vector3d(-0.4 * scale, -0.4 * scale, -0.4 * scale), new Vector3d(0.5 * scale, 0.4 * scale, 0.4 * scale));
+                MeshEditor.Append(m, MakeBoxMesh(new Vector3d((0.5 + gap) * scale, -0.4 * scale, -0.4 * scale), new Vector3d((1.4 + gap) * scale, 0.4 * scale, 0.4 * scale)));
+                return m;
+            }
+
+            // Shared flat face (gap = 0): Intersects() skipped this pair; IntersectsOrTouches() merges them into 1 domain piece.
+            var touch = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.25,
+                DomainMesh = TwoBoxesWithGap(0.0), VerifySelfIntersections = false
+            };
+            touch.Compute();
+            Assert.Equal(TpmsStatus.Ok, touch.Status);
+            Assert.Equal(11, touch.LoosePartCount);
+            Assert.Contains("Result has 11 loose parts within 1 domain piece (2 bodies) (", touch.Message);
+
+            // Gap of 0.5e-6 * diagonal (within 1e-6 round-off tolerance): still merged into 1 domain piece.
+            double diag = Math.Sqrt(1.8 * 1.8 + 0.8 * 0.8 + 0.8 * 0.8);
+            var nearTouch = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.25,
+                DomainMesh = TwoBoxesWithGap(0.5e-6 * diag), VerifySelfIntersections = false
+            };
+            nearTouch.Compute();
+            Assert.Equal(TpmsStatus.Ok, nearTouch.Status);
+            Assert.Equal(11, nearTouch.LoosePartCount);
+            Assert.Contains("Result has 11 loose parts within 1 domain piece (2 bodies) (", nearTouch.Message);
+
+            // Scale invariance (2^k): same gap relative to diagonal still merges identically.
+            var nearTouchScaled = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, CellSize = 1024.0, Divisions = 12, VolumeFraction = 0.25,
+                DomainMesh = TwoBoxesWithGap(0.5e-6 * diag, 1024.0), VerifySelfIntersections = false
+            };
+            nearTouchScaled.Compute();
+            Assert.Equal(TpmsStatus.Ok, nearTouchScaled.Status);
+            Assert.Equal(nearTouch.Message, nearTouchScaled.Message);
+
+            // Separate bodies beyond 1e-6 * diagonal (1e-4 * diagonal): stay separate (10 loose parts within 2 domain bodies).
+            var separate = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.25,
+                DomainMesh = TwoBoxesWithGap(1e-4 * diag), VerifySelfIntersections = false
+            };
+            separate.Compute();
+            Assert.Equal(TpmsStatus.Ok, separate.Status);
+            Assert.Equal(11, separate.LoosePartCount);
+            Assert.Contains("Result has 10 loose parts within 2 domain bodies (", separate.Message);
+            Assert.Contains("11 beyond largest overall", separate.Message);
+        }
+
+        [Fact]
+        public void LooseParts_ExplicitTwoLevelSheet_NoTrailingSemicolonWhenMessageEmpty()
+        {
+            DMesh3 twoBoxes = MakeBoxMesh(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1));
+            MeshEditor.Append(twoBoxes, MakeBoxMesh(new Vector3d(3, 0, 0), new Vector3d(4, 1, 1)));
+            var lat = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                DomainMesh = twoBoxes, TwoLevelSheet = true, VerifySelfIntersections = false
+            };
+            lat.Compute();
+            Assert.Equal(TpmsStatus.Ok, lat.Status);
+            Assert.True(lat.LoosePartCount > 0, $"expected LoosePartCount > 0, got {lat.LoosePartCount}");
+            Assert.Contains("outside sheet acceptance", lat.Message);
+            Assert.False(lat.Message.EndsWith("; "), $"unexpected trailing '; ' in Message: {lat.Message}");
+            Assert.False(lat.Message.TrimEnd().EndsWith(";"), $"unexpected trailing ';' in Message: {lat.Message}");
         }
     }
 }

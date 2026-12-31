@@ -305,6 +305,8 @@ namespace g3
             }
 
             // Exact overlap, inversion, and collapsed-triangle check across ALL charts (within + cross-chart).
+            if (baseline.ExactCheck && baseline.ZeroAreaInputTriangles > 0)
+                baseline.repairRounding(srcUV, outUV, baseline.roundingDefects(srcUV, outUV));
             UVOverlap ov = UVOverlap.Compute(Mesh, outUV);
             int collapsed = UVAtlasGenerator.CollapsedTriangles(Mesh, ov);
             if (ov.OverlappingPairs > 0 || ov.InvertedTriangles > 0 || collapsed > 0) {
