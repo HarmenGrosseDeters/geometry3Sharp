@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using g3.CoreMathPort;
 
@@ -15,7 +16,9 @@ namespace g3
         /// <summary>Input meshes, dimensions, caps, or baking options were invalid.</summary>
         InvalidInput = 1,
         /// <summary>Baking was stopped via <see cref="MeshAttributeBaker.Cancel"/>.</summary>
-        Cancelled = 2
+        Cancelled = 2,
+        /// <summary>Baking completed and output buffers are populated, but at least 5% of rasterized PBR texels had no matching source surface; see <see cref="MeshAttributeBaker.Error"/> and <see cref="MeshAttributeBaker.UnmatchedMask"/>.</summary>
+        PartialSuccess = 3
     }
 
     /// <summary>Tangent-space normal map Y-axis convention.</summary>
@@ -82,6 +85,8 @@ namespace g3
     {
         /// <summary>Maximum allowed texture width or height (and <c>Width * Height &lt;= MaxResolution^2</c>).</summary>
         public const int MaxResolution = 8192;
+        /// <summary>Minimum share of unmatched rasterized PBR texels (5%) at which <see cref="Compute"/> reports <see cref="MeshAttributeBakerStatus.PartialSuccess"/>.</summary>
+        public const double PartialSuccessUnmatchedShare = 0.05;
         /// <summary>Maximum allowed ambient occlusion hemisphere rays per texel sample.</summary>
         public const int MaxAoSampleCount = 1024;
         /// <summary>Maximum allowed gutter dilation passes in pixels.</summary>
@@ -154,7 +159,7 @@ namespace g3
 
         /// <summary>Status of the most recent <see cref="Compute"/> call.</summary>
         public MeshAttributeBakerStatus Status { get; private set; } = MeshAttributeBakerStatus.InvalidInput;
-        /// <summary>Error description when <see cref="Status"/> is not <see cref="MeshAttributeBakerStatus.Success"/>.</summary>
+        /// <summary>Error or partial-success description when <see cref="Status"/> is not <see cref="MeshAttributeBakerStatus.Success"/>.</summary>
         public string Error { get; private set; } = string.Empty;
 
         /// <summary>Coverage mask (length <c>W * H</c>): true for texels hit by both low-poly UV rasterization and a high-poly ray.</summary>
@@ -200,7 +205,7 @@ namespace g3
         }
 
         /// <summary>Executes the attribute bake.</summary>
-        /// <returns><c>true</c> if <see cref="Status"/> is <see cref="MeshAttributeBakerStatus.Success"/>.</returns>
+        /// <returns><c>true</c> if <see cref="Status"/> is <see cref="MeshAttributeBakerStatus.Success"/> or <see cref="MeshAttributeBakerStatus.PartialSuccess"/>.</returns>
         public bool Compute()
         {
             ResetState();
@@ -1331,8 +1336,18 @@ namespace g3
             OverlappingUvTexelCount = totalOverlapTexels;
             OverlappingUvSampleCount = totalOverlapSamples;
             OutOfUnitUvTriangleCount = outOfUnitCount;
-            Status = MeshAttributeBakerStatus.Success;
-            Error = string.Empty;
+            int rasterizedCount = totalCovered + totalUncertain + unmatchedCount;
+            if (wantPbr && rasterizedCount > 0 && (long)unmatchedCount * 20L >= rasterizedCount) {
+                Status = MeshAttributeBakerStatus.PartialSuccess;
+                double unmatchedPct = 100.0 * unmatchedCount / rasterizedCount;
+                Error = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} of {1} rasterized texels ({2:0.0}%) had no matching source surface.",
+                    unmatchedCount, rasterizedCount, unmatchedPct);
+            } else {
+                Status = MeshAttributeBakerStatus.Success;
+                Error = string.Empty;
+            }
             return true;
         }
 
@@ -1442,7 +1457,7 @@ namespace g3
 
         void EnsureChannelReady(float[] buf, BakeChannels ch)
         {
-            if (Status != MeshAttributeBakerStatus.Success)
+            if (Status != MeshAttributeBakerStatus.Success && Status != MeshAttributeBakerStatus.PartialSuccess)
                 throw new InvalidOperationException("MeshAttributeBaker has no valid result (call Compute() first).");
             if (buf.Length == 0)
                 throw new InvalidOperationException($"Channel {ch} was not baked.");
