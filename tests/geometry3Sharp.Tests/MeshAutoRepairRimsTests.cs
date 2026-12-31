@@ -477,5 +477,50 @@ namespace geometry3Sharp.Tests
             Assert.True(repair.Mesh.IsClosed());
             Assert.InRange(Volume(repair.Mesh), 999.999, 1000.001);
         }
+
+        // two thin boards close above each other, each without one quad of its back wall: the two slits are much narrower than they are apart. Joined, both boards are lost
+        [Fact]
+        public void TwoSlitsSideBySide_AreNotJoined()
+        {
+            var m = new DMesh3();
+            SlitBoard(m, 0, 2);
+            SlitBoard(m, 0.0026, 1);
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.InRange(Volume(repair.Mesh) / 0.0008, 0.999, 1.001);
+        }
+
+        // a board [0,4]x[0,1], 0.0001 thick, its back wall in three rows; the quad of the back wall from x = 2 to 3 in that row is missing
+        static void SlitBoard(DMesh3 m, double z, int row)
+        {
+            var ids = new Dictionary<(int, int, int), int>();
+            int V(int x, int y, int k)
+            {
+                if (ids.TryGetValue((x, y, k), out int v) == false)
+                    ids[(x, y, k)] = v = m.AppendVertex(new Vector3d(x, y, z + 0.0001 * k / 3));
+                return v;
+            }
+            void Quad(int a, int b, int c, int d)
+            {
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            for (int x = 0; x < 4; ++x) {
+                Quad(V(x, 0, 0), V(x, 1, 0), V(x + 1, 1, 0), V(x + 1, 0, 0));
+                Quad(V(x, 0, 3), V(x + 1, 0, 3), V(x + 1, 1, 3), V(x, 1, 3));
+            }
+            for (int x = 0; x < 4; ++x) {
+                for (int k = 0; k < 3; ++k) {
+                    Quad(V(x, 0, k), V(x + 1, 0, k), V(x + 1, 0, k + 1), V(x, 0, k + 1));
+                    if (k != row || x != 2)
+                        Quad(V(x, 1, k), V(x, 1, k + 1), V(x + 1, 1, k + 1), V(x + 1, 1, k));
+                }
+            }
+            for (int k = 0; k < 3; ++k) {
+                Quad(V(0, 0, k), V(0, 0, k + 1), V(0, 1, k + 1), V(0, 1, k));
+                Quad(V(4, 0, k), V(4, 1, k), V(4, 1, k + 1), V(4, 0, k + 1));
+            }
+        }
     }
 }
