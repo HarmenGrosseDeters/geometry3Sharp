@@ -14,12 +14,14 @@ public partial class UVAtlasGenerator {
     bool runConcept(List<List<int>> comps, double totalArea) {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         resetCandidateState();
+        // the limit counts splits, not loose parts or whole flat faces: 4 * MaxCharts splits, as the existing second try allows
+        if (FREE) MaxCharts = 4 * MaxCharts;
         if (copt("labels")) { conceptFromLabels(); if (copt("glue")) { List<FlatRegion> fl; List<InteriorWorkEdge> ie; precomputeWorkGeometry(totalArea, out cArea, out cN, out fl, out ie); markFaces(fl, totalArea); cFlatT = new bool[work.MaxTriangleID]; foreach (var f in fl) foreach (int t in f.Tris) cFlatT[t] = true; charts = glueAll(charts, totalArea); } }
         else if (copt("uv")) conceptFromUV();
         else conceptBuild(totalArea);
         tick("charts", sw); sw.Restart();
         bool ovf; string err;
-        if (copt("repair")) assemble(totalArea, false, copt("longsplit"));
+        if (copt("repair")) { assemble(totalArea, false, copt("longsplit")); ovf = false; err = Status == UVAtlasStatus.Failed ? Error : null; if (copt("peel")) for (int pass = 0; pass < 6 && err == null && !ovf && FloatRoundingDefects > 0; ++pass) { cnt("peelpass"); packAndEvaluate(peel(), true, false, out ovf, out err); } }
         else {
             packAndEvaluate(charts, true, copt("longsplit"), out ovf, out err);
             if (copt("peel")) for (int pass = 0; pass < 4 && err == null && !ovf && FloatRoundingDefects > 0; ++pass) { cnt("peelpass"); packAndEvaluate(peel(), true, false, out ovf, out err); }
@@ -138,17 +140,20 @@ public partial class UVAtlasGenerator {
     void conceptBuild(double totalArea) {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         List<FlatRegion> flat; List<InteriorWorkEdge> ie; precomputeWorkGeometry(totalArea, out cArea, out cN, out flat, out ie);
+        if (env("UVC_F2", 0) > 1) { markFaces(flat, totalArea); flat.RemoveAll(f => !(f.Area > .001 * totalArea) && !cRigid[f.Tris[0]]); }
         cFlatT = new bool[work.MaxTriangleID]; var isAtom = new bool[work.MaxTriangleID];
         foreach (var fr in flat) { Chart c = planar(fr.Tris); if (c == null) { cnt("flat_refused"); continue; } charts.Add(c); foreach (int t in fr.Tris) isAtom[t] = cFlatT[t] = true; }
         markFaces(flat, totalArea); tick("flat", sw); sw.Restart();
         var rest = new List<int>(); foreach (int t in work.TriangleIndices()) if (!isAtom[t]) rest.Add(t);
-        foreach (var comp in connectedParts(rest)) {
+        int splits = 0; foreach (var comp in connectedParts(rest)) {
             int used; int before = charts.Count;
-            if (!flattenCharts(comp, Math.Max(1, MaxCharts - charts.Count), LocalFrom, null, totalArea, out used, false)) charts.AddRange(unfoldToCharts(comp, ref globalUnfoldSteps));
+            if (!flattenCharts(comp, Math.Max(1, FREE ? MaxCharts - splits : MaxCharts - charts.Count), LocalFrom, null, totalArea, out used, false)) charts.AddRange(unfoldToCharts(comp, ref globalUnfoldSteps));
+            splits += Math.Max(0, charts.Count - before - 1);
         }
         tick("segment+flatten rest", sw); sw.Restart(); CT["atoms"] = charts.Count;
         if (!copt("noglue")) charts = glueAll(charts, totalArea);
         tick("glue", sw);
+        if (FREE) MaxCharts = Math.Max(MaxCharts, charts.Count + 4096); // room for the repair
     }
 
     sealed class G { public Chart C; public int Id; }
@@ -248,6 +253,7 @@ public partial class UVAtlasGenerator {
         if (bent > .02 * fa) { why("bent", sh); return null; } return M;
     }
     static double env(string k, double d) { var s = Environment.GetEnvironmentVariable(k); return s == null ? d : double.Parse(s, System.Globalization.CultureInfo.InvariantCulture); }
+    static bool FMIN2 = env("UVC_F2", 0) > 0, FREE = env("UVC_FREE", 0) > 0;
     static double SHARE = env("UVC_SHARE", 0), GAM = env("UVC_GAM", 0), ORD = env("UVC_ORD", 0);
     static System.Runtime.CompilerServices.ConditionalWeakTable<Chart, double[]> PM = new System.Runtime.CompilerServices.ConditionalWeakTable<Chart, double[]>();
     static double perim(Chart c) { return PM.GetValue(c, q => { double s = 0; foreach (int e in q.Disc.BoundaryEdgeIndices()) { Index2i ev = q.Disc.GetEdgeV(e); s += q.UV[ev.a].Distance(q.UV[ev.b]); } double a = 0; foreach (int t in q.Disc.TriangleIndices()) { Index3i f = q.Disc.GetTriangle(t); a += .5 * Math.Abs((q.UV[f.b] - q.UV[f.a]).Cross(q.UV[f.c] - q.UV[f.a])); } return new[] { s, a }; })[0]; }

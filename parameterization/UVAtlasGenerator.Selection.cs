@@ -7,7 +7,7 @@ namespace g3
     public partial class UVAtlasGenerator
     {
         const double FlatDihedralCos = 0.9999984769132877; // cos(0.1 deg)
-        const double FlatMinAreaShare = 0.001;
+        static double FlatMinAreaShare = env("UVC_FS", 0.001);
         const double HiddenSeamDeg = 30.0;
         const double SelectionTexBand = 1.10;
         const int SelectionEstResolution = 1024;
@@ -376,7 +376,7 @@ namespace g3
                         }
                     }
                 }
-                if (totalWorkArea > 0 && ra > FlatMinAreaShare * totalWorkArea) {
+                if (totalWorkArea > 0 && ra > FlatMinAreaShare * totalWorkArea || (FMIN2 && reg.Count > 1)) {
                     reg.Sort();
                     flatRegions.Add(new FlatRegion { Tris = reg, Area = ra });
                 }
