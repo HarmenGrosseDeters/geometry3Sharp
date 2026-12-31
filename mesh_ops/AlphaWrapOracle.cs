@@ -15,7 +15,7 @@ namespace gs
     /// Degenerate triangles are stored as the segment between their two farthest vertices (or as a point), so
     /// no query divides by a zero area.
     /// </summary>
-    internal class AlphaWrapOracle
+    internal partial class AlphaWrapOracle
     {
         const int LeafSize = 4;
 

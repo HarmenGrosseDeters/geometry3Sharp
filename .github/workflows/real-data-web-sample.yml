@@ -20,7 +20,7 @@ on:
         description: 'Ref of the library, the benchmark and the scripts (a full SHA)'
         default: 'master'
       modules:
-        description: 'Comma list of repair, remesh, holefill'
+        description: 'Comma list of repair, remesh, holefill, wraphollow'
         default: 'repair'
       count:
         description: 'Objects in the seeded order (0: all that pass the filters)'
@@ -93,7 +93,7 @@ jobs:
               if not re.fullmatch(r"[0-9]{1,7}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
           num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_FACES", 1000, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
-          if not re.fullmatch(r"(repair|remesh|holefill)(,(repair|remesh|holefill)){0,2}", e["MODULES"]):
+          if not re.fullmatch(r"(repair|remesh|holefill|wraphollow)(,(repair|remesh|holefill|wraphollow)){0,3}", e["MODULES"]):
               sys.exit("modules must be a comma list of the module names")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")

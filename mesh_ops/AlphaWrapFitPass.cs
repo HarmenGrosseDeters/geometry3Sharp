@@ -45,6 +45,10 @@ namespace gs
         /// <summary> (tests) switch off a check or a step, to show that it is needed </summary>
         internal bool CheckIntersections = true, CheckFarther = true, CheckNormalShare = true, UseCreases = true, UseFlips = true, UsePokes = true;
 
+        /// <summary> refuse a flip that takes the surface off a place of the input it covered. The error above looks from the surface to the input only: a
+        /// large triangle over the end of a thin sheet can be flipped away from it, with less error. On with MeshAlphaWrap.SkipNearFacets (#4708),
+        /// whose triangles are large there; without it such places are small, and the results stay as they are </summary>
+        internal bool CheckUncovered = false;
         /// <summary> (tests) after each step: the box of all that its evaluation read of the mesh, its edge, the new vertex (-1 for a flip) </summary>
         internal Action<AxisAlignedBox3d, int, int> OnStep;
 
@@ -633,11 +637,19 @@ namespace gs
             double c0 = distance(centroid(sc.Tris[0])), c1 = distance(centroid(sc.Tris[1]));
             now += (r0 * c0 + r1 * c1) / 4;
             if (!(now < FlipGain * old) || (CheckFarther && !(Math.Max(c0, c1) <= limit))) return false;
+            if (CheckUncovered && (uncovers(edgeDist[e], 0.5 * (a + b), sc) || uncovers(triDist[et.a], centroid(t0), sc) || uncovers(triDist[et.b], centroid(t1), sc))) return false;
             sc.Replaced.Clear(); sc.Replaced.Add(et.a); sc.Replaced.Add(et.b);
             if (!clear(sc)) return false;
             step.Mid[0] = mid; step.Centroid[0] = c0; step.Centroid[1] = c1;
             step.Share = now / old; step.Farther = !(Math.Max(mid, Math.Max(c0, c1)) <= limit);
             return true;
+        }
+
+        // is the old sample p (dist from the input) on the input, and the two new triangles away from it?
+        bool uncovers(double dist, Vector3d p, Scratch sc)
+        {
+            double near = 2 * Tolerance, near2 = near * near;
+            return dist <= near && !(new DistPoint3Triangle3(p, sc.Tris[0]).GetSquared() <= near2) && !(new DistPoint3Triangle3(p, sc.Tris[1]).GetSquared() <= near2);
         }
 
         bool make_flip(Step step)
