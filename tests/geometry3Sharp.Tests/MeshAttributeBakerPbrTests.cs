@@ -2696,11 +2696,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void MeshAttributeBaker_Pbr_AutoDist_TurnedSourcePart_NeverDropsBelowMasterSearchDistance()
+        public void MeshAttributeBaker_Pbr_AutoDist_TurnedSourcePart_NeverDropsBelowUnfilteredSearchDistance()
         {
             // Plate with 20% of its area wound the other way in the source only; low mesh lies 0.0005*diag
             // off the plate and 0.002*diag off the turned part. Must keep 0 unmatched texels (fails on 795ace6d
-            // and if Math.Max(newMax, masterMax) is removed) while keeping EffectiveCertainMatchDistance tight.
+            // and if Math.Max(newMax, unfilteredMax) is removed) while keeping EffectiveCertainMatchDistance tight.
             double diag = Math.Sqrt(2.0);
             var unusedMats = new List<int>();
             var hi = new DMesh3();
@@ -2944,6 +2944,8 @@ namespace geometry3Sharp.Tests
             Assert.True(baker.Compute(), baker.Error);
             double certRatio = baker.EffectiveCertainMatchDistance / matchScale;
             Assert.InRange(certRatio, 0.95e-3, 1.05e-3);
+            double maxRatio = baker.EffectiveMaxMatchDistance / matchScale;
+            Assert.InRange(maxRatio, 1.90e-3, 2.10e-3);
             Assert.Equal(0, baker.UnmatchedTexelCount);
 
             int idx08 = 5 * 200 + 10; // center of quad (0, 0) at 0.8e-3*matchScale
@@ -2952,6 +2954,175 @@ namespace geometry3Sharp.Tests
             Assert.False(baker.UncertainMask[idx08]);
             Assert.True(baker.UncertainMask[idx12], "1.2e-3*matchScale quad must be uncertain under 1e-3 floor.");
             Assert.False(baker.UnmatchedMask[idx12]);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_HoleOverBackSide_WithTurnedUntouchedPart_NoCertainBlue()
+        {
+            // Front plate [0,1]^2 (red) with [0.4,0.6]^2 hole, blue back side 0.0002*diag behind it facing away.
+            // Beside it an untouched plate [2.0,2.98]x[0,1] with a part wound the other way in the source only.
+            // Low mesh: 1,000 tris facing +Z (240 on front plate at +0.0003*diag, 100 exact on turned part, 660 exact untouched).
+            // Fails on ea971355 and if Math.Min(newCertain, unfilteredCertain) is removed.
+            double diag = Math.Sqrt(2.98 * 2.98 + 1.0);
+            double xSplit = 2.0 + 0.98 * (5.0 / 38.0);
+            double uSplit = 0.52 + 0.48 * (5.0 / 38.0);
+            var triMats = new List<int>();
+            var unusedMats = new List<int>();
+
+            var hi = new DMesh3();
+            hi.EnableVertexNormals(Vector3f.AxisZ);
+            hi.EnableVertexUVs(Vector2f.Zero);
+            // Red front plate with 0.2x0.2 hole at [0.4, 0.6]^2.
+            AppendAutoDistQuad(hi, triMats, 0, Vector3f.AxisZ, 0.0, 0.0, 0.4, 1.0, 0.0, 0, 0, 1, 1);
+            AppendAutoDistQuad(hi, triMats, 0, Vector3f.AxisZ, 0.6, 0.0, 1.0, 1.0, 0.0, 0, 0, 1, 1);
+            AppendAutoDistQuad(hi, triMats, 0, Vector3f.AxisZ, 0.4, 0.0, 0.6, 0.4, 0.0, 0, 0, 1, 1);
+            AppendAutoDistQuad(hi, triMats, 0, Vector3f.AxisZ, 0.4, 0.6, 0.6, 1.0, 0.0, 0, 0, 1, 1);
+            // Blue back side 0.0002*diag behind front plate, facing away.
+            AppendAutoDistQuad(hi, triMats, 1, -Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, -0.0002 * diag, 0, 0, 1, 1);
+            // Untouched plate beside it: turned part (-Z) and untouched part (+Z).
+            AppendAutoDistQuad(hi, triMats, 0, -Vector3f.AxisZ, 2.0, 0.0, xSplit, 1.0, 0.0, 0, 0, 1, 1);
+            AppendAutoDistQuad(hi, triMats, 0, Vector3f.AxisZ, xSplit, 0.0, 2.98, 1.0, 0.0, 0, 0, 1, 1);
+
+            var lo = new DMesh3();
+            lo.EnableVertexNormals(Vector3f.AxisZ);
+            lo.EnableVertexUVs(Vector2f.Zero);
+            for (int iy = 0; iy < 10; ++iy)
+            {
+                double y0 = iy / 10.0, y1 = (iy + 1) / 10.0;
+                for (int ix = 0; ix < 12; ++ix)
+                {
+                    double x0 = ix / 12.0, x1 = (ix + 1) / 12.0;
+                    AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0003 * diag, 0.48 * x0, y0, 0.48 * x1, y1);
+                }
+                for (int ix = 0; ix < 5; ++ix)
+                {
+                    double t0 = ix / 5.0, t1 = (ix + 1) / 5.0;
+                    double x0 = 2.0 + (xSplit - 2.0) * t0, x1 = 2.0 + (xSplit - 2.0) * t1;
+                    double u0 = 0.52 + (uSplit - 0.52) * t0, u1 = 0.52 + (uSplit - 0.52) * t1;
+                    AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, u0, y0, u1, y1);
+                }
+                for (int ix = 0; ix < 33; ++ix)
+                {
+                    double t0 = ix / 33.0, t1 = (ix + 1) / 33.0;
+                    double x0 = xSplit + (2.98 - xSplit) * t0, x1 = xSplit + (2.98 - xSplit) * t1;
+                    double u0 = uSplit + (1.0 - uSplit) * t0, u1 = uSplit + (1.0 - uSplit) * t1;
+                    AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, u0, y0, u1, y1);
+                }
+            }
+            Assert.Equal(1000, lo.TriangleCount);
+
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Width = 128, Height = 128, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial>
+                {
+                    new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+                },
+                HighPolyTriangleMaterialIds = triMats.ToArray()
+            };
+            Assert.True(baker.Compute(), baker.Error);
+
+            int certainBlue = 0;
+            for (int y = 0; y < 128; ++y)
+            {
+                for (int x = 0; x < 61; ++x)
+                {
+                    int i = y * 128 + x;
+                    if (baker.RasterizedMask[i] && baker.CoverageMask[i] && !baker.UncertainMask[i] && baker.BaseColor[4 * i + 2] > 0.5f)
+                        certainBlue++;
+                }
+            }
+            int uncertainBlueOverHole = 0;
+            for (int y = 54; y <= 73; ++y)
+            {
+                for (int x = 27; x <= 34; ++x)
+                {
+                    int i = y * 128 + x;
+                    if (baker.RasterizedMask[i] && baker.UncertainMask[i] && !baker.UnmatchedMask[i] && baker.BaseColor[4 * i + 2] > 0.5f)
+                        uncertainBlueOverHole++;
+                }
+            }
+            Assert.Equal(0, certainBlue);
+            Assert.True(uncertainBlueOverHole > 100, $"Expected blue hole texels marked uncertain, got {uncertainBlueOverHole}");
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_HoleOverBackSide_WithoutTurnedPart_HoleStaysUnmatched()
+        {
+            // Same scene as above without the turned part: 200 low tris on the front plate (+0.0003*diag),
+            // 800 exact on the untouched plate [2.0,2.98]x[0,1]. Texels over the hole must stay unmatched.
+            // Kills allowBulkMoved: true in the unfiltered call and totalAllArea in place of keptArea in the filtered call.
+            double diag = Math.Sqrt(2.98 * 2.98 + 1.0);
+            var triMats = new List<int>();
+            var unusedMats = new List<int>();
+
+            var hi = new DMesh3();
+            hi.EnableVertexNormals(Vector3f.AxisZ);
+            hi.EnableVertexUVs(Vector2f.Zero);
+            AppendAutoDistQuad(hi, triMats, 0, Vector3f.AxisZ, 0.0, 0.0, 0.4, 1.0, 0.0, 0, 0, 1, 1);
+            AppendAutoDistQuad(hi, triMats, 0, Vector3f.AxisZ, 0.6, 0.0, 1.0, 1.0, 0.0, 0, 0, 1, 1);
+            AppendAutoDistQuad(hi, triMats, 0, Vector3f.AxisZ, 0.4, 0.0, 0.6, 0.4, 0.0, 0, 0, 1, 1);
+            AppendAutoDistQuad(hi, triMats, 0, Vector3f.AxisZ, 0.4, 0.6, 0.6, 1.0, 0.0, 0, 0, 1, 1);
+            AppendAutoDistQuad(hi, triMats, 1, -Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, -0.0002 * diag, 0, 0, 1, 1);
+            AppendAutoDistQuad(hi, triMats, 0, Vector3f.AxisZ, 2.0, 0.0, 2.98, 1.0, 0.0, 0, 0, 1, 1);
+
+            var lo = new DMesh3();
+            lo.EnableVertexNormals(Vector3f.AxisZ);
+            lo.EnableVertexUVs(Vector2f.Zero);
+            for (int iy = 0; iy < 10; ++iy)
+            {
+                double y0 = iy / 10.0, y1 = (iy + 1) / 10.0;
+                for (int ix = 0; ix < 10; ++ix)
+                {
+                    double x0 = ix / 10.0, x1 = (ix + 1) / 10.0;
+                    AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0003 * diag, 0.48 * x0, y0, 0.48 * x1, y1);
+                }
+            }
+            for (int iy = 0; iy < 20; ++iy)
+            {
+                double y0 = iy / 20.0, y1 = (iy + 1) / 20.0;
+                for (int ix = 0; ix < 20; ++ix)
+                {
+                    double t0 = ix / 20.0, t1 = (ix + 1) / 20.0;
+                    double x0 = 2.0 + 0.98 * t0, x1 = 2.0 + 0.98 * t1;
+                    double u0 = 0.52 + 0.48 * t0, u1 = 0.52 + 0.48 * t1;
+                    AppendAutoDistQuad(lo, unusedMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, u0, y0, u1, y1);
+                }
+            }
+            Assert.Equal(1000, lo.TriangleCount);
+
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Width = 128, Height = 128, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial>
+                {
+                    new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+                },
+                HighPolyTriangleMaterialIds = triMats.ToArray()
+            };
+            Assert.True(baker.Compute(), baker.Error);
+
+            int unmatchedOverHole = 0;
+            int matchedOverHole = 0;
+            for (int y = 54; y <= 73; ++y)
+            {
+                for (int x = 27; x <= 34; ++x)
+                {
+                    int i = y * 128 + x;
+                    if (!baker.RasterizedMask[i])
+                        continue;
+                    if (baker.UnmatchedMask[i])
+                        unmatchedOverHole++;
+                    else
+                        matchedOverHole++;
+                }
+            }
+            Assert.Equal(0, matchedOverHole);
+            Assert.True(unmatchedOverHole > 100, $"Expected hole texels to stay unmatched, got {unmatchedOverHole}");
         }
 
         static DMesh3 MakeUnitQuadYRange(double yMax, double z, double scale = 1.0)

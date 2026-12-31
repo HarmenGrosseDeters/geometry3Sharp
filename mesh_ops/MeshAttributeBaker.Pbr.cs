@@ -291,10 +291,10 @@ namespace g3
 
         /// <summary>
         /// Count-only match distance threshold used by the last <see cref="Compute"/> in input world units.
-        /// Derived with back-face hit filtering (when &gt;= 75% of hits by count and area agree with the low face normal)
-        /// and a <c>1e-3 * matchScale</c> tail floor; <see cref="EffectiveMaxMatchDistance"/> is never below the unfiltered
-        /// all-sample limit with a <c>2e-3 * matchScale</c> floor. Matched texels with hits beyond this distance keep their
-        /// baked colour but are flagged in <see cref="UncertainMask"/>.
+        /// Takes the smaller of the back-face-filtered limit (when &gt;= 75% of hits by count and area agree with the low face normal,
+        /// <c>1e-3 * matchScale</c> tail floor) and the unfiltered all-sample limit (<c>2e-3 * matchScale</c> tail floor).
+        /// <see cref="EffectiveMaxMatchDistance"/> is never below the unfiltered limit. Matched texels with hits beyond this
+        /// distance keep their baked colour but are flagged in <see cref="UncertainMask"/>.
         /// </summary>
         public double EffectiveCertainMatchDistance { get; private set; }
 
@@ -747,12 +747,13 @@ namespace g3
                 return cmp != 0 ? cmp : x.Order.CompareTo(y.Order);
             }));
 
-            // (b) Baseline limit from all samples without back-face filter or bulk rule (2e-3 floor):
-            // ensures the search distance never drops below master's and never turns matched texels into holes.
+            // (b) Unfiltered limit from all samples without back-face filter or bulk rule (2e-3 floor):
+            // keeps search distance >= the unfiltered limit (no texel loses colour) and caps the certain
+            // limit at the unfiltered certain limit (no texel becomes certain that was not).
             ComputeAutoMatchLimitFromSortedSamples(
                 samples, count, totalAllArea, matchScale,
                 allowBulkMoved: false, tailFloorFactor: 2e-3,
-                out double masterMax, out _);
+                out double unfilteredMax, out double unfilteredCertain);
 
             // On consistently oriented meshes (>= 75% of hits by count and area agree with low face normal),
             // exclude opposite-facing hits for the tighter limit so cutouts over thin walls cannot inflate
@@ -780,8 +781,8 @@ namespace g3
                 allowBulkMoved: true, tailFloorFactor: 1e-3,
                 out double newMax, out double newCertain);
 
-            certainMatchDistLocal = newCertain;
-            return Math.Max(newMax, masterMax);
+            certainMatchDistLocal = Math.Min(newCertain, unfilteredCertain);
+            return Math.Max(newMax, unfilteredMax);
         }
 
         static double NormZero(double v) => v == 0.0 ? 0.0 : v;
