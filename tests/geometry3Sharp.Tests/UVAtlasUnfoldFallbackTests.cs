@@ -123,7 +123,8 @@ namespace geometry3Sharp.Tests
         public void FloatRoundingDefect_RepairedToZeroDefects()
         {
             DMesh3 caps = CubeWithCaps(4);
-            var atlas = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts };
+            // Disable 2-map selection and merge float guard so PR #4755's stored-float repair path is exercised directly.
+            var atlas = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts, UseTwoMapSelection = false, UseMergeFloatGuard = false };
             Assert.True(atlas.Compute(), atlas.Status + ": " + atlas.Error);
             Assert.Equal(UVAtlasStatus.Success, atlas.Status);
             Assert.Equal(0, atlas.FloatRoundingDefects);
@@ -141,7 +142,7 @@ namespace geometry3Sharp.Tests
             DMesh3 caps = CubeWithCaps(4);
             DMesh3 clean = ScaledBox(1, 1, 1, 3);
 
-            var gen = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts };
+            var gen = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts, UseTwoMapSelection = false, UseMergeFloatGuard = false };
             Assert.True(gen.Compute(), gen.Error);
             Assert.True(gen.UnfoldedChartCount > 0);
             var uv1 = (Vector2d[])gen.UV.Clone();
@@ -168,7 +169,7 @@ namespace geometry3Sharp.Tests
             bool oldSerial = gParallel.SerialOnThisThread;
             gParallel.SerialOnThisThread = true;
             try {
-                var ser = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts };
+                var ser = new UVAtlasGenerator(caps) { Method = UVAtlasGenerator.Methods.Charts, UseTwoMapSelection = false, UseMergeFloatGuard = false };
                 Assert.True(ser.Compute(), ser.Error);
                 Assert.Equal(ch1, ser.ChartCount);
                 Assert.Equal(unf1, ser.UnfoldedChartCount);
@@ -204,12 +205,12 @@ namespace geometry3Sharp.Tests
         public void UnfoldFallback_SimilarityInvariance(string name)
         {
             DMesh3 baseMesh = CubeWithCaps(4);
-            var refAtlas = new UVAtlasGenerator(baseMesh) { Method = UVAtlasGenerator.Methods.Charts };
+            var refAtlas = new UVAtlasGenerator(baseMesh) { Method = UVAtlasGenerator.Methods.Charts, UseTwoMapSelection = false, UseMergeFloatGuard = false };
             Assert.True(refAtlas.Compute(), refAtlas.Error);
             Assert.True(refAtlas.UnfoldedChartCount > 0);
 
             DMesh3 moved = Invariance.Transformed(baseMesh, Similarity.ByName(name));
-            var atlas = new UVAtlasGenerator(moved) { Method = UVAtlasGenerator.Methods.Charts };
+            var atlas = new UVAtlasGenerator(moved) { Method = UVAtlasGenerator.Methods.Charts, UseTwoMapSelection = false, UseMergeFloatGuard = false };
             Assert.True(atlas.Compute(), $"{name}: {atlas.Error}");
             Assert.Equal(UVAtlasStatus.Success, atlas.Status);
             Assert.Equal(0, atlas.Overlap.OverlappingPairs);

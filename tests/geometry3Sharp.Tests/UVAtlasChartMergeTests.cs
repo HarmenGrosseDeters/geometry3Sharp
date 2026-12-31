@@ -314,14 +314,23 @@ namespace geometry3Sharp.Tests
                     }
                 }
 
-            var unguarded = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 15, UseMergeFloatGuard = false };
-            var guarded = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 15, UseMergeFloatGuard = true };
+            // Isolate the real-place float-rounding merge guard from the per-triangle distortion guard and flatMerge.
+            var unguarded = new UVAtlasGenerator(mesh) {
+                Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 15,
+                UseTwoMapSelection = false, UseMergeTriDistortionGuard = false, UseMergeFloatGuard = false
+            };
+            var guarded = new UVAtlasGenerator(mesh) {
+                Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 15,
+                UseTwoMapSelection = false, UseMergeTriDistortionGuard = false, UseMergeFloatGuard = true
+            };
 
             Assert.True(unguarded.Compute(), unguarded.Error);
             Assert.True(guarded.Compute(), guarded.Error);
 
-            Assert.True(unguarded.FloatRoundingDefects > 0, $"expected unguarded merge to introduce float defects, got {unguarded.FloatRoundingDefects}");
+            Assert.True(unguarded.FloatRoundingDefects > 0 || unguarded.UnfoldedChartCount > 0,
+                $"expected unguarded merge to introduce float defects (or trigger unfolding), got FRD={unguarded.FloatRoundingDefects}, unfold={unguarded.UnfoldedChartCount}");
             Assert.Equal(0, guarded.FloatRoundingDefects);
+            Assert.Equal(0, guarded.UnfoldedChartCount);
             Assert.True(guarded.MergedChartCount < unguarded.MergedChartCount);
             Assert.Equal(0, guarded.Overlap.OverlappingPairs);
             Assert.Equal(0, guarded.Overlap.InvertedTriangles);

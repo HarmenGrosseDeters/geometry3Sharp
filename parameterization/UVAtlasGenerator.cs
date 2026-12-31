@@ -43,8 +43,12 @@ namespace g3
     /// has no more surface over the limits, but can have more charts over them, higher mean distortion, less
     /// coverage, longer seams and triangles further from their chart's normal.
     /// Neighbouring injective non-point charts are then greedily merged in descending shared-border order while the
-    /// union stays one injective disc, strictly reduces total seam length and keeps mean conformal and area distortion
-    /// within min(user limit, 1.05) and min(user limit, 0.10).
+    /// union stays one injective disc, strictly reduces total seam length, keeps mean conformal and area distortion
+    /// within min(user limit, 1.05) and min(user limit, 0.10), and keeps every triangle's conformal and area
+    /// distortion within 1.5 and 0.50. When Pack is enabled in Auto or Charts mode and the mesh contains connected
+    /// flat regions (&lt;= 0.1 deg, &gt; 0.1% area), a second flat-preserving candidate is also built and the better
+    /// atlas is chosen by R2b+FRD (fewer float-rounding defects, within 10% estimated bilinear texture error, smallest
+    /// cut flat-region area share, shortest visible seams).
     ///
     /// The result is a new mesh, AtlasMesh, with the input's triangles on vertices split along the seams
     /// (AtlasToInputVertex / AtlasToInputTriangle map back) and vertex UVs in [0,1]^2. The final checks
@@ -54,7 +58,7 @@ namespace g3
     /// FloatRoundingDefects, not failed.
     /// Status says whether the limits are met; the input is not changed.
     /// </summary>
-    public class UVAtlasGenerator
+    public partial class UVAtlasGenerator
     {
         public enum Methods { Auto = 0, Charts = 1, Cones = 2, SingleChart = 3 }
 
@@ -283,6 +287,7 @@ namespace g3
             DistanceSplits = other.DistanceSplits; AheadUsed = other.AheadUsed;
             UsedOutlinePacking = other.UsedOutlinePacking;
             MergedChartCount = other.MergedChartCount;
+            SelectedCandidate = other.SelectedCandidate;
         }
 
         long globalUnfoldSteps;
@@ -314,6 +319,7 @@ namespace g3
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
             UsedOutlinePacking = false;
             MergedChartCount = 0;
+            SelectedCandidate = null;
             globalUnfoldSteps = 0;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = InconsistentWindingEdges = CollapsedTriangleCount = ZeroAreaInputTriangles = FloatRoundingDefects = UnfoldedChartCount = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
@@ -364,6 +370,20 @@ namespace g3
             double totalWorkArea = 0;
             foreach (int tid in work.TriangleIndices())
                 totalWorkArea += work.GetTriArea(tid);
+
+            if (Pack && UseTwoMapSelection && UseChartMerge && (Method == Methods.Auto || Method == Methods.Charts)) {
+                return runWithTwoMapSelection(components, localFrom, totalWorkArea);
+            }
+
+            if (!buildStandardCharts(components, localFrom, totalWorkArea))
+                return fail(UVAtlasStatus.Failed, Error);
+            SelectedCandidate = "after";
+            assemble(totalWorkArea, true, true);
+            return Status == UVAtlasStatus.Success;
+        }
+
+        bool buildStandardCharts(List<List<int>> components, int localFrom, double totalWorkArea)
+        {
             // the charts of the first pass of the components so far: the budget of a component does not depend on
             // whether an earlier one kept its second pass
             int firstPassCharts = 0;
@@ -375,10 +395,10 @@ namespace g3
                     Chart c = flattenDisc(comp, out cutError);
                     if (cutError != null) Error = cutError;
                     if (c == null)
-                        return fail(UVAtlasStatus.Failed, Error);
+                        return false;
                     if (!c.Injective) c = makeInjective(comp, c);
                     if (c == null)
-                        return fail(UVAtlasStatus.Failed, Error);
+                        return false;
                     charts.Add(c);
                     firstPassCharts++;
                     continue;
@@ -404,13 +424,12 @@ namespace g3
                         }
                     }
                     int used;
-                    if (!flattenCharts(comp, budget, localFrom, ahead, totalWorkArea, out used))
-                        return fail(UVAtlasStatus.Failed, Error);
+                    if (!flattenCharts(comp, budget, localFrom, ahead, totalWorkArea, out used, true))
+                        return false;
                     firstPassCharts += used;
                 }
             }
-            assemble(totalWorkArea);
-            return Status == UVAtlasStatus.Success;
+            return true;
         }
 
 
@@ -446,6 +465,18 @@ namespace g3
         internal double MergeMaxConformal = 1.05;
         /// <summary> internal cap on merged chart MeanAreaDistortion (clamped to MaxAreaDistortion) </summary>
         internal double MergeMaxArea = 0.10;
+        /// <summary> internal switch for per-chart max conformal/area distortion guard inside mergeCharts </summary>
+        internal bool UseMergeTriDistortionGuard = true;
+        /// <summary> internal cap on any triangle's conformal distortion s1/s2 inside a merged chart </summary>
+        internal double MergeMaxTriConformal = 1.5;
+        /// <summary> internal cap on any triangle's |log(area ratio)| inside a merged chart </summary>
+        internal double MergeMaxTriArea = 0.50;
+        /// <summary> internal switch for 2-map(flatMerge, after) selection under R2b+FRD </summary>
+        internal bool UseTwoMapSelection = true;
+        /// <summary> internal diagnostic: winning candidate ("after", "flatMerge", or "fallback") </summary>
+        internal string SelectedCandidate;
+        /// <summary> internal test hook: forces the named candidate ("after" or "flatMerge") to be treated as failed </summary>
+        internal Func<string, bool> ForceCandidateFailureForTest;
         /// <summary> internal diagnostic: number of neighbouring chart pairs merged in the last Compute() </summary>
         internal int MergedChartCount;
 
@@ -497,7 +528,7 @@ namespace g3
         const double SecondPassShare = 0.25;
 
         // the charts of a component; used: the number of charts of the first pass
-        bool flattenCharts(List<int> comp, int budget, int localFrom, SegmentAhead ahead, double totalWorkArea, out int used)
+        bool flattenCharts(List<int> comp, int budget, int localFrom, SegmentAhead ahead, double totalWorkArea, out int used, bool mergeAfter = true)
         {
             // the segmentation of the second pass is the first one stopped at half: it is resumed from there
             MeshChartSegmentation.State half0 = null;
@@ -525,7 +556,7 @@ namespace g3
                     result = half;
                 Error = error;
             }
-            if (UseChartMerge && result.Count > 1) {
+            if (mergeAfter && UseChartMerge && result.Count > 1) {
                 result = mergeCharts(result, totalWorkArea);
                 used = result.Count;
             }
@@ -959,6 +990,11 @@ namespace g3
                 }
                 ParameterizationDistortion d = merged.Info.Distortion;
                 if (d != null && d.Triangles > 0 && (!(d.MeanConformal <= confCap) || !(d.MeanAreaDistortion <= areaCap))) {
+                    rejected.Add(lkey);
+                    continue;
+                }
+                if (UseMergeTriDistortionGuard && d != null && d.Triangles > 0
+                    && (!(d.MaxConformal <= MergeMaxTriConformal) || !(d.MaxAreaDistortion <= MergeMaxTriArea))) {
                     rejected.Add(lkey);
                     continue;
                 }
@@ -2187,14 +2223,14 @@ namespace g3
             return candidate.Coverage > best.Coverage;
         }
 
-        void assemble(double totalWorkArea)
+        void assemble(double totalWorkArea, bool restoreScale = true, bool allowLongSplit = true)
         {
             bool allowOutline = UseOutlinePacking;
             bool outlineBlocked = false;
             bool metricsDirty = false;
             bool overflow;
             string packError;
-            packAndEvaluate(charts, allowOutline, true, out overflow, out packError);
+            packAndEvaluate(charts, allowOutline, allowLongSplit, out overflow, out packError);
 
             bool doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
 
@@ -2259,9 +2295,10 @@ namespace g3
                     int candMerged = MergedChartCount;
                     List<Chart> reverted = revertMarked(pre, revert, ref candMerged);
                     MergedChartCount = candMerged;
-                    packAndEvaluate(reverted, allowOutline, true, out overflow, out packError);
+                    packAndEvaluate(reverted, allowOutline, allowLongSplit, out overflow, out packError);
                     bool candDoubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
-                    if (packError == null && !overflow && !candDoubleBad && Coverage > saved.Coverage + 1e-9) {
+                    if (packError == null && !overflow && !candDoubleBad
+                        && FloatRoundingDefects <= saved.FloatRoundingDefects && Coverage > saved.Coverage + 1e-9) {
                         doubleBad = false;
                         metricsDirty = false;
                     } else {
@@ -2337,7 +2374,7 @@ namespace g3
                     int candMerged = MergedChartCount;
                     List<Chart> reverted = revertMarked(pre, revert, ref candMerged);
                     MergedChartCount = candMerged;
-                    packAndEvaluate(reverted, allowOutline, true, out overflow, out packError);
+                    packAndEvaluate(reverted, allowOutline, allowLongSplit, out overflow, out packError);
                     bool candDoubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
                     if (packError == null && !overflow && !candDoubleBad && FloatRoundingDefects < saved.FloatRoundingDefects) {
                         doubleBad = false;
@@ -2474,14 +2511,20 @@ namespace g3
                 if (charts[ci].Info.Method == "unfold")
                     UnfoldedChartCount++;
 
-            if (scaleExp != 0) {
+            if (restoreScale)
+                applyScaleExp();
+        }
+
+        void applyScaleExp()
+        {
+            if (scaleExp != 0 && AtlasMesh != null) {
                 // back to the input's scale: its positions, the seam length and, for packed UVs (in the unit square), UV area /
                 // surface area (the unpacked UVs, in surface lengths, were scaled back before they were stored). The charts' distortions compare a chart's UVs with
                 // its surface, both at unit scale: they hold at the input's scale as they are.
                 foreach (int v in AtlasMesh.VertexIndices())
                     AtlasMesh.SetVertex(v, Mesh.GetVertex(AtlasToInputVertex[v]));
                 SeamLength = ExactPoint3.ScaleB(SeamLength, scaleExp);
-                if (Pack)
+                if (Pack && Distortion != null)
                     Distortion.AreaScale = ExactPoint3.ScaleB(Distortion.AreaScale, -2 * scaleExp);
             }
         }
