@@ -15,6 +15,7 @@ for t in $THREADS; do
   cpus=$([ "$t" = 1 ] && echo 0 || ([ "$t" = 2 ] && echo 0,1 || echo 0-3))
   for pair in $(seq 1 "$PAIRS"); do
     order=$([ $((pair % 2)) = 1 ] && echo "A B" || echo "B A")
+    if [ -n "${ARMS:-}" ]; then order=$ARMS; fi
     for arm in $order; do
       dll=$([ $arm = A ] && echo "$A" || echo "$B")/FlattenAB.dll
       out=$(/usr/bin/time -f "rss_kb=%M" timeout "$RUN_TIMEOUT" taskset -c $cpus dotnet "$dll" "$target" "$WARM" "$RUNS" 2>&1); rc=$?

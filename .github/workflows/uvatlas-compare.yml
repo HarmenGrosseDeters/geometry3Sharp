@@ -27,6 +27,9 @@ on:
         default: '600'
       max_parallel:
         default: '4'
+      arms:
+        description: empty = both interleaved, A = base only, B = PR only
+        default: ''
 
 env:
   DOTNET_NOLOGO: true
@@ -76,4 +79,5 @@ jobs:
           RUNS: ${{ inputs.runs }}
           RUN_TIMEOUT: ${{ inputs.run_timeout }}
           MODEL: ${{ matrix.model }}
+          ARMS: ${{ inputs.arms }}
         run: benchmarks/FlattenAB/run.sh "$MODEL" "$RUNNER_TEMP/out-base" "$RUNNER_TEMP/out-pr"
