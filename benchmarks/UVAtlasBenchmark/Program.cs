@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
 using g3;
 
@@ -15,6 +16,7 @@ using g3;
 ///        dotnet UVAtlasBenchmark.dll atlas mesh out.obj       UVAtlasGenerator (Auto, defaults), atlas as OBJ + time
 ///        dotnet UVAtlasBenchmark.dll evaluate mesh uv.obj|- --tool name --ms ms --status s   (same metrics for every tool)
 ///        dotnet UVAtlasBenchmark.dll chart-ab mesh     per atlas chart: LSCM against SpectralConformalParameterization
+///        dotnet UVAtlasBenchmark.dll web-ab in.glb [--timeout sec] [--min-tris n] [--max-tris n] [--out-json path]
 /// </summary>
 static class Program
 {
@@ -24,6 +26,7 @@ static class Program
         if (args.Length > 0 && args[0] == "atlas") return Atlas(args);
         if (args.Length > 0 && args[0] == "evaluate") return Evaluate(args);
         if (args.Length > 0 && args[0] == "chart-ab") return ChartAB(args);
+        if (args.Length > 0 && args[0] == "web-ab") return WebAB(args);
         var r = new Dictionary<string, object>();
         r["file"] = Path.GetFileName(args[0]);
         string method = args.Length > 1 ? args[1] : "auto";
@@ -277,6 +280,183 @@ static class Program
                 ["method"] = kv.Key < gen.Charts.Count ? gen.Charts[kv.Key].Method : "?",
                 ["lscm"] = describe(cm, l, lms), ["spec"] = spec });
         }
+        return 0;
+    }
+
+    static DMesh3 LoadAndWeldGlb(string path, out int srcTris, out int rawVerts, out int nonManifoldSkipped, out string error)
+    {
+        srcTris = 0; rawVerts = 0; nonManifoldSkipped = 0; error = null;
+        var builder = new DMesh3Builder();
+        var reader = new GLTFReader();
+        using (var fs = File.OpenRead(path)) {
+            IOReadResult rr = reader.Read(fs, new ReadOptions(), builder);
+            if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) {
+                error = rr.message;
+                return null;
+            }
+        }
+        var w = new DMesh3(false, false, false, false);
+        foreach (var m in builder.Meshes) {
+            var vmap = new int[m.MaxVertexID];
+            Array.Fill(vmap, -1);
+            foreach (int vid in m.VertexIndices()) {
+                vmap[vid] = w.AppendVertex(m.GetVertex(vid));
+                rawVerts++;
+            }
+            foreach (int tid in m.TriangleIndices()) {
+                Index3i tr = m.GetTriangle(tid);
+                int r = w.AppendTriangle(vmap[tr.a], vmap[tr.b], vmap[tr.c]);
+                if (r == DMesh3.NonManifoldID) nonManifoldSkipped++;
+                else if (r >= 0) srcTris++;
+            }
+        }
+        var merge = new gs.MergeCoincidentEdges(w) { MergeDistance = 0.0 };
+        merge.Apply();
+        return w;
+    }
+
+    static double ReadPeakRssMb()
+    {
+        try {
+            foreach (string line in File.ReadLines("/proc/self/status")) {
+                if (line.StartsWith("VmHWM:", StringComparison.Ordinal)) {
+                    var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 2 && double.TryParse(parts[1], out double kb))
+                        return Math.Round(kb / 1024.0, 1);
+                }
+            }
+        } catch { }
+        return -1;
+    }
+
+    static string ComputeAtlasHash(UVAtlasGenerator gen)
+    {
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buf = new byte[16];
+        void AddInt(int v)
+        {
+            BitConverter.TryWriteBytes(buf, v);
+            sha.AppendData(buf, 0, 4);
+        }
+        void AddLong(long v)
+        {
+            BitConverter.TryWriteBytes(buf, v);
+            sha.AppendData(buf, 0, 8);
+        }
+        void AddIntArray(int[] arr)
+        {
+            if (arr == null) { AddInt(-1); return; }
+            AddInt(arr.Length);
+            for (int i = 0; i < arr.Length; ++i) AddInt(arr[i]);
+        }
+        AddInt((int)gen.Status);
+        AddInt(gen.ChartCount);
+        AddInt(gen.ChartsOverLimit);
+        AddLong(BitConverter.DoubleToInt64Bits(gen.Coverage));
+        AddLong(BitConverter.DoubleToInt64Bits(gen.AchievedPadding));
+        AddIntArray(gen.TriangleChart);
+        AddIntArray(gen.AtlasToInputVertex);
+        AddIntArray(gen.AtlasToInputTriangle);
+        if (gen.UV == null) {
+            AddInt(-1);
+        } else {
+            AddInt(gen.UV.Length);
+            for (int i = 0; i < gen.UV.Length; ++i) {
+                AddLong(BitConverter.DoubleToInt64Bits(gen.UV[i].x));
+                AddLong(BitConverter.DoubleToInt64Bits(gen.UV[i].y));
+            }
+        }
+        return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    static int WebAB(string[] args)
+    {
+        if (args.Length < 2) {
+            Console.Error.WriteLine("usage: web-ab in.glb [--timeout sec] [--min-tris n] [--max-tris n] [--out-json path]");
+            return 2;
+        }
+        string glb = args[1];
+        string outJsonPath = null;
+        int timeoutSec = 600, minTris = 0, maxTris = int.MaxValue;
+        for (int i = 2; i < args.Length; ++i) {
+            if (args[i] == "--timeout" && i + 1 < args.Length) timeoutSec = int.Parse(args[++i]);
+            else if (args[i] == "--min-tris" && i + 1 < args.Length) minTris = int.Parse(args[++i]);
+            else if (args[i] == "--max-tris" && i + 1 < args.Length) maxTris = int.Parse(args[++i]);
+            else if (args[i] == "--out-json" && i + 1 < args.Length) outJsonPath = args[++i];
+        }
+        void WriteOut(object o)
+        {
+            string line = JsonSerializer.Serialize(o, new JsonSerializerOptions {
+                NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals });
+            if (!string.IsNullOrEmpty(outJsonPath)) {
+                string dir = Path.GetDirectoryName(Path.GetFullPath(outJsonPath));
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(outJsonPath, line + "\n");
+            }
+            Console.WriteLine(line);
+            Console.Out.Flush();
+        }
+        var r = new Dictionary<string, object> { ["file"] = Path.GetFileName(glb), ["timeout_s"] = timeoutSec };
+        try {
+            var swLoad = Stopwatch.StartNew();
+            DMesh3 w = LoadAndWeldGlb(glb, out int srcTris, out int rawVerts, out int nmSkip, out string loadErr);
+            r["load_ms"] = Math.Round(swLoad.Elapsed.TotalMilliseconds, 1);
+            if (w == null) {
+                r["status"] = "load_failed"; r["error"] = loadErr;
+                WriteOut(r); Environment.Exit(0);
+            }
+            r["src_tris"] = srcTris;
+            r["raw_verts"] = rawVerts;
+            r["welded_tris"] = w.TriangleCount;
+            r["welded_verts"] = w.VertexCount;
+            r["nonmanifold_skipped"] = nmSkip;
+            if (w.TriangleCount < minTris || w.TriangleCount > maxTris) {
+                r["status"] = "size_skip";
+                WriteOut(r); Environment.Exit(0);
+            }
+            var cc = new MeshConnectedComponents(w);
+            cc.FindConnectedT();
+            r["components"] = cc.Count;
+
+            var gen = new UVAtlasGenerator(w) { Pack = true, Padding = 0.005, Method = UVAtlasGenerator.Methods.Auto };
+            var sw = Stopwatch.StartNew();
+            bool timedOut = false;
+            Exception runEx = null;
+            var task = System.Threading.Tasks.Task.Run(() => {
+                try { gen.Compute(); }
+                catch (Exception e) { runEx = e; }
+            });
+            if (!task.Wait(TimeSpan.FromSeconds(timeoutSec)))
+                timedOut = true;
+            sw.Stop();
+            r["ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+            r["peak_rss_mb"] = ReadPeakRssMb();
+            if (timedOut) {
+                r["status"] = "Timeout";
+                r["error"] = $"timeout_{timeoutSec}s";
+                WriteOut(r); Environment.Exit(0);
+            }
+            if (runEx != null) {
+                r["status"] = "exception";
+                r["error"] = runEx.GetType().Name + ": " + runEx.Message;
+                WriteOut(r); Environment.Exit(0);
+            }
+            r["status"] = gen.Status.ToString();
+            r["error"] = gen.Status != UVAtlasStatus.Success ? gen.Error : "";
+            r["charts"] = gen.ChartCount;
+            r["charts_over_limit"] = gen.ChartsOverLimit;
+            r["coverage"] = Num(gen.Coverage);
+            r["achieved_padding"] = Num(gen.AchievedPadding);
+            r["overlap_pairs"] = gen.Overlap != null ? gen.Overlap.OverlappingPairs : -1;
+            r["inverted"] = gen.Overlap != null ? gen.Overlap.InvertedTriangles : -1;
+            r["degenerate_uv"] = gen.Overlap != null ? gen.Overlap.DegenerateTriangles : -1;
+            r["atlas_hash"] = ComputeAtlasHash(gen);
+        } catch (Exception e) {
+            r["status"] = "exception";
+            r["error"] = e.GetType().Name + ": " + e.Message;
+        }
+        WriteOut(r);
+        Environment.Exit(0);
         return 0;
     }
 
