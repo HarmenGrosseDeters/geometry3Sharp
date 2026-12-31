@@ -777,6 +777,16 @@ namespace geometry3Sharp.Tests
             Assert.Contains("Tolerance", many.Error);
         }
 
+        [Fact]
+        public void WithoutSafeRounding_TheSolidIsTheSame()
+        {
+            DMesh3 box = Box(1, -0.5, 0, 2, 0.5, 1);
+            var raw = new ExactMeshSweptVolume(box, AboutZ(1, 0.5, 1)) { Tolerance = 0.05, SafeRounding = false };
+            Assert.True(raw.Compute(), raw.Error);
+            Assert.False(raw.RoundingClean);
+            Assert.Equal(Volume(Swept(box, AboutZ(1, 0.5, 1), 0.05).Result), Volume(raw.Result), 9);
+        }
+
         // ---------- cancel and progress ----------
 
         sealed class Listener : IProgress<OperationProgress>
