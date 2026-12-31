@@ -1232,6 +1232,7 @@ namespace g3
             c.UV = r.UV;
             c.Info.Method = method;
             c.Info.Distortion = r.Distortion;
+            if (early != null && early(c)) { c.Injective = false; c.Info.WithinLimits = false; return; }
             var swE = System.Diagnostics.Stopwatch.StartNew(); UVOverlap ov = UVOverlap.Compute(c.Disc, r.UV); tick("e overlap", swE);
             // UV triangles may be degenerate only where the surface triangle is
             c.Injective = ov.OverlappingPairs == 0 && ov.InvertedTriangles == 0 && CollapsedTriangles(c.Disc, ov) == 0;

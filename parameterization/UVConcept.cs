@@ -87,6 +87,19 @@ public partial class UVAtlasGenerator {
             double r = Math.Max(ls > CUTS ? ls * ls : 0, w > CUTW && input.Count <= 500 ? w : 0); met[c] = (r, ax, mn, mx); return r; };
         var cur = new List<Chart>(input); double best0 = -1, best = -1; List<Chart> res = input; int since = 0; bool many = input.Count > 500; // many pieces: steps judged by the fast packer, the end result by the real one
         foreach (var c in cur) score(c);
+        if (AHEAD > 0) {
+            int P = Math.Max(1, Math.Min(AHEAD, many ? 3 : 8)), made = 0; bool more = true, stop = false;
+            Func<bool> cutNext = () => { while (true) { int bi = -1; double bs = 0; for (int i = 0; i < cur.Count; ++i) { (double score, Vector2d ax, double mn, double mx) m; if (met.TryGetValue(cur[i], out m) && m.score > bs) { bs = m.score; bi = i; } } if (bi < 0) return false;
+                var q = met[cur[bi]]; var sq2 = System.Diagnostics.Stopwatch.StartNew(); var parts = minCut(cur[bi], q.ax, q.mn, q.mx); tick("cut: mincut", sq2); if (parts != null && cur[bi].Info.WithinLimits && parts.Exists(z => !z.Info.WithinLimits)) parts = null; if (parts == null) { met[cur[bi]] = (0, q.ax, q.mn, q.mx); continue; }
+                cur.RemoveAt(bi); cur.InsertRange(bi, parts); foreach (var c in parts) score(c); return true; } };
+            double max = (1 - 2 * Padding) * (1 - 2 * Padding);
+            while (!stop && more && made < CUTN) {
+                var lists = new List<List<Chart>>(); while (lists.Count < P && made + lists.Count < CUTN && (more = cutNext())) lists.Add(new List<Chart>(cur)); if (lists.Count == 0) break;
+                if (best0 < 0) { best = best0 = quickPack(input, !many); if (best0 <= 0) break; if (!many && best0 * CUTT > max) { cnt("cut: no room"); return input; } }
+                var cov = new double[lists.Count]; double useful = best * (1 + CUTG); Action<int> go = k => cov[k] = quickPack(lists[k], !many, useful, lists.Count > 1); if (lists.Count == 1) go(0); else System.Threading.Tasks.Parallel.For(0, lists.Count, go);
+                for (int k = 0; k < cov.Length && !stop; ++k) { ++made; if (cov[k] > best * (1 + CUTG)) { best = cov[k]; res = lists[k]; since = 0; } else ++since; if (since >= (many ? 3 : 8)) stop = true; }
+            }
+        } else
         for (int step = 0; step < CUTN && since < (many ? 3 : 8); ++step) {
             int bi = -1; double bs = 0; for (int i = 0; i < cur.Count; ++i) { (double score, Vector2d ax, double mn, double mx) m; if (met.TryGetValue(cur[i], out m) && m.score > bs) { bs = m.score; bi = i; } }
             if (bi < 0) break; if (best0 < 0) best = best0 = quickPack(cur, !many); if (best0 <= 0) break;
@@ -97,10 +110,10 @@ public partial class UVAtlasGenerator {
         if (res != input && (many ? quickPack(res) / quickPack(input) : best / best0) < CUTT) return input; // a cut costs a seam: only for much more area
         return res;
     }
-    double quickPack(List<Chart> L, bool outline = true) { var sq0 = System.Diagnostics.Stopwatch.StartNew(); try { return quickPack0(L, outline); } finally { tick("cut: pack", sq0); cnt("cut: packs"); } }
-    double quickPack0(List<Chart> L, bool outline) {
+    double quickPack(List<Chart> L, bool outline = true, double useful = 0, bool serial = false) { var sq0 = System.Diagnostics.Stopwatch.StartNew(); try { return quickPack0(L, outline, useful, serial); } finally { tick("cut: pack", sq0); cnt("cut: packs"); } }
+    double quickPack0(List<Chart> L, bool outline, double useful, bool serial) {
         DMesh3 a; Vector2d[] uv; int[] x1, x2, x3; List<int[]> x4; List<ChartInfo> x5; int x6; buildAtlas(L, out a, out uv, out x1, out x2, out x3, out x4, out x5, out x6);
-        var p = new UVPacker(a) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true }; var sq1 = System.Diagnostics.Stopwatch.StartNew(); var r = p.Compute(); tick("cut: simple packer", sq1); if (!r.Succeeded) return 0; if (!outline) return p.Coverage; var o = new UVOutlinePacker(a) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true }; o.ComputeWithBaseline(p, r, false); return Math.Max(p.Coverage, o.Coverage);
+        var p = new UVPacker(a) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true, Serial = serial }; var sq1 = System.Diagnostics.Stopwatch.StartNew(); var r = p.Compute(); tick("cut: simple packer", sq1); if (!r.Succeeded) return 0; if (!outline) return p.Coverage; var o = new UVOutlinePacker(a) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true, Serial = serial, UsefulCoverage = useful }; o.ComputeWithBaseline(p, r, false); return Math.Max(p.Coverage, o.Coverage);
     }
     List<Chart> minCut(Chart c, Vector2d ax, double mn, double mx) {
         DMesh3 m = c.Disc; int n = m.TriangleCount; if (n < 2 || m.MaxTriangleID != n) return null; double cos30 = Math.Cos(30 * MathUtil.Deg2Rad);
@@ -250,6 +263,9 @@ public partial class UVAtlasGenerator {
     }
 
     sealed class G { public Chart C; public int Id; }
+    [ThreadStatic] static Func<Chart, bool> early; static bool early0(Chart c) { return !c.Injective && lastWhy != "ok"; }
+    class Ahead { public Chart M; public bool Rigid; public string Why; public double Ms; }
+    static int AHEAD = (int)env("UVC_AHEAD", 0) > 0 ? Math.Max(1, Environment.ProcessorCount) : 0;
     List<Chart> glueAll(List<Chart> input, double totalArea) {
         double sq = Math.Sqrt(totalArea), tol = 0.1 * sq / 1024, cosVis = Math.Cos(30 * MathUtil.Deg2Rad);
         double maxSide = 1.0; { double x; var s = Environment.GetEnvironmentVariable("UVC_SIDE"); if (s != null && double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out x)) maxSide = x; }
@@ -267,17 +283,31 @@ public partial class UVAtlasGenerator {
         for (int phase = 0; phase < (alsoHidden ? 2 : 1); ++phase) {
             var g = phase == 0 ? gain : gainH; var queue = new SortedSet<(double, int, int)>();
             foreach (var kv in pair) { double x = g(kv.Value); if (x > 1e-6 * sq) queue.Add((-x, kv.Key.Item1, kv.Key.Item2)); }
-            var rejBig = new HashSet<(int, int)>(); var lin = new Dictionary<int, int>();
+            var ahead = new Dictionary<(int, int), Ahead>(); var rejBig = new HashSet<(int, int)>(); var lin = new Dictionary<int, int>();
             Func<int, int> li = i => { int r; return lin.TryGetValue(i, out r) ? r : i; };
             if (ORD > 0) { queue.Clear(); foreach (var kv in pair) { double x = g(kv.Value); if (x > 1e-6 * sq) queue.Add((-benefit(act[kv.Key.Item1], act[kv.Key.Item2], gainH(kv.Value)), kv.Key.Item1, kv.Key.Item2)); } }
             while (queue.Count > 0) {
                 var top = queue.Min; queue.Remove(top); int a = top.Item2, b = top.Item3; Chart A, B; if (!act.TryGetValue(a, out A) || !act.TryGetValue(b, out B)) continue;
                 List<int> bord = pair[(a, b)];
                 if (!A.Injective || !B.Injective || A.UV == null || B.UV == null) continue;
-                Chart M = null; lastRefit = 0;
-                { var s1 = System.Diagnostics.Stopwatch.StartNew(); M = rigid(A, B, bord, tol, e => phase == 1 || visible(e)); tick("rigid", s1); if (M != null) cnt("n_rigid"); }
+                Chart M = null; lastRefit = 0; Ahead got = null;
+                if (AHEAD > 0 && phase == 0) {
+                    if (!ahead.TryGetValue((a, b), out got)) {
+                        // this pair and the next ones in the queue that share no piece with an earlier one are tried at once; each result is used only when its turn comes
+                        var todo = new List<(int, int)> { (a, b) }; var busy = new HashSet<int> { a, b }; int look = 0;
+                        foreach (var t in queue) { if (todo.Count >= AHEAD || ++look > 16 * AHEAD) break; int x = t.Item2, y = t.Item3; if (!act.ContainsKey(x) || !act.ContainsKey(y)) continue; Ahead h0; if (ahead.TryGetValue((x, y), out h0)) { if (h0.M != null) { busy.Add(x); busy.Add(y); } continue; }
+                            if (busy.Contains(x) || busy.Contains(y)) { busy.Add(x); busy.Add(y); continue; } busy.Add(x); busy.Add(y); if (!act[x].Injective || !act[y].Injective || act[x].UV == null || act[y].UV == null) continue; todo.Add((x, y)); }
+                        var res = new Ahead[todo.Count]; Action<int> go = k => { var pq = todo[k]; Chart P = act[pq.Item1], Q = act[pq.Item2]; var bd = pair[pq]; var r = new Ahead(); r.M = rigid(P, Q, bd, tol, visible); r.Rigid = r.M != null;
+                            if (!r.Rigid && !rejBig.Contains(lineageKey(li(pq.Item1), li(pq.Item2)))) { lastWhy = "ok"; var s1 = System.Diagnostics.Stopwatch.StartNew(); r.M = refit(P, Q, bd, len); r.Why = lastWhy; r.Ms = s1.Elapsed.TotalMilliseconds; } res[k] = r; };
+                        var sA = System.Diagnostics.Stopwatch.StartNew(); if (todo.Count == 1) go(0); else System.Threading.Tasks.Parallel.For(0, todo.Count, go); tick("refit", sA); cnt("ahead rounds");
+                        for (int k = 0; k < res.Length; ++k) { ahead[todo[k]] = res[k]; cnt("ahead tried"); } got = res[0];
+                    }
+                    ahead.Remove((a, b)); cnt("ahead used");
+                }
+                if (got != null) { if (got.Rigid) { M = got.M; cnt("n_rigid"); } }
+                else { var s1 = System.Diagnostics.Stopwatch.StartNew(); M = rigid(A, B, bord, tol, e => phase == 1 || visible(e)); tick("rigid", s1); if (M != null) cnt("n_rigid"); }
                 if (M == null && phase == 0 && !copt("norefit") && !rejBig.Contains(lineageKey(li(a), li(b)))) {
-                    var s1 = System.Diagnostics.Stopwatch.StartNew(); lastWhy = "ok"; M = refit(A, B, bord, len); tick("refit", s1); tick("refit t " + lastWhy, s1); cnt("refit n " + lastWhy); cnt(M != null ? "n_refit_ok" : "n_refit_no"); if (M != null) lastRefit = s1.Elapsed.TotalMilliseconds; else lastRefit = 0;
+                    var s1 = System.Diagnostics.Stopwatch.StartNew(); lastWhy = "ok"; if (got != null) { M = got.M; lastWhy = got.Why; } else { M = refit(A, B, bord, len); tick("refit", s1); tick("refit t " + lastWhy, s1); } cnt("refit n " + lastWhy); cnt(M != null ? "n_refit_ok" : "n_refit_no"); if (M != null) lastRefit = s1.Elapsed.TotalMilliseconds; else lastRefit = 0;
                     if (M == null) rejBig.Add(lineageKey(li(a), li(b)));
                 }
                 if (M == null) continue;
@@ -337,7 +367,16 @@ public partial class UVAtlasGenerator {
     // curved pieces flattened together; refused where a flat part is no longer rigid
     Chart refit(Chart A, Chart B, List<int> bord, Func<int, double> len) {
         double sh = 0; foreach (int e in bord) sh += len(e);
-        var L = new List<int>(A.ToWorkT); L.AddRange(B.ToWorkT); L.Sort(); string err; Chart M = flattenHoles(L) ?? flattenDisc(L, out err);
+        var L = new List<int>(A.ToWorkT); L.AddRange(B.ToWorkT); L.Sort(); string err; Chart M; err = null;
+        if (AHEAD > 0) { // what refuses the joined map anyway is asked before the exact overlap test
+            try {
+                early = c => { var q = c.Info.Distortion; return q == null || !(q.MeanConformal <= MaxConformalDistortion) || !(q.MeanAreaDistortion <= MaxAreaDistortion); };
+                M = flattenHoles(L); if (M == null) { early = c => { var q = c.Info.Distortion; if (q == null || !(q.MeanConformal <= CM) || !(q.MeanAreaDistortion <= AM)) { why("mean", sh); return true; } if (p99(c) > PX) { why("max", sh); return true; }
+                    double f0 = 0, b0 = 0; for (int i = 0; i < c.ToWorkT.Length; ++i) { int w = c.ToWorkT[i]; if (!cRigid[w]) continue; f0 += cArea[w]; if (stretch(c, i) > 1.02) b0 += cArea[w]; } if (b0 > .02 * f0) { why("bent", sh); return true; } return false; };
+                    M = flattenDisc(L, out err); }
+            } finally { early = null; }
+            if (M != null && early0(M)) return null;
+        } else M = flattenHoles(L) ?? flattenDisc(L, out err);
         if (M == null || !M.Injective || M.UV == null) { why("overlap", sh); return null; } var d = M.Info.Distortion;
         if (d == null || !(d.MeanConformal <= CM) || !(d.MeanAreaDistortion <= AM)) { why("mean", sh); return null; }
         if (p99(M) > PX) { why("max", sh); return null; }
