@@ -425,8 +425,11 @@ namespace gs
                     SolidifyReason = "solidify failed";
                 else if (Solidify.StoppedOnSelfIntersections)
                     SolidifyReason = "self-intersections";
-                else
-                    SolidifyReason = NotCleanReason(Solidify.Result, CheckSelfIntersections);
+                else {
+                    SolidifyReason = NotCleanReasonCancellable(Solidify.Result, CheckSelfIntersections, CancelF, Cancellation);
+                    if (SolidifyReason == "cancelled" || CancelF())
+                        return false;
+                }
             }
             // (#1882) a part of the input that the grid does not resolve (the grid is sized from the box of all triangles), replaced by a blob or a speck
             string guardSkipped = "no volume checks";
@@ -452,7 +455,9 @@ namespace gs
                 end_phase("solidify.finish");
                 if (CancelF() || Solidify.Result == null || Solidify.Result.TriangleCount == 0)
                     return false;
-                SolidifyReason = NotCleanReason(Solidify.Result, CheckSelfIntersections);
+                SolidifyReason = NotCleanReasonCancellable(Solidify.Result, CheckSelfIntersections, CancelF, Cancellation);
+                if (SolidifyReason == "cancelled" || CancelF())
+                    return false;
                 solidifyCoarse = solidify_too_coarse(solidifyParts);
             }
             Mesh = Solidify.Result;

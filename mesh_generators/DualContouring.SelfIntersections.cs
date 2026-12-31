@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -62,6 +62,7 @@ namespace g3
                 if (coveredTriangles.Contains(t) == false)
                     candidates.Add(t);
             CheckedTriangles = candidates.Count;
+            if (is_cancelled()) return diagnosticMs;
             // nothing to check (every triangle is covered): no tree is needed. It is built serially and cost about a fifth
             // of a MeshOffset run with millions of triangles (#3201)
             var tree = (candidates.Count > 0 || Diagnostics != null) ? new DMeshAABBTree3(Mesh, true) : null;
@@ -83,12 +84,14 @@ namespace g3
             };
             var moves = new Dictionary<int, int>();
             for (int round = 0; round < MaxResolveRounds; ++round) {
+                if (is_cancelled()) return diagnosticMs;
                 var moving = new HashSet<int>();
                 int pairs = 0;
                 object lockObj = new object();
                 int[] cand = new int[candidates.Count];
                 candidates.CopyTo(cand);
                 gParallel.ForIndex(cand.Length, (k) => {
+                    if (is_cancelled_fast() || ((k & 63) == 0 && is_cancelled())) return;
                     int ta = cand[k];
                     Index3i ia = Mesh.GetTriangle(ta);
                     Triangle3d A = new Triangle3d(position(ia.a), position(ia.b), position(ia.c));
@@ -122,6 +125,7 @@ namespace g3
                         }
                     }
                 });
+                if (is_cancelled()) return diagnosticMs;
                 if (round == 0) SelfIntersectionsFound = pairs;
                 if (round == 0 && Diagnostics != null) {
                     // (serial again, all pairs of all triangles, covered ones included, each once: classify the
@@ -181,6 +185,7 @@ namespace g3
                     foreach (int tt in Mesh.VtxTrianglesItr(v))
                         candidates.Add(tt);
                 movedTris.UnionWith(candidates);
+                if (is_cancelled()) return diagnosticMs;
                 if (movedTris.Count > MaxMovedShare * Mesh.TriangleCount) {
                     write_moved();
                     tree = new DMeshAABBTree3(Mesh, true);

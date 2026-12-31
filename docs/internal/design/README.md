@@ -154,6 +154,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) | Distance-field enclosure proof for offset topology certification |
 | [MESH_OFFSET_LARGER_CELLS.md](MESH_OFFSET_LARGER_CELLS.md) | Proofs behind the larger cells of `MeshOffset` (`LargeCellContour`): cells without surface, the slab rule, sizes side by side, the check for missing surface |
 | [CONTOUR_LOFT.md](CONTOUR_LOFT.md) | `ContourLoft` (stage 1) & `ContourLoftStack` (stage 2) specification |
+| [GAME_IDEAS_PLANNED.md](GAME_IDEAS_PLANNED.md) | Ideas from the siege game, planned and not started: order, use beyond the game, the small trial that decides each one, corrections to the notes of #4765 to #4772 |
 | [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md) | Tunnel digger game idea: library search, dig-latency spike (native, browser AOT and interpreted; bits match), chunking plan and risks |
 | [CIVIL_CORRIDOR_DEMO.md](CIVIL_CORRIDOR_DEMO.md) | Civil engineering demo: road corridor earthworks (built), long profile (planned; the tunnel step was removed) |
 | [TPMS_LATTICE.md](TPMS_LATTICE.md) | TPMS lattice generation (`TpmsLattice`) |

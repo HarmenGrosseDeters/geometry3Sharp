@@ -749,5 +749,42 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, r.LostArea);
             Assert.Empty(r.LostTriangles);
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Measure_CancelFPollStopsEarlyAndReturnsNull(bool farthest)
+        {
+            DMesh3 input = Sphere(1, Vector3d.Zero, 18);
+            DMesh3 result = Sphere(1, new Vector3d(0.25, 0, 0), 18);
+            int totalPolls = 0;
+            var full = MeshRobustRepairLostArea.Measure(input, result, 0.05, parallel: true,
+                cancel: () => { System.Threading.Interlocked.Increment(ref totalPolls); return false; },
+                classify: true, moved: 0.1, outsideArea: true, farthest: farthest);
+            Assert.NotNull(full);
+            Assert.True(totalPolls > 20, "expected > 20 polls for farthest=" + farthest + ", got " + totalPolls);
+
+            foreach (int at in new[] { 1, Math.Max(2, totalPolls / 4), Math.Max(3, totalPolls / 2) }) {
+                int polls = 0;
+                var cancelled = MeshRobustRepairLostArea.Measure(input, result, 0.05, parallel: true,
+                    cancel: () => System.Threading.Interlocked.Increment(ref polls) >= at,
+                    classify: true, moved: 0.1, outsideArea: true, farthest: farthest);
+                Assert.Null(cancelled);
+                Assert.True(polls >= at && polls <= totalPolls, "expected early stop at " + at + ", got " + polls + " of " + totalPolls);
+            }
+
+            // Full MeshRobustRepair with MeasureLostArea = true must return false / "cancelled" when cancelled inside Measure.
+            var repair = new MeshRobustRepair(BoxWithWall()) { MeasureLostArea = true, MaxLostSurfaceShare = 1 };
+            int rPolls = 0;
+            repair.CancelF = () => {
+                if (!repair.PhaseMilliseconds.ContainsKey("exact.resolve"))
+                    return false;
+                return System.Threading.Interlocked.Increment(ref rPolls) >= 2;
+            };
+            bool ok = repair.Apply();
+            Assert.True(rPolls >= 2, "expected cancel to trigger after exact.resolve on BoxWithWall");
+            Assert.False(ok);
+            Assert.Equal("cancelled", repair.ResultReason);
+        }
     }
 }

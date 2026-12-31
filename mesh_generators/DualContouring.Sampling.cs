@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -34,9 +34,11 @@ namespace g3
             // the doubles of the slabs that hold a damaged value (null for the others): the only second copy, and no second evaluation
             double[][] exactSlabs = new double[NK][];
             Action<int> sample_slab = (k) => {
+                if (is_cancelled()) return;
                 double[] slab = new double[NI * NJ];
                 bool bad = false;
                 for (int j = 0; j < NJ; ++j) {
+                    if ((j & 7) == 0 && is_cancelled()) return;
                     for (int i = 0; i < NI; ++i) {
                         Vector3d pos = origin + CellSize * new Vector3d(i, j, k);
                         double f = Implicit.Value(ref pos);
@@ -52,7 +54,11 @@ namespace g3
             if (ParallelCompute)
                 gParallel.ForEach(Interval1i.Range(NK), sample_slab);
             else
-                for (int k = 0; k < NK; ++k) sample_slab(k);
+                for (int k = 0; k < NK; ++k) {
+                    if (is_cancelled()) return;
+                    sample_slab(k);
+                }
+            if (is_cancelled()) return;
             // ExactHermite: the size of the values is not part of the level set, so a grid that the float range damages is
             // stored times a power of two (below). ExactHermite = false keeps the clamped floats, its output as before 2026-11.
             if (Array.Exists(exactSlabs, x => x != null))

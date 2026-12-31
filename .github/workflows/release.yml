@@ -1,0 +1,132 @@
+name: Release
+
+# Builds the release packages from one commit of master, checks them and publishes a GitHub pre-release with the tag
+# v<version> (owner 2026-12-30; docs/internal/plans/release-github.md, section 4). Started by hand only. Nothing goes to NuGet.
+# dry_run (default) stops after the checks: the packages and the notes are in the run's artifact "release".
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Full 40-character commit SHA on master to release'
+        type: string
+        required: true
+      version:
+        description: 'Version, as in the csproj files, eg 2.0.0-beta.1'
+        type: string
+        required: true
+      dry_run:
+        description: 'Build and check only; no tag, no release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  SHA: ${{ inputs.sha }}
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check the inputs
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::not a version: $VERSION"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: The commit is on master, the version matches, tag and release are new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          git merge-base --is-ancestor "$SHA" origin/master || { echo "::error::$SHA is not on master"; exit 1; }
+          for p in geometry3Sharp_netstandard.csproj addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj; do
+            grep -qF "<Version>$VERSION</Version>" "$p" || { echo "::error::$p does not have version $VERSION"; exit 1; }
+          done
+          tag=$(git ls-remote --tags origin "refs/tags/v$VERSION")
+          [ -z "$tag" ] || { echo "::error::the tag v$VERSION exists"; exit 1; }
+          released=$(gh api --paginate "repos/$REPO/releases" --jq '.[].tag_name')
+          if grep -qxF "v$VERSION" <<<"$released"; then echo "::error::the release v$VERSION exists"; exit 1; fi
+      - name: Pack
+        run: |
+          for p in geometry3Sharp_netstandard.csproj addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj; do
+            dotnet pack "$p" -c Release -o "$RUNNER_TEMP/out" -p:ContinuousIntegrationBuild=true
+          done
+          cd "$RUNNER_TEMP/out"
+          ls -l
+          test -f "geometry3Sharp.Robust.$VERSION.nupkg"
+          test -f "geometry3Sharp.Robust.$VERSION.snupkg"
+          test -f "geometry3Sharp.Clipper2.$VERSION.nupkg"
+          [ "$(ls | wc -l)" = 3 ]
+      - name: No build path in the package files
+        run: |
+          mkdir "$RUNNER_TEMP/unzipped"
+          for f in "$RUNNER_TEMP"/out/*; do unzip -q "$f" -d "$RUNNER_TEMP/unzipped/$(basename "$f")"; done
+          hits=0
+          grep -rlaF "$GITHUB_WORKSPACE" "$RUNNER_TEMP/unzipped" || hits=$?
+          [ "$hits" = 1 ] || { echo "::error::a package file holds the build path (or the search failed)"; exit 1; }
+      - name: Package smoke tests
+        run: |
+          out="$RUNNER_TEMP/out"
+          dotnet run --project tests/PackageSmokeTest -c Release -p:G3PackageVersion="$VERSION" -p:G3PackageSource="$out" -- "$out/geometry3Sharp.Robust.$VERSION.nupkg"
+          dotnet run --project tests/Clipper2PackageSmokeTest -c Release -p:G3PackageVersion="$VERSION" -p:G3PackageSource="$out" -- "$out/geometry3Sharp.Clipper2.$VERSION.nupkg"
+      - name: Release notes
+        run: |
+          python3 - <<'EOF'
+          import os
+          version = os.environ["VERSION"]
+          text = open("docs/internal/plans/release-notes-draft.md", encoding="utf-8-sig").read()
+          start = text.index("## geometry3Sharp.Robust " + version + "\n")
+          notes = text[start:text.index("\n---\n", start)].strip() + "\n"
+          open(os.path.join(os.environ["RUNNER_TEMP"], "notes.md"), "w", encoding="utf-8").write(notes)
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            ${{ runner.temp }}/out/*
+            ${{ runner.temp }}/notes.md
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: Create the tag and the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # again: a draft release shows only with write access, and time has passed since the build
+          released=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          if grep -qxF "v$VERSION" <<<"$released"; then echo "::error::the release v$VERSION exists"; exit 1; fi
+          if gh api "repos/$GH_REPO/git/ref/tags/v$VERSION" >/dev/null 2>&1; then echo "::error::the tag v$VERSION exists"; exit 1; fi
+          ls -lR release
+          gh release create "v$VERSION" --target "$SHA" --prerelease --title "geometry3Sharp.Robust $VERSION" \
+            --notes-file release/notes.md \
+            "release/out/geometry3Sharp.Robust.$VERSION.nupkg" \
+            "release/out/geometry3Sharp.Robust.$VERSION.snupkg" \
+            "release/out/geometry3Sharp.Clipper2.$VERSION.nupkg"

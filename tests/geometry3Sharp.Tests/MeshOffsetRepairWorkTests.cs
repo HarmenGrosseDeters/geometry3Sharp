@@ -17,9 +17,9 @@ namespace geometry3Sharp.Tests
             return new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 0.5 * size * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
         }
 
-        static MeshOffset Run(DMesh3 m, double cells, long limit, bool parallel = true, double scale = 1, long work = -1)
+        static MeshOffset Run(DMesh3 m, double cells, long limit, bool parallel = true, double scale = 1, long work = -1, bool steps = true)
         {
-            var o = new MeshOffset(m, scale * Distance) { BandTolerance = scale * cells * Cell, MaxMissingRefineCells = limit, UseParallel = parallel };
+            var o = new MeshOffset(m, scale * Distance) { BandTolerance = scale * cells * Cell, MaxMissingRefineCells = limit, UseParallel = parallel, GradedRounds = steps };
             if (limit > 0 && limit < 100000) o.MissingWorkForTests = 128 * limit;      // (a quarter of what the limit gives, so that small boxes get there)
             if (work >= 0) o.MissingWorkForTests = work;
             Assert.True(o.Compute(), o.ResultStatus.ToString());
@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
         public void AfterTheCheckUsedItUp_NoRoundStarts()
         {
             DMesh3 m = Box();
-            MeshOffset check = Run(m, 0.02, 60000, work: 1000000), certificate = Run(m, 0.02, 60000, work: 1550000);
+            MeshOffset check = Run(m, 0.02, 60000, work: 1000000, steps: false), certificate = Run(m, 0.02, 60000, work: 1550000, steps: false);
             foreach (MeshOffset o in new[] { check, certificate })
                 Assert.Equal(("work limit", 2, false, false), (o.RefineRejectReason, o.MissingRefineFactor, o.SurfaceComplete, o.BandCertified));
             Assert.True(check.MissingWorkLeft < 0);

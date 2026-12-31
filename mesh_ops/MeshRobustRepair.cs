@@ -207,11 +207,10 @@ namespace gs
         public Action<MeshAutoRepair> ConfigureRepair = null;
         /// <summary> replaces the first stage (input -> repaired mesh); null = MeshAutoRepair </summary>
         public Func<DMesh3, DMesh3> RepairF = null;
-        /// <summary> return true to cancel (checked after the repair stage, during solidify, the alpha wrap and its simplification) </summary>
+        /// <summary> return true to cancel (polled across solidify, dual contouring, alpha wrap and its simplification, self-intersection checks, lost-body/hollow-space put-back, and lost-area reporting; must be thread-safe) </summary>
         public Func<bool> CancelF = () => { return false; };
         /// <summary>
-        /// a token that ends Apply() as CancelF does, and sooner: the exact resolves also stop inside their run (not yet those that put hollow spaces back). CancelF is asked only between the stages, so it can lag
-        /// by the length of one exact resolve (3 to 4 s on a damaged mesh of 45,000 triangles). Either one cancels.
+        /// a token that ends Apply() as CancelF does, and sooner: it is polled in the same places and also stops inside exact resolves (including those that put hollow spaces back). CancelF alone is not polled inside ExactMeshBoolean.Compute(), so it can lag by one exact resolve (3 to 5 s on complex damaged meshes). Either one cancels.
         /// </summary>
         public System.Threading.CancellationToken Cancellation;
         /// <summary>
@@ -915,13 +914,15 @@ namespace gs
             // (whether CancelF ever said true in this call is remembered, so that it is not asked again and a CancelF that says so only once counts; its answers go through unchanged)
             Func<bool> userCancel = CancelF;
             System.Threading.CancellationToken token = Cancellation;
-            bool cancelSeen = false;
-            // (Cancellation counts as a cancel also in the stages that only ask CancelF)
+            int cancelSeen = 0;
+            // (Cancellation counts as a cancel also in the stages that only ask CancelF; once seen, return true without re-asking userCancel)
             if (userCancel != null || token.CanBeCanceled)
                 CancelF = () => {
+                    if (System.Threading.Volatile.Read(ref cancelSeen) != 0)
+                        return true;
                     bool cancel = token.IsCancellationRequested || (userCancel != null && userCancel());
                     if (cancel)
-                        cancelSeen = true;
+                        System.Threading.Volatile.Write(ref cancelSeen, 1);
                     return cancel;
                 };
             try {
@@ -946,10 +947,10 @@ namespace gs
             }
             InputReversedAsAWhole = reversed;
             // (a false without a reason of its own, after a cancel. A refusal that was settled before, eg one that retries could not cure, keeps its reason)
-            cancelSeen |= token.IsCancellationRequested;      // (an exact resolve that the token ended may be the last thing that ran)
-            if (ok == false && (ResultReason == "" || ResultReason == "not repaired") && cancelSeen)
+            bool wasCancelled = System.Threading.Volatile.Read(ref cancelSeen) != 0 || token.IsCancellationRequested;      // (an exact resolve that the token ended may be the last thing that ran)
+            if (ok == false && (ResultReason == "" || ResultReason == "not repaired") && wasCancelled)
                 ResultReason = "cancelled";
-            CutShortByCancel = ok && cancelSeen;
+            CutShortByCancel = ok && wasCancelled;
             return ok;
         }
 
@@ -1327,6 +1328,8 @@ namespace gs
         /// (then, if that fails, the union is returned with ScaleDisparity). An input that is clean as a whole is returned as it is (the needle cleanup of the
         /// repair would move its corners, #1337), unless ConfigureRepair is set: then all parts go through the stages. Clean parts beside a broken one pass through
         /// with ConfigureRepair too. Off: the whole input goes through the stages, as before.
+        /// A very thin clean part that does go through the stages (this option off, or its box meets another part's and the input is not clean as a whole)
+        /// can lose some of its volume without a mark: in made scenes up to 4 % for a closed plate 1e-4 as thick as it is long, 24 % for one 3e-5 as thick.
         /// </summary>
         public bool PassThroughCleanParts = true;
         /// <summary> triangles of the clean parts the last Apply() passed through untouched (PassThroughCleanParts; 0 if none) </summary>
@@ -1553,31 +1556,77 @@ namespace gs
         // the hollow spaces of result by the reading for them. Where that is givenHollows, givenWelded has a say too: walls can hang together there otherwise, and what one of the two shows as filled is
         MeshRobustRepairHollows.Counts hollow_counts(DMesh3 reading, DMesh3 input, DMesh3 result)
         {
-            MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, result);
-            if (ReferenceEquals(reading, givenHollows) == false || counts.Filled > counts.Thin)
+            MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, result, true, CancelF, Cancellation);
+            if (counts.Cancelled || ReferenceEquals(reading, givenHollows) == false || counts.Filled > counts.Thin)
                 return counts;
-            MeshRobustRepairHollows.Counts welded = MeshRobustRepairHollows.Count(givenWelded, input, result);
+            MeshRobustRepairHollows.Counts welded = MeshRobustRepairHollows.Count(givenWelded, input, result, true, CancelF, Cancellation);
+            if (welded.Cancelled)
+                return welded;
             return welded.Filled > welded.Thin ? welded : counts;
         }
 
         // result with the walls of the hollow spaces that it fills, null if none is put back; before: the hollow spaces of result (null: ask for them again)
-        DMesh3 with_hollow_walls(DMesh3 reading, DMesh3 input, DMesh3 result, bool ofAWall, out MeshRobustRepairHollows.Counts? before)
+        DMesh3 with_hollow_walls(DMesh3 reading, DMesh3 input, DMesh3 result, bool ofAWall, out MeshRobustRepairHollows.Counts? before, out bool cancelled)
         {
-            DMesh3 with(DMesh3 by, DMesh3 m, bool closedOnly, out MeshRobustRepairHollows.Counts counts) { return MeshRobustRepairHollows.WithWalls(by, input, m, CheckSelfIntersections, CancelF, out counts, ofAWall, resolves, closedOnly); }
+            DMesh3 with(DMesh3 by, DMesh3 m, bool closedOnly, out MeshRobustRepairHollows.Counts counts, out bool stepCancelled) { return MeshRobustRepairHollows.WithWalls(by, input, m, CheckSelfIntersections, CancelF, out counts, ofAWall, resolves, closedOnly, Cancellation, out stepCancelled); }
             before = null;
+            cancelled = false;
+            if (CancelF()) {
+                cancelled = true;
+                return null;
+            }
             if (ReferenceEquals(reading, givenHollows) == false) {
-                DMesh3 one = with(reading, result, false, out MeshRobustRepairHollows.Counts filled);
+                DMesh3 one = with(reading, result, false, out MeshRobustRepairHollows.Counts filled, out bool stepCancelled);
+                if (stepCancelled || filled.Cancelled) {
+                    cancelled = true;
+                    return null;
+                }
                 before = filled;
                 return one;
             }
-            DMesh3 walled = with(reading, result, true, out _);
-            walled = with(givenWelded, walled ?? result, false, out _) ?? walled;
-            if (walled == null || hollow_counts(reading, input, walled).Filled == 0)
+            DMesh3 walled = with(reading, result, true, out _, out bool c1);
+            if (c1) {
+                cancelled = true;
+                return null;
+            }
+            DMesh3 walled2 = with(givenWelded, walled ?? result, false, out _, out bool c2);
+            if (c2) {
+                cancelled = true;
+                return null;
+            }
+            walled = walled2 ?? walled;
+            if (walled == null)
+                return null;
+            MeshRobustRepairHollows.Counts walledCounts = hollow_counts(reading, input, walled);
+            if (walledCounts.Cancelled) {
+                cancelled = true;
+                return null;
+            }
+            if (walledCounts.Filled == 0)
                 return walled;
             // (a loose piece that is a closed wall in givenHollows, eg a strip between two torn walls, can keep one of those from fitting: then the other way round)
-            DMesh3 byWelded = with(givenWelded, result, false, out _);
-            DMesh3 other = byWelded == null ? null : with(reading, byWelded, true, out _) ?? byWelded;
-            return other != null && hollow_counts(reading, input, other).Filled < hollow_counts(reading, input, walled).Filled ? other : walled;
+            DMesh3 byWelded = with(givenWelded, result, false, out _, out bool c3);
+            if (c3) {
+                cancelled = true;
+                return null;
+            }
+            DMesh3 other = byWelded;
+            if (byWelded != null) {
+                DMesh3 other2 = with(reading, byWelded, true, out _, out bool c4);
+                if (c4) {
+                    cancelled = true;
+                    return null;
+                }
+                other = other2 ?? byWelded;
+            }
+            if (other == null)
+                return walled;
+            MeshRobustRepairHollows.Counts otherCounts = hollow_counts(reading, input, other);
+            if (otherCounts.Cancelled) {
+                cancelled = true;
+                return null;
+            }
+            return otherCounts.Filled < walledCounts.Filled ? other : walled;
         }
 
         // the same bit for bit, with its ids and edges
@@ -1772,22 +1821,28 @@ namespace gs
             LostPartCheckSkipped = skipped;
             // (#3513) bodies that the grid is too coarse for are put back, before the hollow spaces: a body that is back can have one of its own that was gone with it
             if (ok && (UsedSolidify || UsedAlphaWrap) && MinVolumeIoU > 0 && NoBodiesPutBack == false && (givenWelded ?? partsInput) != null) {
-                Mesh = MeshRobustRepairLostBodies.PutBack(oriented_copy(givenWelded ?? partsInput), Mesh, CancelF, out int back, out int missing) ?? Mesh;
-                BodiesPutBack += back;          // (with those of the clusters: the union is measured again, and finds them there)
-                BodiesLost = missing;
-                ok = CancelF() == false;
+                DMesh3 withBodies = MeshRobustRepairLostBodies.PutBack(oriented_copy(givenWelded ?? partsInput), Mesh, CancelF, Cancellation, out int back, out int missing, out bool bodiesCancelled);
+                if (bodiesCancelled) {
+                    ok = false;
+                } else {
+                    Mesh = withBodies ?? Mesh;
+                    BodiesPutBack += back;          // (with those of the clusters: the union is measured again, and finds them there)
+                    BodiesLost = missing;
+                }
                 end_phase("bodies");
             }
             MeshRobustRepairHollows.Counts? hollowCounts = null;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = with_hollow_walls(hollowReading, hollowGiven, Mesh, RepairsAWall, out MeshRobustRepairHollows.Counts? before);
-                if (withWalls == null)
-                    hollowCounts = before;      // (the same result: not asked again)
-                HollowSpacesPutBack = withWalls != null;
-                Mesh = withWalls ?? Mesh;
-                // (a cancel during the step is a cancel: false, as in every stage; the result stays in Mesh)
-                ok = CancelF() == false;
+                DMesh3 withWalls = with_hollow_walls(hollowReading, hollowGiven, Mesh, RepairsAWall, out MeshRobustRepairHollows.Counts? before, out bool hollowsCancelled);
+                if (hollowsCancelled) {
+                    ok = false;
+                } else {
+                    if (withWalls == null)
+                        hollowCounts = before;      // (the same result: not asked again)
+                    HollowSpacesPutBack = withWalls != null;
+                    Mesh = withWalls ?? Mesh;
+                }
                 end_phase("hollows");
             }
             if (ok && completing != null) {
@@ -1825,20 +1880,24 @@ namespace gs
             // (what could not be put back is refused, owner 2026-12-22)
             if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
                 MeshRobustRepairHollows.Counts counts = hollowCounts ?? hollow_counts(hollowReading, hollowGiven, Mesh);
-                HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null && givenHollows == null;
-                thinWalls.RemoveAll(counts.HasThin);
-                HollowSpacesFilled = counts.Filled;
-                ThinHollowSpacesFilled = counts.Thin;
-                UnclearShellsFilled = counts.Unclear;
-                UnclearShellPoints = counts.UnclearPoints;
-                OtherFilledShellPoints = counts.OtherFilledPoints;
-                // (a wrap has solid around every wall, wherever that stands)
-                WallsUnderAHole = UsedAlphaWrap ? 0 : counts.UnderHole;
-                if (counts.Filled > counts.Thin && RefuseFilledHollows) {
-                    ResultReason = ResultReason == "" ? HollowFilled : HollowFilled + "; " + ResultReason;
+                if (counts.Cancelled) {
                     ok = false;
+                } else {
+                    HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null && givenHollows == null;
+                    thinWalls.RemoveAll(counts.HasThin);
+                    HollowSpacesFilled = counts.Filled;
+                    ThinHollowSpacesFilled = counts.Thin;
+                    UnclearShellsFilled = counts.Unclear;
+                    UnclearShellPoints = counts.UnclearPoints;
+                    OtherFilledShellPoints = counts.OtherFilledPoints;
+                    // (a wrap has solid around every wall, wherever that stands)
+                    WallsUnderAHole = UsedAlphaWrap ? 0 : counts.UnderHole;
+                    if (counts.Filled > counts.Thin && RefuseFilledHollows) {
+                        ResultReason = ResultReason == "" ? HollowFilled : HollowFilled + "; " + ResultReason;
+                        ok = false;
+                    }
+                    end_phase("hollows_check");
                 }
-                end_phase("hollows_check");
             }
             HollowSpacesFilled += thinWalls.Count;
             ThinHollowSpacesFilled += thinWalls.Count;
@@ -1882,7 +1941,7 @@ namespace gs
                     ok = false;
                 end_phase("lost_area");
             }
-            if (marks_lost_surface && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
+            if (marks_lost_surface && lostAreaInput != null && (ok || ResultPath != ResultPaths.None) && CancelF() == false) {
                 mark_lost_surface(lostAreaInput, Mesh);      // (a cancel ends the mark only: the result is complete, and its success does not depend on the note)
                 end_phase("lost_surface");
             }
