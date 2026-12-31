@@ -255,6 +255,10 @@ if (obb.ResultValid)
 - **Format:** SHA-256 over little-endian bytes written with explicit shifts: `VertexCount` and `TriangleCount` (`int32`), then each live vertex's raw IEEE-754 bit patterns for `x`, `y`, `z` (`int64`) in `VertexIndices()` order, then each live triangle's three vertex indices renumbered to `0..n-1` (`int32`) in `TriangleIndices()` order. `Short64` reads the first 8 bytes of `Sha256` little-endian.
 - **What is included and excluded:** Positions and triangles only; normals, colours, UVs and triangle groups are ignored. Free slots (gaps in vertex or triangle IDs) do not affect the value, so a mesh and `new DMesh3(mesh, true)` produce the same fingerprint. Stored vertex and triangle order *does* count: two meshes with the same shape but a different numbering get different fingerprints.
 - **Special values & safety:** `-0.0` and `+0.0` have distinct bit patterns and give different fingerprints. `NaN` values are hashed by their raw bits. Nothing is refused except `null` (`ArgumentNullException`). The input mesh is never mutated, and concurrent calls on an unchanged mesh return the same value.
+- **`Short64` vs `Sha256`:** `Short64` is for quick comparison and log lines. It is 64 bit: someone can build two meshes with the same value on purpose (about 2^32 tries), so do not use it for security, for untrusted input, or as the only proof that two stored models are equal. Use `Sha256` there.
+- **Platforms:** Equal `double` values give the same value on every platform. Meshes computed on different platforms can differ in the last bit, and then the values differ.
+- **Same shape, different value:** These change the value although the shape is the same: another vertex or triangle order, another starting corner within a triangle, `CompactInPlace()` (it moves entries; `new DMesh3(mesh, true)` keeps the order), and a round trip through binary STL (`float` positions).
+- **Stability:** The definition will not change. A different one would get a new method name.
 
 ```csharp
 using g3;

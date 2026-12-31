@@ -25,6 +25,23 @@ namespace g3
     /// are hashed by their raw bit patterns. Nothing is refused except <c>null</c> (<see cref="ArgumentNullException"/>).
     /// </para>
     /// <para>
+    /// Equal <c>double</c> values give the same value on every platform. Meshes computed on different platforms can
+    /// differ in the last bit, and then the values differ.
+    /// </para>
+    /// <para>
+    /// These change the value although the shape is the same: another vertex or triangle order, another starting corner
+    /// within a triangle, <c>CompactInPlace()</c> (it moves entries; <c>new DMesh3(mesh, true)</c> keeps the order),
+    /// and a round trip through binary STL (<c>float</c> positions).
+    /// </para>
+    /// <para>
+    /// <see cref="Short64(DMesh3)"/> is for quick comparison and log lines. It is 64 bit: someone can build two meshes
+    /// with the same value on purpose (about 2^32 tries), so do not use it for security, for untrusted input, or as
+    /// the only proof that two stored models are equal. Use <see cref="Sha256(DMesh3)"/> there.
+    /// </para>
+    /// <para>
+    /// The definition will not change. A different one would get a new method name.
+    /// </para>
+    /// <para>
     /// The input mesh is never mutated. Safe for concurrent calls on the same mesh while it is not being modified.
     /// </para>
     /// </remarks>
@@ -105,9 +122,28 @@ namespace g3
         /// <see cref="Sha256(DMesh3)"/> read as a little-endian unsigned 64-bit integer.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// <see cref="Short64(DMesh3)"/> is for quick comparison and log lines. It is 64 bit: someone can build two
+        /// meshes with the same value on purpose (about 2^32 tries), so do not use it for security, for untrusted
+        /// input, or as the only proof that two stored models are equal. Use <see cref="Sha256(DMesh3)"/> there.
+        /// </para>
+        /// <para>
         /// Positions and triangles only (no normals, colours, UVs or groups). Free slots do not count, but stored
         /// vertex and triangle order does count. <c>-0.0</c> and <c>+0.0</c> differ, <c>NaN</c> is hashed by its
         /// bit pattern, and the mesh is never mutated.
+        /// </para>
+        /// <para>
+        /// Equal <c>double</c> values give the same value on every platform. Meshes computed on different platforms
+        /// can differ in the last bit, and then the values differ.
+        /// </para>
+        /// <para>
+        /// These change the value although the shape is the same: another vertex or triangle order, another starting
+        /// corner within a triangle, <c>CompactInPlace()</c> (it moves entries; <c>new DMesh3(mesh, true)</c> keeps
+        /// the order), and a round trip through binary STL (<c>float</c> positions).
+        /// </para>
+        /// <para>
+        /// The definition will not change. A different one would get a new method name.
+        /// </para>
         /// </remarks>
         /// <param name="mesh">The mesh to hash.</param>
         /// <returns>The first 8 bytes of <see cref="Sha256(DMesh3)"/> interpreted little-endian.</returns>

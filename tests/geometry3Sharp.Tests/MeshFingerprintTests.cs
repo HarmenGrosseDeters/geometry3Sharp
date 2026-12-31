@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -295,6 +296,47 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(expectedShort, shorts[i]);
                 }
             }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void LargeMesh_MatchesIndependentReference(bool gapped)
+        {
+            DMesh3 mesh = new Sphere3Generator_NormalizedCube { EdgeVertices = 20 }.Generate().MakeDMesh();
+            if (gapped)
+                mesh.RemoveTriangle(3, bRemoveIsolatedVertices: false);
+
+            byte[] expected;
+            using (var ms = new MemoryStream())
+            using (var bw = new BinaryWriter(ms)) {
+                bw.Write(mesh.VertexCount);
+                bw.Write(mesh.TriangleCount);
+
+                int[] mapV = new int[mesh.MaxVertexID];
+                int nextIndex = 0;
+                foreach (int vid in mesh.VertexIndices()) {
+                    mapV[vid] = nextIndex++;
+                    Vector3d v = mesh.GetVertex(vid);
+                    bw.Write(BitConverter.DoubleToInt64Bits(v.x));
+                    bw.Write(BitConverter.DoubleToInt64Bits(v.y));
+                    bw.Write(BitConverter.DoubleToInt64Bits(v.z));
+                }
+
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    bw.Write(mapV[t.a]);
+                    bw.Write(mapV[t.b]);
+                    bw.Write(mapV[t.c]);
+                }
+
+                bw.Flush();
+                using (var sha = SHA256.Create())
+                    expected = sha.ComputeHash(ms.ToArray());
+            }
+
+            Assert.Equal(expected, MeshFingerprint.Sha256(mesh));
+            Assert.Equal(ReadLe64(expected), MeshFingerprint.Short64(mesh));
         }
     }
 }

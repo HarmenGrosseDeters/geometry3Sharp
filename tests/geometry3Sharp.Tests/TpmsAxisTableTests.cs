@@ -94,6 +94,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(direct.Status, tabled.Status);
             Assert.True(tabled.Status == TpmsStatus.Ok, name + ": " + tabled.Status + ": " + tabled.Message);
             Assert.Equal(MeshFingerprint.Sha256(direct.Mesh), MeshFingerprint.Sha256(tabled.Mesh));
+            Assert.Equal(direct.Mesh.VertexIndices(), tabled.Mesh.VertexIndices());
             Assert.Equal(Bits(direct.RealizedVolumeFraction), Bits(tabled.RealizedVolumeFraction));
             Assert.Equal(Bits(direct.Level), Bits(tabled.Level));
             Assert.Equal("", MeshRobustRepair.NotCleanReasons(tabled.Mesh));

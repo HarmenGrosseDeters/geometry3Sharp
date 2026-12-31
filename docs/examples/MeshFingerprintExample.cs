@@ -15,26 +15,13 @@ namespace g3.Examples
         }
 
         /// <summary>
-        /// Deletes one corner triangle and vertex from a box so IDs have gaps, compares the fingerprint against
-        /// its compact copy (equal), and perturbs one coordinate by 1 ULP (different).
+        /// Deletes one triangle and its isolated corner vertex from an unwelded box so IDs have gaps, compares the
+        /// fingerprint against its compact copy (equal), and perturbs one coordinate by 1 ULP (different).
         /// </summary>
         public static Result Run()
         {
-            DMesh3 mesh = new TrivialBox3Generator().Generate().MakeDMesh();
-            int removedTid = 0;
-            int unusedVid = -1;
-            mesh.RemoveTriangle(removedTid, bRemoveIsolatedVertices: false);
-            foreach (int vid in mesh.VertexIndices()) {
-                if (mesh.GetVtxEdgeCount(vid) == 0) {
-                    unusedVid = vid;
-                    break;
-                }
-            }
-            if (unusedVid < 0) {
-                unusedVid = mesh.AppendVertex(new Vector3d(10, 10, 10));
-                mesh.AppendVertex(new Vector3d(11, 11, 11));
-            }
-            mesh.RemoveVertex(unusedVid, bRemoveAllTriangles: false, bPreserveManifold: false);
+            DMesh3 mesh = new TrivialBox3Generator { NoSharedVertices = true }.Generate().MakeDMesh();
+            mesh.RemoveTriangle(0, bRemoveIsolatedVertices: true);
 
             var compact = new DMesh3(mesh, bCompact: true);
             byte[] gappedHash = MeshFingerprint.Sha256(mesh);
