@@ -604,37 +604,19 @@ namespace gs
             return false;
         }
 
-        /// <summary>
-        /// Failure-only fallback on closed inputs whose default run did not produce a clean result: builds one feature-preserving
-        /// wall-keeping remeshed copy (45 deg) and runs once with AlignCreases = true at the exact requested TargetEdgeLength.
-        /// Accepted only if closed, topology-exact, covering enough area, and clean (NotCleanReason == null).
-        /// </summary>
-        bool TryCreaseAlignedCopyClean()
+        bool TryCleanAttemptOnCopy(DMesh3 copy, double copySec, bool alignCreases, double creaseAngle, double curvatureAlignment)
         {
-            const double CreaseAngle = 45.0;
-            if (Cancellation.IsCancellationRequested) return false;
-            if (!RemeshedCopyKeepsWalls || !RetryNotClean || ResultCheck == QuadResultCheckMode.Off || !ClosedOutputGuard || Field != null || Frames != null || Mesh == null || !Mesh.IsClosed()) return false;
-            if (AlignCreases || PreserveCreases) return false;
-            if (Status == QuadRemeshStatus.Success && NotCleanReason == null) return false;
-            if (PureQuads && PureQuadStatus == PureQuadStatus.Success) return false;
-            if (!HasCreaseEdge(Mesh, CreaseAngle)) return false;
-
-            progressReporter?.BeginStage("retry_crease_copy", 0);
-            if (Cancellation.IsCancellationRequested) return false;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            DMesh3 copy = RemeshedCopy(Mesh, 0.5 * TargetEdgeLength, CreaseAngle, keepWalls: true, parallel: Parallel, cancel: default(CancellationToken), userCancel: Cancellation);
-            double copySec = sw.Elapsed.TotalSeconds;
-            if (copy == null || Cancellation.IsCancellationRequested) return false;
-
             QuadResultCheckMode ownCheck = ResultCheck;
             bool ownRetryNotClean = RetryNotClean;
             double ownMaxDist = MaxResultDistance;
+            double ownCurv = CurvatureAlignment;
             Func<Vector3d, double> ownSize = SizeFunction;
 
             var second = (QuadRemesher)MemberwiseClone();
             second.Mesh = copy;
-            second.AlignCreases = true;
-            second.CreaseAngleDegrees = CreaseAngle;
+            second.AlignCreases = alignCreases;
+            second.CreaseAngleDegrees = creaseAngle;
+            second.CurvatureAlignment = curvatureAlignment;
             second.RemeshRetry = false;
             second.RetryFinerScales = false;
             second.RetryAdaptedEdge = false;
@@ -669,11 +651,48 @@ namespace gs
             ResultCheck = ownCheck;
             RetryNotClean = ownRetryNotClean;
             MaxResultDistance = ownMaxDist;
+            CurvatureAlignment = ownCurv;
             SizeFunction = ownSize;
             RemeshedRun = true;
             Status = QuadRemeshStatus.Success;
             Error = null;
             return true;
+        }
+
+        /// <summary>
+        /// Failure-only fallback on closed inputs whose default run did not produce a clean result: builds one wall-keeping
+        /// remeshed copy (feature-preserving at 45 deg when the mesh has creases) and runs at the exact requested TargetEdgeLength:
+        /// first with AlignCreases = true (if creases exist and caller did not enable crease options), then reusing the same copy
+        /// with CurvatureAlignment = 1.0 (if caller left CurvatureAlignment == 0). Accepted only if closed, topology-exact, covering
+        /// enough area, and clean (NotCleanReason == null).
+        /// </summary>
+        bool TryCreaseAlignedCopyClean()
+        {
+            const double CreaseAngle = 45.0;
+            if (Cancellation.IsCancellationRequested) return false;
+            if (!RemeshedCopyKeepsWalls || !RetryNotClean || ResultCheck == QuadResultCheckMode.Off || !ClosedOutputGuard || Field != null || Frames != null || Mesh == null || !Mesh.IsClosed()) return false;
+            if (Status == QuadRemeshStatus.Success && NotCleanReason == null) return false;
+            if (PureQuads && PureQuadStatus == PureQuadStatus.Success) return false;
+
+            bool hasCrease = !AlignCreases && !PreserveCreases && HasCreaseEdge(Mesh, CreaseAngle);
+            bool tryCurv = CurvatureAlignment == 0;
+            if (!hasCrease && !tryCurv) return false;
+
+            progressReporter?.BeginStage("retry_crease_copy", 0);
+            if (Cancellation.IsCancellationRequested) return false;
+            double featureAngle = hasCrease ? CreaseAngle : -1.0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            DMesh3 copy = RemeshedCopy(Mesh, 0.5 * TargetEdgeLength, featureAngle, keepWalls: true, parallel: Parallel, cancel: default(CancellationToken), userCancel: Cancellation);
+            double copySec = sw.Elapsed.TotalSeconds;
+            if (copy == null || Cancellation.IsCancellationRequested) return false;
+
+            if (hasCrease && TryCleanAttemptOnCopy(copy, copySec, alignCreases: true, creaseAngle: CreaseAngle, curvatureAlignment: CurvatureAlignment))
+                return true;
+            if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) return false;
+
+            if (tryCurv && TryCleanAttemptOnCopy(copy, copySec, alignCreases: hasCrease ? true : AlignCreases, creaseAngle: hasCrease ? CreaseAngle : CreaseAngleDegrees, curvatureAlignment: 1.0))
+                return true;
+            return false;
         }
 
         /// <summary>
