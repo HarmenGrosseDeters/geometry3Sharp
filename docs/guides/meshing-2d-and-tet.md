@@ -163,6 +163,18 @@ Full text: [2D meshing reference](meshing-2d-reference.md#loop-nesting--2d-conve
 
 ---
 
+## 2D Splines, Fillets, and Sidescroller Ribbons
+
+- **Namespace & classes:** `g3.CatmullRomCurve2`, `g3.PolygonFillet2d`, `gs.PolygonEdgeRibbon2d`, `gs.FeatheredSkirt2d`
+- **Example:** [SidescrollerRibbonsExample.cs](../examples/SidescrollerRibbonsExample.cs)
+- **Splines (`CatmullRomCurve2`):** Open or closed 2D splines (`Uniform`, cusp-free `Centripetal`, `Chordal`) with Barry–Goldman evaluation, analytic derivatives, and curvature. `Sample`/`Derivative*` clamp `t` to `[0, 1]`; `SampleAdaptive` caps output at `maxSamples` (default `1_000_000`).
+- **Corner rounding (`PolygonFillet2d`):** Replaces corners above `MinTurnAngleDegrees` on a non-zero-area `Polygon2d` or `GeneralPolygon2d` with circular arcs (`ArcSegments` in `1..1024`). `ClampRadiusPerEdge` clamps adjacent trims to 98% of each shared edge so adjacent arcs never overlap; non-adjacent thin waists are not clipped.
+- **Normal-classified ribbons (`PolygonEdgeRibbon2d`):** Splits CCW outer and CW hole rings into contiguous `Top` (group `1`), `Side` (group `2`), and `Bottom` (group `3`) runs with butt ends at transitions, miter bevels, symmetric 180° split caps, and `(arcLength * UvScale, v)` `float` UVs.
+- **Feathered skirts (`FeatheredSkirt2d`):** Emits alpha-feather strips (`1 -> 0` vertex colors) in group `1` plus optional `ConstrainedDelaunayMesh2`/`QualityMesh2` core in group `0` (exposes `SteinerLimitReached`, `BadTriangleCount`). Traces the refined core boundary loops (zero T-junctions); thin waists below `FeatherWidth` can self-overlap.
+- **Range & UV precision:** Core meshing requires coordinates within `1e70` (`DelaunayMesh2.CoordinateLimit`). Both ribbon and skirt fail with `InvalidInput` if any coordinate or `float` UV overflows; recenter UTM coordinates locally or tune `UvScale` to preserve `float` UV precision.
+
+---
+
 ## 3D Tetrahedral Meshing (`MeshTetrahedralization`)
 
 Fills a mesh with tetrahedra. It succeeds only if the result has the input's volume (within 5 %), parts and holes, and surface (within 2 % of the diagonal).

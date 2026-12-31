@@ -2783,5 +2783,22 @@ namespace geometry3Sharp.Tests
             Assert.True(t.MeshWithWalls.CheckValidity(false, FailMode.ReturnOnly));
 #pragma warning restore G3EXP006
         }
+
+        [Fact]
+        public void SidescrollerRibbonsExample_BuildsSplineFilletRibbonsAndSkirt()
+        {
+            SidescrollerRibbonsExample.Output o = SidescrollerRibbonsExample.Run();
+            Assert.True(o.SplineIsland.VertexCount > 6);
+            Assert.False(o.SplineIsland.IsClockwise);
+            Assert.True(o.FilletedLedge.VertexCount > 6);
+            Assert.Equal(0, o.FilletedClampedCorners);
+            Assert.NotNull(o.EdgeRibbons);
+            Assert.True(o.EdgeRunCount >= 4);
+            Assert.True(o.EdgeRibbons.HasTriangleGroups && o.EdgeRibbons.HasVertexUVs && o.EdgeRibbons.HasVertexColors);
+            Assert.NotNull(o.CoreAndSkirt);
+            Assert.True(o.CoreTriangles > 0 && o.SkirtTriangles > 0);
+            Assert.Contains(o.CoreAndSkirt.TriangleIndices(), t => o.CoreAndSkirt.GetTriangleGroup(t) == 0);
+            Assert.Contains(o.CoreAndSkirt.TriangleIndices(), t => o.CoreAndSkirt.GetTriangleGroup(t) == 1);
+        }
     }
 }

@@ -747,3 +747,10 @@ Clean-room implementations from published textbooks and papers only; **no extern
 | Double-reflection Rotation Minimizing Frames (RMF) and closed-loop twist distribution | W. Wang, B. Jüttler, D. Zheng, Y. Liu, *Computation of Rotation Minimizing Frames*, ACM Trans. Graph. 27(1), 2008 |
 | Centripetal Catmull-Rom knot parameterization (cusp- and loop-free) | C. Yuksel, S. Schaefer, J. Keyser, *Parameterization and Applications of Catmull-Rom Curves*, Computer-Aided Design 43(7), 2011 |
 | Pyramidal evaluation of non-uniform Catmull-Rom splines (local relative delta formulation is own work) | P. J. Barry, R. N. Goldman, *A Recursive Evaluation Algorithm for a Class of Catmull-Rom Splines*, ACM SIGGRAPH 1988 |
+
+## 2D Catmull-Rom splines (`CatmullRomCurve2`)
+
+| Component | Source |
+|---|---|
+| Centripetal (`alpha = 0.5`) and chordal (`alpha = 1.0`) Catmull-Rom knot parameterization guaranteeing cusp- and self-intersection-free segments | C. Yuksel, S. Schaefer, J. Keyser, *Parameterization and Applications of Catmull-Rom Curves*, Computer-Aided Design 43(7):747-755, 2011 |
+| Pyramidal evaluation of Catmull-Rom splines (implemented with analytic first/second derivatives from the recurrence) | P. J. Barry, R. N. Goldman, *A Recursive Evaluation Algorithm for a Class of Catmull-Rom Splines*, SIGGRAPH 1988, pp. 199-204 |
