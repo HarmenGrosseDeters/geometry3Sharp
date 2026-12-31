@@ -33,7 +33,7 @@ import run_autorepair as ra
 MODES = ("robust", "two")
 REPAIR_S, JUDGE_S, SAME_S, LID, NESTED_TRIS = 240.0, 120.0, 60.0, 0.001, 60000
 GROUPS = ("none", "overlaps", "small_holes", "large_hole", "turned_small", "turned", "unknown")     # (#4098 comment 8117083461)
-KEEP = ("path", "marks", "reason", "peak_mb", "two_answers", "kept_exact", "emptied", "lids", "emptied_with_lids", "front_hidden", "phases", "out_tris")
+KEEP = ("path", "marks", "reason", "peak_mb", "two_answers", "kept_exact", "emptied", "lids", "emptied_with_lids", "front_hidden", "phases", "out_tris", "added", "thin", "added_ms")
 WRITE = threading.Lock()
 
 
@@ -202,7 +202,7 @@ def nested(src, td, key):
     return both(src, td, key) if a["state"] == "refused" else {"skipped": a["state"], "ms": a["ms"]}
 
 
-def one_file(c, data, td, only_nested=False):
+def one_file(c, data, td, only_nested=False, only_added=False):
     row = {"id": c["id"], "source": c["source"], "place": c.get("place")}
     f, src = os.path.join(data, os.path.basename(c["path"])), os.path.join(td, "in.g3ar")
     try:
@@ -220,6 +220,11 @@ def one_file(c, data, td, only_nested=False):
                 return {**head, "state": "one part" if load["tris"] <= NESTED_TRIS else "large"}
             n = nested(src, td, c["id"])
             return {**head, "state": "not refused" if "skipped" in n else "", **n}
+        if only_added:
+            r, out = repair(src, "robust", td)
+            if r["state"] == "ok":
+                r.update(judge(src, out, SAME_S))
+            return {**row, "state": "", "tris": load["tris"], "group": group(damage), "robust": r}
         return {**row, "state": "", "tris": load["tris"], "group": group(damage), **damage, **both(src, td, c["id"])}
     finally:
         if os.path.exists(f):
@@ -286,12 +291,12 @@ def run(a):
                 except queue.Empty:
                     return
                 if time.monotonic() - start > 60 * a.minutes:
-                    if a.jobs > 1 and not a.nested:
+                    if a.jobs > 1 and not a.nested and not a.added:
                         return      # (a long run of a random list: as many as fit)
                     emit({"id": c["id"], "source": c["source"], "place": c["place"], "state": "not_started"})
                     continue
                 try:
-                    emit(one_file(c, data, td, a.nested))
+                    emit(one_file(c, data, td, a.nested, a.added))
                 except Exception as e:
                     emit({"id": c["id"], "source": c["source"], "place": c["place"], "state": "script_error " + type(e).__name__})
                 with WRITE:
@@ -317,6 +322,12 @@ def summary(a):
     files = [r for r in rows.values() if not r["state"]]
     print(f"canary right in {sum(c['canary'] for c in canaries)} of {a.shards or len(canaries)} jobs, commits {sorted({c['commit'][:10] for c in canaries})}")
     print(f"{len(rows)} files" + (f" of {a.planned} planned" if a.planned else "") + f", {len(files)} repaired in both versions; the others: {dict(Counter(r['state'] for r in rows.values() if r['state']))}\n")
+    if files and "two" not in files[0]:
+        for g in (*GROUPS, "all"):
+            sub = [r["robust"] for r in files if g in ("all", r["group"]) and r["robust"]["state"] == "ok" and r["robust"].get("marks", "None") == "None"]
+            if sub:
+                print(f"{g}: {len(sub)} results without a mark; new surface above 1 %: {sum(r['added'] > 0.01 for r in sub)}, thin new walls above 0.5 %: {sum(r['thin'] > 0.005 for r in sub)}")
+        return 0
     kinds = sorted({outcome(r[m]) for r in files for m in MODES})
     for g in (*GROUPS, "all"):
         sub = [r for r in files if g in ("all", r["group"])]
@@ -356,6 +367,7 @@ if __name__ == "__main__":
     for k, v in (("shard", 0), ("shards", 1), ("jobs", 1), ("first", 0), ("files", 0)):
         p.add_argument("--" + k, type=int, default=v)
     p.add_argument("--minutes", type=float, default=22.0)
+    p.add_argument("--added", action="store_true", help="today's repair alone, with the share of new surface and of thin new walls (#4785)")
     p.add_argument("--nested", action="store_true", help="only files that today's repair refuses, of at least two parts and at most 60,000 triangles")
     p = sp.add_parser("summary")
     p.add_argument("rows", nargs="+")

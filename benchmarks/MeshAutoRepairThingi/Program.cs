@@ -362,6 +362,11 @@ static class Program
 
         if (mesh != null)
             WriteG3ar(outPath, mesh);
+        double added = double.NaN, thin = double.NaN;
+        var addedClock = Stopwatch.StartNew();
+        if (applyOk && mesh != null && modeName == "robust" && Environment.GetEnvironmentVariable("G3_ADDED") == "1") {
+            (added, thin) = NewSurface(ReadG3ar(inPath, out _), mesh);
+        }
 
         Console.WriteLine(JsonObj(new (string, string)[] {
             ("mode", JsonStr(modeName)),
@@ -376,6 +381,9 @@ static class Program
             ("eff_repair_tol", FmtDouble(effRepairTol)),
             ("eff_min_edge", FmtDouble(effMinEdge)),
             ("peak_mb", FmtDouble(Math.Round(Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0))),
+            ("added", FmtDouble(added)),
+            ("thin", FmtDouble(thin)),
+            ("added_ms", FmtDouble(addedClock.Elapsed.TotalMilliseconds)),
             ("two_answers", twoAnswers ? "true" : "false"),
             ("kept_exact", keptExact ? "true" : "false"),
             ("emptied", FmtDouble(emptied)),
@@ -389,6 +397,43 @@ static class Program
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
         }));
         return exceptionStr == null ? 0 : 1;
+    }
+
+    // shares of the result's area, from 40,000 places: farther than 0.5 % of the diagonal from the file; and of these the ones with the other side of the result nearer than that behind them
+    static (double Added, double Thin) NewSurface(DMesh3 given, DMesh3 result)
+    {
+        double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength, tol = 0.005 * diagonal, sum = 0;
+        var givenTree = new DMeshAABBTree3(given, true);
+        var tree = new DMeshAABBTree3(result, true);
+        var random = new Random(1);
+        int[] ids = result.TriangleIndices().ToArray();
+        double[] areas = Array.ConvertAll(ids, result.GetTriArea);
+        const int Places = 40000;
+        double step = areas.Sum() / Places, next = 0.5 * step;
+        int all = 0, added = 0, thin = 0;
+        var hits = new List<int>();
+        for (int i = 0; i < ids.Length && step > 0; ++i) {
+            sum += areas[i];
+            for (; next < sum; next += step) {
+                double u = random.NextDouble(), v = random.NextDouble();
+                if (u + v > 1)
+                    (u, v) = (1 - u, 1 - v);
+                Vector3d a = result.GetTriVertex(ids[i], 0), p = a + u * (result.GetTriVertex(ids[i], 1) - a) + v * (result.GetTriVertex(ids[i], 2) - a);
+                ++all;
+                if (givenTree.FindNearestTriangle(p, tol) != DMesh3.InvalidID)
+                    continue;
+                ++added;
+                var ray = new Ray3d(p, -result.GetTriNormal(ids[i]));
+                hits.Clear();
+                tree.FindAllHitTriangles(ray, hits, tol);
+                foreach (int t in hits)
+                    if (t != ids[i]) {
+                        ++thin;
+                        break;
+                    }
+            }
+        }
+        return all == 0 ? (double.NaN, double.NaN) : (added / (double)all, thin / (double)all);
     }
 
     static void WriteG3ar(string path, DMesh3 mesh)
