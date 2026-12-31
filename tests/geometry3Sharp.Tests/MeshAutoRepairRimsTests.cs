@@ -319,6 +319,44 @@ namespace geometry3Sharp.Tests
             Assert.True(new DMeshAABBTree3(repair.Mesh, true).WindingNumber(new Vector3d(0.1, 0.2, 1)) > 0.9, "the solid is lost");
         }
 
+        // the same with a copy that runs the other way round, closer than any wall is thin
+        [Fact]
+        public void ATurnedCopyAHairApart_IsNotJoined_TheSolidStays()
+        {
+            var m = new DMesh3();
+            int[] a = Ring(m, 1, 0, 40), b = Ring(m, 1, 2, 40);
+            Disc(m, a, 0, false);
+            Band(m, a, b);
+            var copy = new DMesh3(m);
+            copy.ReverseOrientation();
+            MeshTransforms.Translate(copy, 1e-5, 0, 0);
+            MeshEditor.Append(m, copy);
+            var repair = new MeshRobustRepair(m);
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.InRange(Volume(repair.Mesh) / (2 * Math.PI), 0.97, 1.01);
+        }
+
+        // a cup with a thin double wall, open between the walls at the mouth: the walls face opposite ways, so neither is a copy of the other, and the two rims are joined
+        [Fact]
+        public void TheTwoRimsOfAThinDoubleWall_AreJoined_TheWallStays()
+        {
+            var m = new DMesh3();
+            int[] a = Ring(m, 1, 0, 40), b = Ring(m, 1, 2, 40);
+            Disc(m, a, 0, false);
+            Band(m, a, b);
+            int[] c = Ring(m, 0.992, 0.008, 150), d = Ring(m, 0.992, 2, 150);
+            Disc(m, c, 0.008, false, true);
+            Band(m, c, d, true);
+            var repair = new MeshAutoRepair(m);
+            int joins = 0;
+            repair.OnStage = (name, mesh) => joins += name == "join_matching_rims" ? 1 : 0;
+            Assert.True(repair.Apply());
+            Assert.Equal(1, joins);
+            Assert.True(repair.Mesh.IsClosed());
+            // (the side 0.076 and the bottom 0.025)
+            Assert.InRange(Volume(repair.Mesh), 0.08, 0.12);
+        }
+
         // the side wall of a thin plate without its two faces: its two rims run along each other, but between them is the wall itself
         [Fact]
         public void TheTwoRimsOfANarrowBand_AreNotJoined()
