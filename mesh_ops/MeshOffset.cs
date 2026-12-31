@@ -291,6 +291,7 @@ namespace gs
             try {
                 Error = "";
                 failedWith = Status.Success;
+                suppressRefine = suppressMissing = suppressSteps = false;      // (an exception of CancelF can have left one set)
                 bool ok = compute_all();
                 if (!ok)
                     Error = failedWith == ResultStatus && failedBecause != null ? failedBecause : describe(ResultStatus);

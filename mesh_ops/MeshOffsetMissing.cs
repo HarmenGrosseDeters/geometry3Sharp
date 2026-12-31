@@ -34,7 +34,8 @@ namespace gs
         /// "work limit". The default takes about 10 s on a 4-core machine at the default BandTolerance. A tighter one makes the certificate and the check of
         /// each cell far more costly: their work is counted beside the cells and has a limit of its own, so the repair takes up to about five times as long, and at a tight
         /// tolerance it may stop with fewer rounds (raise the limit for more). It counts work, not time, so the same input gives the same result everywhere.
-        /// It counts from 0 again for each grid that Compute() tries (another grid shift far from the origin, FallbackToFinerCell, AllowCoarserCell). 0 or less: no limit
+        /// It counts from 0 again for each grid that Compute() tries (another grid shift far from the origin, FallbackToFinerCell, AllowCoarserCell), and far from the origin once more on the same grid
+        /// where the first repair crosses itself after the way back. 0 or less: no limit
         /// </summary>
         public long MaxMissingRefineCells = 300000;
         long missingRefineCells;      // spent, of the grid in work

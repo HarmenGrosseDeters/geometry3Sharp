@@ -187,6 +187,40 @@ namespace geometry3Sharp.Tests
             Assert.True(results > 1, $"{results}");
         }
 
+        // a time limit in the second try leaves a part of its rounds: the statements are those of that mesh, not of the steps before it
+        [Theory]
+        [InlineData(300)] [InlineData(381)] [InlineData(500)] [InlineData(620)]
+        public void FarFromTheOrigin_ACancelInTheSecondTry_SaysWhatIsTrue(int calls)
+        {
+            DMesh3 m = FarBlockWithPlate(104);
+            int seen = 0;
+            var o = new MeshOffset(m, -Ad) { UseParallel = false };
+            o.CancelF = () => o.PhaseMilliseconds.ContainsKey("refinemissing") && ++seen > calls;
+            Assert.True(o.Compute());
+            Assert.Equal("cancelled", o.RefineRejectReason);
+            Assert.True(o.MissingRefineFactor > 1 && o.SelfIntersectionFree);
+            double tol = 0.5 * o.UsedCellSize * (1 + 1e-9);
+            MeshOffset.Cover all = MeshOffset.cover_offset(m, new DMeshAABBTree3(m, true), o.Result, -Ad, o.UsedCellSize, tol, true, () => false);
+            Assert.True(all.Bound <= Math.Max(tol, o.MissingBound * (1 + 1e-6)), $"{all.Bound} {o.MissingBound}");
+            Assert.Equal(all.Missing.Count == 0 && all.Open.Count == 0, o.SurfaceComplete);
+        }
+
+        // an exception of the caller's CancelF leaves nothing behind for the next run on the instance
+        [Fact]
+        public void FarFromTheOrigin_AnExceptionInTheSecondTry_ChangesNoLaterRun()
+        {
+            DMesh3 m = FarBlockWithPlate(104);
+            MeshOffset fresh = new MeshOffset(m, -Ad), o = new MeshOffset(m, -Ad) { UseParallel = false };
+            Assert.True(fresh.Compute() && fresh.GradedSteps > 0);
+            int seen = 0;
+            o.CancelF = () => o.PhaseMilliseconds.ContainsKey("refinemissing") && ++seen > 5 ? throw new InvalidOperationException("stop") : false;
+            Assert.Throws<InvalidOperationException>(() => o.Compute());
+            o.CancelF = () => false;
+            Assert.True(o.Compute());
+            Assert.Equal(fresh.GradedSteps, o.GradedSteps);
+            Assert.Equal("", Invariance.Difference(fresh.Result, o.Result));
+        }
+
         static DMesh3 FarBlockWithPlate(int i)
         {
             var q = new Random(50000 + i);
