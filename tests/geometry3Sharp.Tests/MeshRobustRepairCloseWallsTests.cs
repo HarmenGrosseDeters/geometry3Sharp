@@ -143,6 +143,40 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the reading turns the triangles of a part the same way: else those that run the wrong way take from its volume, and a right result seems too large
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TrianglesThatRunTheWrongWay_AreTurnedInTheReading(bool loose)
+        {
+            DMesh3 m = loose ? Loose(Box(5, 4)) : Box(5, 4);
+            foreach (int t in m.TriangleIndices().Where(t => t % 5 == 0).ToArray())
+                m.ReverseTriOrientation(t);
+            DMesh3 read = MeshRobustRepairCloseWalls.Read(m);
+            Assert.Equal((192, true), (read.TriangleCount, read.IsClosed()));
+            Assert.InRange(Math.Abs(Invariance.Volume(read)), 999.999, 1000.001);
+            Assert.False(MeshRobustRepairThickened.IsMuchThicker(read, Box(5, 1)));
+        }
+
+        // three thin plates on each other, the bottom of the middle one with a hole: through it its top sees the top of the plate below, which runs the same way. The bottom of the plate above is nearer and runs against it, so it is a wall and no copy
+        [Fact]
+        public void AWallSeenThroughAHole_IsNoCopy()
+        {
+            const double u = 0.002;
+            var m = new DMesh3();
+            for (int k = 0; k < 3; ++k) {
+                var plate = new DMesh3(new GridBox3Generator { Box = new Box3d(new Vector3d(0, 0, 2 * k * u), new Vector3d(1, 1, u / 2)), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh(), false, MeshComponents.None);
+                if (k == 1)
+                    foreach (int t in plate.TriangleIndices().Where(t => plate.GetTriNormal(t).z < -0.5 && plate.GetTriCentroid(t).x < 0 && plate.GetTriCentroid(t).y < 0).ToArray())
+                        Assert.Equal(MeshResult.Ok, plate.RemoveTriangle(t));
+                if (k == 2)
+                    MeshTransforms.Rotate(plate, Vector3d.Zero, new Quaterniond(Vector3d.AxisZ, 90));        // (its bottom is cut along the same diagonals as the top below it)
+                MeshEditor.Append(m, plate);
+            }
+            DMesh3 read = MeshRobustRepairCloseWalls.Read(Loose(m));
+            Assert.Equal(m.TriangleCount, read.TriangleCount);
+        }
+
         // one body stored twice, once inside out: neither is a hollow space in the other
         [Fact]
         public void ABodyAndItsInsideOutCopy_AreNoHollowSpace()
