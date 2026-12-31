@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// A triangle count that can't be reached (#4686): many small parts keep their last triangles, and the Reducer used to spend the large parts instead, down to one triangle for a whole
-    /// ground, and missed the count all the same. Now it goes back to where the shape began to go
+    /// ground, and missed the count all the same. Now it goes back to where the shape began to go. (With KeepShape = false: else the shape comes before the count anyway, ReducerKeepShapeTests)
     /// </summary>
     public class ReducerMissedCountTests
     {
@@ -81,9 +81,9 @@ namespace geometry3Sharp.Tests
                 foreach (int v in start.VertexIndices())
                     start.SetVertex(v, s.Apply(start.GetVertex(v)));
                 DMesh3 now = new DMesh3(start), old = new DMesh3(start);
-                var r = new Reducer(now);
+                var r = new Reducer(now) { KeepShape = false };
                 r.ReduceToTriangleCount(start.TriangleCount / 4);
-                new Reducer(old) { StepBackError = 0 }.ReduceToTriangleCount(start.TriangleCount / 4);
+                new Reducer(old) { KeepShape = false, StepBackError = 0 }.ReduceToTriangleCount(start.TriangleCount / 4);
                 double d = Largest(start, now), before = Largest(start, old);
                 string what = $"{frame}: {d:P2} off with {now.TriangleCount} triangles, before {before:P2} with {old.TriangleCount}; estimate {r.LargestErrorEstimate / start.GetBounds().DiagonalLength:P2}";
                 Assert.True(d < 0.05 && before > 0.1 && before > 3 * d, what);
@@ -102,7 +102,7 @@ namespace geometry3Sharp.Tests
                     DMesh3 m = GroundAndTets(uneven);
                     double size = m.GetBounds().DiagonalLength;
                     MeshTransforms.Scale(m, scale);
-                    var r = new Reducer(m) { ErrorSamples = 0 };
+                    var r = new Reducer(m) { KeepShape = false, ErrorSamples = 0 };
                     r.ReduceToTriangleCount(m.TriangleCount / 4);
                     Assert.Equal(uneven < 1, r.LargestErrorEstimate / scale <= 0.01 * size);
                     MeshTransforms.Scale(m, 1 / scale);
@@ -119,9 +119,9 @@ namespace geometry3Sharp.Tests
             foreach (double uneven in new[] { 1, 0.5 }) {
                 DMesh3 now = GroundAndTets(uneven), next = new DMesh3(now);
                 double size = now.GetBounds().DiagonalLength;
-                var r = new Reducer(now) { StepBackTriangles = 100, ErrorSamples = 0 };      // (only the error counts)
+                var r = new Reducer(now) { KeepShape = false, StepBackTriangles = 100, ErrorSamples = 0 };      // (only the error counts)
                 r.ReduceToTriangleCount(1);
-                var one = new Reducer(next) { StepBackError = 0, ErrorSamples = 0 };
+                var one = new Reducer(next) { KeepShape = false, StepBackError = 0, ErrorSamples = 0 };
                 one.ReduceToTriangleCount(now.TriangleCount - 1);
                 string what = $"{now.TriangleCount} triangles {r.LargestErrorEstimate / size:P3}, {next.TriangleCount} {one.LargestErrorEstimate / size:P3}";
                 Assert.True(r.LargestErrorEstimate <= 0.01 * size && one.LargestErrorEstimate > 0.01 * size, what);
@@ -159,7 +159,7 @@ namespace geometry3Sharp.Tests
                     (int count, double error, bool reached) Run(int count, double limit)
                     {
                         var m = new DMesh3(start);
-                        var r = new Reducer(m) { StepBackError = limit, ErrorSamples = 0, CheckSelfIntersections = false, PairCoincidentVertices = mode == "pairs" };
+                        var r = new Reducer(m) { KeepShape = false, StepBackError = limit, ErrorSamples = 0, CheckSelfIntersections = false, PairCoincidentVertices = mode == "pairs" };
                         if (mode == "pinned") {
                             var cons = new MeshConstraints();
                             for (int v = seed; v < 17 * 17; v += 23)
@@ -191,8 +191,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 plain = GroundAndTets(0.1), more = GroundAndTets(0.1);
             int far = more.AppendVertex(new Vector3d(1e4, 0, 0));
-            new Reducer(plain).ReduceToTriangleCount(1);
-            new Reducer(more).ReduceToTriangleCount(1);
+            new Reducer(plain) { KeepShape = false }.ReduceToTriangleCount(1);
+            new Reducer(more) { KeepShape = false }.ReduceToTriangleCount(1);
             more.RemoveVertex(far);
             SameMesh(plain, more);
         }
@@ -210,14 +210,14 @@ namespace geometry3Sharp.Tests
             int partly = 0;
             for (int calls = 0; calls < 1400; calls += 45) {
                 var a = new DMesh3(start);
-                var r = new Reducer(a) { CheckSelfIntersections = false, Progress = new CancelAfter(calls) };
+                var r = new Reducer(a) { KeepShape = false, CheckSelfIntersections = false, Progress = new CancelAfter(calls) };
                 r.ReduceToTriangleCount(1);
                 if (a.TriangleCount > 900 && a.TriangleCount < start.TriangleCount) partly++;
                 Assert.False(r.HoldsStepBackCopy);
                 r.Progress = null;
                 var b = new DMesh3(a);
                 r.ReduceToTriangleCount(1);
-                var fresh = new Reducer(b) { CheckSelfIntersections = false };
+                var fresh = new Reducer(b) { KeepShape = false, CheckSelfIntersections = false };
                 fresh.ReduceToTriangleCount(1);
                 SameMesh(b, a);
                 Assert.Equal(fresh.LargestErrorEstimate, r.LargestErrorEstimate);
@@ -254,7 +254,7 @@ namespace geometry3Sharp.Tests
             (DMesh3 mesh, Reducer r, MeshConstraints c) Run(int count)
             {
                 var m = new DMesh3(start);
-                var r = new Reducer(m) { RecordCollapseLog = true, CheckSelfIntersections = false, PreventSelfIntersections = mode == "guard", PairCoincidentVertices = mode == "pairs" };
+                var r = new Reducer(m) { KeepShape = false, RecordCollapseLog = true, CheckSelfIntersections = false, PreventSelfIntersections = mode == "guard", PairCoincidentVertices = mode == "pairs" };
                 if (mode == "pairs" || mode == "fixed" || mode == "vertices") r.StepBackError = 1e-5;     // (a low limit: many collapses are repeated from the copy)
                 if (mode == "fixed") r.StepBackTriangles = 1.02;       // (the fixed vertices leave little to reduce)
                 MeshConstraints c = null;
@@ -282,7 +282,7 @@ namespace geometry3Sharp.Tests
             SameMesh(asked.mesh, missed.mesh);
             if (mode == "vertices") {
                 var least = new DMesh3(start);
-                new Reducer(least) { StepBackError = 0 }.ReduceToVertexCount(start.VertexCount / 4);
+                new Reducer(least) { KeepShape = false, StepBackError = 0 }.ReduceToVertexCount(start.VertexCount / 4);
                 Assert.True(size(missed.mesh) <= 1.25 * size(least), $"{size(missed.mesh)}, at least {size(least)}");
             }
             Assert.Equal(asked.r.LargestErrorEstimate, missed.r.LargestErrorEstimate);
@@ -310,7 +310,7 @@ namespace geometry3Sharp.Tests
                 (int count, double error, bool reached) Run(int count, double limit)
                 {
                     var m = new DMesh3(start);
-                    var r = new Reducer(m) { StepBackError = limit, ErrorSamples = 0, CheckSelfIntersections = false };
+                    var r = new Reducer(m) { KeepShape = false, StepBackError = limit, ErrorSamples = 0, CheckSelfIntersections = false };
                     r.ReduceToTriangleCount(count);
                     return (m.TriangleCount, r.LargestErrorEstimate / start.GetBounds().DiagonalLength, r.TargetReached);
                 }
@@ -341,8 +341,8 @@ namespace geometry3Sharp.Tests
             void Same(int count, Action<Reducer> set = null)
             {
                 DMesh3 now = new DMesh3(start), old = new DMesh3(start);
-                var a = new Reducer(now);
-                var b = new Reducer(old) { StepBackError = 0 };
+                var a = new Reducer(now) { KeepShape = false };
+                var b = new Reducer(old) { KeepShape = false, StepBackError = 0 };
                 set?.Invoke(a); set?.Invoke(b);
                 a.ReduceToTriangleCount(count);
                 b.ReduceToTriangleCount(count);
@@ -350,14 +350,14 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(b.LargestErrorEstimate, a.LargestErrorEstimate);
             }
             var least = new DMesh3(start);
-            new Reducer(least) { StepBackError = 0 }.ReduceToTriangleCount(1);
+            new Reducer(least) { KeepShape = false, StepBackError = 0 }.ReduceToTriangleCount(1);
             // (reached although it costs the shape: that was asked)
             Same(least.TriangleCount);
             Same(least.TriangleCount + 40);
             Same(1, r => r.MaxDeviation = 2);
             Same(1, r => { r.SampleReference = new DMeshAABBTree3(start, true); r.SampleDeviation = 2; });
             DMesh3 plain = new DMesh3(start), derived = new DMesh3(start);
-            new Reducer(plain) { StepBackError = 0, CheckSelfIntersections = false }.ReduceToTriangleCount(1);
+            new Reducer(plain) { KeepShape = false, StepBackError = 0, CheckSelfIntersections = false }.ReduceToTriangleCount(1);
             new Derived(derived).ReduceToTriangleCount(1);
             SameMesh(plain, derived);
         }
@@ -369,7 +369,7 @@ namespace geometry3Sharp.Tests
         {
             foreach (int count in new[] { 1, 3 }) {
                 DMesh3 m = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 10 }.Generate().MakeDMesh();
-                var r = new Reducer(m);
+                var r = new Reducer(m) { KeepShape = false };
                 r.ReduceToTriangleCount(count);
                 Assert.Equal(4, m.TriangleCount);
                 Assert.False(r.TargetReached);
@@ -380,11 +380,11 @@ namespace geometry3Sharp.Tests
         public void SecondCallOnOneInstance_AsOnANewOne()
         {
             DMesh3 a = GroundAndTets(1), b;
-            var r = new Reducer(a);
+            var r = new Reducer(a) { KeepShape = false };
             r.ReduceToTriangleCount(a.TriangleCount / 4);
             b = new DMesh3(a);
             r.ReduceToTriangleCount(600);
-            var fresh = new Reducer(b);
+            var fresh = new Reducer(b) { KeepShape = false };
             fresh.ReduceToTriangleCount(600);
             SameMesh(b, a);
             Assert.Equal(fresh.LargestErrorEstimate, r.LargestErrorEstimate);

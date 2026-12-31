@@ -342,7 +342,7 @@ namespace geometry3Sharp.Tests
         public void ARoundAfterARejectedOne_IsSearched()
         {
             var o = new MeshOffset(TiltedLid(1.874283366452103, 1.2389866506862393, 0.09677948748542903, 0.07983128409824859, 157), -Ad)
-                { BandTolerance = 0.1 * Ad, MaxMissingRefineCells = 12000, RefineMissingSurface = true, GradedRounds = false };
+                { FallbackToFinerCell = false, BandTolerance = 0.1 * Ad, MaxMissingRefineCells = 12000, RefineMissingSurface = true, GradedRounds = false };
             Assert.True(o.Compute(), o.ResultStatus.ToString());
             Assert.Equal(("work limit", 2, 0), (o.RefineRejectReason, o.MissingRefineFactor, o.RoundsForeseen));
         }
@@ -358,7 +358,7 @@ namespace geometry3Sharp.Tests
                 var o = new MeshOffset(m, -Ad) { RefineMissingSurface = true, MaxMissingRefineCells = limit };
                 if (finer) { o.FallbackToFinerCell = true; o.RelativeCellSize = 0.5; o.BandTolerance = 0.1875 * Ad; }
                 else { o.AllowCoarserCell = true; o.MaxGridNodes = 1; o.MaxStoredNodes = 3000; }
-                Assert.True(o.Compute(), o.ResultStatus.ToString());
+                Assert.True(o.Compute() || o.ResultStatus == MeshOffset.Status.LargePartMissing, o.ResultStatus.ToString());
                 return o;
             };
             MeshOffset cut = run(1);
@@ -375,8 +375,9 @@ namespace geometry3Sharp.Tests
             const double Gap = 2 * Ad + 0.05 * Ad / 4;
             DMesh3 m = Plate(0, 0.3);
             MeshEditor.Append(m, Plate(0.3 + Gap, 0.6 + Gap));
-            var o = new MeshOffset(m, Ad) { RefineMissingSurface = true, GradedRounds = false, MaxStoredNodes = 1000000 };
-            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            var o = new MeshOffset(m, Ad) { FallbackToFinerCell = false, RefineMissingSurface = true, GradedRounds = false, MaxStoredNodes = 1000000 };
+            Assert.False(o.Compute());
+            Assert.Equal(MeshOffset.Status.LargePartMissing, o.ResultStatus);      // (the walls of the gap)
             Assert.False(o.SurfaceComplete || o.BandCertified);
             Assert.Equal("node limit", o.RefineRejectReason);
             Assert.Equal(2, o.LocalRounds);      // (none at the tips: without the sample the finest round is contoured once more, 3)

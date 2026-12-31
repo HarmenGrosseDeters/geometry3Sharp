@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> The hint of SolidOps.Simplify and MeshOps.Simplify that a target, also a reached one, cost the shape (#4686) </summary>
+    /// <summary> The hint of SolidOps.Simplify and MeshOps.Simplify that a target, also a reached one, cost the shape (#4686), with KeepShape = false (else it doesn't: ReducerKeepShapeTests) </summary>
     public class SimplifiedShapeTests
     {
         static DMesh3 Ball(int n = 12) { return new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = n }.Generate().MakeDMesh(); }
@@ -28,7 +28,7 @@ namespace geometry3Sharp.Tests
             DMesh3 ball = Ball();
             foreach (int v in ball.VertexIndices())
                 ball.SetVertex(v, s.Apply(ball.GetVertex(v)));
-            GeometryResult<DMesh3> few = SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetTriangleCount = 8 }), many = SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetTriangleCount = 400 });
+            GeometryResult<DMesh3> few = SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetTriangleCount = 8, KeepShape = false }), many = SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetTriangleCount = 400, KeepShape = false });
             Assert.Equal(8, few.Value.TriangleCount);
             Assert.NotNull(Lost(few));
             Assert.Equal(GeometryStatus.SuccessWithWarnings, few.Status);
@@ -42,10 +42,10 @@ namespace geometry3Sharp.Tests
             DMesh3 ball = Ball(), bowl = Ball();
             foreach (int t in bowl.TriangleIndices().Where(t => bowl.GetTriCentroid(t).z > 0.5).ToArray())
                 bowl.RemoveTriangle(t);
-            Assert.NotNull(Lost(MeshOps.Simplify(bowl, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12 })));
-            Assert.Null(Lost(MeshOps.Simplify(bowl, new SolidSimplifyFacadeOptions { TargetTriangleCount = 400 })));
+            Assert.NotNull(Lost(MeshOps.Simplify(bowl, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12, KeepShape = false })));
+            Assert.Null(Lost(MeshOps.Simplify(bowl, new SolidSimplifyFacadeOptions { TargetTriangleCount = 400, KeepShape = false })));
             Assert.NotNull(Lost(SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetEdgeLength = 1.2 })));
-            GeometryResult<DMesh3> allowed = SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetTriangleCount = 8, MaxDeviation = 0.5 });
+            GeometryResult<DMesh3> allowed = SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetTriangleCount = 8, MaxDeviation = 0.5, KeepShape = false });
             Assert.Null(Lost(allowed));
             Assert.True(SimplifiedShape.DistanceFound(ball, allowed.Value) > 0.02 * ball.GetBounds().DiagonalLength);
         }
@@ -55,7 +55,7 @@ namespace geometry3Sharp.Tests
         public void MissedCount_BothWarnings()
         {
             DMesh3 ball = Ball();
-            GeometryResult<DMesh3> r = SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetTriangleCount = 2 });
+            GeometryResult<DMesh3> r = SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetTriangleCount = 2, KeepShape = false });
             Assert.NotNull(Lost(r));
             Assert.Contains(r.Warnings, w => w.Contains("was not reached"));
         }
@@ -68,7 +68,7 @@ namespace geometry3Sharp.Tests
             foreach (DMesh3 start in new[] { Ball(), ReducerFarVertexTests.Leaves(20, 4, 2, 0.6), new CappedCylinderGenerator { BaseRadius = 1, TopRadius = 0.2f, Height = 5, Slices = 40 }.Generate().MakeDMesh() })
                 foreach (int part in new[] { 2, 4, 8, 16, 32 }) {
                     var m = new DMesh3(start);
-                    new Reducer(m) { CheckSelfIntersections = false }.ReduceToTriangleCount(start.TriangleCount / part);
+                    new Reducer(m) { CheckSelfIntersections = false, KeepShape = false }.ReduceToTriangleCount(start.TriangleCount / part);
                     double size = start.GetBounds().DiagonalLength;
                     var h = new MeshHausdorffDistance(start, m) { Tolerance = 1e-4 * size };
                     h.Compute();
@@ -154,7 +154,7 @@ namespace geometry3Sharp.Tests
             foreach (int count in new[] { 8, 400 }) {
                 DMesh3 ball = Ball(), more = Ball();
                 more.AppendVertex(new Vector3d(1000, 0, 0));
-                var options = new SolidSimplifyFacadeOptions { TargetTriangleCount = count };
+                var options = new SolidSimplifyFacadeOptions { TargetTriangleCount = count, KeepShape = false };
                 Assert.Equal(count == 8, Lost(MeshOps.Simplify(more, options)) != null);
                 Assert.Equal(Lost(MeshOps.Simplify(ball, options)), SimplifiedShape.Warning(more, MeshOps.Simplify(ball, options).Value));
             }
@@ -192,7 +192,7 @@ namespace geometry3Sharp.Tests
             foreach (int k in new[] { 0, 0, 10, -10, 100, -100 }) {
                 DMesh3 ball = Ball();
                 MeshTransforms.Scale(ball, Math.Pow(2, k));
-                string w = Lost(SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetTriangleCount = 20 }));
+                string w = Lost(SolidOps.Simplify(ball, new SolidSimplifyFacadeOptions { TargetTriangleCount = 20, KeepShape = false }));
                 Assert.NotNull(w);
                 Assert.Equal(first ??= w, w);
             }

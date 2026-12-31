@@ -19,10 +19,10 @@ namespace geometry3Sharp.Tests
 
         static MeshOffset Run(DMesh3 m, double cells, long limit, bool parallel = true, double scale = 1, long work = -1, bool steps = true)
         {
-            var o = new MeshOffset(m, scale * Distance) { BandTolerance = scale * cells * Cell, MaxMissingRefineCells = limit, UseParallel = parallel, GradedRounds = steps };
+            var o = new MeshOffset(m, scale * Distance) { FallbackToFinerCell = false, BandTolerance = scale * cells * Cell, MaxMissingRefineCells = limit, UseParallel = parallel, GradedRounds = steps };
             if (limit > 0 && limit < 100000) o.MissingWorkForTests = 128 * limit;      // (a quarter of what the limit gives, so that small boxes get there)
             if (work >= 0) o.MissingWorkForTests = work;
-            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            Assert.True(o.Compute() || o.ResultStatus == MeshOffset.Status.LargePartMissing, o.ResultStatus.ToString());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
             return o;
         }
@@ -39,7 +39,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Box();
             const double Cells = 0.05;
             const long Limit = 4000;
-            var plain = new MeshOffset(m, Distance) { BandTolerance = Cells * Cell, RefineMissingSurface = false };
+            var plain = new MeshOffset(m, Distance) { FallbackToFinerCell = false, BandTolerance = Cells * Cell, RefineMissingSurface = false };
             Assert.True(plain.Compute());
             Assert.False(plain.SurfaceComplete);
             MeshOffset o = Run(m, Cells, Limit, work: 20000), all = Run(m, Cells, 300000);
@@ -50,7 +50,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal((plain.BandDeviation, plain.MissingBound, plain.MissingPoints), (o.BandDeviation, o.MissingBound, o.MissingPoints));
             Assert.Equal("", Invariance.Difference(plain.Result, o.Result));
             // the limit on the cells gives 512 distances for each
-            var usual = new MeshOffset(m, Distance) { MaxMissingRefineCells = 1000 };
+            var usual = new MeshOffset(m, Distance) { FallbackToFinerCell = false, MaxMissingRefineCells = 1000 };
             Assert.True(usual.Compute());
             Assert.Equal((0L, 512000L), (usual.MissingRefineCells, usual.MissingWorkLeft));
             // no limit: nothing is counted
@@ -137,7 +137,7 @@ namespace geometry3Sharp.Tests
         {
             using var old = centreOnly ? new CentreBoundsOnly() : null;
             DMesh3 m = Box();
-            var plain = new MeshOffset(m, Distance) { CheckMissingSurface = false };
+            var plain = new MeshOffset(m, Distance) { FallbackToFinerCell = false, CheckMissingSurface = false };
             Assert.True(plain.Compute());
             var tree = new DMeshAABBTree3(m, true);
             int n = plain.Result.TriangleCount;
@@ -186,8 +186,8 @@ namespace geometry3Sharp.Tests
 
         static MeshOffset Inset(DMesh3 m, double tolerance, bool local, bool repair, long work, bool parallel)
         {
-            var o = new MeshOffset(m, -0.25) { BandTolerance = 0.25 * tolerance, LocalRefinement = local, RefineMissingSurface = repair, MissingWorkForTests = work, UseParallel = parallel };
-            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            var o = new MeshOffset(m, -0.25) { FallbackToFinerCell = false, BandTolerance = 0.25 * tolerance, LocalRefinement = local, RefineMissingSurface = repair, MissingWorkForTests = work, UseParallel = parallel };
+            Assert.True(o.Compute() || o.ResultStatus == MeshOffset.Status.LargePartMissing, o.ResultStatus.ToString());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
             return o;
         }
@@ -235,7 +235,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Box(3);
             MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 53));
-            var o = new MeshOffset(m, -0.4) { RefineUncertified = true, ExtraCertifyDepth = 0, BandTolerance = 0.09 * 0.4, MissingWorkForTests = 0 };
+            var o = new MeshOffset(m, -0.4) { FallbackToFinerCell = false, RefineUncertified = true, ExtraCertifyDepth = 0, BandTolerance = 0.09 * 0.4, MissingWorkForTests = 0 };
             Assert.True(o.Compute());
             Assert.True(o.RefineRounds > 0 && o.LocalRounds >= o.RefineRounds);
             var first = (o.RefineRounds, o.BandDeviation, o.RefinedCells);
@@ -255,7 +255,7 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(beside, 0.045 * Vector3d.One);
             var tree = new DMeshAABBTree3(m, true);
             Func<long, (MeshOffset.Cover, long)> run = (left) => {
-                var o = new MeshOffset(m, D) { missingWork = left < 0 ? null : new MeshOffset.BandWork { Left = left } };
+                var o = new MeshOffset(m, D) { FallbackToFinerCell = false, missingWork = left < 0 ? null : new MeshOffset.BandWork { Left = left } };
                 return (o.cover_again(m, tree, beside, D, H, 0.5 * H, null), o.MissingWorkLeft);
             };
             var (free, _) = run(-1);

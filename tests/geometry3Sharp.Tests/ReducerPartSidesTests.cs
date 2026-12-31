@@ -18,7 +18,7 @@ namespace geometry3Sharp.Tests
 
         static Reducer Reduce(DMesh3 m, double fraction, bool check = true, Action<Reducer> set = null)
         {
-            var r = new Reducer(m) { PreventSelfIntersections = true, PreventPartJumps = check, StepBackError = 0 };      // (as the derived class Watched)
+            var r = new Reducer(m) { PreventSelfIntersections = true, PreventPartJumps = check, StepBackError = 0, KeepShape = false };      // (as the derived class Watched)
             set?.Invoke(r);
             r.ReduceToTriangleCount((int)(fraction * m.TriangleCount));
             return r;
