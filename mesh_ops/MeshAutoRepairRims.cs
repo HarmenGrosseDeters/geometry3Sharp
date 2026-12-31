@@ -14,7 +14,8 @@ namespace gs
         // (both as shares of the rim itself, so the rest of the model does not decide)
         const double RimGapOfEdge = 0.1;        // of the median edge of the coarser rim: the sagitta of a chord of a circle of n points is about 0.8/n of it
         const double RimGapOfSize = 0.01;       // of the diagonal of the box of the smaller rim: a rim of few long edges may stand well apart
-        const int RimMinCorners = 8;
+        const int RimMinCorners = 4;        // (a square pocket, #1786; a loop of 3 corners is one missing triangle)
+        const double RimSameWall = 1e-5;        // of the same: two surfaces this close along a rim are one surface stored twice, whichever way they face, and no thin wall
         const double RimSameCorner = 1e-6;      // of the diagonal of the box of a rim: corners this close are one corner stored twice
 
         // the number of pairs of rims joined; -1: cancelled
@@ -244,7 +245,7 @@ namespace gs
             // (the two walls of a thin part face opposite ways, and two parts that meet leave the rim to different sides).
             public bool SameSurface(Rim other)
             {
-                double copy = 0;
+                double copy = 0, near = RimSameWall * Box.DiagonalLength;
                 int n = Points.Length;
                 for (int i = 0; i < n; ++i) {
                     Vector3d mid = (Points[i] + Points[(i + 1) % n]) * 0.5;
@@ -259,7 +260,7 @@ namespace gs
                             k = j;
                         }
                     }
-                    if (inward[i].Dot(other.inward[k]) > 0.8 && normal[i].Dot(other.normal[k]) > 0.8)
+                    if (inward[i].Dot(other.inward[k]) > 0.8 && (best <= near * near || normal[i].Dot(other.normal[k]) > 0.8))
                         copy += Points[i].Distance(Points[(i + 1) % n]);
                 }
                 return copy > 0.5 * Length;

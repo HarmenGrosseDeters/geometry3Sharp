@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- measuring branch only: the library of master 8e0535be, beside the one of this branch, for a comparison file by file -->
+  <!-- measuring branch only: the library of PR 4756 head 23179834 (master 8e0535be with the two repair files of that PR), beside the one of this branch, for a comparison file by file -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>geometry3SharpOld</AssemblyName>
