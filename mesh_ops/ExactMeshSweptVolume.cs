@@ -38,7 +38,8 @@ namespace g3
     /// Unlike outer-boundary flood fill or implicit grid continuation, the winding-number 2-cycle resolves arbitrary
     /// self-intersections, preserves sharp planar faces and creases, and retains all internal voids (both closed-loop
     /// through-holes and internal cavities of hollow tools).
-    /// Rigid rotations are intentionally not implemented in this version (gated in <c>docs/internal/design/SWEPT_VOLUME.md</c>).
+    /// With <see cref="Poses"/> the tool also turns. That sweep is not exact: it contains the true one and is larger by at most <see cref="MaxExcess"/>
+    /// (<c>docs/algorithms/SWEPT_VOLUME_ALGORITHM.md</c>).
     /// </remarks>
     public partial class ExactMeshSweptVolume
     {
@@ -47,6 +48,20 @@ namespace g3
 
         /// <summary> Ordered translation waypoints defining the piecewise-linear sweep path. </summary>
         public IReadOnlyList<Vector3d> Waypoints;
+
+        /// <summary>
+        /// Experimental. Ordered positions of a tool that also turns; if set, it is used instead of <see cref="Waypoints"/>. A pose maps a point v of the tool to
+        /// <c>pose.FromFrameP(v)</c>. Between two poses the tool moves on a screw motion: it turns about one axis the short way, and moves along it, both at constant speed. Two poses
+        /// that differ by a half turn are refused, so a full turn needs at least three steps, for example four poses 120 degrees apart. Poses that all have the same rotation give the
+        /// exact sweep of <see cref="Waypoints"/>.
+        /// </summary>
+        public IReadOnlyList<Frame3d> Poses;
+
+        /// <summary>
+        /// Experimental. How far the result of a turning sweep may reach beyond the true one, as a share of the diagonal of the tool's bounding box (default 0.01; from 1e-6 to 1). Half of
+        /// it takes about twice the pieces. The result is never smaller than the true sweep, apart from <see cref="MaxRoundingDrift"/>.
+        /// </summary>
+        public double Tolerance = 0.01;
 
         /// <summary> Enable strict <see cref="ExactMeshBoolean.SafeRounding"/> and cleanliness verification (default true). </summary>
         public bool SafeRounding = true;
@@ -123,6 +138,21 @@ namespace g3
         /// <summary> True when the most recent <see cref="Compute"/> used the chunked balanced merge tree. </summary>
         public bool UsedBatchedTree { get; private set; }
 
+        /// <summary>
+        /// Experimental. Proven bound on the distance of any point of <see cref="Result"/> from the true sweep, in the units of the tool: <see cref="Tolerance"/> or less, plus
+        /// <see cref="MaxRoundingDrift"/>. 0 for a sweep of <see cref="Waypoints"/>.
+        /// </summary>
+        public double MaxExcess { get; private set; }
+
+        /// <summary>
+        /// Experimental. Bound on how far rounding and the clean-up after it moved the surface, in the units of the tool: the sum of the largest moves of all unions, typically below
+        /// 1e-4 of the tool's diagonal. A part of the true sweep can stick out of <see cref="Result"/> by at most this much; in tests it was far less. 0 for a sweep of <see cref="Waypoints"/>.
+        /// </summary>
+        public double MaxRoundingDrift { get; private set; }
+
+        /// <summary> Experimental. Number of convex pieces that a turning sweep was put together from. </summary>
+        public int HullCount { get; private set; }
+
         /// <summary> Creates an empty instance; assign <see cref="Tool"/> and <see cref="Waypoints"/> before calling <see cref="Compute"/>. </summary>
         public ExactMeshSweptVolume()
         {
@@ -146,8 +176,17 @@ namespace g3
             Waypoints = waypoints;
         }
 
+        /// <summary> Experimental. Creates the sweep of a tool that moves and turns through <paramref name="poses"/> (see <see cref="Poses"/>). </summary>
+        /// <param name="tool">Closed, outward-oriented tool mesh.</param>
+        /// <param name="poses">Ordered positions of the tool; equal neighbours are ignored.</param>
+        public ExactMeshSweptVolume(DMesh3 tool, IReadOnlyList<Frame3d> poses)
+        {
+            Tool = tool;
+            Poses = poses;
+        }
+
         /// <summary>
-        /// Computes the exact translational swept volume. Resets all output properties on entry, so the instance can be
+        /// Computes the swept volume. Resets all output properties on entry, so the instance can be
         /// reused across calls (including after a failed or cancelled call).
         /// </summary>
         /// <returns>True iff <see cref="Status"/> is <see cref="SweepStatus.Success"/>.</returns>

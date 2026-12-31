@@ -20,6 +20,11 @@ namespace g3
             CancelledTrianglePairs = 0;
             RoundingClean = false;
             UsedBatchedTree = false;
+            MaxExcess = 0;
+            MaxRoundingDrift = 0;
+            HullCount = 0;
+            LargestStepCount = 0;
+            SurfacePieceCount = 0;
             LastPlaneNet = null;
             netCycle = null;
             netAdded = null;
@@ -393,6 +398,18 @@ namespace g3
         bool compute_internal()
         {
             reset_outputs();
+            if (Poses == null)
+                return compute_waypoints();
+            StageProgressReporter rep = StageProgressReporter.Create(Progress);
+            if (rep != null)
+                rep.BeginStage("validate", 2);
+            if (is_cancelled())
+                return fail(SweepStatus.Cancelled, "cancelled");
+            return compute_poses(rep);
+        }
+
+        bool compute_waypoints()
+        {
             StageProgressReporter rep = StageProgressReporter.Create(Progress);
             if (rep != null) {
                 rep.BeginStage("validate", 2);
@@ -549,6 +566,26 @@ namespace g3
                     return fail(SweepStatus.Cancelled, "cancelled");
             }
 
+            if (!check_and_place(ref res, booleanRoundingClean, originWorld, scaleExp, toolBox, out double unusedDrift))
+                return false;
+
+            if (rep != null) {
+                rep.CompleteStage("finalize", 1);
+                if (is_cancelled())
+                    return fail(SweepStatus.Cancelled, "cancelled");
+            }
+
+            Result = res;
+            Status = SweepStatus.Success;
+            Error = null;
+            return true;
+        }
+
+        // Checks the result in the work frame, moves it to the caller's coordinates and repairs what that rounding broke. lastDrift: how far this repair moved the surface, in the
+        // caller's units
+        bool check_and_place(ref DMesh3 res, bool booleanRoundingClean, Vector3d originWorld, int scaleExp, AxisAlignedBox3d toolBox, out double lastDrift)
+        {
+            lastDrift = 0;
             // Verify cleanliness and unscale back to world coordinates (matching MeshMiteredOffset).
             if (originWorld == Vector3d.Zero) {
                 if (SafeRounding) {
@@ -603,6 +640,7 @@ namespace g3
                             PointIdF = vid => prePointIds.TryGetValue(vid, out int pid) ? pid : -1
                         };
                         worldRepairOk = repair.Apply();
+                        lastDrift = ExactPoint3.ScaleB(repair.MaxDrift, checkShift);
                         didWorldRepair = true;
                         if (is_cancelled())
                             return fail(SweepStatus.Cancelled, "cancelled during world-coordinate rounding repair");
@@ -632,21 +670,16 @@ namespace g3
                     RoundingClean = false;
                 }
             }
-
-            if (rep != null) {
-                rep.CompleteStage("finalize", 1);
-                if (is_cancelled())
-                    return fail(SweepStatus.Cancelled, "cancelled");
-            }
-
-            Result = res;
-            Status = SweepStatus.Success;
-            Error = null;
             return true;
         }
 
         DMesh3 build_exact_sweep_cycle_internal(out SweepStatus status, out string error)
         {
+            if (Poses != null) {
+                status = SweepStatus.InvalidParameters;
+                error = "the unrounded cycle is only available for Waypoints: call Compute and use Result";
+                return null;
+            }
             StageProgressReporter rep = StageProgressReporter.Create(Progress);
             if (rep != null) {
                 rep.BeginStage("validate", 2);
