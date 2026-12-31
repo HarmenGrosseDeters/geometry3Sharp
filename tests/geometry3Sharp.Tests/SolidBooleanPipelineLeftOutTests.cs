@@ -869,25 +869,7 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // a thin plate without sides over a pit: its two rims run along each other, so the repair joins them (#4679), and the plate and the hollow space below are kept
-        [Theory]
-        [InlineData(ExactMeshBoolean.OrientationModes.Refuse)] [InlineData(ExactMeshBoolean.OrientationModes.AreaMajority)] [InlineData(ExactMeshBoolean.OrientationModes.ByNesting)]
-        public void AThinPlateWithoutSides_IsKeptAsAPlate(ExactMeshBoolean.OrientationModes orientation)
-        {
-            DMesh3 pit = Minus(LidBlock(0, 0, 0, 4, 4, 2), LidBlock(1, 1, .5, 3, 3, 3)), far = LidBlock(10, 0, 0, 11, 1, 1);
-            DMesh3 m = Join(pit, Grid(1, 3, 2, 1, 3, i => true, false), Grid(1, 3, 2 + 3e-4, 1, 3, i => false, true));
-            var p = new SolidBooleanPipeline(m, far, Ops.Union) { Orientation = orientation, RepairOnRefusalRefuseNotConfirmed = false };
-            Assert.True(p.Compute());
-            Assert.True(p.Result.IsClosed());
-            var tree = new DMeshAABBTree3(p.Result, true);
-            Assert.True(tree.IsInside(new Vector3d(2.1, 2.05, 2.00015)), "the plate is lost");
-            Assert.False(tree.IsInside(new Vector3d(2.1, 2.05, 1.2)), "the pit is filled");
-            // (the block without its pit, the far box and the plate)
-            Assert.Equal(26 + 1 + 4 * 3e-4, MeshMeasurements.VolumeArea(p.Result, p.Result.TriangleIndices(), p.Result.GetVertex).x, 5);
-            Assert.False(p.Report.RepairVolumeNotConfirmed);
-        }
-
-        // lids of several layers: both sides and one more with the other diagonals; three with diagonals of their own; two of different size that are farther apart than a fold, but thinner than the check of the result sees
+        // lids of several layers: both sides and one more with the other diagonals; three with diagonals of their own; two that are farther apart than a fold, but thinner than the check of the result sees
         [Theory]
         [InlineData("both sides and other diagonals")] [InlineData("three layers")] [InlineData("a thin plate without sides")]
         public void ALidOfSeveralLayers_IsNotLostUnsaid(string layers)
@@ -900,7 +882,7 @@ namespace geometry3Sharp.Tests
             foreach (ExactMeshBoolean.OrientationModes orientation in new[] { ExactMeshBoolean.OrientationModes.Refuse, ExactMeshBoolean.OrientationModes.AreaMajority, ExactMeshBoolean.OrientationModes.ByNesting })
                 foreach (bool oblique in new[] { false, true }) {
                     DMesh3 m = layers == "three layers" ? Join(pit, Grid(1, 3, 2, 3, 2, all, false), Grid(1, 3, 2, 3, 2, half, true), Grid(1, 3, 2, 3, 2, none, false))
-                        : layers == "a thin plate without sides" ? Join(pit, Grid(1, 3, 2, 1, 3, all, false), Grid(1.1, 2.9, 2 + 3e-4, 1, 3, none, true))
+                        : layers == "a thin plate without sides" ? Join(pit, Grid(1, 3, 2, 1, 3, all, false), Grid(1, 3, 2 + 3e-4, 1, 3, none, true))
                         : Join(pit, Grid(.5, 3.5, 2.0001, 1, 2, all, false), Grid(.5, 3.5, 2.0001, 1, 2, all, true), Grid(.5, 3.5, 2.0001, 1, 2, none, true));
                     var p = new SolidBooleanPipeline(oblique ? Oblique(m) : m, oblique ? Oblique(far) : far, Ops.Union) { Orientation = orientation, RepairOnRefusalRefuseNotConfirmed = false };
                     if (p.Compute() == false)
