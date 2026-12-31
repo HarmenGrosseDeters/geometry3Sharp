@@ -9,6 +9,8 @@ ANCHORS = [
      '856856e7b7f083f550e833420fd3696df2fb94cb69c7e8cff94e6c6cd7a2445b'),
     ('bool is_ghost_segment(Segment s)', 'int[] touched_points(InputTriangle t)',
      '245f71f1ab641e2cd1dc45104446d28274049392053d5e786189d730fee4f3c8'),
+    # (this span also holds the loop of predict_pieces, which sums the pieces of all triangles. No row covers it, only this pin does; that
+    # gParallel.ForRangeCapped runs every index once is assumed)
     ('int[] touched_points(InputTriangle t)', 'int predicted_pieces(int ti)',
      '791aa89e3f517c92e7c4f2957639cbc5060b27d4b657a6dd173b533eda0786fd'),
     ('int predicted_pieces(int ti)', 'void build_points()',

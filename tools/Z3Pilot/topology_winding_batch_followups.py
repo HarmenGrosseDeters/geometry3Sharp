@@ -329,6 +329,7 @@ class Check:
         self.answer = z3.Bool(name + '_callback_says_yes')
         self.flag = z3.Bool(name + '_flag_is_set') if flag is None else flag
         self.has_callback, self.i, self.start = has_callback, i, start
+        self.heard = []             # when C# reads a yes from the token or the callback
         self.null_calls = []        # when the callback is called although there is none
         self.tokens, at = [], 0
         while at < len(text):
@@ -372,11 +373,13 @@ class Check:
         self.at += 1
         text = m.group() if m else ''
         if text == 'cancel.IsCancellationRequested':
+            self.heard.append(z3.And(reached, self.token))
             return self.token
         if text == 'cancelF!=null':
             return self.has_callback
         if text == 'cancelF()':
             self.null_calls.append(z3.And(reached, z3.Not(self.has_callback)))
+            self.heard.append(z3.And(reached, self.has_callback, self.answer))
             return self.answer
         if text.startswith('Volatile.Read'):
             return self.flag if m.group(2) == '!=' else z3.Not(self.flag)
@@ -416,6 +419,7 @@ class ExecuteRun:
 
     def __init__(self, form, names=('block',)):
         self.has_callback, sorts, others = z3.Bools('callback_given queries_are_sorted another_block_sets_the_flag')
+        self.others = others
         self.pre = Check(form['pre'], 'before_the_sort', self.has_callback)
         self.post = Check(form['post'], 'after_the_sort', self.has_callback)
         self.blocks = [BlockRun(form, name, self.has_callback) for name in names]
@@ -441,16 +445,20 @@ def cancellation_rows(timeout_ms, execute_text=None):
     run = ExecuteRun(parse_execute(execute_text or span('spatial/MeshBatchQueries.cs', 'static BatchStatus Execute(')))
     block, i = run.blocks[0], z3.Int('query')
     checks = [run.pre, run.post, block.entry, block.inner]
+    all_checks = checks + [run.final]
     in_block = run.premises + [block.start <= i, i < block.end]
     return {r['name']: r for r in (
         row('ok_status_means_every_block_wrote_its_slots', in_block, z3.And(run.ok, z3.Not(run.answers(block, i))), 'unsat', timeout_ms),
         row('a_cancel_that_a_check_saw_is_never_reported_as_ok', run.premises, z3.And(run.ok, run.saw_cancel), 'unsat', timeout_ms),
         row('no_query_is_answered_after_its_block_saw_a_cancel', in_block,
             z3.And(run.answers(block, i), z3.Or(block.entry.true, z3.And(block.stops, block.stop_at <= i))), 'unsat', timeout_ms),
-        # the first write finds the flag unset, so it needs a yes: without one no block sets the flag, and the status is Ok
+        # the first write finds the flag unset, so it needs a yes: without one no block sets the flag
         row('the_flag_is_first_set_only_after_a_yes',
             run.premises + [z3.Not(c.flag) for c in checks] + [z3.Not(c.asked_yes) for c in checks], block.writes_flag, 'unsat', timeout_ms),
-        row('a_missing_callback_is_never_called', run.premises, z3.Or(*[call for c in checks for call in c.null_calls]), 'unsat', timeout_ms))}
+        row('without_a_cancel_the_status_is_ok',
+            run.premises + [z3.Not(run.others)] + [z3.Not(c.flag) for c in checks] + [z3.Not(c.asked_yes) for c in all_checks], z3.Not(run.ok), 'unsat', timeout_ms),
+        row('a_yes_that_a_check_read_is_never_dropped', run.premises, z3.Or(*[z3.And(h, z3.Not(c.true)) for c in all_checks for h in c.heard]), 'unsat', timeout_ms),
+        row('a_missing_callback_is_never_called', run.premises, z3.Or(*[call for c in all_checks for call in c.null_calls]), 'unsat', timeout_ms))}
 
 
 # one change of the text each, and the obligation that must then have a counterexample
@@ -475,6 +483,21 @@ EXECUTE_CONTROLS = [
      'cancelF != null && (Volatile.Read(ref cancelled) != 0', 'cancelF != null && (Volatile.Read(ref cancelled) == 0'),
     ('a_missing_callback_is_never_called', 'loop_does_not_ask_for_null',
      '(i & 63) == 0 && cancelF != null && (', '(i & 63) == 0 && ('),
+    ('a_missing_callback_is_never_called', 'status_asks_without_a_null_test',
+     'return Volatile.Read(ref cancelled) != 0 ?', 'return Volatile.Read(ref cancelled) != 0 || cancelF() ?'),
+    ('without_a_cancel_the_status_is_ok', 'any_callback_cancels_before_the_sort',
+     'CancellationToken cancel = options.Cancel;\n            if (cancel.IsCancellationRequested || (cancelF != null && cancelF()))',
+     'CancellationToken cancel = options.Cancel;\n            if (cancel.IsCancellationRequested || cancelF != null)'),
+    ('without_a_cancel_the_status_is_ok', 'any_callback_cancels_after_the_sort',
+     'order = SortedOrder(n, makeKeys);\n                if (cancel.IsCancellationRequested || (cancelF != null && cancelF()))',
+     'order = SortedOrder(n, makeKeys);\n                if (cancel.IsCancellationRequested || cancelF != null)'),
+    ('without_a_cancel_the_status_is_ok', 'any_callback_cancels_the_status',
+     'return Volatile.Read(ref cancelled) != 0 ?', 'return Volatile.Read(ref cancelled) != 0 || cancelF != null ?'),
+    ('a_yes_that_a_check_read_is_never_dropped', 'loop_needs_the_flag_too',
+     '(Volatile.Read(ref cancelled) != 0 || cancelF())) {\n                        ', '(cancelF() && Volatile.Read(ref cancelled) != 0)) {\n                        '),
+    ('a_yes_that_a_check_read_is_never_dropped', 'entry_needs_the_token_too',
+     'cancel.IsCancellationRequested || (cancelF != null && cancelF())) {\n                    Volatile',
+     '(cancelF != null && cancelF() && cancel.IsCancellationRequested)) {\n                    Volatile'),
 ]
 
 

@@ -1257,9 +1257,11 @@ boxes are assumed to enclose each triangle's exact geometry.
   number of blocks do not matter. Every reading of the token, the callback and the flag is free, so a callback that says yes
   only once is covered. `ok_status_means_every_block_wrote_its_slots`: with `Ok` every query was answered.
   `a_cancel_that_a_check_saw_is_never_reported_as_ok`, `no_query_is_answered_after_its_block_saw_a_cancel`,
-  `the_flag_is_first_set_only_after_a_yes` (without a cancel the status is `Ok`) and `a_missing_callback_is_never_called` say what
-  their names say. The controls drop the flag write at the block entry or inside the block, drop the return inside the block,
-  return `Ok` after the sort, ignore the flag in the status, turn the flag test round and drop a null test.
+  `the_flag_is_first_set_only_after_a_yes`, `without_a_cancel_the_status_is_ok`, `a_yes_that_a_check_read_is_never_dropped` (a
+  condition that reads a yes of the token or the callback is true) and `a_missing_callback_is_never_called` say what their names
+  say; the last three include the condition of the final status. The controls drop the flag write at the block entry or inside the block, drop the return inside the block,
+  return `Ok` after the sort, ignore the flag in the status, turn the flag test round, drop a null test, ask in the
+  final status, cancel on any callback (before the sort, after it, in the status) and drop a yes (inside the block, at its entry).
   Three reachability rows show an `Ok` call, a skipped second block with the first one written (the test
   `MeshBatchQueriesTests.Cancellation_FromTheFirstCallback_IsSeenAtTheNextBlockEntry` runs both shapes), and a block
   left half written by a single yes. Assumed: `gParallel.ForRange` runs every block once and returns after the last one
