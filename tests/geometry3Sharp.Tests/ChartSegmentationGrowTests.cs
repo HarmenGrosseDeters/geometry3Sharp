@@ -169,6 +169,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(15919497963139559721UL, Hash(labels, n));
         }
 
+        // for positive finite x (Math.BitIncrement / BitDecrement do not exist on net48)
+        static double NextUp(double x) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1);
+        static double NextDown(double x) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) - 1);
+
         static double BucketCostAtJ(int j)
         {
             long bits = ((long)j << 12) << 44;
@@ -183,7 +187,7 @@ namespace geometry3Sharp.Tests
             double[] vals = {
                 0.0, -0.0, double.NaN, double.PositiveInfinity, double.Epsilon, double.MaxValue,
                 BucketCostAtJ(0), BucketCostAtJ(1), BucketCostAtJ(63), BucketCostAtJ(64), BucketCostAtJ(127),
-                Math.BitIncrement(BucketCostAtJ(63)), Math.BitDecrement(BucketCostAtJ(64)),
+                NextUp(BucketCostAtJ(63)), NextDown(BucketCostAtJ(64)),
                 1.0, 1.0 + 1e-15, 0.5
             };
             var buckets = new MeshChartSegmentation.GrowBuckets();
@@ -408,7 +412,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void IncrementalFullGrowth_StretchedCurvedGrid_FastDrainAndProxyShift()
         {
-            // High area contrast + asymmetric curvature: exercises !hasQ fast-drain (kills m4)
+            // High area contrast + asymmetric curvature: exercises !hasQ fast-drain
             // and proxy-only Lloyd updates where seeds stay unchanged (kills m5).
             DMesh3 grid = StretchedCurvedGrid(101, 101); // 20,402 tris
             int hits1 = AssertIncrementalMatchesFull(grid, 12, 32, 0.5, 1, int.MaxValue);
@@ -422,6 +426,60 @@ namespace geometry3Sharp.Tests
             DMesh3 twoComp = TwoComponentScaleContrastMesh(101, 101); // 20,802 tris
             int hits3 = AssertIncrementalMatchesFull(twoComp, 10, 48, 0.5, 2, int.MaxValue);
             Assert.True(hits3 >= 20, $"expected >= 20 incremental grow hits on two-component mesh, got {hits3}");
+        }
+
+        // a small grid with noisy, stretched, stepped (many equal costs) or flat heights
+        static DMesh3 SmallGrid(Random rng)
+        {
+            int nx = rng.Next(6, 26), ny = rng.Next(6, 26), kind = rng.Next(4);
+            double amp = 3 * rng.NextDouble();
+            var mesh = new DMesh3();
+            for (int j = 0; j <= ny; ++j)
+                for (int i = 0; i <= nx; ++i) {
+                    double x = i, y = j, z = 0;
+                    if (kind == 0) z = rng.Next(0, 3);
+                    if (kind == 1) { x += 0.8 * rng.NextDouble(); y += 0.8 * rng.NextDouble(); z = amp * rng.NextDouble(); }
+                    if (kind == 2) { x = 0.05 * i * i; y = 0.03 * j * j; z = amp * PortableMath.Sin(i + j); }
+                    if (kind == 3) z = (i / 4 + j / 4) % 2 * 4;
+                    mesh.AppendVertex(new Vector3d(x, y, z));
+                }
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    int a = j * (nx + 1) + i;
+                    mesh.AppendTriangle(a, a + 1, a + nx + 2);
+                    mesh.AppendTriangle(a, a + nx + 2, a + nx + 1);
+                }
+            return mesh;
+        }
+
+        [Fact]
+        public void IncrementalGrowth_SmallRandomMeshes_SameLabelsAndPopOrderAsFullGrowth()
+        {
+            Assert.True(MeshChartSegmentation.UseIncrementalFull);      // the shipped default
+            int checks = 0, wrong = 0;
+            double[] compactness = { 0, 0.1, 1, 50 };
+            try {
+                MeshChartSegmentation.IncrementalOrderCheck = same => { ++checks; if (!same) ++wrong; };
+                for (int seed = 0; seed < 60; ++seed) {
+                    var rng = new Random(seed);
+                    DMesh3 mesh = SmallGrid(rng);
+                    var tris = new List<int>(mesh.TriangleIndices());
+                    double c = compactness[rng.Next(4)];
+                    int maxCharts = rng.Next(3, 100), lloyd = rng.Next(1, 5);
+                    int localFrom = seed % 3 == 0 ? 1 : int.MaxValue;
+                    MeshChartSegmentation.BucketQueueFromForTest = 0;       // (the binary heap: no incremental growth)
+                    int k0 = MeshChartSegmentation.Segment(mesh, tris, 5, maxCharts, c, lloyd, 1, out int[] l0, out double a0, localFrom);
+                    MeshChartSegmentation.BucketQueueFromForTest = 1;
+                    int k1 = MeshChartSegmentation.Segment(mesh, tris, 5, maxCharts, c, lloyd, 1, out int[] l1, out double a1, localFrom);
+                    Assert.True(k0 == k1 && a0.Equals(a1), $"seed {seed}");
+                    Assert.Equal(l0, l1);
+                }
+            } finally {
+                MeshChartSegmentation.BucketQueueFromForTest = 0;
+                MeshChartSegmentation.IncrementalOrderCheck = null;
+            }
+            Assert.Equal(0, wrong);
+            Assert.True(checks > 300, $"only {checks} incremental growths");
         }
     }
 }

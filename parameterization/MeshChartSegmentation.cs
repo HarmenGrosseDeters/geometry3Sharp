@@ -178,7 +178,7 @@ namespace g3
             // add charts one at a time with one Lloyd iteration each, then converge with the full iterations
             maxAngleDeg = 0;
             bool final = from != null;      // a saved state is at its chart limit: only the converging is left
-            bool useBuckets = n >= BucketQueueFrom;
+            bool useBuckets = n >= (BucketQueueFromForTest > 0 ? BucketQueueFromForTest : BucketQueueFrom);
             var work = new GrowWork(n, useBuckets);
             bool useInc = UseIncrementalFull && useBuckets && maxCharts > 2;
             IncrementalState inc = useInc ? new IncrementalState(n) : null;
@@ -296,6 +296,12 @@ namespace g3
         // from this many triangles and charts on, a new chart regrows only the charts around the one it splits; all
         // charts are regrown when their number has grown by a quarter, and in the final converging
         internal const int LocalFrom = 50000, LocalCharts = 16;
+
+        /// <summary> for tests: lowers BucketQueueFrom on this thread (0: the default), so that small meshes grow incrementally </summary>
+        [ThreadStatic] internal static int BucketQueueFromForTest;
+
+        /// <summary> for tests: compares the labels and the pop order of every incremental growth with a full one </summary>
+        [ThreadStatic] internal static Action<bool> IncrementalOrderCheck;
 
         /// <summary> for tests: the local passes on this thread so far </summary>
         [ThreadStatic] internal static int LocalPasses;
@@ -567,6 +573,28 @@ namespace g3
             if (!inc.Valid || !tryGrowIncremental(seeds, nbrData, nbrCount, labels, work, nrm, cen, wArea, compactness, D2, inc)) {
                 growFull(seeds, nbrData, nbrCount, labels, work, nrm, cen, wArea, compactness, D2, inc);
             }
+            else if (IncrementalOrderCheck != null)
+                IncrementalOrderCheck(sameAsFull(seeds, pN, pC, nbrData, nbrCount, labels, nrm, cen, wArea, compactness, D2, inc));
+        }
+
+        // for tests: a full growth from the same seeds gives the same labels and pop order, bit for bit
+        static bool sameAsFull(List<int> seeds, List<Vector3d> pN, List<Vector3d> pC, int[] nbrData, byte[] nbrCount,
+            int[] labels, Vector3d[] nrm, Vector3d[] cen, double[] wArea, double compactness, double D2, IncrementalState inc)
+        {
+            int n = labels.Length;
+            var full = new IncrementalState(n);
+            var fullLabels = new int[n];
+            var work = new GrowWork(n, true);
+            work.SyncProxies(pN, pC);
+            growFull(seeds, nbrData, nbrCount, fullLabels, work, nrm, cen, wArea, compactness, D2, full);
+            if (full.PrevOrderCount != inc.PrevOrderCount) return false;
+            for (int t = 0; t < n; ++t)
+                if (fullLabels[t] != labels[t] || inc.PrevLabels[t] != labels[t]) return false;
+            for (int i = 0; i < full.PrevOrderCount; ++i) {
+                OrderEntry a = full.PrevOrder[i], b = inc.PrevOrder[i];
+                if (a.Tri != b.Tri || a.Chart != b.Chart || a.Cost.CompareTo(b.Cost) != 0) return false;
+            }
+            return true;
         }
 
         static void growFull(List<int> seeds, int[] nbrData, byte[] nbrCount, int[] labels, GrowWork work,
