@@ -66,6 +66,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [swept_volume_rotation_adapt200.py](swept_volume_rotation_adapt200.py) | Stdlib-only runner step-0 script regenerating and verifying the pre-registered 200-cutter adaptive-`N` table (`#3093` / `#3128`, tight §4.4 minimum uniform `N`, `SHA256 = d3521bd3...90de7`) |
 | [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
 | [CONVEX_DECOMPOSITION.md](CONVEX_DECOMPOSITION.md) | Approximate convex decomposition (`gs.MeshConvexDecomposition`): two-tier cutting, deterministic PCA + concave-edge planes, certified concavity, clean-solid-only contract, and pre-registered Thingi10K vs CoACD verdict (#3084) |
+| [GAME_STRUCTURAL_STABILITY.md](GAME_STRUCTURAL_STABILITY.md) | Proposal (2026-12-31) for the lantern-lane siege: `SupportGraph` with contact patches, ground bonds, collapse sets and toppling; task brief and game integration |
 
 ---
 
