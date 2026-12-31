@@ -17,7 +17,7 @@ namespace gs
         const int RimMinCorners = 8;
         const double RimSameCorner = 1e-6;      // of the diagonal of the box of a rim: corners this close are one corner stored twice
 
-        // the number of pairs of rims joined
+        // the number of pairs of rims joined; -1: cancelled
         int join_matching_rims()
         {
             if (ToleranceMode == ToleranceModes.Absolute)
@@ -28,7 +28,7 @@ namespace gs
                     rims.Add(new Rim(Mesh, loop.Vertices));
             }
             if (rims.Count < 2 || Cancelled())
-                return 0;
+                return Cancelled() ? -1 : 0;
             var boxes = new List<AxisAlignedBox3d>(rims.Count);
             foreach (Rim r in rims) {
                 AxisAlignedBox3d box = r.Box;
@@ -41,7 +41,7 @@ namespace gs
             var hits = new List<int>();
             for (int i = 0; i < rims.Count; ++i) {
                 if (Cancelled())
-                    return 0;
+                    return -1;
                 hits.Clear();
                 tree.Query(boxes[i], hits);
                 hits.Sort();
@@ -49,11 +49,11 @@ namespace gs
                     if (k <= i)
                         continue;
                     // (the gap of the coarser rim by its edges, of the smaller one by its size: the larger of two edge bounds, the smaller of two size bounds)
-                    double gap = Math.Min(RimGapOfEdge * Math.Max(rims[i].MedianEdge, rims[k].MedianEdge), RimGapOfSize * Math.Min(rims[i].Box.DiagonalLength, rims[k].Box.DiagonalLength));
+                    double gap = gap_of(rims[i], rims[k]);
                     if (rims[i].Along(rims[k], gap) == false || rims[k].Along(rims[i], gap) == false)
                         continue;
                     // (the same corners twice is one rim of a surface stored twice, not a second rim with corners of its own)
-                    if (rims[i].SameCorners(rims[k]))
+                    if (rims[i].SameCorners(rims[k]) || rims[i].SameSurface(rims[k]) || band_between(rims[i], rims[k], gap))
                         continue;
                     partner[i] = k;
                     partner[k] = i;
@@ -67,15 +67,47 @@ namespace gs
                 int k = partner[i];
                 if (partners[i] != 1 || partners[k] != 1 || k < i)
                     continue;
-                if (join(rims[i], rims[k]))
+                if (join(rims[i], rims[k], gap_of(rims[i], rims[k])))
                     ++joined;
             }
             return joined;
         }
 
+        static double gap_of(Rim a, Rim b)
+        {
+            return Math.Min(RimGapOfEdge * Math.Max(a.MedianEdge, b.MedianEdge), RimGapOfSize * Math.Min(a.Box.DiagonalLength, b.Box.DiagonalLength));
+        }
+
+        // are the two rims the two sides of one narrow band (the side wall of a thin plate whose faces are missing)? A strip would double the band, and the plate is lost
+        bool band_between(Rim a, Rim b, double gap)
+        {
+            double area = 0, limit = 2 * gap * Math.Max(a.Length, b.Length);
+            var todo = new Stack<int>();
+            var seen = new HashSet<int>();
+            foreach (int t in Mesh.VtxTrianglesItr(a.Vertices[0])) {
+                if (seen.Add(t))
+                    todo.Push(t);
+            }
+            var others = new HashSet<int>(b.Vertices);
+            bool reached = false;
+            while (todo.Count > 0) {
+                int t = todo.Pop();
+                area += Mesh.GetTriArea(t);
+                if (area > limit)
+                    return false;
+                Index3i tv = Mesh.GetTriangle(t), n = Mesh.GetTriNeighbourTris(t);
+                for (int k = 0; k < 3; ++k) {
+                    reached |= others.Contains(tv[k]);
+                    if (n[k] != DMesh3.InvalidID && seen.Add(n[k]))
+                        todo.Push(n[k]);
+                }
+            }
+            return reached;
+        }
+
         // a strip from rim a to rim b. Each corner of b has its place along a, at the nearest point of a, and the strip takes the corners of both in the order of
         // these places: so no triangle reaches back over the one before
-        bool join(Rim a, Rim b)
+        bool join(Rim a, Rim b, double gap)
         {
             int n = a.Points.Length, m = b.Points.Length;
             var ids = new HashSet<int>(a.Vertices);
@@ -105,6 +137,11 @@ namespace gs
                 atB[j] = at + length * Math.Round((before - at) / length);
             }
             atB[m] = atB[0] + length;
+            // (a rim that passes close to itself: the nearest point of a can lie on the other pass, and the strip would be a fan across the opening)
+            for (int j = 0; j < m; ++j) {
+                if (Math.Abs(atB[j + 1] - atB[j]) > 2 * b.Points[order[j]].Distance(b.Points[order[(j + 1) % m]]) + 4 * gap)
+                    return false;
+            }
             var added = new List<int>(n + m);
             int group = Mesh.AllocateTriangleGroup();
             // (each turn takes one corner more of a or of b: n + m triangles, then it ends)
@@ -133,6 +170,7 @@ namespace gs
             public readonly Vector3d[] Points;
             public readonly AxisAlignedBox3d Box = AxisAlignedBox3d.Empty;
             public readonly double MedianEdge, Length, MaxGap;
+            readonly Vector3d[] normal, inward;     // of the triangle beside each edge: its normal, and the way from the edge into it
             TriangleBoxTree edges;
 
             public Rim(DMesh3 mesh, int[] vertices)
@@ -142,6 +180,14 @@ namespace gs
                 Points = new Vector3d[n];
                 for (int i = 0; i < n; ++i)
                     Box.Contain(Points[i] = mesh.GetVertex(vertices[i]));
+                normal = new Vector3d[n];
+                inward = new Vector3d[n];
+                for (int i = 0; i < n; ++i) {
+                    int eid = mesh.FindEdge(vertices[i], vertices[(i + 1) % n]);
+                    normal[i] = mesh.GetTriNormal(mesh.GetEdgeT(eid).a);
+                    Vector3d along = (Points[(i + 1) % n] - Points[i]).Normalized, into = mesh.GetVertex(mesh.GetEdgeOpposingV(eid).a) - Points[i];
+                    inward[i] = (into - along * into.Dot(along)).Normalized;
+                }
                 var lengths = new double[n];
                 for (int i = 0; i < n; ++i)
                     Length += lengths[i] = Points[i].Distance(Points[(i + 1) % n]);
@@ -192,6 +238,31 @@ namespace gs
                         return false;
                 }
                 return true;
+            }
+
+            // do the triangles beside the two rims lie on each other and face the same way, along most of this rim? Then the other surface is a copy of this one with other corners
+            // (the two walls of a thin part face opposite ways, and two parts that meet leave the rim to different sides).
+            public bool SameSurface(Rim other)
+            {
+                double copy = 0;
+                int n = Points.Length;
+                for (int i = 0; i < n; ++i) {
+                    Vector3d mid = (Points[i] + Points[(i + 1) % n]) * 0.5;
+                    double best = double.MaxValue;
+                    int k = 0;
+                    for (int j = 0; j < other.Points.Length; ++j) {
+                        Vector3d a = other.Points[j], d = other.Points[(j + 1) % other.Points.Length] - a;
+                        double len = d.LengthSquared, t = len > 0 ? MathUtil.Clamp((mid - a).Dot(d) / len, 0, 1) : 0;
+                        Vector3d q = a + d * t;
+                        if (mid.DistanceSquared(q) < best) {
+                            best = mid.DistanceSquared(q);
+                            k = j;
+                        }
+                    }
+                    if (inward[i].Dot(other.inward[k]) > 0.8 && normal[i].Dot(other.normal[k]) > 0.8)
+                        copy += Points[i].Distance(Points[(i + 1) % n]);
+                }
+                return copy > 0.5 * Length;
             }
 
             static double segment_distance(Vector3d p, Vector3d a, Vector3d b)
