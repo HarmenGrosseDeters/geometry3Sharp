@@ -13,11 +13,11 @@ namespace geometry3Sharp.Tests
         public void WhenNoAttemptIsFree_TheFirstAttemptsResultIsReturned()
         {
             // block 1509 needs three attempts: with two, the first attempt's result with SelfIntersectionFree false is returned
-            MeshOffset Run(int attempts) => new MeshOffset(MeshOffsetMissingSurfaceTests.FarBlockWithPlate(1509), -0.25) { CellSize = 0.125, RefineMissingSurface = false, UseParallel = false, MaxAttempts = attempts };
+            MeshOffset Run(int attempts) => new MeshOffset(MeshOffsetMissingSurfaceTests.FarBlockWithPlate(1509), -0.25) { FallbackToFinerCell = false, CellSize = 0.125, RefineMissingSurface = false, UseParallel = false, MaxAttempts = attempts };
             MeshOffset o = Run(2), one = Run(1);
-            Assert.True(one.Compute() && !one.SelfIntersectionFree);
-            Assert.True(o.Compute());
-            Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
+            one.Compute(); o.Compute();
+            Assert.False(one.SelfIntersectionFree);
+            Assert.Equal((MeshOffset.Status.LargePartMissing, MeshOffset.Status.LargePartMissing), (one.ResultStatus, o.ResultStatus));      // (the plate is not repaired here)
             Assert.NotNull(o.Result);
             Assert.False(o.SelfIntersectionFree);
             Assert.Equal(2, o.Attempts);
@@ -33,7 +33,7 @@ namespace geometry3Sharp.Tests
         public void AResultThatCrossesItself_IsNotCertified(bool repair)
         {
             DMesh3 input = MeshOffsetFrameVerdictTests.FuzzerInput(300245, out double d);
-            var o = new MeshOffset(Invariance.Transformed(input, Similarity.Utm), d) { RetryAtSuggestedCell = false, RelativeCellSize = 0.5, UseParallel = false, MaxAttempts = 1,
+            var o = new MeshOffset(Invariance.Transformed(input, Similarity.Utm), d) { FallbackToFinerCell = false, RetryAtSuggestedCell = false, RelativeCellSize = 0.5, UseParallel = false, MaxAttempts = 1,
                 BandTolerance = 0.9 * Math.Abs(d), RefineMissingSurface = repair };
             Assert.True(o.Compute());
             Assert.True(o.BandDeviation <= o.BandTolerance && o.SurfaceComplete);

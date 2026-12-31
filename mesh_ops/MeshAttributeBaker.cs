@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using g3.CoreMathPort;
 
@@ -15,7 +16,9 @@ namespace g3
         /// <summary>Input meshes, dimensions, caps, or baking options were invalid.</summary>
         InvalidInput = 1,
         /// <summary>Baking was stopped via <see cref="MeshAttributeBaker.Cancel"/>.</summary>
-        Cancelled = 2
+        Cancelled = 2,
+        /// <summary>Baking completed and output buffers are populated, but at least 5% of rasterized PBR texels had no matching source surface; see <see cref="MeshAttributeBaker.Error"/> and <see cref="MeshAttributeBaker.UnmatchedMask"/>.</summary>
+        PartialSuccess = 3
     }
 
     /// <summary>Tangent-space normal map Y-axis convention.</summary>
@@ -71,8 +74,10 @@ namespace g3
     /// such as <c>V in [1, 2]</c>); out-of-range triangles are counted in <see cref="OutOfUnitUvTriangleCount"/>.
     /// Overlapping UV triangles break ties deterministically by lowest triangle ID and are reported via
     /// <see cref="OverlappingUvTexelCount"/> and <see cref="OverlappingUvSampleCount"/>. If no texels fall inside
-    /// <c>[0, 1]^2</c> or hit the high-poly mesh, <see cref="Compute"/> returns <see cref="MeshAttributeBakerStatus.Success"/>
-    /// with neutral buffers and <see cref="CoveredTexelCount"/> set to <c>0</c>.
+    /// <c>[0, 1]^2</c>, or if a geometry-only bake hits nothing on the high-poly mesh, <see cref="Compute"/> returns
+    /// <see cref="MeshAttributeBakerStatus.Success"/> with neutral buffers and <see cref="CoveredTexelCount"/> set to <c>0</c>.
+    /// When PBR texture channels are requested and at least 5% of rasterized texels (including no source hit at all) have
+    /// no matching source surface, <see cref="Compute"/> returns <see cref="MeshAttributeBakerStatus.PartialSuccess"/> while keeping the baked buffers.
     /// <see cref="Curvature"/> is multiplied by <c>sqrt(lowPolySurfaceArea / pi)</c> (invariant under translation, rotation,
     /// and uniform scale; bit-identical across <c>2^k</c>).
     /// <see cref="SignedHeight"/> and <see cref="Curvature"/> float32 outputs are clamped to <c>[-float.MaxValue, float.MaxValue]</c>
@@ -87,6 +92,8 @@ namespace g3
         /// <summary>Maximum allowed gutter dilation passes in pixels.</summary>
         public const int MaxDilationPixels = 256;
 
+        // Minimum integer percentage of unmatched rasterized PBR texels at which Compute reports PartialSuccess.
+        internal const long PartialSuccessUnmatchedPercent = 5;
         const int TileHeight = 16;
         // Safety cap on per-axis UV tile repetitions when WrapUVs is enabled to avoid runaway rasterization on extreme UVs.
         const int MaxWrapTilesPerAxis = 4;
@@ -154,7 +161,7 @@ namespace g3
 
         /// <summary>Status of the most recent <see cref="Compute"/> call.</summary>
         public MeshAttributeBakerStatus Status { get; private set; } = MeshAttributeBakerStatus.InvalidInput;
-        /// <summary>Error description when <see cref="Status"/> is not <see cref="MeshAttributeBakerStatus.Success"/>.</summary>
+        /// <summary>Error or partial-success description when <see cref="Status"/> is not <see cref="MeshAttributeBakerStatus.Success"/>.</summary>
         public string Error { get; private set; } = string.Empty;
 
         /// <summary>Coverage mask (length <c>W * H</c>): true for texels hit by both low-poly UV rasterization and a high-poly ray.</summary>
@@ -200,7 +207,7 @@ namespace g3
         }
 
         /// <summary>Executes the attribute bake.</summary>
-        /// <returns><c>true</c> if <see cref="Status"/> is <see cref="MeshAttributeBakerStatus.Success"/>.</returns>
+        /// <returns><c>true</c> if <see cref="Status"/> is <see cref="MeshAttributeBakerStatus.Success"/> or <see cref="MeshAttributeBakerStatus.PartialSuccess"/>.</returns>
         public bool Compute()
         {
             ResetState();
@@ -523,6 +530,14 @@ namespace g3
             double effectiveMaxMatchDistWorld = MeshTangents.ScalePow2(maxRayDistLocal, -scaleExp);
             double effectiveCertainMatchDistWorld = MeshTangents.ScalePow2(certainMatchDistLocal, -scaleExp);
             double geomRayDistWorld = MeshTangents.ScalePow2(geomRayDistLocal, -scaleExp);
+            double layerDistLocal = 0.0;
+#pragma warning disable G3EXP007
+            if (usePbrClosest && sourceMats != null && !HasOnlyUniformSingleMaterial(sourceMats)) {
+                double baseLayerDist = LayerSearchScaleFactor * matchScale;
+                layerDistLocal = MaxRayDistance > 0.0 ? Math.Min(maxRayDistLocal, baseLayerDist) : baseLayerDist;
+            }
+#pragma warning restore G3EXP007
+            DMeshAABBTree3? lowTree = layerDistLocal > 0.0 ? new DMeshAABBTree3(lowWork, autoBuild: true) : null;
             int conflictingMatTris = (wantPbr && compactHighTriMats != null && sourceMats!.Count > 1)
                 ? CountConflictingMaterialTriangles(highWork, compactHighTriMats)
                 : 0;
@@ -852,6 +867,9 @@ namespace g3
                 int uncertainCount = 0;
                 int hits = 0;
                 int misses = 0;
+                List<LayerHit>? tileLayerHits = layerDistLocal > 0.0 ? new List<LayerHit>(8) : null;
+                List<double>? tileBackHits = layerDistLocal > 0.0 ? new List<double>(4) : null;
+                List<double>? tileLowLayerHits = layerDistLocal > 0.0 ? new List<double>(4) : null;
 
                 for (int y = y0; y < y1; ++y) {
                     if (CheckCancelled(cancel, cancelGate, ref cancelled))
@@ -912,15 +930,33 @@ namespace g3
                                     highWork, highTree, highFaceNormals, pLow, matchNormal, maxRayDistLocal, matchScale,
                                     out double hitDistLocal, out bool wrongSideWithSameFacingAlt);
                                 if (pbrHitTid != DMesh3.InvalidID) {
-                                    if (hitDistLocal > certainMatchDistLocal || wrongSideWithSameFacingAlt)
+                                    bool hasCustomBary = false;
+                                    Vector3d customBary = Vector3d.Zero;
+                                    bool layerUncertain = false;
+                                    if (tileLayerHits != null) {
+                                        ResolveOverlappingSourceLayers(
+                                            highWork, highTree, highFaceNormals,
+                                            lowWork, lowTree!, lowFaceNormals!, tid,
+                                            compactHighCornerUvs, compactHighTriMats, sourceMats!,
+                                            wantBaseColor, wantMr, wantEmissive,
+                                            pLow, matchNormal, layerDistLocal, matchScale,
+                                            tileLayerHits, tileBackHits!, tileLowLayerHits!,
+                                            ref pbrHitTid, ref hitDistLocal,
+                                            out hasCustomBary, out customBary, out layerUncertain);
+                                    }
+                                    if (hitDistLocal > certainMatchDistLocal || wrongSideWithSameFacingAlt || layerUncertain)
                                         texelUncertain = true;
-                                    DistPoint3Triangle3 q = MeshQueries.TriangleDistance(highWork, pbrHitTid, pLow);
-                                    Vector3d pbrHit = q.TriangleClosest;
-                                    if (MeshTangents.IsFinite(q.TriangleBaryCoords)) {
-                                        pbrHw = q.TriangleBaryCoords;
+                                    if (hasCustomBary) {
+                                        pbrHw = customBary;
                                     } else {
-                                        Index3i ph = highWork.GetTriangle(pbrHitTid);
-                                        pbrHw = MeshAttributeTransfer.LocalBarycentric(pbrHit, highWork.GetVertex(ph.a), highWork.GetVertex(ph.b), highWork.GetVertex(ph.c), clamp: true);
+                                        DistPoint3Triangle3 q = MeshQueries.TriangleDistance(highWork, pbrHitTid, pLow);
+                                        Vector3d pbrHit = q.TriangleClosest;
+                                        if (MeshTangents.IsFinite(q.TriangleBaryCoords)) {
+                                            pbrHw = q.TriangleBaryCoords;
+                                        } else {
+                                            Index3i ph = highWork.GetTriangle(pbrHitTid);
+                                            pbrHw = MeshAttributeTransfer.LocalBarycentric(pbrHit, highWork.GetVertex(ph.a), highWork.GetVertex(ph.b), highWork.GetVertex(ph.c), clamp: true);
+                                        }
                                     }
                                 }
                             }
@@ -1302,8 +1338,18 @@ namespace g3
             OverlappingUvTexelCount = totalOverlapTexels;
             OverlappingUvSampleCount = totalOverlapSamples;
             OutOfUnitUvTriangleCount = outOfUnitCount;
-            Status = MeshAttributeBakerStatus.Success;
-            Error = string.Empty;
+            int rasterizedCount = totalCovered + totalUncertain + unmatchedCount;
+            if (wantPbr && rasterizedCount > 0 && (long)unmatchedCount * 100L >= (long)rasterizedCount * PartialSuccessUnmatchedPercent) {
+                Status = MeshAttributeBakerStatus.PartialSuccess;
+                double unmatchedPct = 100.0 * unmatchedCount / rasterizedCount;
+                Error = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} of {1} rasterized texels ({2:0.0}%) had no matching source surface (raise MaxRayDistance if needed).",
+                    unmatchedCount, rasterizedCount, unmatchedPct);
+            } else {
+                Status = MeshAttributeBakerStatus.Success;
+                Error = string.Empty;
+            }
             return true;
         }
 
@@ -1413,7 +1459,7 @@ namespace g3
 
         void EnsureChannelReady(float[] buf, BakeChannels ch)
         {
-            if (Status != MeshAttributeBakerStatus.Success)
+            if (Status != MeshAttributeBakerStatus.Success && Status != MeshAttributeBakerStatus.PartialSuccess)
                 throw new InvalidOperationException("MeshAttributeBaker has no valid result (call Compute() first).");
             if (buf.Length == 0)
                 throw new InvalidOperationException($"Channel {ch} was not baked.");

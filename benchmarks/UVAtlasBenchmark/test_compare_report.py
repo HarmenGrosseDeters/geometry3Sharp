@@ -66,6 +66,14 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(s["time median (s)"], "1.00")
         self.assertEqual(s["failed (no atlas / mismatch)"], 1)
 
+    def test_chart_limit_exceeded_is_valid_and_not_failed(self):
+        r = row(status="ok", producer_status="ChartLimitExceeded")
+        self.assertTrue(compare_report.is_valid(r))
+        self.assertFalse(compare_report.is_failed(r))
+        s = compare_report.summary([r])
+        self.assertEqual(s["valid"], 1)
+        self.assertEqual(s["failed (no atlas / mismatch)"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -422,13 +422,45 @@ namespace gs
             return not_clean_reason_cached(mesh, checkSelfIntersections, null);
         }
 
-        static string not_clean_reason_cached(DMesh3 mesh, bool checkSelfIntersections, MeshPostRepairCleanup.InvertedComponentsCache cache)
+        internal static string NotCleanReasonCancellable(DMesh3 mesh, bool checkSelfIntersections, Func<bool> cancelF, System.Threading.CancellationToken cancellation = default(System.Threading.CancellationToken))
         {
+            return not_clean_reason_cached(mesh, checkSelfIntersections, null, cancelF, cancellation);
+        }
+
+        static bool is_cancelled(Func<bool> cancelF, System.Threading.CancellationToken cancellation)
+        {
+            return cancellation.IsCancellationRequested || (cancelF != null && cancelF());
+        }
+
+        static string not_clean_reason_cached(DMesh3 mesh, bool checkSelfIntersections, MeshPostRepairCleanup.InvertedComponentsCache cache, Func<bool> cancelF = null, System.Threading.CancellationToken cancellation = default(System.Threading.CancellationToken))
+        {
+            int hit = 0;
+            bool canCancel = cancelF != null || cancellation.CanBeCanceled;
+            Func<bool> latched = canCancel ? (Func<bool>)(() => {
+                if (System.Threading.Volatile.Read(ref hit) != 0) return true;
+                if (cancellation.IsCancellationRequested || (cancelF != null && cancelF())) {
+                    System.Threading.Volatile.Write(ref hit, 1);
+                    return true;
+                }
+                return false;
+            }) : null;
+            if (latched != null && latched()) return "cancelled";
             string early = not_clean_before_orientation(mesh);
             if (early != "") return early;
+            if (latched != null && latched()) return "cancelled";
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(mesh) > 0) return "inconsistent orientation";
+            if (latched != null && latched()) return "cancelled";
             if (MeshPostRepairCleanup.OrientationFlips(mesh, cache).Count > 0) return "inside-out components";
-            if (checkSelfIntersections && MeshRepairMetrics.HasSelfIntersections(mesh)) return "self-intersections";
+            if (latched != null && latched()) return "cancelled";
+            if (checkSelfIntersections) {
+                if (latched == null) {
+                    if (MeshRepairMetrics.HasSelfIntersections(mesh)) return "self-intersections";
+                } else {
+                    List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(mesh, 0, cancellation, latched, out bool siCancelled);
+                    if (siCancelled || System.Threading.Volatile.Read(ref hit) != 0) return "cancelled";
+                    if (pairs.Count > 0) return "self-intersections";
+                }
+            }
             return "";
         }
 

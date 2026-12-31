@@ -63,13 +63,13 @@ namespace g3
                 && !(two_sided_active && reverseCoverage != null);
         }
 
-        void reduce_and_check()
+        // start: a copy of the mesh, only read
+        void reduce_and_check(DMesh3 start, bool report)
         {
-            var original = new DMesh3(mesh);
             MeshConstraints constraintsBefore = constraints == null ? null : constraints.Copy();
             bool hadReference = deviationTarget != null;
 
-            reduce_once(true);
+            reduce_once(report);
             // (the exact tests need finite coordinates)
             if (Cancelled() || !all_finite(mesh))
                 return;
@@ -82,7 +82,7 @@ namespace g3
             if (Cancelled())
                 return;
             // (repeated only if the input has fewer pairs than the result; above the limit for both, nothing is known)
-            if (crosses_at_least(original, found)) {
+            if (crosses_at_least(start, found)) {
                 report_left(found);
                 return;
             }
@@ -90,18 +90,14 @@ namespace g3
                 return;
 
             // reduce the input again with the guard, in the caller's mesh
-            var first = new DMesh3(mesh);
-            MeshConstraints constraintsFirst = constraints == null ? null : constraints.Copy();
-            List<Index2i> logFirst = collapseLog;
-            List<Vector3d> positionsFirst = collapsePositions;
-            double errorFirst = largestError;
-            mesh.Copy(original);
+            var first = hold_result();
+            mesh.Copy(start);
             if (constraints != null)
                 constraints.CopyFrom(constraintsBefore);
             var referenceFirst = (deviationTarget, deviationBounds, reverseCoverage);
             if (!hadReference)
                 drop_deviation_reference();
-            StageProgressReporter stages = CreateProgressReporter();
+            StageProgressReporter stages = report ? CreateProgressReporter() : null;
             if (stages != null)
                 stages.BeginStage("repeat with the self-intersection guard", 0);
             PreventSelfIntersections = true;
@@ -112,12 +108,7 @@ namespace g3
             }
             if (Cancelled()) {
                 // (a half-done repeat is worth less than the finished first run)
-                mesh.Copy(first);
-                if (constraints != null)
-                    constraints.CopyFrom(constraintsFirst);
-                collapseLog = logFirst;
-                collapsePositions = positionsFirst;
-                largestError = errorFirst;
+                restore_result(first);
                 // (a later reduction goes on from the first run's deviation state)
                 (deviationTarget, deviationBounds, reverseCoverage) = referenceFirst;
                 if (reverseCoverage != null)

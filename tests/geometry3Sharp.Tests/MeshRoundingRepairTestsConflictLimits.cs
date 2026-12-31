@@ -343,6 +343,7 @@ namespace geometry3Sharp.Tests
                 { "LazyExactMesh.cs", 5 },                  // direct calls
                 { "ExactMeshPartition.cs", 1 },             // no mesh output
                 { "ExactMeshSweptVolume.Builder.cs", 2 },   // an unclean union is the failure of the call
+                { "ExactMeshSweptVolume.Rotation.cs", 1 },  // new with these cures, so no earlier result changes; not strict, so the stage itself does not run, and the end is checked
                 { "MeshRobustRepairHollows.cs", 1 },        // an unclean cut is dropped, and the repair goes on with the result before it
                 { "SolidBooleanPipeline.Batch.cs", 2 },     // set after ConfigureBoolean
                 { "TetMeshFidelity.cs", 2 },                // only its volume is used; an unclean intersection gives NaN, and the wrap runs. The other is ExactMeshBoolean.Resolve with a cancel, a direct call too

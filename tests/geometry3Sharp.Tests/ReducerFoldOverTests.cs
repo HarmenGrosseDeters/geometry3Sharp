@@ -77,7 +77,7 @@ namespace geometry3Sharp.Tests
             var rnd = new Random(seed);
             DMesh3 input = Grid(4, 3, (i, j) => 0.3 * rnd.NextDouble());
             DMesh3 m = new DMesh3(input);
-            new Reducer(m).ReduceToTriangleCount(10);
+            new Reducer(m) { KeepShape = false }.ReduceToTriangleCount(10);
             AssertValid(m);
             Assert.True(m.TriangleCount <= 10, $"{m.TriangleCount} triangles");
             Assert.Equal(0, NotUp(m));
@@ -94,7 +94,7 @@ namespace geometry3Sharp.Tests
             DMesh3 cyl = new CappedCylinderGenerator() { BaseRadius = 1, TopRadius = 1, Height = 3, Slices = 64 }.Generate().MakeDMesh();
             DMesh3 sphere = new Sphere3Generator_NormalizedCube() { EdgeVertices = 30, Radius = 1 }.Generate().MakeDMesh();
             foreach (var (mesh, target) in new[] { (box, 12), (rod, 12), (cyl, 20), (sphere, 20) }) {
-                new Reducer(mesh).ReduceToTriangleCount(target);
+                new Reducer(mesh) { KeepShape = false }.ReduceToTriangleCount(target);
                 AssertValid(mesh);
                 Assert.True(mesh.IsClosed());
                 Assert.Equal(target, mesh.TriangleCount);
