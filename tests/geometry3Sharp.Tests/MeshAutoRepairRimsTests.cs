@@ -176,6 +176,8 @@ namespace geometry3Sharp.Tests
         [InlineData(40, 150, 0.3)]
         [InlineData(150, 40, -0.3)]
         [InlineData(150, 40, 0.3)]
+        [InlineData(40, 150, 75.3)]     // (the second rim starts half way round)
+        [InlineData(150, 40, 20.3)]
         public void TheStripRunsBesideBothRims(int coarse, int fine, double phase)
         {
             var repair = new MeshAutoRepair(TwoCups(coarse, fine, 0.01, phase));
@@ -223,6 +225,111 @@ namespace geometry3Sharp.Tests
             repair.OnStage = (name, mesh) => joins += name == "join_matching_rims" ? 1 : 0;
             Assert.True(repair.Apply());
             Assert.Equal(0, joins);
+        }
+
+        // the cross-section of a thin curved slot: a rim that passes close to itself
+        static int[] Slot(DMesh3 m, double width, double z, int n, double phase)
+        {
+            var v = new int[n];
+            for (int i = 0; i < n; ++i) {
+                double u = 2 * ((i + phase) % n) / n;      // 0..1 along the outer arc, 1..2 back along the inner one
+                double t = 1.8 * Math.PI * (u < 1 ? u : 2 - u), r = u < 1 ? 1 + width : 1;
+                v[i] = m.AppendVertex(new Vector3d(r * Math.Cos(t), r * Math.Sin(t), z));
+            }
+            return v;
+        }
+
+        // the nearest point of such a rim can lie on its other side, and a strip made by that place would be a fan across the whole curve: no join
+        [Theory]
+        [InlineData(40, 150, 0.004)]
+        [InlineData(64, 150, 0.002)]
+        [InlineData(40, 230, 0.008)]
+        public void ARimThatPassesCloseToItself_GetsNoFan(int coarse, int fine, double width)
+        {
+            var m = new DMesh3();
+            int[] a0 = Slot(m, width, 0, coarse, 0), a1 = Slot(m, width, 2, coarse, 0);
+            Band(m, a0, a1);
+            int[] b0 = Slot(m, width, 2.005, fine, 0), b1 = Slot(m, width, 4, fine, 0);
+            Band(m, b0, b1);
+            var repair = new MeshAutoRepair(m);
+            int joins = 0;
+            repair.OnStage = (name, mesh) => joins += name == "join_matching_rims" ? 1 : 0;
+            repair.Apply();
+            Assert.Equal(0, joins);
+        }
+
+        // the absolute tolerances are those of 1.0.324, which joins no rims
+        [Fact]
+        public void WithAbsoluteTolerances_NoRimsAreJoined()
+        {
+            var repair = new MeshAutoRepair(Pocket(35, 147)) { ToleranceMode = MeshAutoRepair.ToleranceModes.Absolute };
+            int joins = 0;
+            repair.OnStage = (name, mesh) => joins += name == "join_matching_rims" ? 1 : 0;
+            repair.Apply();
+            Assert.Equal(0, joins);
+        }
+
+        // an edge from one rim to the other has its two triangles already, so the strip cannot be completed: what was added of it is taken out again
+        [Fact]
+        public void AStripThatCannotBeCompleted_LeavesNothingBehind()
+        {
+            DMesh3 m = TwoCups(40, 40, 0.01);
+            var rims = new MeshBoundaryLoops(m).Loops;
+            Assert.Equal(2, rims.Count);
+            int a = rims[0].Vertices.First(v => Math.Abs(m.GetVertex(v).y) < 1e-9 && m.GetVertex(v).x < 0);
+            int b = rims[1].Vertices.First(v => Math.Abs(m.GetVertex(v).y) < 1e-9 && m.GetVertex(v).x < 0);
+            int p = m.AppendVertex(new Vector3d(-1.5, 0.2, 2)), q = m.AppendVertex(new Vector3d(-1.5, -0.2, 2));
+            foreach (Index3i t in new[] { new Index3i(a, b, p), new Index3i(b, a, q), new Index3i(a, p, q), new Index3i(b, q, p) })
+                Assert.True(m.AppendTriangle(t.a, t.b, t.c) >= 0);
+            int before = m.TriangleCount, after = -1;
+            var repair = new MeshAutoRepair(m);
+            repair.OnStage = (name, mesh) => {
+                Assert.NotEqual("join_matching_rims", name);
+                if (name == "split_cracks_alike" || name == "fill_trivial_holes")
+                    after = after < 0 ? mesh.TriangleCount : after;
+            };
+            repair.Apply();
+            Assert.InRange(after, 0, before + 2);
+        }
+
+        // a cup stored twice, and the copy has other corners on its rim, or lies a little apart: joined, the two copies would be a shell without volume and the solid is lost
+        [Theory]
+        [InlineData("split")]
+        [InlineData("moved")]
+        [InlineData("own corners")]
+        public void ACopyWithOtherCorners_IsNotJoined_TheSolidStays(string kind)
+        {
+            DMesh3 Cup(int n)
+            {
+                var c = new DMesh3();
+                int[] a = Ring(c, 1, 0, n), b = Ring(c, 1, 2, n);
+                Disc(c, a, 0, false);
+                Band(c, a, b);
+                return c;
+            }
+            DMesh3 m = Cup(40), copy = Cup(kind == "own corners" ? 150 : 40);
+            if (kind == "split")
+                copy.SplitEdge(copy.BoundaryEdgeIndices().First(), out _);
+            if (kind == "moved")
+                MeshTransforms.Translate(copy, 1e-4, 0, 0);
+            MeshEditor.Append(m, copy);
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            // (two whole bodies at one place, or one: the point is inside either way)
+            Assert.True(new DMeshAABBTree3(repair.Mesh, true).WindingNumber(new Vector3d(0.1, 0.2, 1)) > 0.9, "the solid is lost");
+        }
+
+        // the side wall of a thin plate without its two faces: its two rims run along each other, but between them is the wall itself
+        [Fact]
+        public void TheTwoRimsOfANarrowBand_AreNotJoined()
+        {
+            var m = new DMesh3();
+            int[] a = Ring(m, 1, 0, 40), b = Ring(m, 1, 0.005, 40), c = Ring(m, 1, 0.01, 40);
+            Band(m, a, b);
+            Band(m, b, c);
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.InRange(Volume(repair.Mesh) / (0.01 * Math.PI), 0.97, 1.01);
         }
     }
 }

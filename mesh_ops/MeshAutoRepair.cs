@@ -544,10 +544,14 @@ namespace gs
             }
 
             // two rims along each other with corners of their own are one crack too: each filled by itself would be a lid across the opening (#4679)
-            if (join_matching_rims() > 0) {
+            int joined = join_matching_rims();
+            if (joined < 0)
+                return false;
+            if (joined > 0) {
                 repair_orientation(false);      // (the two parts need not have run the same way)
                 stage("join_matching_rims");
-                    if (Cancelled()) return false;
+                if (Cancelled())
+                    return false;
             }
 
             // get rid of any remaining single-triangles before we start filling holes
