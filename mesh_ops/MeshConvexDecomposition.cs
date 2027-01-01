@@ -101,9 +101,9 @@ namespace gs
     /// Decomposes a clean, closed, consistently oriented, self-intersection-free solid mesh into strictly convex
     /// bounding hulls and matching watertight, clean solid cut parts using:
     /// <list type="bullet">
-    /// <item>a centered exact power-of-two working frame for <c>2^k</c> bit-identity and UTM precision,</item>
+    /// <item>a centered exact power-of-two working frame for <c>2^k</c> bit-identity and UTM precision (falling back to exact power-of-two scaling without centering only if centering breaks cleanliness or caller-frame checks fail),</item>
     /// <item>canonical area-weighted PCA (3-regime spectral symmetry + analytic skewness sign) plus concave-edge planes,</item>
-    /// <item>fast uncapped Tier-1 plane probing inside CoACD-style MCTS look-ahead search,</item>
+    /// <item>fast uncapped Tier-1 plane probing inside CoACD-style MCTS look-ahead search (for pieces with more than 50,000 triangles, candidate planes are searched on a deterministic grid-clustered copy in the piece's PCA frame while cuts and certification stay on the original mesh; models above this limit can therefore produce different pieces than before),</item>
     /// <item>direct exact Tier-2 general-plane cutting (<c>ExactPlaneCut</c>, Option 1B) with <see cref="ExactTriangulation2"/> caps,</item>
     /// <item>certified <see cref="MeshHausdorffDistance"/> leaf/merge acceptance,</item>
     /// <item>greedy overlap-free merging and outward-conservative half-space hull vertex capping.</item>
@@ -266,6 +266,13 @@ namespace gs
         internal Func<List<CuttingPlane>, List<CuttingPlane>> RankedPlanesTestHook;
         internal bool OverlapCertifyFailsTestHook;   // every certification in the overlap step fails
 
+        internal const int DefaultGridProxyTriangleThreshold = 50000;
+        internal const int GridProxyResolution = 40;
+        internal int GridProxyTriangleThreshold = DefaultGridProxyTriangleThreshold;
+        internal bool UsedUncenteredFrame;
+        internal long ProxySearches;
+        internal long ProxyFallbacks;
+
         bool IsCancelled()
         {
             if (Cancellation.IsCancellationRequested)
@@ -299,6 +306,8 @@ namespace gs
             AllHullsConvexAndClean = false;
             Counts = new Dictionary<string, long>();
             PhaseMilliseconds = new Dictionary<string, long>();
+            ProxySearches = 0;
+            ProxyFallbacks = 0;
         }
 
         bool Fail(ConvexDecompositionStatus status, string message)
@@ -316,6 +325,7 @@ namespace gs
         public bool Compute()
         {
             UsedOverlapFallback = false;
+            UsedUncenteredFrame = false;
             overlapAllowed = false;
             uncenteredFrame = false;
             callerFrameFailed = false;
@@ -344,7 +354,9 @@ namespace gs
                 UsedOverlapFallback = false;
                 bool ok = RunWithOverlapFallback("_uncentered");
                 var times = SumTimes(first.PhaseMilliseconds, PhaseMilliseconds);
-                if (!ok && Status != ConvexDecompositionStatus.Cancelled) {
+                if (ok) {
+                    UsedUncenteredFrame = true;
+                } else if (Status != ConvexDecompositionStatus.Cancelled) {
                     CopyResult(first);
                     UsedOverlapFallback = first.UsedOverlapFallback;
                 }
@@ -438,6 +450,8 @@ namespace gs
             AllHullsConvexAndClean = from.AllHullsConvexAndClean;
             Counts = from.Counts;
             PhaseMilliseconds = from.PhaseMilliseconds;
+            ProxySearches = from.ProxySearches;
+            ProxyFallbacks = from.ProxyFallbacks;
             overlapBlamed = from.overlapBlamed;
             callerFrameFailed = from.callerFrameFailed;
         }
@@ -824,6 +838,8 @@ namespace gs
             Counts["convex_early_exits"] = run.ConvexEarlyExits;
             Counts["certified_checks"] = run.CertifiedChecks;
             Counts["hull_count"] = outPieces.Count;
+            ProxySearches = run.ProxySearches;
+            ProxyFallbacks = run.ProxyFallbacks;
 
             swTotal.Stop();
             PhaseMilliseconds["total"] = swTotal.ElapsedMilliseconds;
@@ -875,7 +891,7 @@ namespace gs
             public bool CutAtOwnEdges;   // the overlap step also cuts a piece at its own concave edges (second attempt)
             public SplitRun AtLimit;
             public bool BudgetHit, OverlapBudgetHit, MergeUnionCapHit;
-            public long SearchMs, CutMs, CertifyMs, CutsCommitted, CutFallbacks, ExactCutAttempts, ConvexEarlyExits, CertifiedChecks, OverlapSplits, MergeCount;
+            public long SearchMs, CutMs, CertifyMs, CutsCommitted, CutFallbacks, ExactCutAttempts, ConvexEarlyExits, CertifiedChecks, OverlapSplits, MergeCount, ProxySearches, ProxyFallbacks;
             public int MergeUnionAttempts;
             public SplitRun Clone() => (SplitRun)MemberwiseClone();
         }
@@ -1081,13 +1097,37 @@ namespace gs
                     }
 
                     var swS = Stopwatch.StartNew();
-                    var ranked = SearchRankedPlanes(pieceMesh, probe, conc, a0, a1, a2, tauWork, rootDiamWork, depth, out bool searchCancel);
+                    List<CuttingPlane> ranked = null;
+                    bool searchCancel = false;
+                    bool usedProxy = false;
+                    if (GridProxyTriangleThreshold > 0 && pieceMesh.TriangleCount > GridProxyTriangleThreshold) {
+                        ProbePiece proxyProbe = ProbePiece.FromGridCluster(pieceMesh, a0, a1, a2, GridProxyResolution);
+                        if (proxyProbe != null && proxyProbe.Tris.Count >= 4 && proxyProbe.Tris.Count < pieceMesh.TriangleCount
+                            && proxyProbe.Volume > 0.0) {
+                            ranked = SearchRankedPlanes(pieceMesh, proxyProbe, conc, a0, a1, a2, tauWork, rootDiamWork, depth, out searchCancel);
+                            usedProxy = ranked.Count > 0;
+                            if (usedProxy)
+                                run.ProxySearches++;
+                        }
+                    }
+                    if (!usedProxy && !searchCancel)
+                        ranked = SearchRankedPlanes(pieceMesh, probe, conc, a0, a1, a2, tauWork, rootDiamWork, depth, out searchCancel);
                     swS.Stop();
                     run.SearchMs += swS.ElapsedMilliseconds;
                     if (searchCancel || IsCancelled())
                         return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
                     if (RankedPlanesTestHook != null)
                         ranked = RankedPlanesTestHook(ranked);
+                    if (ranked.Count == 0 && usedProxy && !IsCancelled()) {
+                        var swS2 = Stopwatch.StartNew();
+                        ranked = SearchRankedPlanes(pieceMesh, probe, conc, a0, a1, a2, tauWork, rootDiamWork, depth, out searchCancel);
+                        swS2.Stop();
+                        run.SearchMs += swS2.ElapsedMilliseconds;
+                        if (searchCancel || IsCancelled())
+                            return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                        usedProxy = false;
+                        run.ProxyFallbacks++;
+                    }
                     if (ranked.Count == 0)
                         return Fail(ConvexDecompositionStatus.CutFailed, "no valid cutting plane found for non-convex piece");
 
@@ -1097,6 +1137,23 @@ namespace gs
                         pieceMesh, ranked, VolumeWeight,
                         out List<DMesh3> negComps, out List<DMesh3> posComps,
                         out int fallbackIdx, out string cutErr, ref run.ExactCutAttempts, cutPastFilms);
+                    if (!cutOk && usedProxy && !IsCancelled()) {
+                        swCut.Stop();
+                        var swS2 = Stopwatch.StartNew();
+                        ranked = SearchRankedPlanes(pieceMesh, probe, conc, a0, a1, a2, tauWork, rootDiamWork, depth, out searchCancel);
+                        swS2.Stop();
+                        run.SearchMs += swS2.ElapsedMilliseconds;
+                        if (searchCancel || IsCancelled())
+                            return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                        run.ProxyFallbacks++;
+                        swCut.Start();
+                        if (ranked.Count > 0) {
+                            cutOk = TryCommitExactCut(
+                                pieceMesh, ranked, VolumeWeight,
+                                out negComps, out posComps,
+                                out fallbackIdx, out cutErr, ref run.ExactCutAttempts, cutPastFilms);
+                        }
+                    }
                     filmsCut |= cutOk && LeavesFilm(pieceMesh, negComps, posComps);
                     swCut.Stop();
                     run.CutMs += swCut.ElapsedMilliseconds;

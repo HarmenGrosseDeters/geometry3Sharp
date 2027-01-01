@@ -205,6 +205,81 @@ namespace gs
                 }
                 return m;
             }
+
+            /// <summary>
+            /// Build a deterministic, rotation- and 2^k-scale-invariant grid-clustered <see cref="ProbePiece"/>
+            /// in the piece's canonical PCA frame <c>(a0, a1, a2)</c>. Vertices falling into the same grid cell
+            /// are averaged in ascending vertex-id order and collapsed triangles are dropped, preserving 2-cycle
+            /// closure for Tier-1 plane search while leaving exact cutting and certification on the original mesh.
+            /// </summary>
+            public static ProbePiece FromGridCluster(DMesh3 mesh, Vector3d a0, Vector3d a1, Vector3d a2, int gridN)
+            {
+                if (mesh == null || mesh.TriangleCount < 4)
+                    return null;
+                int n = Math.Max(8, Math.Min(gridN, 256));
+                List<int> usedVids = UsedVertexIdsSorted(mesh);
+                if (usedVids.Count < 4)
+                    return null;
+
+                double min0 = double.PositiveInfinity, max0 = double.NegativeInfinity;
+                double min1 = double.PositiveInfinity, max1 = double.NegativeInfinity;
+                double min2 = double.PositiveInfinity, max2 = double.NegativeInfinity;
+                for (int i = 0; i < usedVids.Count; ++i) {
+                    Vector3d v = mesh.GetVertex(usedVids[i]);
+                    double p0 = v.Dot(a0), p1 = v.Dot(a1), p2 = v.Dot(a2);
+                    if (p0 < min0) min0 = p0; if (p0 > max0) max0 = p0;
+                    if (p1 < min1) min1 = p1; if (p1 > max1) max1 = p1;
+                    if (p2 < min2) min2 = p2; if (p2 > max2) max2 = p2;
+                }
+                double maxSpan = Math.Max(max0 - min0, Math.Max(max1 - min1, max2 - min2));
+                if (!(maxSpan > 0.0) || !IsFinite(maxSpan))
+                    return null;
+
+                double invH = n / maxSpan;
+                int stride = n + 2;
+                int maxVid = mesh.MaxVertexID;
+                var vidToCell = new int[maxVid];
+                for (int i = 0; i < maxVid; ++i) vidToCell[i] = -1;
+
+                var cellToIdx = new Dictionary<int, int>();
+                var sums = new List<Vector3d>();
+                var counts = new List<int>();
+
+                for (int i = 0; i < usedVids.Count; ++i) {
+                    int vid = usedVids[i];
+                    Vector3d v = mesh.GetVertex(vid);
+                    int ix = Math.Max(0, Math.Min(n, (int)Math.Floor((v.Dot(a0) - min0) * invH)));
+                    int iy = Math.Max(0, Math.Min(n, (int)Math.Floor((v.Dot(a1) - min1) * invH)));
+                    int iz = Math.Max(0, Math.Min(n, (int)Math.Floor((v.Dot(a2) - min2) * invH)));
+                    int key = (ix * stride + iy) * stride + iz;
+                    if (!cellToIdx.TryGetValue(key, out int ci)) {
+                        ci = sums.Count;
+                        cellToIdx[key] = ci;
+                        sums.Add(v);
+                        counts.Add(1);
+                    } else {
+                        sums[ci] += v;
+                        counts[ci]++;
+                    }
+                    vidToCell[vid] = ci;
+                }
+
+                var verts = new List<Vector3d>(sums.Count);
+                for (int i = 0; i < sums.Count; ++i)
+                    verts.Add(sums[i] / counts[i]);
+
+                var tris = new List<Index3i>(mesh.TriangleCount / 4);
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    int ca = vidToCell[t.a], cb = vidToCell[t.b], cc = vidToCell[t.c];
+                    if (ca < 0 || cb < 0 || cc < 0 || ca == cb || cb == cc || ca == cc)
+                        continue;
+                    tris.Add(new Index3i(ca, cb, cc));
+                }
+                if (tris.Count < 4)
+                    return null;
+                return new ProbePiece(verts, tris, new List<CutOpening>());
+            }
         }
 
         /// <summary>
