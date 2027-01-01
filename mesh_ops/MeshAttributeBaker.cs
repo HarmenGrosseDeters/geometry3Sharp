@@ -17,7 +17,7 @@ namespace g3
         InvalidInput = 1,
         /// <summary>Baking was stopped via <see cref="MeshAttributeBaker.Cancel"/>.</summary>
         Cancelled = 2,
-        /// <summary>Baking completed and output buffers are populated, but at least 5% of rasterized PBR texels had no first-search source match (unmatched plus filled by the second search); see <see cref="MeshAttributeBaker.Error"/>, <see cref="MeshAttributeBaker.UnmatchedMask"/>, and <see cref="MeshAttributeBaker.FilledMask"/>.</summary>
+        /// <summary>Baking completed and output buffers are populated, but at least 5% of the rasterized texels had no first-search source match (PBR channels: unmatched plus filled by the second search) or no ray hit (geometric channels); see <see cref="MeshAttributeBaker.Error"/>, <see cref="MeshAttributeBaker.UnmatchedMask"/>, and <see cref="MeshAttributeBaker.FilledMask"/>. These masks describe the colours if PBR and geometric channels are baked together; misses of the geometric channels are then reported in <see cref="MeshAttributeBaker.Error"/> only, and gutter dilation fills them from their neighbours.</summary>
         PartialSuccess = 3
     }
 
@@ -74,11 +74,11 @@ namespace g3
     /// such as <c>V in [1, 2]</c>); out-of-range triangles are counted in <see cref="OutOfUnitUvTriangleCount"/>.
     /// Overlapping UV triangles break ties deterministically by lowest triangle ID and are reported via
     /// <see cref="OverlappingUvTexelCount"/> and <see cref="OverlappingUvSampleCount"/>. If no texels fall inside
-    /// <c>[0, 1]^2</c>, or if a geometry-only bake hits nothing on the high-poly mesh, <see cref="Compute"/> returns
-    /// <see cref="MeshAttributeBakerStatus.Success"/> with neutral buffers and <see cref="CoveredTexelCount"/> set to <c>0</c>.
-    /// When PBR texture channels are requested and at least 5% of rasterized texels (including no source hit at all) had
-    /// no first-search source match (<see cref="UnmatchedTexelCount"/> plus <see cref="FilledTexelCount"/>), <see cref="Compute"/>
-    /// returns <see cref="MeshAttributeBakerStatus.PartialSuccess"/> while keeping the baked buffers.
+    /// <c>[0, 1]^2</c>, <see cref="Compute"/> returns <see cref="MeshAttributeBakerStatus.Success"/> with neutral buffers and
+    /// <see cref="CoveredTexelCount"/> set to <c>0</c>.
+    /// When at least 5% of rasterized texels (including no source hit at all) had no first-search source match in the PBR texture
+    /// channels (<see cref="UnmatchedTexelCount"/> plus <see cref="FilledTexelCount"/>) or no ray hit in the geometric channels,
+    /// <see cref="Compute"/> returns <see cref="MeshAttributeBakerStatus.PartialSuccess"/> while keeping the baked buffers.
     /// <see cref="Curvature"/> is multiplied by <c>sqrt(lowPolySurfaceArea / pi)</c> (invariant under translation, rotation,
     /// and uniform scale; bit-identical across <c>2^k</c>).
     /// <see cref="SignedHeight"/> and <see cref="Curvature"/> float32 outputs are clamped to <c>[-float.MaxValue, float.MaxValue]</c>
@@ -93,7 +93,7 @@ namespace g3
         /// <summary>Maximum allowed gutter dilation passes in pixels.</summary>
         public const int MaxDilationPixels = 256;
 
-        // Minimum integer percentage of unmatched plus second-search-filled rasterized PBR texels at which Compute reports PartialSuccess.
+        // Minimum integer percentage of rasterized texels without a source at which Compute reports PartialSuccess (PBR: unmatched plus second-search-filled; geometric channels: no ray hit).
         internal const long PartialSuccessUnmatchedPercent = 5;
         const int TileHeight = 16;
         // Safety cap on per-axis UV tile repetitions when WrapUVs is enabled to avoid runaway rasterization on extreme UVs.
@@ -583,6 +583,9 @@ namespace g3
                 highFaceNormals[tid] = MeshTangents.ComputeTriangleFaceNormal(a, b, c);
             }
 
+            // Built by the first texel whose closest source triangle faces away (the other threads wait for it).
+            var highNormalBounds = new Lazy<double[]>(() => highTree.BuildNormalBounds(highFaceNormals));
+
             double[]? highVertCurvature = null;
             if (wantCurvature) {
                 highVertCurvature = ComputeVertexMeanCurvature(highWork, highFaceNormals, cancel, cancelGate, ref cancelled);
@@ -935,7 +938,7 @@ namespace g3
                                 if (matchNormal == Vector3d.Zero)
                                     matchNormal = nLow;
                                 pbrHitTid = FindClosestSourceTriangle(
-                                    highWork, highTree, highFaceNormals, pLow, matchNormal, maxRayDistLocal, matchScale,
+                                    highWork, highTree, highFaceNormals, highNormalBounds, pLow, matchNormal, maxRayDistLocal, matchScale,
                                     out double hitDistLocal, out bool wrongSideWithSameFacingAlt);
                                 if (pbrHitTid != DMesh3.InvalidID) {
                                     bool hasCustomBary = false;
@@ -1169,7 +1172,7 @@ namespace g3
                                 }
 
                                 int pbrHitTid = FindClosestSourceTriangle(
-                                    highWork, highTree, highFaceNormals, pLow, matchNormal, secondSearchDistLocal, matchScale,
+                                    highWork, highTree, highFaceNormals, highNormalBounds, pLow, matchNormal, secondSearchDistLocal, matchScale,
                                     out _, out _);
                                 if (pbrHitTid == DMesh3.InvalidID)
                                     continue;
@@ -1346,8 +1349,8 @@ namespace g3
 
             int dilatedCount = 0;
             int totalMatched = totalCovered + totalUncertain;
+            int geomCoveredCount = 0;
             if (separateGeomRays) {
-                int geomCoveredCount = 0;
                 for (int i = 0; i < pixelCount; ++i)
                     if (geomCoverage[i]) geomCoveredCount++;
                 if (effectiveDilation > 0 && geomCoveredCount > 0 && geomCoveredCount < pixelCount) {
@@ -1433,19 +1436,31 @@ namespace g3
             OverlappingUvSampleCount = totalOverlapSamples;
             OutOfUnitUvTriangleCount = outOfUnitCount;
             int rasterizedCount = totalCovered + totalUncertain + unmatchedCount;
-            int missingFirstSearch = unmatchedCount + totalFilled;
-            if (wantPbr && rasterizedCount > 0 && (long)missingFirstSearch * 100L >= (long)rasterizedCount * PartialSuccessUnmatchedPercent) {
+            // Texels without a source are counted apart: colours by closest point (first search), geometric channels by their own rays
+            int missingFirstSearch = wantPbr ? unmatchedCount + totalFilled : 0;
+            int missingGeom = !wantPbr ? unmatchedCount : separateGeomRays ? rasterizedCount - geomCoveredCount : 0;
+            Status = MeshAttributeBakerStatus.Success;
+            Error = string.Empty;
+            if (IsPartial(missingFirstSearch, rasterizedCount)) {
                 Status = MeshAttributeBakerStatus.PartialSuccess;
-                double missingPct = 100.0 * missingFirstSearch / rasterizedCount;
                 Error = string.Format(
                     CultureInfo.InvariantCulture,
                     "{0} of {1} rasterized texels ({2:0.0}%) had no first-search source match ({3} unmatched, {4} filled by second search).",
-                    missingFirstSearch, rasterizedCount, missingPct, unmatchedCount, totalFilled);
-            } else {
-                Status = MeshAttributeBakerStatus.Success;
-                Error = string.Empty;
+                    missingFirstSearch, rasterizedCount, 100.0 * missingFirstSearch / rasterizedCount, unmatchedCount, totalFilled);
+            }
+            if (IsPartial(missingGeom, rasterizedCount)) {
+                Status = MeshAttributeBakerStatus.PartialSuccess;
+                Error += (Error.Length > 0 ? " " : string.Empty) + string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} of {1} rasterized texels ({2:0.0}%) had no ray hit in the geometric channels.",
+                    missingGeom, rasterizedCount, 100.0 * missingGeom / rasterizedCount);
             }
             return true;
+        }
+
+        static bool IsPartial(int missing, int rasterized)
+        {
+            return rasterized > 0 && (long)missing * 100L >= (long)rasterized * PartialSuccessUnmatchedPercent;
         }
 
         /// <summary>Encodes a 3-channel unit normal buffer (<c>[-1, 1]</c>) into packed RGBA8 bytes.</summary>

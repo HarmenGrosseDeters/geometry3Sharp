@@ -9,7 +9,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Status returned by <see cref="TerrainTilePyramid.Compute"/>.
+    /// Status returned by <see cref="TerrainTilePyramid.Compute"/> and <see cref="TerrainTileUpdateResult.Status"/>.
     /// </summary>
     [Experimental("G3EXP006")]
     public enum TerrainTilePyramidStatus
@@ -121,7 +121,7 @@ namespace gs
     /// </para>
     /// </summary>
     [Experimental("G3EXP006")]
-    public class TerrainTilePyramid
+    public partial class TerrainTilePyramid
     {
         /// <summary> Input height grid (DGM/DTM) in consistent length units. </summary>
         public HeightGrid Grid;
@@ -137,7 +137,7 @@ namespace gs
         /// </summary>
         public Func<bool> CancelF = () => false;
 
-        /// <summary> Status of the most recent <see cref="Compute"/> call. </summary>
+        /// <summary> Status of the most recent <see cref="Compute"/> call (left unchanged when <see cref="UpdateRegion(int, int, int, int)"/> fails or is cancelled). </summary>
         public TerrainTilePyramidStatus Status { get; private set; }
         /// <summary> Human-readable diagnostic message when <see cref="Status"/> is not <see cref="TerrainTilePyramidStatus.Ok"/>. </summary>
         public string Message { get; private set; } = "";
@@ -167,6 +167,18 @@ namespace gs
 
         TerrainTile[,,] _tiles;
         double[] _levelErrors;
+        double _wallDrop;
+        double[,] _tileMinZ;
+        double[,] _tileMaxZ;
+        bool[,][] _seamBothSidesV;
+        bool[,][] _seamBothSidesH;
+        HeightGrid _computedGrid;
+        double[] _computedZ;
+        bool _computedWallLocked;
+        int _computedNX, _computedNY, _computedTileSize, _computedLevelCount;
+        double _computedX0, _computedY0, _computedCellSize, _computedHeightError;
+        bool _hasPendingBox;
+        int _pendingMinI, _pendingMinJ, _pendingMaxI, _pendingMaxJ;
 
         /// <summary>
         /// Returns the built tile at <paramref name="tileX"/>, <paramref name="tileY"/>, <paramref name="level"/>,
@@ -264,20 +276,28 @@ namespace gs
 
             int tilesX = (g.NX - 2) / TileSize + 1;
             int tilesY = (g.NY - 2) / TileSize + 1;
+            var tileMinZ = new double[tilesX, tilesY];
+            var tileMaxZ = new double[tilesX, tilesY];
+            for (int ty = 0; ty < tilesY; ++ty)
+                for (int tx = 0; tx < tilesX; ++tx)
+                    ComputeTileMinMaxZ(g, TileSize, tx, ty, out tileMinZ[tx, ty], out tileMaxZ[tx, ty]);
             long seamCountPerLevel = (long)(tilesX - 1) * tilesY + (long)tilesX * (tilesY - 1);
             long totalSeamJobs = seamCountPerLevel * LevelCount;
             if (totalSeamJobs > int.MaxValue)
                 return Fail(TerrainTilePyramidStatus.InvalidInput, "Too many seam jobs (tiles * levels exceeds int.MaxValue).");
 
-            // Precompute per-seam wall bottom elevations (independent of level).
+            // Precompute per-seam wall bottom elevations and data-coverage masks (independent of level).
             var seamBottomV = new double[tilesX + 1, tilesY];
             var seamBottomH = new double[tilesX, tilesY + 1];
+            var seamBothV = new bool[tilesX + 1, tilesY][];
+            var seamBothH = new bool[tilesX, tilesY + 1][];
             for (int ty = 0; ty < tilesY; ++ty) {
                 int gj0 = ty * TileSize, gj1 = Math.Min(gj0 + TileSize, g.NY - 1);
                 for (int sx = 1; sx < tilesX; ++sx) {
                     if (!TryComputeSeamBottomZ(g, true, sx * TileSize, gj0, gj1, wallDrop, out double zBot))
                         return Fail(TerrainTilePyramidStatus.InvalidInput, $"Wall bottom elevation overflows finite double range on vertical seam ({sx},{ty}).");
                     seamBottomV[sx, ty] = zBot;
+                    seamBothV[sx, ty] = ComputeSeamBothSidesMask(g, true, sx * TileSize, gj0, gj1);
                 }
             }
             for (int tx = 0; tx < tilesX; ++tx) {
@@ -286,6 +306,7 @@ namespace gs
                     if (!TryComputeSeamBottomZ(g, false, sy * TileSize, gi0, gi1, wallDrop, out double zBot))
                         return Fail(TerrainTilePyramidStatus.InvalidInput, $"Wall bottom elevation overflows finite double range on horizontal seam ({tx},{sy}).");
                     seamBottomH[tx, sy] = zBot;
+                    seamBothH[tx, sy] = ComputeSeamBothSidesMask(g, false, sy * TileSize, gi0, gi1);
                 }
             }
 
@@ -588,6 +609,22 @@ namespace gs
             TotalRescuedSeams = rescuedSeams;
             TotalRescuedNodes = rescuedNodes;
             _tiles = tiles;
+            _wallDrop = wallDrop;
+            _tileMinZ = tileMinZ;
+            _tileMaxZ = tileMaxZ;
+            _seamBothSidesV = seamBothV;
+            _seamBothSidesH = seamBothH;
+            _computedGrid = g;
+            _computedZ = g.Z;
+            _computedWallLocked = UseWallLockedPrepass;
+            _computedNX = g.NX;
+            _computedNY = g.NY;
+            _computedX0 = g.X0;
+            _computedY0 = g.Y0;
+            _computedCellSize = g.CellSize;
+            _computedTileSize = TileSize;
+            _computedLevelCount = LevelCount;
+            _computedHeightError = HeightError;
             Status = TerrainTilePyramidStatus.Ok;
             return true;
         }
@@ -602,6 +639,24 @@ namespace gs
             _levelErrors = null;
             LevelErrors = new double[0];
             _tiles = null;
+            _wallDrop = 0.0;
+            _tileMinZ = null;
+            _tileMaxZ = null;
+            _seamBothSidesV = null;
+            _seamBothSidesH = null;
+            _computedGrid = null;
+            _computedZ = null;
+            _computedWallLocked = false;
+            _computedNX = 0;
+            _computedNY = 0;
+            _computedX0 = 0.0;
+            _computedY0 = 0.0;
+            _computedCellSize = 0.0;
+            _computedTileSize = 0;
+            _computedLevelCount = 0;
+            _computedHeightError = 0.0;
+            _hasPendingBox = false;
+            _pendingMinI = _pendingMinJ = _pendingMaxI = _pendingMaxJ = 0;
             BaseSeamsV = null;
             BaseSeamsH = null;
             ActiveSeamsV = null;
