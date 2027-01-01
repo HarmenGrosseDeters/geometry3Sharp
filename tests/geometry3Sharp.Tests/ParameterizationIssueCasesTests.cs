@@ -245,7 +245,8 @@ namespace geometry3Sharp.Tests
                 }
                 int chi = verts.Count - edges.Count + kv.Value.Count;
                 int comps = verts.Select(v => find(v)).Distinct().Count();
-                if (comps != 1 || chi != 1) e.Add($"chart {kv.Key}: {comps} components, Euler characteristic {chi}");
+                bool chiOk = g.Method == UVAtlasGenerator.Methods.Auto ? chi <= 1 : chi == 1;
+                if (comps != 1 || !chiOk) e.Add($"chart {kv.Key}: {comps} components, Euler characteristic {chi}");
                 if (!(uvArea > 0)) e.Add($"chart {kv.Key}: UV area {uvArea}");
                 charts.Add((uvArea, area));
             }

@@ -88,6 +88,8 @@ namespace g3
             public int ProbeCol;
         }
 
+        internal bool UseFinerGridForManyCharts;
+
         public ParameterizationResult Compute()
         {
             var baseline = new UVPacker(Mesh) {
@@ -137,7 +139,7 @@ namespace g3
                 return UseBaseline(baseline, baseRes, "single chart", computeBaselineOverlap);
             }
 
-            int G = GridResolution;
+            int G = (UseFinerGridForManyCharts && GridResolution == 192 && baseline.ChartCount >= 500) ? 512 : GridResolution;
             GridCellSize = 1.0 / G;
             double padCellsF = Padding * G;
             int margin = (int)Math.Ceiling(padCellsF);

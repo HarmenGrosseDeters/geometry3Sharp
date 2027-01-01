@@ -88,7 +88,8 @@ namespace geometry3Sharp.Tests
         public void Padding_InRange_PacksIntoTheUnitSquare(double padding)
         {
             DMesh3 sphere = UVAtlasTests.Sphere(8);
-            AssertPacked(Atlas(sphere, padding), sphere, "padding " + padding);
+            var g = new UVAtlasGenerator(sphere) { Method = UVAtlasGenerator.Methods.Cones, Padding = padding };
+            AssertPacked(g, sphere, "padding " + padding);
         }
 
         // in every frame: the invalid Padding is InvalidInput, the one just below the bound packs; the 2^k frames give the same UVs
@@ -101,10 +102,10 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Invariance.Transformed(sphere, s);
             AssertInvalidPadding(Atlas(input, 0.3), s.Name);
             AssertInvalidPadding(Atlas(input, double.NaN), s.Name);
-            var g = Atlas(input, NearMax);
+            var g = new UVAtlasGenerator(input) { Method = UVAtlasGenerator.Methods.Cones, Padding = NearMax };
             AssertPacked(g, input, s.Name);
             if (s.IsExact) {
-                var identity = Atlas(sphere, NearMax);
+                var identity = new UVAtlasGenerator(sphere) { Method = UVAtlasGenerator.Methods.Cones, Padding = NearMax };
                 Assert.True(identity.Compute());
                 Assert.Equal(identity.UV, g.UV);
                 Assert.Equal(identity.ChartCount, g.ChartCount);
@@ -180,7 +181,7 @@ namespace geometry3Sharp.Tests
         public void Padding_Reuse_ComputeTwice()
         {
             DMesh3 sphere = UVAtlasTests.Sphere(8);
-            var g = Atlas(sphere, NearMax);
+            var g = new UVAtlasGenerator(sphere) { Method = UVAtlasGenerator.Methods.Cones, Padding = NearMax };
             AssertPacked(g, sphere, "first");
             Vector2d[] first = g.UV.ToArray();
             AssertPacked(g, sphere, "second");

@@ -33,7 +33,13 @@ namespace g3
     /// - Charts: chart segmentation by normals (MeshChartSegmentation), each chart cut into a disc if
     ///   needed (MeshDiscCut) and flattened with BFF (minimal area distortion).
     /// - SingleChart: the component cut into one disc (MeshDiscCut) and flattened with BFF.
-    /// - Auto: Cones if that is overlap-free and within the distortion limits, otherwise Charts.
+    /// - Auto: joins coincident corners for division (leaving Mesh unchanged), lays out whole flat faces (holes allowed),
+    /// flattens the curved rest with Charts (cones only as a whole-part fallback if a loose part exceeds limits), glues
+    /// neighbours along visible borders (rigidly, then by flattening together with distortion/flatness/shape limits),
+    /// cuts holdback pieces when Pack is true and area gains at least 25 %, packs with a 512-cell outline grid from
+    /// 500 pieces on, repairs/peels rounding defects, and falls back to Charts if not Success. Pieces may have holes;
+    /// use Charts when every piece must be a disc.
+    /// - Charts, Cones, SingleChart: unchanged disc-based pipelines.
     /// A chart that overlaps itself, has inverted triangles or exceeds MaxAreaDistortion or
     /// MaxConformalDistortion is split in two (MeshChartSegmentation.SplitInTwo) and both parts are flattened
     /// again, while there are fewer than MaxCharts charts. A chart that still overlaps then gets the
@@ -53,7 +59,7 @@ namespace g3
     /// FloatRoundingDefects, and any remaining count is named in Error (not failed).
     /// Status says whether the limits are met; the input is not changed.
     /// </summary>
-    public class UVAtlasGenerator
+    public partial class UVAtlasGenerator
     {
         public enum Methods { Auto = 0, Charts = 1, Cones = 2, SingleChart = 3 }
 
@@ -66,14 +72,13 @@ namespace g3
         /// <summary> charts: largest angle in degrees between a triangle normal and its chart normal </summary>
         public double MaxNormalAngle = 50;
         /// <summary>
-        /// chart budget; every component gets at least one chart, so meshes with more components get more. It is a
-        /// limit, not a target: charts are only added where the normals or the distortion limits ask for them. More
-        /// charts mean longer seams and less coverage. At the default, DefaultMaxCharts, a computation that fails at the
-        /// limit is tried once more with four times as many charts unless the mesh already has 4 * DefaultMaxCharts or
-        /// more components (see ChartLimit). In Auto and Charts modes, if fallback unfolding of charts that cannot be
-        /// cut, flattened injectively, or stayed squeezed above 1e6 conformal distortion needs more charts than
-        /// Max(MaxCharts, ComponentCount), Status is ChartLimitExceeded (or DistortionLimitExceeded if charts are also
-        /// over the distortion limits) and never Success
+        /// chart budget. In Auto mode it counts splits of curved parts only: loose parts, whole flat faces, and pieces
+        /// created by cutting holdbacks or rounding repair do not count; at the default DefaultMaxCharts the split limit
+        /// is 4 * DefaultMaxCharts, and a value set by the caller is used as given. In Charts and Cones modes it is a
+        /// total chart budget (every component gets at least one chart, with a 4 * DefaultMaxCharts retry when at most
+        /// a quarter of charts exceed limits and ComponentCount is below 4 * DefaultMaxCharts). If fallback unfolding
+        /// exceeds the limit, Status is ChartLimitExceeded (or DistortionLimitExceeded if charts are also over the
+        /// distortion limits) and never Success
         /// </summary>
         public int MaxCharts = DefaultMaxCharts;
 
@@ -81,10 +86,10 @@ namespace g3
         public const int DefaultMaxCharts = 1024;
 
         /// <summary>
-        /// the chart limit of the result: MaxCharts, or 4 * DefaultMaxCharts where MaxCharts is the default, the atlas at it
-        /// exceeded the distortion limits with the limit reached, at most a quarter of its charts were over them,
-        /// ComponentCount was below 4 * DefaultMaxCharts, and the try with the higher limit was a Success (#4205, #4727).
-        /// Where that try is skipped or fails too, the result at MaxCharts is kept
+        /// the chart limit of the result. In Auto mode: 4 * DefaultMaxCharts when MaxCharts is the default, else
+        /// MaxCharts (counting splits only; if Auto falls back to Charts, the fallback's ChartLimit is reported).
+        /// In Charts/Cones modes: MaxCharts, or 4 * DefaultMaxCharts where the retry at the higher limit succeeded
+        /// (#4205, #4727)
         /// </summary>
         public int ChartLimit;
         /// <summary> seams prefer sharp edges (MeshDiscCut.FeatureWeight) </summary>
@@ -243,6 +248,8 @@ namespace g3
         public bool Compute()
         {
             Retries = 0;
+            if (Method == Methods.Auto)
+                return computeAuto();
             bool limitReached;
             if (computeAtMaxCharts(out limitReached))
                 return true;
@@ -1558,7 +1565,7 @@ namespace g3
             Distortion = preDistortion ?? ParameterizationDistortion.Compute(atlas, uvForDistortion);
         }
 
-        void packAndEvaluate(List<Chart> inputCharts, bool allowOutline, bool allowLongSplit, out bool overflow, out string packError, bool computeMetrics = true)
+        void packAndEvaluate(List<Chart> inputCharts, bool allowOutline, bool allowLongSplit, out bool overflow, out string packError, bool computeMetrics = true, bool autoFinerGrid = false, bool autoMode = false, bool autoSplitsExceeded = false)
         {
             charts = inputCharts;
             Status = UVAtlasStatus.Success;
@@ -1627,7 +1634,7 @@ namespace g3
                         }
                     }
                     if (allowOutline) {
-                        var outPacker = new UVOutlinePacker(atlas) { UV = packInputUV, Padding = Padding, ScaleChartsToSurfaceArea = true };
+                        var outPacker = new UVOutlinePacker(atlas) { UV = packInputUV, Padding = Padding, ScaleChartsToSurfaceArea = true, UseFinerGridForManyCharts = autoFinerGrid };
                         ParameterizationResult opr = outPacker.ComputeWithBaseline(packer, pr, false);
                         if (!outPacker.UsedFallback && opr.Succeeded) {
                             UV = opr.UV;
@@ -1679,7 +1686,7 @@ namespace g3
                 if (!MathUtil.IsFinite(f.x) || !MathUtil.IsFinite(f.y)) overflow = true;
             }
             int effectiveBudget = Math.Max(MaxCharts, ComponentCount);
-            bool overChartBudget = ChartCount > effectiveBudget;
+            bool overChartBudget = autoMode ? autoSplitsExceeded : ChartCount > effectiveBudget;
             string roundingNote = FloatRoundingDefects > 0
                 ? FloatRoundingDefects + " stored-float UV rounding defect" + (FloatRoundingDefects == 1 ? " remains" : "s remain") + " (double UVs are valid)"
                 : null;
@@ -1703,13 +1710,17 @@ namespace g3
                 else
                     why = "";
                 string overNote = overChartBudget
-                    ? "; fallback unfolding needed " + ChartCount + " charts, exceeding MaxCharts = " + MaxCharts
+                    ? (autoMode
+                        ? "; splits of curved parts exceeded ChartLimit = " + ChartLimit
+                        : "; fallback unfolding needed " + ChartCount + " charts, exceeding MaxCharts = " + MaxCharts)
                     : "";
                 Error = ChartsOverLimit + " of " + ChartCount + " charts exceed the distortion limits" + why + overNote
                     + (roundingNote != null ? "; " + roundingNote : "");
             } else if (overChartBudget) {
                 Status = UVAtlasStatus.ChartLimitExceeded;
-                Error = "fallback unfolding needed " + ChartCount + " charts, exceeding MaxCharts = " + MaxCharts
+                Error = (autoMode
+                    ? "splits of curved parts exceeded ChartLimit = " + ChartLimit
+                    : "fallback unfolding needed " + ChartCount + " charts, exceeding MaxCharts = " + MaxCharts)
                     + (roundingNote != null ? "; " + roundingNote : "");
             } else {
                 Status = UVAtlasStatus.Success;
@@ -1957,16 +1968,17 @@ namespace g3
             }
         }
 
-        void assemble()
+        void assemble(bool allowLongSplit = true, bool autoMode = false, int autoPhaseBBudget = -1, bool autoSplitsExceeded = false)
         {
             bool allowOutline = UseOutlinePacking;
             bool outlineBlocked = false;
             bool metricsDirty = false;
+            bool autoFinerGrid = autoMode && Pack;
             bool overflow;
             string packError;
-            packAndEvaluate(charts, allowOutline, true, out overflow, out packError);
+            packAndEvaluate(charts, allowOutline, allowLongSplit, out overflow, out packError, true, autoFinerGrid, autoMode, autoSplitsExceeded);
 
-            int effectiveBudget = Math.Max(MaxCharts, ComponentCount);
+            int effectiveBudget = autoPhaseBBudget > 0 ? autoPhaseBBudget : Math.Max(MaxCharts, ComponentCount);
             bool doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
             bool repaired = false;
 
@@ -1982,7 +1994,7 @@ namespace g3
                     if (crossChart && UsedOutlinePacking) {
                         outlineBlocked = true;
                         allowOutline = false;
-                        packAndEvaluate(charts, false, false, out overflow, out packError, false);
+                        packAndEvaluate(charts, false, false, out overflow, out packError, false, autoFinerGrid, autoMode, autoSplitsExceeded);
                         RepairPasses++;
                         metricsDirty = true;
                         doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
@@ -2015,7 +2027,7 @@ namespace g3
                     if (!changed)
                         break;
                     allowOutline = UseOutlinePacking && !outlineBlocked && pass < 2 && nextCharts.Count <= 2048;
-                    packAndEvaluate(nextCharts, allowOutline, false, out overflow, out packError, false);
+                    packAndEvaluate(nextCharts, allowOutline, false, out overflow, out packError, false, autoFinerGrid, autoMode, autoSplitsExceeded);
                     RepairPasses++;
                     metricsDirty = true;
                     doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
@@ -2055,7 +2067,7 @@ namespace g3
                     if (crossChart && UsedOutlinePacking) {
                         outlineBlocked = true;
                         allowOutline = false;
-                        packAndEvaluate(charts, false, false, out overflow, out packError, false);
+                        packAndEvaluate(charts, false, false, out overflow, out packError, false, autoFinerGrid, autoMode, autoSplitsExceeded);
                         RepairPasses++;
                         metricsDirty = true;
                         doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
@@ -2092,7 +2104,7 @@ namespace g3
                     if (!changed || nextCharts.Count > effectiveBudget)
                         break;
                     allowOutline = UseOutlinePacking && !outlineBlocked && nextCharts.Count <= 2048;
-                    packAndEvaluate(nextCharts, allowOutline, false, out overflow, out packError, false);
+                    packAndEvaluate(nextCharts, allowOutline, false, out overflow, out packError, false, autoFinerGrid, autoMode, autoSplitsExceeded);
                     RepairPasses++;
                     metricsDirty = true;
                     doubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
@@ -2123,7 +2135,7 @@ namespace g3
                 PackSnapshot saved = saveSnapshot(metricsDirty);
                 bool tryOverflow;
                 string tryPackErr;
-                packAndEvaluate(charts, true, false, out tryOverflow, out tryPackErr, true);
+                packAndEvaluate(charts, true, false, out tryOverflow, out tryPackErr, true, autoFinerGrid, autoMode, autoSplitsExceeded);
                 bool keepOutline = tryPackErr == null && !tryOverflow
                     && Overlap.OverlappingPairs == 0 && Overlap.InvertedTriangles == 0 && CollapsedTriangleCount == 0
                     && StoredOverlap.OverlappingPairs == 0 && StoredOverlap.InvertedTriangles == 0
@@ -2132,6 +2144,27 @@ namespace g3
                     metricsDirty = false;
                 } else {
                     restoreSnapshot(saved, out metricsDirty);
+                }
+            }
+
+            // Step 7 (Auto mode): peel remaining stored-float rounding defects for up to 6 passes.
+            if (autoMode && Pack && packError == null && !overflow && !doubleBad && FloatRoundingDefects > 0) {
+                for (int pp = 0; pp < AutoMaxPeelPasses && FloatRoundingDefects > 0; ++pp) {
+                    bool peeledAny;
+                    List<Chart> nextCharts = peelRoundingDefects(out peeledAny);
+                    if (!peeledAny)
+                        break;
+                    PackSnapshot saved = saveSnapshot(metricsDirty);
+                    bool pOverflow;
+                    string pErr;
+                    packAndEvaluate(nextCharts, UseOutlinePacking && !outlineBlocked, false, out pOverflow, out pErr, true, autoFinerGrid, autoMode, autoSplitsExceeded);
+                    AutoPeelPasses++;
+                    bool pDoubleBad = Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0;
+                    if (pErr != null || pOverflow || pDoubleBad) {
+                        restoreSnapshot(saved, out metricsDirty);
+                        break;
+                    }
+                    metricsDirty = false;
                 }
             }
 

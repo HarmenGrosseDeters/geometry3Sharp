@@ -140,7 +140,7 @@ namespace geometry3Sharp.Tests
 
         static UVAtlasGenerator AssertPacked(DMesh3 input, double padding, string step)
         {
-            var g = new UVAtlasGenerator(input) { Padding = padding };
+            var g = new UVAtlasGenerator(input) { Method = UVAtlasGenerator.Methods.Cones, Padding = padding };
             Assert.True(g.Compute(), $"{step}: {g.Status} {g.Error}");
             foreach (int v in g.AtlasMesh.VertexIndices()) {
                 Assert.True(MathUtil.IsFinite(g.UV[v].x) && MathUtil.IsFinite(g.UV[v].y), step);

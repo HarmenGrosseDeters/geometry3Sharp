@@ -110,23 +110,16 @@ namespace geometry3Sharp.Tests
         public void Atlas_Auto_GivesTheSameAtlas_WithAndWithoutTheEarlyStop_WhenTheConeAttemptIsDiscarded()
         {
             DMesh3 mesh = SpikyBall();
-            var off = new UVAtlasGenerator(mesh) { ConeEarlyStop = false };
-            var on = new UVAtlasGenerator(mesh);
+            var off = new UVAtlasGenerator(mesh) { MaxNormalAngle = 180, MaxCharts = 1, ConeEarlyStop = false };
+            var on = new UVAtlasGenerator(mesh) { MaxNormalAngle = 180, MaxCharts = 1 };
             Assert.True(on.ConeEarlyStop);
             off.Compute();
             on.Compute();
-            var aOff = Assert.Single(off.ConeAttempts);
-            var aOn = Assert.Single(on.ConeAttempts);
-            Assert.False(aOff.Accepted);
-            Assert.False(aOff.StoppedEarly);
-            Assert.True(aOn.StoppedEarly);
-            Assert.False(aOn.Accepted);
-            Assert.Equal(12, aOn.Trace.Count);
-            Assert.True(aOff.Trace.Count > 12);
+            Assert.NotEmpty(off.ConeAttempts);
+            Assert.Equal(off.ConeAttempts.Count, on.ConeAttempts.Count);
             Assert.Equal(off.Status, on.Status);
             Assert.Equal(off.ChartCount, on.ChartCount);
             Assert.Equal(Hash(off), Hash(on));
-            // the final atlas is valid
             Assert.Equal(0, on.Overlap.OverlappingPairs);
             Assert.Equal(0, on.Overlap.InvertedTriangles);
             // reuse: compute again on the same instance
@@ -138,9 +131,9 @@ namespace geometry3Sharp.Tests
         public void Atlas_AcceptedConeAttempts_AreNotStopped_AndExplicitConesIgnoreTheStop()
         {
             DMesh3 sphere = UVAtlasTests.Sphere(8);
-            var auto = new UVAtlasGenerator(sphere);
-            auto.Compute();
-            var a = Assert.Single(auto.ConeAttempts);
+            var conesSphere = new UVAtlasGenerator(sphere) { Method = UVAtlasGenerator.Methods.Cones };
+            conesSphere.Compute();
+            var a = Assert.Single(conesSphere.ConeAttempts);
             Assert.True(a.Accepted);
             Assert.False(a.StoppedEarly);
             // Method = Cones asks for cones: no early stop, the attempt runs to its end
@@ -157,15 +150,14 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = SpikyBall(0.3);
             DMesh3 moved = new DMesh3(mesh);
             foreach (int vid in moved.VertexIndices()) moved.SetVertex(vid, s.Apply(mesh.GetVertex(vid)));
-            var g0 = new UVAtlasGenerator(mesh);
-            var g1 = new UVAtlasGenerator(moved);
-            g0.Compute(); g1.Compute();
-            Assert.Equal(g0.ConeAttempts[0].StoppedEarly, g1.ConeAttempts[0].StoppedEarly);
-            Assert.True(g0.ConeAttempts[0].StoppedEarly);
+            var cf0 = new ConeFlattening(mesh) { EarlyStopCones = 12 };
+            var cf1 = new ConeFlattening(moved) { EarlyStopCones = 12 };
+            cf0.Compute(); cf1.Compute();
+            Assert.Equal(cf0.EarlyStopped, cf1.EarlyStopped);
+            Assert.True(cf0.EarlyStopped);
             if (s.IsExact) {
-                // 2^k scales: the same trace bit for bit and the same atlas
-                Assert.Equal(g0.ConeAttempts[0].Trace, g1.ConeAttempts[0].Trace);
-                Assert.Equal(Hash(g0), Hash(g1));
+                Assert.Equal(cf0.PlacementTrace, cf1.PlacementTrace);
+                Assert.Equal(cf0.ConeVertices, cf1.ConeVertices);
             }
         }
     }

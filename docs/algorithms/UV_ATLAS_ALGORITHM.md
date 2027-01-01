@@ -12,10 +12,21 @@ A sphere cannot be flattened without distortion, whatever the cuts.
 
 First try to open each part with a few **cones**: points where all the curvature is collected, so that the rest of the surface becomes flat. Where that is not good enough, cut the part into **charts**, regions whose triangles face roughly the same way, and flatten each by itself. Split charts that are still bad. At the end pack the charts into the unit square.
 
-## The steps
+## The steps (`Methods.Auto`, default)
+
+For `Method = Methods.Auto` (`parameterization/UVAtlasGenerator.Auto.cs`, #4727), the pipeline builds flat faces whole and glues curved pieces along visible borders. `Charts`, `Cones` and `SingleChart` keep the steps below unchanged.
+
+1. **Join for division.** Coincident corners (`-0.0` normalized to `+0.0`) are welded on a working copy; at non-manifold edges the flattest opposite-winding pair joins first. Original input vertex IDs are restored on `AtlasMesh` at the end.
+2. **Whole flat faces.** Connected flat regions (dihedral `<= 0.1°`, plane deviation `<= 1°`, area `> 0.1 %` of total) are projected planarly as single charts, holes included (no slit). Flat regions above `1 %` area or with at least `50 %` sharp outline (`>= 30°`) are marked rigid.
+3. **Curved rest.** Remaining connected components are segmented and flattened with `Charts` (no merging). If any chart exceeds distortion limits, the whole component is retried with cones and accepted only if injective and within limits.
+4. **Greedy gluing.** Neighbouring charts are queued by shared visible border length (`< 30°`, `> 1e-6 * sqrt(S)`). Each pair tries a rigid least-squares placement along up to 3 border chains; if that fails, the union is flattened together (`bffholes` then `bff`/`slim`) and refused if mean conformal `> 1.05`, mean area `> 0.1`, max triangle stretch `> 1.5`, internal cut grows by `> 0.99 * sharedBorder`, or `> 2 %` of rigid flat area stretches `> 1.02`. Results are also refused if the long side exceeds `1.0 * sqrt(S)` and grows `> 1.1x`, or if the minimum-box area grows `> 0.2 * sharedBorder * sqrt(S)`.
+5. **Holdback cuts.** With `Pack = true`, charts with long side `> 1.0 * sqrt(S)` (or waste `> 5 %` when `<= 500` charts) are split by exact integer min-cut (Dinic max-flow) across midpoint bands (`0.35`, `0.40`, `0.47`), keeping a step only for `> 10 %` coverage gain and keeping the cut sequence only for `>= 1.25x` total coverage.
+6. **Pack, peel and fallback.** Charts are packed with `UVPacker` and `UVOutlinePacker` (switching grid `192 -> 512` from 500 charts on). Any remaining stored-float rounding defects are peeled into single-triangle charts for up to 6 passes (reverted on double defects/overflow). If `Auto` does not reach `Success` (other than `InvalidInput`/`InvalidMesh`), `Methods.Charts` is tried as a fallback.
+
+## The steps (`Charts`, `Cones`, `SingleChart`)
 
 1. **Prepare.** Work on a copy scaled by a power of two; split bowtie vertices and inconsistently wound interior edges (edges whose two triangles traverse the edge in the same direction, recorded as seams and counted in `InconsistentWindingEdges`); find the connected components.
-2. **Cones** (`Auto`, `Cones`). Solve for how much each vertex must stretch so that the surface becomes flat, make the worst vertex a cone, repeat until the stretch is small or 64 cones are placed (Ben-Chen et al. 2008; Springborn et al. 2008). Cut through the cones into one disc and flatten it. In `Auto` the attempt is kept only if it does not overlap itself and is within the distortion limits; it is abandoned early if 12 cones have not brought the stretch near.
+2. **Cones** (`Cones`). Solve for how much each vertex must stretch so that the surface becomes flat, make the worst vertex a cone, repeat until the stretch is small or 64 cones are placed (Ben-Chen et al. 2008; Springborn et al. 2008). Cut through the cones into one disc and flatten it.
 3. **Charts.** Grow regions from seed triangles by how much their normals agree, keeping them compact (Cohen-Steiner et al. 2004; Julius et al. 2005). Add seeds while a triangle turns more than 50 degrees from its chart.
 4. **Cut each chart into a disc.** A tree of shortest paths and a tree across the triangles leave exactly the loops that must be cut (Eppstein 2003; Erickson and Whittlesey 2005). Seams prefer sharp edges, where they show less.
 5. **Flatten** with Boundary First Flattening (Sawhney and Crane 2017): choose what happens on the boundary, and two linear solves give an angle-preserving map with little area change.

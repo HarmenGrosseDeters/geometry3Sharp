@@ -226,7 +226,7 @@ if (cut.Compute())
 
 | `UVAtlasGenerator` Method | Charts produced | Best for |
 |---|---|---|
-| `Auto` (default) | One chart per component via cones when overlap-free and within distortion limits, else segmented charts | General texture atlases |
+| `Auto` (default) | Whole flat faces (holes allowed) plus curved charts greedily glued along visible seams, holdback min-cuts, 512-cell outline packing from 500 charts, rounding peel, and `Charts` fallback (#4727) | General texture atlases |
 | `Cones` | Greedy cone singularities (`ConeFlattening`), falling back to charts if overlapping | Few seams, low area distortion |
 | `Charts` | Normal-based `MeshChartSegmentation`, recursively split until overlap-free and within distortion bounds | Complex / high-genus geometry |
 | `SingleChart` | Cut to a single disc (`MeshDiscCut`) and flattened with BFF | Mandatory single chart (higher distortion on closed surfaces) |
