@@ -661,7 +661,13 @@ namespace gs
             /// the input has a closed wall that is that of a hollow space or a body stored inside out, and does not say which: one that lies in several bodies together, eg across the joint of two that
             /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). Or the result has a hollow space that was open to the outside in the input, or that is hollow only because of a shell whose triangles run against each other (with MarkLostSurface, DoubtfulHollowSpaces). Or the result is the wrap of the file in place of a refused repair, and has an inner shell of the file that runs outward like the one around it as solid: a body in a body, or the wall of a hollow space that is turned wrong. The result has one of the two: look at it where that matters
             /// </summary>
-            UnclearHollowSpace = 2048
+            UnclearHollowSpace = 2048,
+            /// <summary>
+            /// the repair made a thin wall that the input does not have, and it may be wrong: more than 0.15 % of the result's area is new surface with the other side of the result close behind it, eg a sheet across a bore
+            /// or a window, where the rim of a long crack was closed straight across (with MarkLostSurface, ThinNewWallShare). Not seen: a smaller sheet, a bore that is filled as a whole, and any sheet of the grid step (ResultPaths.Solidify).
+            /// It can also be right: where a thin wall of the input has a large hole through both sides, its patch is new and thin. Turning the model can change the answer (see ThinNewWallShare)
+            /// </summary>
+            ThinNewWall = 4096
         }
         /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
         public const double OpenSpaceMarkShare = 0.1;
@@ -1983,7 +1989,7 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
+            ThickenedSurfaceShare = DividedSpaceShare = ThinNewWallShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = CoveredSurfaceShare = double.NaN;
             LostPieceLength = FilledPieceLength = double.NaN;
             LostSolidLength = LostSolidDepth = double.NaN;
