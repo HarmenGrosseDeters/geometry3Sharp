@@ -87,12 +87,12 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0.9, false)] [InlineData(1.1, true)]        // (0.25 and 0.38 % of the area)
-        public void TheMarkIsSetAboveThreeThousandths(double size, bool marked)
+        [InlineData(0.65, false)] [InlineData(0.75, true)]        // (0.13 and 0.17 % of the area)
+        public void TheMarkIsSetAboveFifteenTenThousandths(double size, bool marked)
         {
             var r = new MeshRobustRepair(Join(Blocks, Wall(size, 0.001)));
             r.mark_thin_new_walls(Blocks);
-            Assert.InRange(r.ThinNewWallShare, 0.0015, 0.0045);
+            Assert.InRange(r.ThinNewWallShare, 0.0011, 0.0019);
             Assert.Equal(marked ? Thin : MeshRobustRepair.Losses.None, r.ResultLosses);
         }
 

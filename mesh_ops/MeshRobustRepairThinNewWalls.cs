@@ -9,14 +9,15 @@ namespace gs
     {
         /// <summary>
         /// MarkLostSurface: the share (0 to 1; sampled) of the result's area that is a thin wall made by the repair: it lies farther than AddedSurfaceTolerance from every triangle of the input, and the other side of
-        /// the result is nearer than that behind it. Above 0.3 %, ResultLosses has ThinNewWall. A lid on a thick body is new surface too, but not thin. NaN if not measured: for a result of the grid step (ResultPaths.Solidify),
+        /// the result is nearer than that behind it. Above 0.15 %, ResultLosses has ThinNewWall. A lid on a thick body is new surface too, but not thin. NaN if not measured: for a result of the grid step (ResultPaths.Solidify),
         /// whose new surface has thin edges everywhere, for a wrap of the file as given (InputWrapReason), for a file passed through as it is, or if cancelled. The diagonal is that of the axis-parallel box, as for
-        /// AddedSurfaceTolerance: it changes when the model is turned, and so can the share and the mark
+        /// AddedSurfaceTolerance, so the share changes when the model is turned. The repair of the turned model can also make a smaller false wall, or none
         /// </summary>
         public double ThinNewWallShare { get; private set; } = double.NaN;
 
-        // Losses.ThinNewWall above this share. The three real files known to get a false sheet have 0.52 % or more, 908 other results without a mark at most 0.2 % (#4785)
-        internal const double ThinNewWallMarkShare = 0.003;
+        // Losses.ThinNewWall above this share. Three real files are known to get false sheets: 0.25 % or more in every position tried in which the repair made them;
+        // 880 other stored results, without those of the grid step, have at most 0.055 % (#4785)
+        internal const double ThinNewWallMarkShare = 0.0015;
 
         // (after everything that asks ResultLosses for a decision: it only describes the result. A cancel ends the mark only)
         internal void mark_thin_new_walls(DMesh3 given)

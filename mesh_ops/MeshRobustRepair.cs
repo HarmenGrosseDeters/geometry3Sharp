@@ -663,7 +663,7 @@ namespace gs
             /// </summary>
             UnclearHollowSpace = 2048,
             /// <summary>
-            /// the repair made a thin wall that the input does not have, and it may be wrong: more than 0.3 % of the result's area is new surface with the other side of the result close behind it, eg a sheet across a bore
+            /// the repair made a thin wall that the input does not have, and it may be wrong: more than 0.15 % of the result's area is new surface with the other side of the result close behind it, eg a sheet across a bore
             /// or a window, where the rim of a long crack was closed straight across (with MarkLostSurface, ThinNewWallShare). Not seen: a smaller sheet, a bore that is filled as a whole, and any sheet of the grid step (ResultPaths.Solidify).
             /// It can also be right: where a thin wall of the input has a large hole through both sides, its patch is new and thin. Turning the model can change the answer (see ThinNewWallShare)
             /// </summary>
