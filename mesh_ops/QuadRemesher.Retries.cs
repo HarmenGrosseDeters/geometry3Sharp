@@ -604,13 +604,37 @@ namespace gs
             return false;
         }
 
-        bool TryCleanAttemptOnCopy(DMesh3 copy, double copySec, bool alignCreases, double creaseAngle, double curvatureAlignment)
+        [Flags]
+        internal enum CleanFallbackSteps
+        {
+            None = 0,
+            CreasePlain = 1 << 0,
+            CurvatureRun = 1 << 1,
+            GuardedExtract = 1 << 2,
+            Coarsen0Plain = 1 << 3,
+            Coarsen05Pt = 1 << 4,
+            Coarsen0Pt = 1 << 5,
+            Coarsen07Pt = 1 << 6,
+            All = CreasePlain | CurvatureRun | GuardedExtract | Coarsen0Plain | Coarsen05Pt | Coarsen0Pt | Coarsen07Pt
+        }
+
+        /// <summary> (tests and ablation) which new wall-keeping copy fallback steps may run; default All </summary>
+        internal CleanFallbackSteps EnabledCleanFallbacks = CleanFallbackSteps.All;
+        /// <summary> (tests) optionally transforms or substitutes a fallback candidate before RemeshedRefusal and MeasureResult run </summary>
+        internal Func<DPolyMesh, string, DPolyMesh> CleanFallbackCandidateProbe;
+        /// <summary> (tests) called for each fallback candidate that passed RemeshedRefusal: (variantTag, selfIntersections or -1 if NotCleanReason != null) </summary>
+        internal Action<string, int> CleanFallbackResultProbe;
+
+        bool TryCleanAttemptOnCopy(DMesh3 copy, double copySec, string prefix, bool runPlain, bool alignCreases, double creaseAngle, double curvatureAlignment)
         {
             QuadResultCheckMode ownCheck = ResultCheck;
             bool ownRetryNotClean = RetryNotClean;
             double ownMaxDist = MaxResultDistance;
             double ownCurv = CurvatureAlignment;
             Func<Vector3d, double> ownSize = SizeFunction;
+            CleanFallbackSteps ownEnabled = EnabledCleanFallbacks;
+            Func<DPolyMesh, string, DPolyMesh> ownCandProbe = CleanFallbackCandidateProbe;
+            Action<string, int> ownResProbe = CleanFallbackResultProbe;
 
             var second = (QuadRemesher)MemberwiseClone();
             second.Mesh = copy;
@@ -631,6 +655,8 @@ namespace gs
             second.RemeshedCopyProbe = null;
             second.RemeshedRunProbe = null;
             second.RemeshedCopyAngleProbe = null;
+            second.CleanFallbackCandidateProbe = null;
+            second.CleanFallbackResultProbe = null;
             second.ComputeCore();
             if (second.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) {
                 ResetResults();
@@ -638,8 +664,9 @@ namespace gs
                 return false;
             }
 
-            bool AcceptIfClean(DPolyMesh candidate)
+            bool AcceptIfClean(DPolyMesh candidate, string tag)
             {
+                if (ownCandProbe != null) candidate = ownCandProbe(candidate, tag);
                 if (candidate == null || candidate.FaceCount == 0) return false;
                 if (RemeshedRefusal(candidate, Mesh, OpenReason(candidate)) != null) return false;
                 second.Result = candidate;
@@ -649,26 +676,38 @@ namespace gs
                 second.ResultCheck = ownCheck;
                 second.MaxResultDistance = ownMaxDist;
                 second.MeasureResult();
-                if (second.NotCleanReason != null) return false;
-                if (PureQuads && PureQuadStatus == PureQuadStatus.Success && second.PureQuadStatus != PureQuadStatus.Success) return false;
+                if (second.NotCleanReason != null) {
+                    ownResProbe?.Invoke(tag, -1);
+                    return false;
+                }
+                ownResProbe?.Invoke(tag, second.SelfIntersections);
+                if (second.SelfIntersections != 0) return false;
 
+                SharedRuns own = shared;
+                int[] ownTaken = wallRunsTaken;
                 Adopt(second, Mesh, copySec);
+                shared = own;
+                wallRunsTaken = ownTaken;
                 ResultCheck = ownCheck;
                 RetryNotClean = ownRetryNotClean;
                 MaxResultDistance = ownMaxDist;
                 CurvatureAlignment = ownCurv;
                 SizeFunction = ownSize;
+                EnabledCleanFallbacks = ownEnabled;
+                CleanFallbackCandidateProbe = ownCandProbe;
+                CleanFallbackResultProbe = ownResProbe;
                 RemeshedRun = true;
                 Status = QuadRemeshStatus.Success;
                 Error = null;
                 return true;
             }
 
-            bool TryExtractAndAccept(PositionField pf, DMesh3 pfMesh, double normalGuardDot)
+            bool TryExtractAndAccept(PositionField pf, DMesh3 pfMesh, double normalGuardDot, string tag)
             {
                 var extSw = System.Diagnostics.Stopwatch.StartNew();
                 second.Mesh = pfMesh;
                 second.Positions = pf;
+                second.FallbackFaces = 0;
                 DPolyMesh cand = second.Extract(pf, normalGuardDot);
                 if (cand != null && cand.FaceCount > 0) {
                     string open = OpenReason(cand);
@@ -681,13 +720,13 @@ namespace gs
                         }
                     }
                     second.ExtractSeconds += extSw.Elapsed.TotalSeconds;
-                    return open == null && AcceptIfClean(cand);
+                    return open == null && AcceptIfClean(cand, tag);
                 }
                 second.ExtractSeconds += extSw.Elapsed.TotalSeconds;
                 return false;
             }
 
-            bool TryPositionFieldVariant(PositionField basePf, DMesh3 pfMesh, double coarsenDot, bool parallelTransport, bool safeMiddle)
+            bool TryPositionFieldVariant(PositionField basePf, DMesh3 pfMesh, double coarsenDot, bool parallelTransport, bool safeMiddle, string tag)
             {
                 if (Cancellation.IsCancellationRequested || basePf.Field == null || !basePf.Field.Success) return false;
                 var pfSw = System.Diagnostics.Stopwatch.StartNew();
@@ -715,26 +754,26 @@ namespace gs
                     return false;
                 }
                 if (pfStatus != PositionFieldStatus.Success) return false;
-                if (TryExtractAndAccept(pfVar, pfMesh, double.NegativeInfinity)) return true;
-                return !Cancellation.IsCancellationRequested && TryExtractAndAccept(pfVar, pfMesh, 0.0);
+                if (TryExtractAndAccept(pfVar, pfMesh, double.NegativeInfinity, tag)) return true;
+                return !Cancellation.IsCancellationRequested && TryExtractAndAccept(pfVar, pfMesh, 0.0, tag + "_g");
             }
 
-            if (second.Status == QuadRemeshStatus.Success && AcceptIfClean(second.Result))
+            if (runPlain && second.Status == QuadRemeshStatus.Success && AcceptIfClean(second.Result, prefix + "_plain"))
                 return true;
 
             if (!PureQuads && !Cancellation.IsCancellationRequested && second.Status != QuadRemeshStatus.Cancelled
                 && second.Positions != null && second.Positions.Success && second.Positions.TargetEdgeLength == TargetEdgeLength) {
                 PositionField basePf = second.Positions;
                 DMesh3 pfMesh = basePf.Mesh ?? copy;
-                if (TryExtractAndAccept(basePf, pfMesh, 0.0))
+                if ((ownEnabled & CleanFallbackSteps.GuardedExtract) != 0 && TryExtractAndAccept(basePf, pfMesh, 0.0, prefix + "_guarded"))
                     return true;
-                if (TryPositionFieldVariant(basePf, pfMesh, 0.0, false, false))
+                if ((ownEnabled & CleanFallbackSteps.Coarsen0Plain) != 0 && TryPositionFieldVariant(basePf, pfMesh, 0.0, false, false, prefix + "_c0_plain"))
                     return true;
-                if (TryPositionFieldVariant(basePf, pfMesh, 0.5, true, true))
+                if ((ownEnabled & CleanFallbackSteps.Coarsen05Pt) != 0 && TryPositionFieldVariant(basePf, pfMesh, 0.5, true, true, prefix + "_c05_pt"))
                     return true;
-                if (TryPositionFieldVariant(basePf, pfMesh, 0.0, true, true))
+                if ((ownEnabled & CleanFallbackSteps.Coarsen0Pt) != 0 && TryPositionFieldVariant(basePf, pfMesh, 0.0, true, true, prefix + "_c0_pt"))
                     return true;
-                if (TryPositionFieldVariant(basePf, pfMesh, 0.7, true, true))
+                if ((ownEnabled & CleanFallbackSteps.Coarsen07Pt) != 0 && TryPositionFieldVariant(basePf, pfMesh, 0.7, true, true, prefix + "_c07_pt"))
                     return true;
             }
             return false;
@@ -745,7 +784,7 @@ namespace gs
         /// remeshed copy (feature-preserving at 45 deg when the mesh has creases) and runs at the exact requested TargetEdgeLength:
         /// first with AlignCreases = true (if creases exist and caller did not enable crease options), then reusing the same copy
         /// with CurvatureAlignment = 1.0 (if caller left CurvatureAlignment == 0). Accepted only if closed, topology-exact, covering
-        /// enough area, and clean (NotCleanReason == null).
+        /// enough area, clean (NotCleanReason == null), and free of self-intersections (SelfIntersections == 0).
         /// </summary>
         bool TryCreaseAlignedCopyClean()
         {
@@ -754,10 +793,14 @@ namespace gs
             if (!RemeshedCopyKeepsWalls || !RetryNotClean || ResultCheck == QuadResultCheckMode.Off || !ClosedOutputGuard || Field != null || Frames != null || Mesh == null || !Mesh.IsClosed()) return false;
             if (Status == QuadRemeshStatus.Success && NotCleanReason == null) return false;
             if (PureQuads && PureQuadStatus == PureQuadStatus.Success) return false;
+            if (EnabledCleanFallbacks == CleanFallbackSteps.None) return false;
 
+            const CleanFallbackSteps InnerSteps = CleanFallbackSteps.GuardedExtract | CleanFallbackSteps.Coarsen0Plain | CleanFallbackSteps.Coarsen05Pt | CleanFallbackSteps.Coarsen0Pt | CleanFallbackSteps.Coarsen07Pt;
             bool hasCrease = !AlignCreases && !PreserveCreases && HasCreaseEdge(Mesh, CreaseAngle);
-            bool tryCurv = CurvatureAlignment == 0;
-            if (!hasCrease && !tryCurv) return false;
+            bool runCreasePlain = (EnabledCleanFallbacks & CleanFallbackSteps.CreasePlain) != 0;
+            bool runCreaseAttempt = hasCrease && (runCreasePlain || (!PureQuads && (EnabledCleanFallbacks & InnerSteps) != 0));
+            bool tryCurv = CurvatureAlignment == 0 && (EnabledCleanFallbacks & CleanFallbackSteps.CurvatureRun) != 0;
+            if (!runCreaseAttempt && !tryCurv) return false;
 
             progressReporter?.BeginStage("retry_crease_copy", 0);
             if (Cancellation.IsCancellationRequested) return false;
@@ -767,11 +810,11 @@ namespace gs
             double copySec = sw.Elapsed.TotalSeconds;
             if (copy == null || Cancellation.IsCancellationRequested) return false;
 
-            if (hasCrease && TryCleanAttemptOnCopy(copy, copySec, alignCreases: true, creaseAngle: CreaseAngle, curvatureAlignment: CurvatureAlignment))
+            if (runCreaseAttempt && TryCleanAttemptOnCopy(copy, copySec, "crease", runCreasePlain, alignCreases: true, creaseAngle: CreaseAngle, curvatureAlignment: CurvatureAlignment))
                 return true;
             if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) return false;
 
-            if (tryCurv && TryCleanAttemptOnCopy(copy, copySec, alignCreases: hasCrease ? true : AlignCreases, creaseAngle: hasCrease ? CreaseAngle : CreaseAngleDegrees, curvatureAlignment: 1.0))
+            if (tryCurv && TryCleanAttemptOnCopy(copy, copySec, "curv", true, alignCreases: hasCrease ? true : AlignCreases, creaseAngle: hasCrease ? CreaseAngle : CreaseAngleDegrees, curvatureAlignment: 1.0))
                 return true;
             return false;
         }
