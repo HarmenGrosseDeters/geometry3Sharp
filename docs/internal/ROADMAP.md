@@ -36,6 +36,10 @@ Relation to upstream: stay public-API compatible with `1.0.324`, which existing 
 **Released 2026-12-30:** [v2.0.0-beta.1](https://github.com/HarmenGrosseDeters/geometry3Sharp/releases/tag/v2.0.0-beta.1), a GitHub pre-release ([plans/release-github.md](plans/release-github.md)).
 Its known limits are in the [notes](plans/release-notes-draft.md).
 
+Defaults changed on master since that release (details in [UPSTREAM_CHANGES.md](../UPSTREAM_CHANGES.md)): the alpha wrap is
+finer, 1/100 of the diagonal instead of 1/20 (`#4803`, 2027-01-01); `Reducer` keeps the shape before the count (`KeepShape`,
+`#4754`); `MeshOffset` repairs thin parts harder and returns `false` where a large part is missing (`#4760`).
+
 Status of the bullets below: they were last rewritten on 2026-12-08, and later merges are appended to them up to 2026-12-23 (Berlin; the main behaviour changes, not every PR); the date of each merge is in the bullet. See [OPEN_TOPICS.md](OPEN_TOPICS.md) for the live item-by-item board and [roadmap/history.md](roadmap/history.md) for the milestone log.
 
 - **Exact Boolean & Multi-Material Pipeline** (speed stop lifted 2026-11-29):
