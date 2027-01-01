@@ -625,6 +625,7 @@ namespace gs
         /// <summary> (tests) called for each fallback candidate that passed RemeshedRefusal: (variantTag, selfIntersections or -1 if NotCleanReason != null) </summary>
         internal Action<string, int> CleanFallbackResultProbe;
 
+        public static Action<string, DMesh3, DPolyMesh, int, bool, double> Rec;
         bool TryCleanAttemptOnCopy(DMesh3 copy, double copySec, string prefix, bool runPlain, bool alignCreases, double creaseAngle, double curvatureAlignment)
         {
             QuadResultCheckMode ownCheck = ResultCheck;
@@ -681,7 +682,12 @@ namespace gs
                     return false;
                 }
                 ownResProbe?.Invoke(tag, second.SelfIntersections);
+                if (Rec != null) {   // MEASUREMENT ONLY: every clean variant is described, none is taken
+                    bool nearer = !(Status == QuadRemeshStatus.Success && !folded && ownCheck != QuadResultCheckMode.Refuse && !(second.ResultDistance < ResultDistance));
+                    Rec(tag, Mesh, second.Result, second.SelfIntersections, nearer, second.ResultDistance); return false;
+                }
                 if (second.SelfIntersections != 0) return false;
+                if (Status == QuadRemeshStatus.Success && !folded && ownCheck != QuadResultCheckMode.Refuse && !(second.ResultDistance < ResultDistance)) return false;
 
                 SharedRuns own = shared;
                 int[] ownTaken = wallRunsTaken;
