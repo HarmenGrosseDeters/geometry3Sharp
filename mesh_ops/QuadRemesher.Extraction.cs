@@ -27,12 +27,17 @@ namespace gs
 
         static int Find(int[] p, int x) { while (p[x] != x) { p[x] = p[p[x]]; x = p[x]; } return x; }
 
-        DPolyMesh Extract(PositionField pf)
+        DPolyMesh Extract(PositionField pf, double normalGuardDot = double.NegativeInfinity)
         {
             PositionField.Level L = pf.L0;
             int n = L.N;
             int[] uf = new int[n];
-            for (int i = 0; i < n; ++i) uf[i] = i;
+            bool guardNormals = normalGuardDot > -1.5;
+            Vector3d[] cNrm = guardNormals ? new Vector3d[n] : null;
+            for (int i = 0; i < n; ++i) {
+                uf[i] = i;
+                if (guardNormals) cNrm[i] = L.Nrm[i];
+            }
             var unitA = new List<int>(); var unitB = new List<int>();
             for (int i = 0; i < n; ++i)
                 for (int k = L.AS[i]; k < L.AS[i + 1]; ++k) {
@@ -41,7 +46,25 @@ namespace gs
                     int dq, dt; double mismatch;
                     pf.SlotOffset(i, k, out dq, out dt, out mismatch);
                     if (mismatch > MismatchLimit) continue;
-                    if (dq == 0 && dt == 0) { int ri = Find(uf, i), rj = Find(uf, j); if (ri != rj) uf[Math.Max(ri, rj)] = Math.Min(ri, rj); }
+                    if (dq == 0 && dt == 0) {
+                        int ri = Find(uf, i), rj = Find(uf, j);
+                        if (ri != rj) {
+                            bool block = false;
+                            if (guardNormals) {
+                                if (L.Nrm[i].Dot(L.Nrm[j]) < normalGuardDot) block = true;
+                                else {
+                                    double la = cNrm[ri].Length, lb = cNrm[rj].Length;
+                                    if (la > 0 && lb > 0 && cNrm[ri].Dot(cNrm[rj]) < normalGuardDot * la * lb) block = true;
+                                }
+                            }
+                            if (block) { unitA.Add(i); unitB.Add(j); }
+                            else {
+                                int mn = Math.Min(ri, rj), mx = Math.Max(ri, rj);
+                                uf[mx] = mn;
+                                if (guardNormals) cNrm[mn] += cNrm[mx];
+                            }
+                        }
+                    }
                     else if (Math.Abs(dq) + Math.Abs(dt) == 1) { unitA.Add(i); unitB.Add(j); }
                 }
             var g = new PolyGraph();
@@ -77,7 +100,7 @@ namespace gs
             // (test hook, #2354: the graph as linked, with the cluster of every level 0 vertex; the checker of the extraction invariants)
             if (ExtractionProbe != null) { var clusterOf = new int[n]; for (int i = 0; i < n; ++i) clusterOf[i] = id[Find(uf, i)]; ExtractionProbe("linked", g, pf, clusterOf); }
             CollapsedEdges = 0; RemovedValence2 = 0;
-            if (Cleanup) CleanupGraph(g, pf.TargetEdgeLength, CollapseLength, out CollapsedEdges, out RemovedValence2, PreserveCreases);
+            if (Cleanup) CleanupGraph(g, pf.TargetEdgeLength, CollapseLength, out CollapsedEdges, out RemovedValence2, PreserveCreases, normalGuardDot);
             int dropped;
             // ("traced": after the cleanup, before the faces; with PreserveCreases also before the crease snap and repair below, so the probe sees
             // the graph BuildWithCreaseRepair starts from)
@@ -93,7 +116,7 @@ namespace gs
             PolyGraph repaired = g;
             if (dropped > 0 && !SkipCrossingRepair) poly = TryPlanarize(g, MaxFaceSides, poly, ref dropped, out repaired);     // (g is pruned by BuildFaces: the same edges)
             // the surface directions are applied to the graph the faces come from (the planarized one if the crossing repair was kept), so both repairs combine
-            if (dropped > 0 && !SkipCrossingRepair && !SkipSurfaceRepair) poly = SurfaceRotationRepair(repaired, Mesh, MaxFaceSides, poly, ref dropped);
+            if (dropped > 0 && !SkipCrossingRepair && !SkipSurfaceRepair) poly = SurfaceRotationRepair(repaired, pf.Mesh ?? Mesh, MaxFaceSides, poly, ref dropped);
             DroppedFaces = dropped;
             return poly;
         }
@@ -378,7 +401,7 @@ namespace gs
         // The paper's cleanup: collapse of near-coincident points (edges shorter than CollapseLength s, shortest first; a corner
         // of the boundary keeps its position), removal of valence 2 vertices that are not on the boundary (the two edges become
         // one), and the dangling edges that these leave; repeated while something changes.
-        internal static void CleanupGraph(PolyGraph g, double s, double collapseLength, out int collapsedEdges, out int removedValence2, bool preserveCreases = false)
+        internal static void CleanupGraph(PolyGraph g, double s, double collapseLength, out int collapsedEdges, out int removedValence2, bool preserveCreases = false, double normalGuardDot = double.NegativeInfinity)
         {
             collapsedEdges = 0; removedValence2 = 0;
             double lim0 = collapseLength * s;       // the limit is relative to the local spacing (a factor 1 without a size field)
@@ -393,6 +416,7 @@ namespace gs
                     int a = c.Item2, b = c.Item3;
                     if (!g.Has(a, b) || (g.Pos[a] - g.Pos[b]).Length >= lim0 * Math.Min(g.Spc[a], g.Spc[b])) continue;
                     if (g.Kind[a] == 2 && g.Kind[b] == 2) continue;
+                    if (normalGuardDot > -1.5 && g.Nrm[a].Dot(g.Nrm[b]) < normalGuardDot) continue;
                     if (g.Kind[b] > g.Kind[a]) { int t = a; a = b; b = t; }
                     // the vertex of the higher kind keeps its place (a boundary/crease vertex stays on its lattice line, a corner on its point)
                     Vector3d p = g.Kind[a] > g.Kind[b] ? g.Pos[a] : 0.5 * (g.Pos[a] + g.Pos[b]);
