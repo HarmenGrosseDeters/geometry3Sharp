@@ -438,7 +438,7 @@ namespace g3cli.Tests
         {
             string star = Star();
 
-            var (exit, r) = Run("offset", star, m.Path_("off_star_out.obj"), "--distance=-0.08", "--method", "mesh_offset", "--refine-missing-surface", "false", "--compact");
+            var (exit, r) = Run("offset", star, m.Path_("off_star_out.obj"), "--distance=-0.08", "--method", "mesh_offset", "--refine-missing-surface", "false", "--fallback-to-finer-cell", "false", "--compact");
             Assert.Equal(0, exit);
             Assert.False(r["band_certified"].GetValue<bool>());
             string warnings = r["warnings"].ToJsonString();
@@ -484,12 +484,9 @@ namespace g3cli.Tests
             Assert.True(StandardMeshWriter.WriteMesh(input, two, WriteOptions.Defaults).code == IOCode.Ok);
 
             var (exit, r) = Run("offset", input, m.Path_("off_slit_out.obj"), "--distance", "0.15", "--method", "mesh_offset", "--refine-missing-surface", "false", "--compact");
-            Assert.Equal(0, exit);
-            Assert.False(r["surface_complete"].GetValue<bool>());
-            Assert.False(r["band_certified"].GetValue<bool>());
-            Assert.True(r["missing_points"].GetValue<int>() > 0);
-            Assert.True(r["missing_bound"].GetValue<double>() > 0.15);
-            Assert.Contains("refine_missing_surface brings most such parts back", r["warnings"].ToJsonString());
+            AssertError(exit, r, "operation_failed");       // (the walls of the slit are missing farther than the distance)
+            Assert.Equal("large_part_missing", S(r["offset_status"]));
+            Assert.Contains("or refine_missing_surface", S(r["message"]));
 
             var (e2, on) = Run("offset", input, m.Path_("off_slit_on.obj"), "--distance", "0.15", "--method", "mesh_offset", "--compact");
             Assert.Equal(0, e2);
@@ -516,21 +513,36 @@ namespace g3cli.Tests
             Assert.Contains("only a much smaller cell_size can bring it back", r["warnings"].ToJsonString());
         }
 
-        // after refinement the warning names the fallback alone, and only where triangles are left without a proof. The first star was one of these until the bound of a triangle got
-        // tighter (#3894): sampled, its result is 0.983 of half a cell off at most. The second is the sharpest one that is still not proven
-        [Theory]
-        [InlineData(0.05, 0.08, "--distance=-0.02", false)]
-        [InlineData(0.02, 0.08, "--distance=-0.01", true)]
-        public void MeshOffset_StillUncertifiedAfterRefinement_NamesTheFallbackOnly(double inner, double height, string distance, bool uncertified)
+        // after refinement no triangle is left without a proof, so the warnings name neither option, though the tips are missing
+        [Fact]
+        public void MeshOffset_CertifiedByRefinement_NamesNoOptionForIt()
         {
-            var (exit, r) = Run("offset", Star(inner, height), m.Path_("off_star_sharp.obj"), distance, "--method", "mesh_offset", "--refine-uncertified", "--refine-missing-surface", "false", "--compact");
+            var (exit, r) = Run("offset", Star(0.2, 0.08), m.Path_("off_star_sharp.obj"), "--distance=-0.01", "--method", "mesh_offset", "--refine-uncertified", "--fallback-to-finer-cell", "false", "--refine-missing-surface", "false", "--compact");
             Assert.Equal(0, exit);
             Assert.False(r["band_certified"].GetValue<bool>());
-            Assert.Equal(uncertified, r["uncertified_triangles"].GetValue<int>() > 0);
+            Assert.Equal(0, r["uncertified_triangles"].GetValue<int>());
             string warnings = r["warnings"].ToJsonString();
-            if (uncertified) Assert.Contains("; fallback_to_finer_cell brings most such results within it", warnings);
-            else Assert.DoesNotContain("fallback_to_finer_cell", warnings);
+            Assert.DoesNotContain("fallback_to_finer_cell", warnings);
             Assert.DoesNotContain("refine_uncertified", warnings);
+        }
+
+        // (#4492) a whole sheet is missing, farther than the distance: an error, and no file. With the defaults it is there
+        [Fact]
+        public void MeshOffset_LargePartMissing_IsAnError()
+        {
+            Func<Vector3d, Vector3d, DMesh3> box = (a, b) => new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(0.5 * (a + b), 0.5 * (b - a)) }.Generate().MakeDMesh();
+            var both = new ExactMeshBoolean(box(Vector3d.Zero, Vector3d.One), box(new Vector3d(0.5, 0.1, 0.25), new Vector3d(1.8, 0.9, 0.7625)), ExactMeshBoolean.Operations.Union);
+            Assert.True(both.Compute());
+            string input = m.Path_("off_plate.obj"), never = m.Path_("off_plate_never.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, both.Result, WriteOptions.Defaults).code);
+            var (exit, r) = Run("offset", input, never, "--distance=-0.25", "--method", "mesh_offset", "--refine-missing-surface", "false", "--fallback-to-finer-cell", "false", "--compact");
+            AssertError(exit, r, "operation_failed");
+            Assert.Equal("large_part_missing", S(r["offset_status"]));
+            Assert.True(D(r["missing_distance"]) > 0.25);
+            Assert.False(File.Exists(never));
+            var (e2, all) = Run("offset", input, m.Path_("off_plate_all.obj"), "--distance=-0.25", "--method", "mesh_offset", "--compact");
+            Assert.Equal(0, e2);
+            Assert.True(all["surface_complete"].GetValue<bool>());
         }
 
         // the limit on the repair of missing surface: one cell of work repairs nothing, and the warning names the option; without a limit the tips are back
@@ -538,7 +550,7 @@ namespace g3cli.Tests
         public void MeshOffset_WorkLimitOfTheRepair_IsNamed()
         {
             string star = Star();
-            var (exit, r) = Run("offset", star, m.Path_("off_star_cut.obj"), "--distance=-0.08", "--method", "mesh_offset", "--max-missing-refine-cells", "1", "--compact");
+            var (exit, r) = Run("offset", star, m.Path_("off_star_cut.obj"), "--distance=-0.08", "--method", "mesh_offset", "--max-missing-refine-cells", "1", "--fallback-to-finer-cell", "false", "--compact");
             Assert.Equal(0, exit);
             Assert.False(r["surface_complete"].GetValue<bool>());
             Assert.Contains("max_missing_refine_cells 0 can bring it back", r["warnings"].ToJsonString());

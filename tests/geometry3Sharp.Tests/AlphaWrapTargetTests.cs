@@ -107,7 +107,7 @@ namespace geometry3Sharp.Tests
 
         static Run Reduce(DMesh3 input, double factor, double distance, int relativeAlpha = 40)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = relativeAlpha, RelativeOffset = 10 * relativeAlpha };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = 10 * relativeAlpha };
             Assert.True(w.Compute(), w.Error);
             var run = new Run() { Input = input, Raw = w.Result, Offset = w.UsedOffset, Target = (int)Math.Ceiling(factor * input.TriangleCount) };
             run.Simplified = MeshRobustRepair.SimplifyWithin(run.Raw, 0.5 * run.Offset, 0.5 * run.Offset, true, () => false, out int _,

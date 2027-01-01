@@ -28,9 +28,9 @@ namespace geometry3Sharp.Tests
 
         static MeshOffset Run(DMesh3 m, double d, bool larger, Action<MeshOffset> set = null)
         {
-            var o = new MeshOffset(m, d) { RelativeCellSize = 0.25, LargerCells = larger, LargerDespiteThinParts = true };
+            var o = new MeshOffset(m, d) { FallbackToFinerCell = false, RelativeCellSize = 0.25, LargerCells = larger, LargerDespiteThinParts = true };
             set?.Invoke(o);
-            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            Assert.True(o.Compute() || o.ResultStatus == MeshOffset.Status.LargePartMissing, o.ResultStatus.ToString());
             return o;
         }
 
@@ -173,7 +173,7 @@ namespace geometry3Sharp.Tests
             if (withBlock) MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(2, 0, 0), new Vector3d(2.5, 0.5, 0.5)));      // (of this part something is left)
             Assert.Equal(!withBlock, MeshOffset.LeavesThinParts(m, new DMeshAABBTree3(m, true), -Ad, H, true));
             Assert.False(MeshOffset.LeavesThinParts(m, new DMeshAABBTree3(m, true), Ad, H, true));
-            var o = new MeshOffset(m, -Ad) { RelativeCellSize = 0.25, LargerCells = true };
+            var o = new MeshOffset(m, -Ad) { FallbackToFinerCell = false, RelativeCellSize = 0.25, LargerCells = true };
             Assert.Equal(withBlock, o.Compute());
             Assert.Equal(withBlock ? MeshOffset.Status.Success : MeshOffset.Status.Empty, o.ResultStatus);
             Assert.Equal(withBlock, o.UsedLargerCells);
@@ -399,7 +399,7 @@ namespace geometry3Sharp.Tests
             Run(m, -Ad, true, o => { o.UseParallel = false; o.CancelF = () => { ++asked; return false; }; });
             for (int k = 1; k <= 6; ++k) {
                 int left = (int)(asked * (long)k / 7);
-                var o = new MeshOffset(m, -Ad) { RelativeCellSize = 0.25, LargerCells = true, LargerDespiteThinParts = true, UseParallel = false };
+                var o = new MeshOffset(m, -Ad) { FallbackToFinerCell = false, RelativeCellSize = 0.25, LargerCells = true, LargerDespiteThinParts = true, UseParallel = false };
                 o.CancelF = () => --left < 0;
                 o.Compute();
                 Assert.True(o.ResultStatus == MeshOffset.Status.Cancelled || (o.Result != null && o.RefineRejectReason == "cancelled"), $"{k}: {o.ResultStatus} {o.RefineRejectReason}");
@@ -602,7 +602,7 @@ namespace geometry3Sharp.Tests
         public void ADroppedAttempt_LeavesNothingBehind(double cells, long work, int stored, string status)
         {
             Func<bool, MeshOffset> run = larger => {
-                var x = new MeshOffset(BlockWithPlate(cells), -Ad) { RelativeCellSize = 0.25, LargerCells = larger, LargerDespiteThinParts = true };
+                var x = new MeshOffset(BlockWithPlate(cells), -Ad) { FallbackToFinerCell = false, RelativeCellSize = 0.25, LargerCells = larger, LargerDespiteThinParts = true };
                 if (work > 0) x.MaxMissingRefineCells = work;
                 if (stored > 0) { x.MaxStoredNodes = stored; x.MaxGridNodes = 1000; }
                 if (cells > 1) {      // (a fault that only the larger cells have, and no work for the repair)

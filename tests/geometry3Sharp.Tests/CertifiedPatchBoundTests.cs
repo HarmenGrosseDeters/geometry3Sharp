@@ -530,7 +530,7 @@ namespace geometry3Sharp.Tests
         {
             var rnd = new Random(8490);
             DMesh3 big = Heightfield(10, rnd, 0.6), red = new DMesh3(big);
-            new Reducer(red).ReduceToTriangleCount(big.TriangleCount / 6);
+            new Reducer(red) { KeepShape = false }.ReduceToTriangleCount(big.TriangleCount / 6);
             var fi = typeof(MeshHausdorffDistance).GetField("PatchBound", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             MeshHausdorffDistance run(DMesh3 a, DMesh3 b, double tol)
             {

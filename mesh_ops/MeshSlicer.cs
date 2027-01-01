@@ -75,6 +75,10 @@ namespace g3
     /// Parallel execution over plane chunks produces output bit-identical to serial.
     /// </para>
     /// <para>
+    /// Rings that run along the same curve (coincident shells) are one ring. Where they run in both directions within another ring (an outer
+    /// shell on a cavity wall) they cancel. Other bodies are not united: a ring inside another one is read as its hole.
+    /// </para>
+    /// <para>
     /// Limits: unwelded triangle soups treat coincident edges with distinct mesh edge IDs as open chains
     /// (<see cref="MeshSlicerStatus.OpenOrNonManifoldSlice"/>). Self-intersecting inputs are sliced per triangle
     /// without resolving 2D crossings. Exceeding <see cref="MaxSlices"/> or <see cref="MaxSegmentsPerSlice"/>
@@ -183,6 +187,8 @@ namespace g3
             public int MinEid;
             public int Parent;
             public int Depth;
+            /// <summary> among this ring and those coinciding with it are counterclockwise (1) and clockwise (2) ones </summary>
+            public int Directions;
         }
 
         private sealed class WorkerScratch
@@ -761,6 +767,7 @@ namespace g3
             double netAreaS = 0.0;
             if (rings.Count > 0) {
                 rings.Sort(CompareRingInfo);
+                MergeCoincidentRings(rings);
                 // Nest every ring into the smallest strictly enclosing ring before it.
                 for (int i = 0; i < rings.Count; ++i) {
                     RingInfo ri = rings[i];
@@ -775,6 +782,12 @@ namespace g3
                             ri.Depth = rj.Depth + 1;
                             break;
                         }
+                    }
+                    // one ring in both directions, within a ring of one direction (an outer shell that lies on a cavity wall): the two cancel.
+                    // Without such a ring around them (a surface stored with both sides) they count once
+                    if (ri.Directions == 3 && ri.Parent >= 0 && rings[ri.Parent].Directions != 3) {
+                        rings.RemoveAt(i--);
+                        continue;
                     }
                     rings[i] = ri;
                     netAreaS += (ri.Depth & 1) == 0 ? ri.AbsAreaS : -ri.AbsAreaS;
@@ -984,6 +997,71 @@ namespace g3
                    inner.Min.y >= outer.Min.y && inner.Max.y <= outer.Max.y;
         }
 
+        // a point this near a ring (relative to the ring's size, and to the rounding of its coordinates) is on it: the points of coincident
+        // walls differ by the rounding of the cuts
+        private const double RingTolerance = 1e-12;
+
+        // one of each set of rings that run along the same curve (coincident shells), in either direction; Directions tells which were there
+        private static void MergeCoincidentRings(List<RingInfo> rings)
+        {
+            for (int i = 0; i < rings.Count; ++i) {
+                RingInfo ri = rings[i];
+                ri.Directions = ri.SignedAreaS > 0 ? 1 : 2;
+                rings[i] = ri;
+                for (int j = 0; j < i; ++j) {
+                    RingInfo rj = rings[j];
+                    if (!RingsCoincide(rj, ri))
+                        continue;
+                    rj.Directions |= ri.Directions;
+                    rings[j] = rj;
+                    rings.RemoveAt(i--);
+                    break;
+                }
+            }
+        }
+
+        // (the vertices are scaled into [-2, 2] before anything else, so this bounds their rounding; the ring coordinates of a tilted
+        // direction are centred and no longer show how large the input coordinates were)
+        private static double ToleranceOf(AxisAlignedBox2d box) =>
+            RingTolerance * Math.Max(box.Width, box.Height) + 16 * MathUtil.Epsilon;
+
+        private static bool RingsCoincide(in RingInfo a, in RingInfo b)
+        {
+            double tol = ToleranceOf(a.BoundsS);
+            return Math.Abs(a.BoundsS.Min.x - b.BoundsS.Min.x) <= tol && Math.Abs(a.BoundsS.Min.y - b.BoundsS.Min.y) <= tol &&
+                   Math.Abs(a.BoundsS.Max.x - b.BoundsS.Max.x) <= tol && Math.Abs(a.BoundsS.Max.y - b.BoundsS.Max.y) <= tol &&
+                   RunsAlong(a.ScaledPoly, b.ScaledPoly, tol) && RunsAlong(b.ScaledPoly, a.ScaledPoly, tol);
+        }
+
+        // every vertex and edge midpoint of ring is on other. Each point is searched from where the last one was found, so rings that
+        // coincide cost linear time, in either direction
+        private static bool RunsAlong(Polygon2d ring, Polygon2d other, double tol)
+        {
+            int n = ring.VertexCount, hint = 0;
+            for (int i = 0; i < n; ++i)
+                if (!IsOnRing(other, ring[i], tol, ref hint) || !IsOnRing(other, 0.5 * (ring[i] + ring[(i + 1) % n]), tol, ref hint))
+                    return false;
+            return true;
+        }
+
+        // is p on an edge of ring; the edges are searched outwards from hint, which gets the edge found
+        private static bool IsOnRing(Polygon2d ring, Vector2d p, double tol, ref int hint)
+        {
+            int n = ring.VertexCount;
+            for (int k = 0; k < n; ++k) {
+                int step = (k + 1) / 2;
+                int i = ((k & 1) != 0 ? hint + step : hint - step + n) % n;
+                Vector2d a = ring[i], b = ring[(i + 1) % n];
+                if (p.x < Math.Min(a.x, b.x) - tol || p.x > Math.Max(a.x, b.x) + tol || p.y < Math.Min(a.y, b.y) - tol || p.y > Math.Max(a.y, b.y) + tol)
+                    continue;
+                if (new Segment2d(a, b).DistanceSquared(p) <= tol * tol) {
+                    hint = i;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static bool IsRingInsideRing(Polygon2d outer, Polygon2d inner)
         {
             int n = inner.VertexCount;
@@ -994,8 +1072,13 @@ namespace g3
                 if (cls < 0)
                     return false;
             }
+            // all vertices are on the outer ring: the first edge that leaves it decides (a rounded midpoint of a shared edge falls beside it)
+            double tol = ToleranceOf(outer.GetBounds());
+            int hint = 0;
             for (int i = 0; i < n; ++i) {
                 Vector2d mid = 0.5 * (inner[i] + inner[(i + 1) % n]);
+                if (IsOnRing(outer, mid, tol, ref hint))
+                    continue;
                 int cls = PointInPolygonExact(outer, mid);
                 if (cls > 0)
                     return true;

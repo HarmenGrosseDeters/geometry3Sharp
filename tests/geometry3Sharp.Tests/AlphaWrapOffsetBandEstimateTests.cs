@@ -118,9 +118,9 @@ namespace geometry3Sharp.Tests
             return a;
         }
 
-        static MeshAlphaWrap Wrap(DMesh3 m, double relativeAlpha, double relativeOffset, int budget = 0)
+        static MeshAlphaWrap Wrap(DMesh3 m, double relativeAlpha, double relativeOffset, int budget = 0, bool near = true)
         {
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = relativeAlpha, RelativeOffset = relativeOffset, MaxEstimatedTriangles = budget };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = near, RelativeAlpha = relativeAlpha, RelativeOffset = relativeOffset, MaxEstimatedTriangles = budget };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -154,7 +154,7 @@ namespace geometry3Sharp.Tests
         public void ThickPlate_IsNotASheet()
         {
             DMesh3 m = Plate(0.2);
-            MeshAlphaWrap w = Wrap(m, 24, 1200);
+            MeshAlphaWrap w = Wrap(m, 24, 1200, near: false);
             AlphaWrapEstimate.EstimateTerms terms = AlphaWrapEstimate.Terms(Corners(m), w.UsedAlpha);
             Assert.Equal(0.0, terms.ThinArea);
             Assert.True(terms.ThickSharp > 7);

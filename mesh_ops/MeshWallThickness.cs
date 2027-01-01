@@ -64,6 +64,8 @@ namespace gs
         public int RayCount = 30;
         /// <summary> rays longer than this count as missing; 0 = bounding box diagonal </summary>
         public double MaxDistance = 0;
+        // (off only in the tests, which compare against the search of every box)
+        internal bool PruneCone = true;
         /// <summary> iteration limit of the shrinking ball (InscribedSphere) </summary>
         public int MaxBallIterations = 100;
         /// <summary> InscribedSphere: smallest angle (degrees) at the ball center between p and a contact that limits the ball </summary>
@@ -321,7 +323,7 @@ namespace gs
                 // current settings
                 localCopy.Method = Method; localCopy.ConeAngle = ConeAngle; localCopy.RayCount = RayCount;
                 localCopy.MaxDistance = MaxDistance * localScale; localCopy.MaxBallIterations = MaxBallIterations;
-                localCopy.SeparationAngle = SeparationAngle; localCopy.OrientInvertedParts = OrientInvertedParts;
+                localCopy.SeparationAngle = SeparationAngle; localCopy.PruneCone = PruneCone; localCopy.OrientInvertedParts = OrientInvertedParts;
                 localCopy.ComputeVertices = ComputeVertices; localCopy.ComputeTriangles = ComputeTriangles;
                 localCopy.CancelF = CancelF;
                 return localCopy;
@@ -555,6 +557,9 @@ namespace gs
             // (a MaxDistance above the size of the mesh limits nothing, so it does not loosen this either)
             double tol = 1e-12 * Math.Min(maxDist, Mesh.CachedBounds.DiagonalLength) + coordRounding;
             double cosSep = Math.Cos(MathUtil.Clamp(SeparationAngle, 0, 180) * MathUtil.Deg2Rad);
+            double sinSep = Math.Sqrt(Math.Max(0, 1 - cosSep * cosSep));
+            // the box test costs more than it saves where the cone is narrow (at the default of 30 degrees, small meshes ran up to 15 % longer with it)
+            bool skipCone = PruneCone && cosSep < 0.5;
             for (int iter = 0; iter < MaxBallIterations; ++iter) {
                 Vector3d c = p - r * n;
                 double rr = r;
@@ -563,7 +568,7 @@ namespace gs
                 Vector3d q = Vector3d.Zero;
                 bool found = false;
                 Spatial.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
-                    NextBoxF = (box, depth) => box_distance_sqr(box, c, boxPad) < bestSqr,
+                    NextBoxF = (box, depth) => box_distance_sqr(box, c, boxPad) < bestSqr && !(skipCone && box_inside_cone(box, c, n, cosSep, sinSep, boxPad)),
                     NextTriangleF = (ti) => {
                         Index3i tv = Mesh.GetTriangle(ti);
                         Triangle3d tri = new Triangle3d(Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c));
@@ -601,6 +606,25 @@ namespace gs
                 r = rnew;
             }
             return 2 * r;
+        }
+
+        // true if c sees all of the box within the angle of cosine cosSep to n. No triangle of such a box can be a contact: its nearest point lies in that
+        // cone, and none of its points reaches out of it (nearest_outside_cone). The sphere around the box is tested: its centre lies in the cone and is
+        // farther than the radius from the cone's surface, or sees the surface only behind the apex c
+        internal static bool box_inside_cone(AxisAlignedBox3f box, Vector3d c, Vector3d n, double cosSep, double sinSep, double pad)
+        {
+            double dx = 0.5 * ((double)box.Min.x + box.Max.x) - c.x, dy = 0.5 * ((double)box.Min.y + box.Max.y) - c.y, dz = 0.5 * ((double)box.Min.z + box.Max.z) - c.z;
+            double ex = (double)box.Max.x - box.Min.x, ey = (double)box.Max.y - box.Min.y, ez = (double)box.Max.z - box.Min.z;
+            double radius = 0.5 * Math.Sqrt(ex * ex + ey * ey + ez * ez) + 2 * pad;
+            double dSqr = dx * dx + dy * dy + dz * dz;
+            if (!(dSqr > radius * radius))
+                return false;
+            double d = Math.Sqrt(dSqr), along = n.x * dx + n.y * dy + n.z * dz;
+            if (!(along > (cosSep + 1e-6) * d))
+                return false;           // the centre is outside the cone, or close to its surface
+            double across = Math.Sqrt(Math.Max(0, dSqr - along * along));
+            // cos and d times sin of the angle between the centre and the cone's surface
+            return cosSep * along + sinSep * across <= 0 || sinSep * along - cosSep * across > radius + 1e-6 * d;
         }
 
         // the point of tri nearest to c among those that c sees at an angle of at least acos(cosSep) to n, if it is nearer than sqrt(limitSqr): its squared distance

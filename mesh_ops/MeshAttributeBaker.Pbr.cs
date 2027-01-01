@@ -236,6 +236,7 @@ namespace g3
 
         const int MinAutoResolution = 64;
         const int MaxAutoDistSamples = 8192;
+        const double SecondSearchScaleFactor = 0.2;
         // 2^0.25 exact binary-scale rounding threshold so resolution picks stay free of libm Log drift.
         const double AutoResQuarterStep = 1.189207115002721;
 
@@ -282,8 +283,10 @@ namespace g3
         public int EffectiveDilationPixels { get; private set; }
 
         /// <summary>
-        /// Actual PBR match distance limit (or geometric ray limit when no PBR channels are requested)
-        /// used by the last <see cref="Compute"/> in input world units.
+        /// Actual first-search PBR match distance limit (or geometric ray limit when no PBR channels are requested)
+        /// used by the last <see cref="Compute"/> in input world units. When <see cref="MaxRayDistance"/> is <c>0</c>
+        /// without a cage, rasterized PBR texels with no first-search hit run a second search up to <c>0.2 * matchScale</c>
+        /// and are recorded in <see cref="FilledMask"/> and <see cref="UncertainMask"/>.
         /// </summary>
         public double EffectiveMaxMatchDistance { get; private set; }
 
@@ -300,23 +303,37 @@ namespace g3
         /// <summary>
         /// Uncertain match mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for matched rasterized PBR texels whose
         /// closest-point hit fell beyond <see cref="EffectiveCertainMatchDistance"/> (within <see cref="EffectiveMaxMatchDistance"/>),
-        /// or hit a back-facing source triangle while a same-facing triangle exists within <see cref="EffectiveMaxMatchDistance"/>.
+        /// hit a back-facing source triangle while a same-facing triangle exists within <see cref="EffectiveMaxMatchDistance"/>,
+        /// could not be ordered among differing overlapping source layers (or picked a layer differing from the closest hit),
+        /// or were coloured by the automatic second search (<see cref="FilledMask"/>).
         /// Output colour is preserved, and these texels are excluded from <see cref="CoverageMask"/> and <see cref="CoveredTexelCount"/>.
         /// Inverted single-sided sources with no same-facing alternative stay certain; wrong-side hits where the right side lies beyond the match limit are not detected.
         /// </summary>
         public bool[] UncertainMask { get; private set; } = Array.Empty<bool>();
 
         /// <summary>
+        /// Experimental (#4634): filled-by-second-search mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for
+        /// rasterized PBR texels where no sample hit in the first search and the automatic second search (closest-point limit
+        /// <c>0.2 * matchScale</c>, only when <see cref="MaxRayDistance"/> is <c>0</c> without a cage) found a source triangle.
+        /// Every filled texel is also marked in <see cref="UncertainMask"/> and excluded from <see cref="CoverageMask"/>.
+        /// </summary>
+        public bool[] FilledMask { get; private set; } = Array.Empty<bool>();
+
+        /// <summary>
         /// Unmatched mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for texels inside a low-poly UV triangle
-        /// with no source match within <see cref="EffectiveMaxMatchDistance"/>. Never silently filled by gutter dilation when PBR channels are baked;
-        /// geometric-only bakes (without PBR channels) still dilate into all uncovered texels.
+        /// with no source match in the first search (within <see cref="EffectiveMaxMatchDistance"/>) or, when enabled,
+        /// the automatic second search (within <c>0.2 * matchScale</c>). Never silently filled by gutter dilation when PBR
+        /// channels are baked; geometric-only bakes (without PBR channels) still dilate into all uncovered texels.
         /// </summary>
         public bool[] UnmatchedMask { get; private set; } = Array.Empty<bool>();
 
-        /// <summary>Count of matched rasterized texels flagged in <see cref="UncertainMask"/> (excluded from <see cref="CoveredTexelCount"/>).</summary>
+        /// <summary>Count of matched rasterized texels flagged in <see cref="UncertainMask"/> (excluded from <see cref="CoveredTexelCount"/>; includes <see cref="FilledTexelCount"/>).</summary>
         public int UncertainTexelCount { get; private set; }
 
-        /// <summary>Count of rasterized low-poly texels with no source match within <see cref="EffectiveMaxMatchDistance"/>.</summary>
+        /// <summary>Experimental (#4634): count of rasterized PBR texels coloured by the automatic second search (flagged in <see cref="FilledMask"/> and <see cref="UncertainMask"/>).</summary>
+        public int FilledTexelCount { get; private set; }
+
+        /// <summary>Count of rasterized low-poly texels with no source match after the first search and, when enabled, the automatic second search.</summary>
         public int UnmatchedTexelCount { get; private set; }
 
         /// <summary>Count of high-poly triangles that were never sampled by any low-poly texel.</summary>
@@ -396,8 +413,10 @@ namespace g3
             EffectiveCertainMatchDistance = 0.0;
             RasterizedMask = Array.Empty<bool>();
             UncertainMask = Array.Empty<bool>();
+            FilledMask = Array.Empty<bool>();
             UnmatchedMask = Array.Empty<bool>();
             UncertainTexelCount = 0;
+            FilledTexelCount = 0;
             UnmatchedTexelCount = 0;
             UnhitSourceTriangleCount = 0;
             ConflictingMaterialTriangleCount = 0;
@@ -761,69 +780,11 @@ namespace g3
             return count;
         }
 
-        struct ClosestOrientationVisitor : DMeshAABBTree3.ITreeVisitor
-        {
-            public DMesh3 HighWork;
-            public Vector3d[] HighFaceNormals;
-            public Vector3d PLow;
-            public Vector3d NLow;
-            public double DTieSqr;
-            public int BestTid;
-            public double BestDistSqr;
-            public double BestDot;
-
-            public bool NextBox(ref AxisAlignedBox3d box, int depth)
-            {
-                return box.DistanceSquared(PLow) <= DTieSqr;
-            }
-
-            public void NextTriangle(int tid)
-            {
-                double dSqr = MeshQueries.TriDistanceSqr(HighWork, tid, PLow);
-                if (dSqr > DTieSqr)
-                    return;
-                double dot = HighFaceNormals[tid].Dot(NLow);
-                if (dot <= 0.0)
-                    return;
-                if (BestTid == DMesh3.InvalidID
-                    || dSqr < BestDistSqr
-                    || (dSqr == BestDistSqr && (dot > BestDot || (dot == BestDot && tid < BestTid)))) {
-                    BestTid = tid;
-                    BestDistSqr = dSqr;
-                    BestDot = dot;
-                }
-            }
-        }
-
-        struct SameFacingExistsVisitor : DMeshAABBTree3.ITreeVisitor
-        {
-            public DMesh3 HighWork;
-            public Vector3d[] HighFaceNormals;
-            public Vector3d PLow;
-            public Vector3d NLow;
-            public double MaxDistSqr;
-            public bool Found;
-
-            public bool NextBox(ref AxisAlignedBox3d box, int depth)
-            {
-                return !Found && box.DistanceSquared(PLow) <= MaxDistSqr;
-            }
-
-            public void NextTriangle(int tid)
-            {
-                if (Found)
-                    return;
-                if (MeshQueries.TriDistanceSqr(HighWork, tid, PLow) > MaxDistSqr)
-                    return;
-                if (HighFaceNormals[tid].Dot(NLow) > 0.0)
-                    Found = true;
-            }
-        }
-
         static int FindClosestSourceTriangle(
             DMesh3 highWork,
             DMeshAABBTree3 highTree,
             Vector3d[] highFaceNormals,
+            Lazy<double[]> highNormalBounds,
             Vector3d pLow,
             Vector3d nLow,
             double maxMatchDistLocal,
@@ -845,20 +806,11 @@ namespace g3
 
             double dTie = Math.Min(Math.Max(dMin * 1.05, dMin + 1e-4 * matchScale), maxMatchDistLocal);
             double dTieSqr = dTie < 1e150 ? dTie * dTie : double.MaxValue;
-            var visitor = new ClosestOrientationVisitor {
-                HighWork = highWork,
-                HighFaceNormals = highFaceNormals,
-                PLow = pLow,
-                NLow = nLow,
-                DTieSqr = dTieSqr,
-                BestTid = DMesh3.InvalidID,
-                BestDistSqr = double.MaxValue,
-                BestDot = double.NegativeInfinity
-            };
-            highTree.DoTraversal(ref visitor);
-            if (visitor.BestTid != DMesh3.InvalidID) {
-                hitDistLocal = Math.Sqrt(Math.Max(0.0, visitor.BestDistSqr));
-                return visitor.BestTid;
+            double[] normalBounds = highNormalBounds.Value;
+            int facingId = highTree.FindNearestFacingTriangle(pLow, nLow, highFaceNormals, normalBounds, dTieSqr, out double facingDistSqr);
+            if (facingId != DMesh3.InvalidID) {
+                hitDistLocal = Math.Sqrt(Math.Max(0.0, facingDistSqr));
+                return facingId;
             }
 
             // Never reject the closest match solely because source winding faces backwards,
@@ -866,16 +818,7 @@ namespace g3
             if (highFaceNormals[bestId].Dot(nLow) < 0.0) {
                 double altMaxDist = Math.Min(maxMatchDistLocal, 0.05 * matchScale);
                 double maxDistSqr = altMaxDist < 1e150 ? altMaxDist * altMaxDist : double.MaxValue;
-                var altVisitor = new SameFacingExistsVisitor {
-                    HighWork = highWork,
-                    HighFaceNormals = highFaceNormals,
-                    PLow = pLow,
-                    NLow = nLow,
-                    MaxDistSqr = maxDistSqr,
-                    Found = false
-                };
-                highTree.DoTraversal(ref altVisitor);
-                wrongSideWithSameFacingAlt = altVisitor.Found;
+                wrongSideWithSameFacingAlt = highTree.HasFacingTriangle(pLow, nLow, highFaceNormals, normalBounds, maxDistSqr);
             }
             hitDistLocal = dMin;
             return bestId;

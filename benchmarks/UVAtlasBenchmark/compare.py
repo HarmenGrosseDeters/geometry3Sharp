@@ -65,7 +65,7 @@ def process(args, item):
     prod = last_json(out) if rc == 0 else None
     if prod is None:
         prod = {"status": "timeout" if rc is None else "crash", "ms": None}
-    ours_ok = prod.get("status") in ("Success", "DistortionLimitExceeded") and os.path.exists(ours)
+    ours_ok = prod.get("status") in ("Success", "DistortionLimitExceeded", "ChartLimitExceeded") and os.path.exists(ours)
     row_ours = evaluate(args, mesh_path, ours if ours_ok else "-", "UVAtlasGenerator", prod, cat, file)
     if prod.get("cone_attempts") is not None:
         row_ours["cone_attempts"] = prod["cone_attempts"]   # for cone_trace.py

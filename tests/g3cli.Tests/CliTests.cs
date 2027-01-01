@@ -245,6 +245,27 @@ namespace g3cli.Tests
             Assert.Equal("success", S(r["atlas_status"]));
             Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("inconsistently wound interior edge"));
 
+            // leftover stored-float rounding defects: succeeds with a warning naming the defect count
+            var caps = new g3.GridBox3Generator {
+                Box = new g3.Box3d(g3.Vector3d.Zero, new g3.Vector3d(1, 1, 1)),
+                EdgeVertices = 5
+            }.Generate().MakeDMesh();
+            foreach (int tid in new[] { 3, 20, 41, 77 }) {
+                g3.DMesh3.PokeTriangleInfo pinfo;
+                Assert.Equal(g3.MeshResult.Ok, caps.PokeTriangle(tid, new g3.Vector3d(0.5, 0.5, 0), out pinfo));
+            }
+            var rot = g3.Quaterniond.AxisAngleD(new g3.Vector3d(1, 2, 3).Normalized, 37);
+            foreach (int v in caps.VertexIndices())
+                caps.SetVertex(v, rot * caps.GetVertex(v));
+            string capsPath = m.Path_("caps_rot.g3mesh");
+            g3.StandardMeshWriter.WriteMesh(capsPath, caps, g3.WriteOptions.Defaults);
+            (exit, r) = Run("uv", capsPath, m.Path_("caps_rot_atlas.g3mesh"), "--method", "charts");
+            AssertOk(exit, r);
+            Assert.Equal("success", S(r["atlas_status"]));
+            int frd = I(r["float_rounding_defects"]);
+            Assert.True(frd > 0, "expected leftover float rounding defects");
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("rounding defect") && S(w).Contains(frd.ToString()));
+
             (exit, r) = Run("uv", m.Cube, m.Path_("a.obj"), "--max_charts", "0");
             AssertError(exit, r, "invalid_arguments", 2);
             (exit, r) = Run("uv", m.Cube, m.Path_("a.obj"), "--padding", "0.5");

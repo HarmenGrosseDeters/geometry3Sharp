@@ -53,7 +53,7 @@ namespace g3.tests
         public void SoupResultBeyondTheUsualDistanceIsVisible()
         {
             DMesh3 input = Soup();
-            var wrap = new MeshAlphaWrap(input);
+            var wrap = new MeshAlphaWrap(input) { RelativeAlpha = 20, RelativeOffset = 600 };
             Assert.True(wrap.Compute(), wrap.Error);
             double usual = wrap.UsedOffset + wrap.UsedAlpha, sampled = SampledDistance(input, wrap.Result);
             Assert.True(sampled > 1.1 * usual, $"the case must go beyond the usual distance: {sampled / usual}");
@@ -80,13 +80,13 @@ namespace g3.tests
         public void BoundFollowsTheFrame()
         {
             DMesh3 input = Sphere();
-            var reference = new MeshAlphaWrap(input);
+            var reference = new MeshAlphaWrap(input) { RelativeAlpha = 40, RelativeOffset = 1200 };
             Assert.True(reference.Compute(), reference.Error);
             foreach (Similarity s in Similarity.All()) {
                 var moved = new DMesh3(input, true);
                 foreach (int v in moved.VertexIndices())
                     moved.SetVertex(v, s.Apply(moved.GetVertex(v)));
-                var wrap = new MeshAlphaWrap(moved);
+                var wrap = new MeshAlphaWrap(moved) { RelativeAlpha = 40, RelativeOffset = 1200 };
                 Assert.True(wrap.Compute(), s.Name + ": " + wrap.Error);
                 double expected = s.ApplyLength(reference.ResultDistanceBound);
                 bool powerOfTwo = s.Name.StartsWith("scale 2^") || s.Name == "identity";

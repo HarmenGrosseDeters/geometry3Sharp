@@ -31,7 +31,7 @@ namespace geometry3Sharp.Tests
 
         static MeshOffset Run(DMesh3 m, double d, bool parallel = true)
         {
-            var o = new MeshOffset(m, d) { UseParallel = parallel };
+            var o = new MeshOffset(m, d) { FallbackToFinerCell = false, UseParallel = parallel };
             o.Compute();
             Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
             return o;

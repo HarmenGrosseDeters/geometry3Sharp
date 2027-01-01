@@ -33,7 +33,8 @@ DMesh3 plateNoGuard = CreateBumpedOpenPlate(8);
 int plateInTris = plateNoGuard.TriangleCount;
 var rNoGuard = new Reducer(plateNoGuard) {
     PreserveBoundaryShape = false,
-    PreventFoldOver = false
+    PreventFoldOver = false,
+    KeepShape = false
 };
 rNoGuard.ReduceToTriangleCount(32);
 
@@ -43,12 +44,12 @@ rDefault.ReduceToTriangleCount(32);
 ```
 <!-- /snippet -->
 
-In the comparison below, the UTM row shows that running `Reducer` at `(500000, 5000000, 30)` on the current library matches the origin result (`500` triangles, symmetric Hausdorff `< 0.02`), while the boundary row approximates `1.0.324` behavior on the current library by setting `PreserveBoundaryShape = false` and `PreventFoldOver = false`:
+In the comparison below, the UTM row shows that running `Reducer` at `(500000, 5000000, 30)` on the current library matches the origin result (`500` triangles, symmetric Hausdorff `< 0.02`), while the boundary row approximates `1.0.324` behavior on the current library by setting `PreserveBoundaryShape = false`, `PreventFoldOver = false` and `KeepShape = false` (the count before the shape):
 
 | Check | Input | Classic Pattern (on current library) | Fork Default Route |
 |---|---|---|---|
 | Radius-`1` sphere at `(500000, 5000000, 30)` | `2,700` tris | `500` tris at origin | `500` tris at UTM; matches origin within Hausdorff `< 0.02` (`CheckValidity = true`, `NotCleanReason = ""`) |
-| Open `[0, 1]^2` bumped plate (`8 x 8` grid) | `128` tris | Approximated via `PreserveBoundaryShape = false, PreventFoldOver = false`: `32` tris, boundary drift about `0.25` (`> 0.25`) | `32` tris, max boundary drift `< 1e-12` (border preserved) |
+| Open `[0, 1]^2` bumped plate (`8 x 8` grid) | `128` tris | Approximated via `PreserveBoundaryShape = false, PreventFoldOver = false, KeepShape = false`: `32` tris, boundary drift about `0.25` (`> 0.25`) | `32` tris, max boundary drift `< 1e-12` (border preserved) |
 
 ---
 
@@ -84,7 +85,7 @@ new Reducer(twoSided) {
 
 ## 3. Exact Self-Intersection Guard (`PreventSelfIntersections`)
 
-On thin-walled or concave geometry, unconstrained QEM collapses can pull one wall through an adjacent sheet. Setting `PreventSelfIntersections = true` runs `TriangleTriangleFilter` in front of exact triangle-triangle intersection checks (including coplanar and touching boxes) and skips any collapse that would introduce a crossing. Without it, the `Reducer` checks its result and repeats the reduction with the option only where crossings appear (`CheckSelfIntersections`, on by default; switched off below to show the unchecked result).
+On thin-walled or concave geometry, unconstrained QEM collapses can pull one wall through an adjacent sheet. Setting `PreventSelfIntersections = true` runs `TriangleTriangleFilter` in front of exact triangle-triangle intersection checks (including coplanar and touching boxes) and skips any collapse that would introduce a crossing. Without it, the `Reducer` checks its result and repeats the reduction with the option only where crossings appear (`CheckSelfIntersections`, on by default; switched off below to show the unchecked result). `KeepShape = false` lets both reach the 36 triangles; by default the shape comes before the count.
 
 <!-- snippet: Tutorial02MeshSimplificationExample.cs#self-intersection-guard -->
 ```csharp
@@ -92,13 +93,13 @@ DMesh3 input = CreateThinGapUChannel();
 
 DMesh3 unsafeMesh = new DMesh3(input);
 new Reducer(unsafeMesh) {
-    PreventSelfIntersections = false, CheckSelfIntersections = false,
+    PreventSelfIntersections = false, CheckSelfIntersections = false, KeepShape = false,
     PreventFoldOver = false
 }.ReduceToTriangleCount(36);
 
 DMesh3 safeMesh = new DMesh3(input);
 new Reducer(safeMesh) {
-    PreventSelfIntersections = true
+    PreventSelfIntersections = true, KeepShape = false
 }.ReduceToTriangleCount(36);
 ```
 <!-- /snippet -->
