@@ -151,8 +151,10 @@ namespace gs
         public IReadOnlyList<double> LevelErrors { get; private set; } = new double[0];
 
         // Internal state retained for diagnostics and Stage 3 incremental digging.
+        internal const int MaxPendingBoxes = 16;
         internal bool UseWallLockedPrepass = true;
         internal int MaxRescuePassesOverride;
+        internal int PendingBoxCount => _pendingBoxes.Count;
         internal int TotalRescuePasses { get; private set; }
         internal int TotalRescuedSeams { get; private set; }
         internal int TotalRescuedNodes { get; private set; }
@@ -177,8 +179,17 @@ namespace gs
         bool _computedWallLocked;
         int _computedNX, _computedNY, _computedTileSize, _computedLevelCount;
         double _computedX0, _computedY0, _computedCellSize, _computedHeightError;
-        bool _hasPendingBox;
-        int _pendingMinI, _pendingMinJ, _pendingMaxI, _pendingMaxJ;
+        readonly List<GridBox> _pendingBoxes = new List<GridBox>();
+
+        struct GridBox
+        {
+            public int MinI, MinJ, MaxI, MaxJ;
+            public GridBox(int minI, int minJ, int maxI, int maxJ)
+            {
+                MinI = minI; MinJ = minJ; MaxI = maxI; MaxJ = maxJ;
+            }
+            public long NodeArea => (long)(MaxI - MinI + 1) * (MaxJ - MinJ + 1);
+        }
 
         /// <summary>
         /// Returns the built tile at <paramref name="tileX"/>, <paramref name="tileY"/>, <paramref name="level"/>,
@@ -655,8 +666,7 @@ namespace gs
             _computedTileSize = 0;
             _computedLevelCount = 0;
             _computedHeightError = 0.0;
-            _hasPendingBox = false;
-            _pendingMinI = _pendingMinJ = _pendingMaxI = _pendingMaxJ = 0;
+            _pendingBoxes.Clear();
             BaseSeamsV = null;
             BaseSeamsH = null;
             ActiveSeamsV = null;
