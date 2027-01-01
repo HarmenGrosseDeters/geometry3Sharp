@@ -734,6 +734,8 @@ namespace gs
                     return true;
                 if (TryPositionFieldVariant(basePf, pfMesh, 0.0, true, true))
                     return true;
+                if (TryPositionFieldVariant(basePf, pfMesh, 0.7, true, true))
+                    return true;
             }
             return false;
         }
