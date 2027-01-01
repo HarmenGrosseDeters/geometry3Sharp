@@ -87,3 +87,16 @@ fill cells. On random soups it does so less often than without the option.
 - The report of `FitToInput` samples the input. As many samples as the wrap has triangles were too few on flat parts (a dent several alpha wide was missed), so it takes at least as many as the wrap without the option would have.
 
 Numbers and misses: comments on #4708, and the table in the pull request.
+
+## Remembered answers
+
+The test is most of a wrap's time: offset 1/3000 and alpha 30 offsets make a facet that lies along the offset surface split into
+pieces of about 2 offsets before it is near. Two caches keep results bit for bit:
+
+- The answer for a facet that had to be split is kept under its three points in their order, until the next Compute(). The
+  carving asks again after a deferred round and in each quality round, and `ResultDistanceBound` asks about the result facets.
+  The answer is a function of the points, the distance (fixed in one Compute()) and the input, so nothing is ever invalid.
+- Within one test the midpoints are remembered. Which primitive is returned among equally near ones decides later splits, so a
+  remembered midpoint gives the caller's hint where the hint is as near, else the primitive the search took in place of its
+  hint (the first of the nearest in the search order, whatever the hint), else it searches again. This equals a fresh search up
+  to the rounding of the box distances; either way the answer of a test is a function of the facet.
