@@ -217,7 +217,7 @@ namespace g3cli.Tests
         }
 
         // a plate of 1 x 1 x height, 10 x 10 on every side
-        string Plate(string name, double height)
+        string Plate(string name, double height, bool open = false)
         {
             string path = m.Path_(name);
             var g = new DMesh3(); var ids = new Dictionary<(int, int, int), int>();
@@ -228,6 +228,7 @@ namespace g3cli.Tests
                 Q(V(i, 0, j), V(i + 1, 0, j), V(i + 1, 0, j + 1), V(i, 0, j + 1)); Q(V(i, 10, j), V(i, 10, j + 1), V(i + 1, 10, j + 1), V(i + 1, 10, j));
                 Q(V(i, j, 0), V(i, j + 1, 0), V(i + 1, j + 1, 0), V(i + 1, j, 0)); Q(V(i, j, 10), V(i + 1, j, 10), V(i + 1, j + 1, 10), V(i, j + 1, 10));
             }
+            if (open) g.RemoveTriangle(0);
             Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(path, g, WriteOptions.Defaults).code);
             return path;
         }
@@ -240,26 +241,59 @@ namespace g3cli.Tests
             Assert.True(clean["not_clean_reason"] == null && I(clean["folded_faces"]) == 0 && D(clean["finer_scale"]) == 1 && D(clean["result_distance_edges"]) < 1, clean.ToJsonString());
             // farther than one edge: written, with a warning
             string far = m.Path_("plate_far.obj");
-            (exit, clean) = Quad(Plate("plate_002.obj", 0.02), far, "--edge-length", "0.2");
+            (exit, clean) = Quad(Plate("plate_002_open.obj", 0.02, open: true), far, "--edge-length", "0.17");   // (open: no second try)
             Assert.Equal(0, exit);
             Assert.True(File.Exists(far) && D(clean["result_distance_edges"]) > 1 && I(clean["folded_faces"]) == 0, clean.ToJsonString());
             Assert.Contains("MaxResultDistance", S(clean["not_clean_reason"]));
             Assert.Contains(clean["warnings"].AsArray(), w => S(w).Contains("not clean"));
             // folded in every try: refused, nothing written
             string folded = m.Path_("plate_folded.obj");
-            (exit, clean) = Quad(Plate("plate_003.obj", 0.03), folded, "--edge-length", "0.14");
+            (exit, clean) = Quad(Plate("plate_003.obj", 0.03), folded, "--edge-length", "0.27");
             AssertError(exit, clean, "operation_failed");
             Assert.Equal("not_clean", S(clean["quad_status"]));
             Assert.Contains("folded", S(clean["message"]));
             Assert.False(File.Exists(folded));
         }
 
+        [Theory]
+        [InlineData("0.2")]
+        [InlineData("0.3")]
+        public void ThinPlate_IsClean_WithItsVolume(string edge)
+        {
+            // before the retries on the wall-keeping copy: 0.2 was written with 0.6 times the volume, 0.3 refused
+            var (exit, r) = Quad(Plate("plate_002.obj", 0.02), m.Path_("plate_clean.obj"), "--edge-length", edge);
+            Assert.Equal(0, exit);
+            Assert.True(r["not_clean_reason"] == null && D(r["result_distance_edges"]) < 1 && D(r["volume_ratio"]) > 0.9 && I(r["result_self_intersections"]) == 0, r.ToJsonString());
+            Assert.Empty(r["warnings"].AsArray());
+        }
+
+        [Fact]
+        public void LostVolumeAndCrossings_AreReported()
+        {
+            // clean and within one edge, but a third of the volume is gone
+            var (exit, r) = Quad(Plate("plate_003.obj", 0.03), m.Path_("plate_slim.obj"), "--edge-length", "0.2");
+            Assert.Equal(0, exit);
+            Assert.True(r["not_clean_reason"] == null && D(r["volume_ratio"]) < 0.75, r.ToJsonString());
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("times the volume of the input"));
+            // crosses itself, with about twice the volume
+            (exit, r) = Quad(Plate("plate_002.obj", 0.02), m.Path_("plate_crossed.obj"), "--edge-length", "0.35");
+            Assert.Equal(0, exit);
+            Assert.True(I(r["result_self_intersections"]) > 0 && D(r["volume_ratio"]) > 1.1, r.ToJsonString());
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("crosses itself"));
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("times the volume of the input"));
+            // open: no volume to compare
+            (exit, r) = Quad(Plate("plate_002_open.obj", 0.02, open: true), m.Path_("plate_open.obj"), "--edge-length", "0.17");
+            Assert.Equal(0, exit);
+            Assert.True(r["volume_ratio"] == null, r.ToJsonString());
+            Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("times the volume of the input"));
+        }
+
         [Fact]
         public void ThinPlateNoFaces_ReportsSuggestedEdgeLengthInFailureDetails()
         {
             string output = m.Path_("thin_nofaces.obj");
-            // Plate is 1 x 1 x 0.02 (2 * p05 ~= 0.04); edge length 0.3 refuses with no_faces and a thin-wall hint.
-            var (exit, r) = Quad(Plate("plate_002.obj", 0.02), output, "--edge-length", "0.3");
+            // Plate is 1 x 1 x 0.02 (2 * p05 ~= 0.04); edge length 0.48 refuses with no_faces and a thin-wall hint.
+            var (exit, r) = Quad(Plate("plate_002.obj", 0.02), output, "--edge-length", "0.48");
             AssertError(exit, r, "operation_failed");
             Assert.Equal("no_faces", S(r["quad_status"]));
             double suggested = r["suggested_edge_length"].GetValue<double>();
