@@ -85,6 +85,36 @@ namespace g3
                     InconsistentWindingEdges++;
                 }
             }
+            bool noRequired = RequiredVertices == null || RequiredVertices.Count == 0;
+            // Fast path A: if the input is compact, consistently wound, has vertices already ordered as
+            // SplitAlongEdges produces them, has no bowtie vertices, and every component is already a disc,
+            // skip both SplitAlongEdges calls and all cut-graph work.
+            if (InconsistentWindingEdges == 0 && noRequired && Mesh.IsCompact) {
+                int mnv = Mesh.VertexCount, mnt = Mesh.TriangleCount;
+                if (isExactTriangleScanVertexOrder(Mesh, mnv, mnt)) {
+                    bool[] isBowtie = new bool[mnv];
+                    if (mnv >= 1024)
+                        gParallel.ForRange(mnv, v => { isBowtie[v] = Mesh.IsBowtieVertex(v); });
+                    else
+                        for (int v = 0; v < mnv; ++v) isBowtie[v] = Mesh.IsBowtieVertex(v);
+                    bool anyBowtie = false;
+                    for (int v = 0; v < mnv; ++v)
+                        if (isBowtie[v]) { anyBowtie = true; break; }
+                    if (!anyBowtie) {
+                        int ncA, loopsA;
+                        if (checkAllDiscs(Mesh, mnv, mnt, out ncA, out loopsA)) {
+                            Components = ncA;
+                            Genus = 0;
+                            InputBoundaryLoops = loopsA;
+                            CutMesh = SplitAlongEdges(Mesh, null, out CutToInputVertex, out CutToInputTriangle);
+                            if (CutMesh == null)
+                                return fail(ParameterizationStatus.InvalidMesh, "could not split the bowtie vertices");
+                            return true;
+                        }
+                    }
+                }
+            }
+
             int[] wToV, wToT;
             DMesh3 work = SplitAlongEdges(Mesh, eid => inconsistent[eid], out wToV, out wToT);
             if (work == null)
@@ -99,12 +129,12 @@ namespace g3
 
             bool[] required = new bool[NV];
             var requiredOrder = new List<int>();
-            var inputToWork = new List<int>[Mesh.MaxVertexID];
-            for (int v = 0; v < NV; ++v) {
-                if (inputToWork[wToV[v]] == null) inputToWork[wToV[v]] = new List<int>();
-                inputToWork[wToV[v]].Add(v);
-            }
-            if (RequiredVertices != null) {
+            if (!noRequired) {
+                var inputToWork = new List<int>[Mesh.MaxVertexID];
+                for (int v = 0; v < NV; ++v) {
+                    if (inputToWork[wToV[v]] == null) inputToWork[wToV[v]] = new List<int>();
+                    inputToWork[wToV[v]].Add(v);
+                }
                 foreach (int r in RequiredVertices) {
                     if (r < 0 || r >= Mesh.MaxVertexID || inputToWork[r] == null)
                         return fail(ParameterizationStatus.InvalidConstraints, "required vertex " + r + " is not a vertex of a triangle");
@@ -137,20 +167,76 @@ namespace g3
             foreach (int v in work.VertexIndices())
                 if (work.IsBoundaryVertex(v)) { isBoundary[v] = true; compHasBoundary[comp[v]] = true; }
 
+            // genus and boundary loops of the input (computed early so disc components skip the cut graph)
+            int[] cV = new int[NC], cE = new int[NC], cF = new int[NC], cB = new int[NC];
+            foreach (int v in work.VertexIndices()) cV[comp[v]]++;
+            foreach (int t in work.TriangleIndices()) cF[tcomp[t]]++;
+            foreach (int eid in work.EdgeIndices()) cE[comp[work.GetEdgeV(eid).a]]++;
+            bool[] seenB = new bool[NV];
+            bool simpleLoops = true;
+            foreach (int v in work.VertexIndices()) {
+                if (!isBoundary[v] || seenB[v]) continue;
+                cB[comp[v]]++;
+                int u = v;
+                while (!seenB[u]) {
+                    seenB[u] = true;
+                    u = nextBoundaryVertex(work, u);
+                    if (u < 0) { simpleLoops = false; break; }
+                }
+                if (u != v) simpleLoops = false;
+            }
+            bool allDiscs = simpleLoops;
+            for (int c = 0; c < NC; ++c) {
+                int euler = cV[c] - cE[c] + cF[c];
+                Genus += (2 - euler - cB[c]) / 2;
+                InputBoundaryLoops += cB[c];
+                if (cB[c] != 1 || euler != 1) allDiscs = false;
+            }
+            // Fast path B: work is already bowtie-free, consistently wound, compact, and in triangle-scan order.
+            if (noRequired && allDiscs) {
+                CutMesh = work;
+                CutToInputVertex = wToV;
+                CutToInputTriangle = wToT;
+                return true;
+            }
+
             // edge costs
             double[] cost = new double[NE];
-            foreach (int eid in work.EdgeIndices()) {
-                Index2i ev = work.GetEdgeV(eid);
-                double len = work.GetVertex(ev.a).Distance(work.GetVertex(ev.b));
-                if (FeatureWeight > 0) {
-                    Index2i et = work.GetEdgeT(eid);
-                    if (et.b != DMesh3.InvalidID) {
-                        double dihedral = Vector3d.AngleR(work.GetTriNormal(et.a), work.GetTriNormal(et.b));
-                        if (MathUtil.IsFinite(dihedral))
-                            len /= 1 + FeatureWeight * dihedral / Math.PI;
+            if (NE >= 4096) {
+                double fw = FeatureWeight;
+                int nBlocks = Math.Min(32, Math.Max(2, NE / 2048));
+                gParallel.ForRange(nBlocks, bi => {
+                    int e0 = (int)((long)bi * NE / nBlocks);
+                    int e1 = (int)((long)(bi + 1) * NE / nBlocks);
+                    for (int eid = e0; eid < e1; ++eid) {
+                        if (!work.IsEdge(eid)) continue;
+                        Index2i ev = work.GetEdgeV(eid);
+                        double len = work.GetVertex(ev.a).Distance(work.GetVertex(ev.b));
+                        if (fw > 0) {
+                            Index2i et = work.GetEdgeT(eid);
+                            if (et.b != DMesh3.InvalidID) {
+                                double dihedral = Vector3d.AngleR(work.GetTriNormal(et.a), work.GetTriNormal(et.b));
+                                if (MathUtil.IsFinite(dihedral))
+                                    len /= 1 + fw * dihedral / Math.PI;
+                            }
+                        }
+                        cost[eid] = len;
                     }
+                });
+            } else {
+                foreach (int eid in work.EdgeIndices()) {
+                    Index2i ev = work.GetEdgeV(eid);
+                    double len = work.GetVertex(ev.a).Distance(work.GetVertex(ev.b));
+                    if (FeatureWeight > 0) {
+                        Index2i et = work.GetEdgeT(eid);
+                        if (et.b != DMesh3.InvalidID) {
+                            double dihedral = Vector3d.AngleR(work.GetTriNormal(et.a), work.GetTriNormal(et.b));
+                            if (MathUtil.IsFinite(dihedral))
+                                len /= 1 + FeatureWeight * dihedral / Math.PI;
+                        }
+                    }
+                    cost[eid] = len;
                 }
-                cost[eid] = len;
             }
 
             // root per component: a boundary vertex, else the first required vertex, else the vertex of largest angle defect
@@ -160,13 +246,21 @@ namespace g3
                 if (isBoundary[v] && root[comp[v]] < 0) root[comp[v]] = v;
             foreach (int v in requiredOrder)
                 if (root[comp[v]] < 0) root[comp[v]] = v;
-            double[] defect = new double[NV];
-            foreach (int v in work.VertexIndices())
-                defect[v] = 2 * Math.PI - angleSum(work, v);
-            foreach (int v in work.VertexIndices()) {
-                int c = comp[v];
-                if (root[c] < 0 || (!compHasBoundary[c] && !required[root[c]] && defect[v] > defect[root[c]]))
-                    root[c] = v;
+            bool needDefect = false;
+            for (int c = 0; c < NC; ++c)
+                if (!compHasBoundary[c] && root[c] < 0) { needDefect = true; break; }
+            if (needDefect) {
+                double[] defect = new double[NV];
+                foreach (int v in work.VertexIndices()) {
+                    int c = comp[v];
+                    if (!compHasBoundary[c] && root[c] < 0)
+                        defect[v] = 2 * Math.PI - angleSum(work, v);
+                }
+                foreach (int v in work.VertexIndices()) {
+                    int c = comp[v];
+                    if (root[c] < 0 || (!compHasBoundary[c] && !required[root[c]] && defect[v] > defect[root[c]]))
+                        root[c] = v;
+                }
             }
 
             // shortest path tree from the roots
@@ -275,42 +369,97 @@ namespace g3
                 cut[best] = true;
             }
 
-            // genus and boundary loops of the input
-            int[] cV = new int[NC], cE = new int[NC], cF = new int[NC], cB = new int[NC];
-            foreach (int v in work.VertexIndices()) cV[comp[v]]++;
-            foreach (int t in work.TriangleIndices()) cF[tcomp[t]]++;
-            foreach (int eid in work.EdgeIndices()) cE[comp[work.GetEdgeV(eid).a]]++;
-            bool[] seenB = new bool[NV];
-            foreach (int v in work.VertexIndices()) {
-                if (!isBoundary[v] || seenB[v]) continue;
-                cB[comp[v]]++;
-                int u = v;
-                while (!seenB[u]) { seenB[u] = true; u = nextBoundaryVertex(work, u); if (u < 0) break; }
-            }
-            for (int c = 0; c < NC; ++c) {
-                Genus += (2 - (cV[c] - cE[c] + cF[c]) - cB[c]) / 2;
-                InputBoundaryLoops += cB[c];
-            }
+            bool anyCut = false;
+            foreach (int eid in interior)
+                if (cut[eid]) { anyCut = true; break; }
 
-            // cut the mesh
-            int[] cToW, cToWT;
-            DMesh3 cutMesh = SplitAlongEdges(work, (eid) => cut[eid], out cToW, out cToWT);
-            if (cutMesh == null)
-                return fail(ParameterizationStatus.InvalidTopology, "cutting along the seams gave a non-manifold mesh");
-            CutToInputVertex = new int[cToW.Length];
-            for (int i = 0; i < cToW.Length; ++i) CutToInputVertex[i] = wToV[cToW[i]];
-            CutToInputTriangle = new int[cToWT.Length];
-            for (int i = 0; i < cToWT.Length; ++i) CutToInputTriangle[i] = wToT[cToWT[i]];
-            foreach (int eid in interior) {
-                if (!cut[eid]) continue;
-                Index2i ev = work.GetEdgeV(eid);
-                SeamEdges.Add(new Index2i(wToV[ev.a], wToV[ev.b]));
-                SeamLength += work.GetVertex(ev.a).Distance(work.GetVertex(ev.b));
+            DMesh3 cutMesh;
+            if (!anyCut) {
+                cutMesh = work;
+                CutToInputVertex = wToV;
+                CutToInputTriangle = wToT;
+            } else {
+                // cut the mesh
+                int[] cToW, cToWT;
+                cutMesh = SplitAlongEdges(work, (eid) => cut[eid], out cToW, out cToWT);
+                if (cutMesh == null)
+                    return fail(ParameterizationStatus.InvalidTopology, "cutting along the seams gave a non-manifold mesh");
+                CutToInputVertex = new int[cToW.Length];
+                for (int i = 0; i < cToW.Length; ++i) CutToInputVertex[i] = wToV[cToW[i]];
+                CutToInputTriangle = new int[cToWT.Length];
+                for (int i = 0; i < cToWT.Length; ++i) CutToInputTriangle[i] = wToT[cToWT[i]];
+                foreach (int eid in interior) {
+                    if (!cut[eid]) continue;
+                    Index2i ev = work.GetEdgeV(eid);
+                    SeamEdges.Add(new Index2i(wToV[ev.a], wToV[ev.b]));
+                    SeamLength += work.GetVertex(ev.a).Distance(work.GetVertex(ev.b));
+                }
             }
             string why;
             if (!IsDiscs(cutMesh, out why))
                 return fail(ParameterizationStatus.InvalidTopology, "the cut mesh is not a set of discs: " + why);
             CutMesh = cutMesh;
+            return true;
+        }
+
+        // true if compact vertices 0..nv-1 first appear in exact ascending order when scanning triangles 0..nt-1
+        // (matching SplitAlongEdges's output vertex numbering when no edge is cut and there are no bowties)
+        static bool isExactTriangleScanVertexOrder(DMesh3 mesh, int nv, int nt)
+        {
+            int next = 0;
+            for (int t = 0; t < nt; ++t) {
+                Index3i tri = mesh.GetTriangle(t);
+                for (int j = 0; j < 3; ++j) {
+                    int v = tri[j];
+                    if (v > next) return false;
+                    if (v == next) next++;
+                }
+            }
+            return next == nv;
+        }
+
+        static bool checkAllDiscs(DMesh3 mesh, int nv, int nt, out int components, out int boundaryLoops)
+        {
+            int[] tparent = new int[nt];
+            for (int t = 0; t < nt; ++t) tparent[t] = t;
+            foreach (int eid in mesh.EdgeIndices()) {
+                Index2i et = mesh.GetEdgeT(eid);
+                if (et.b != DMesh3.InvalidID) union(tparent, et.a, et.b);
+            }
+            var compOfRoot = new Dictionary<int, int>();
+            int[] comp = new int[nv];
+            int[] tcomp = new int[nt];
+            for (int t = 0; t < nt; ++t) {
+                int r = find(tparent, t), c;
+                if (!compOfRoot.TryGetValue(r, out c)) { c = compOfRoot.Count; compOfRoot[r] = c; }
+                tcomp[t] = c;
+                Index3i tri = mesh.GetTriangle(t);
+                comp[tri.a] = comp[tri.b] = comp[tri.c] = c;
+            }
+            int nc = compOfRoot.Count;
+            int[] cV = new int[nc], cE = new int[nc], cF = new int[nc], cB = new int[nc];
+            for (int v = 0; v < nv; ++v) cV[comp[v]]++;
+            for (int t = 0; t < nt; ++t) cF[tcomp[t]]++;
+            foreach (int eid in mesh.EdgeIndices()) cE[comp[mesh.GetEdgeV(eid).a]]++;
+            bool[] seenB = new bool[nv];
+            int totalLoops = 0;
+            for (int v = 0; v < nv; ++v) {
+                if (!mesh.IsBoundaryVertex(v) || seenB[v]) continue;
+                int c = comp[v];
+                cB[c]++; totalLoops++;
+                if (cB[c] > 1) { components = nc; boundaryLoops = totalLoops; return false; }
+                int u = v;
+                while (!seenB[u]) {
+                    seenB[u] = true;
+                    u = nextBoundaryVertex(mesh, u);
+                    if (u < 0) { components = nc; boundaryLoops = totalLoops; return false; }
+                }
+                if (u != v) { components = nc; boundaryLoops = totalLoops; return false; }
+            }
+            components = nc;
+            boundaryLoops = totalLoops;
+            for (int c = 0; c < nc; ++c)
+                if (cB[c] != 1 || cV[c] - cE[c] + cF[c] != 1) return false;
             return true;
         }
 

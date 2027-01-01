@@ -72,17 +72,51 @@ namespace g3
             // angle defects: K (interior), k (boundary)
             // degenerate triangles count too (angles 0, 0, pi): Gauss-Bonnet, Sum K + Sum k = 2 pi, only holds
             // with all triangles, and the Neumann problem and the closing of the boundary curve rely on it
+            int nt = pm.Tris.Count;
             double[] angleSum = new double[N];
-            double[] corner = new double[3];
-            for (int ti = 0; ti < pm.Tris.Count; ++ti) {
-                TriangleFrame f = pm.Frames[ti];
-                Index3i t = pm.Tris[ti];
-                if (f.Degenerate)
-                    degenerateAngles(pm.Pos[t.a], pm.Pos[t.b], pm.Pos[t.c], corner);
-                else
-                    for (int j = 0; j < 3; ++j) corner[j] = Math.Atan2(1, f.Cot[j]);
-                for (int j = 0; j < 3; ++j)
-                    angleSum[t[j]] += corner[j];
+            var cotOk = new bool[nt];
+            var cotVals = new Vector3d[nt];
+            if (nt >= 2048) {
+                double[] corners = new double[3 * nt];
+                int nBlocks = Math.Min(32, Math.Max(2, nt / 1024));
+                gParallel.ForRange(nBlocks, bi => {
+                    int t0 = (int)((long)bi * nt / nBlocks);
+                    int t1 = (int)((long)(bi + 1) * nt / nBlocks);
+                    double[] tmp = null;
+                    for (int ti = t0; ti < t1; ++ti) {
+                        TriangleFrame f = pm.Frames[ti];
+                        Index3i t = pm.Tris[ti];
+                        if (f.Degenerate) {
+                            if (tmp == null) tmp = new double[3];
+                            degenerateAngles(pm.Pos[t.a], pm.Pos[t.b], pm.Pos[t.c], tmp);
+                            corners[3 * ti] = tmp[0]; corners[3 * ti + 1] = tmp[1]; corners[3 * ti + 2] = tmp[2];
+                        } else {
+                            corners[3 * ti] = Math.Atan2(1, f.Cot.x);
+                            corners[3 * ti + 1] = Math.Atan2(1, f.Cot.y);
+                            corners[3 * ti + 2] = Math.Atan2(1, f.Cot.z);
+                        }
+                        cotOk[ti] = pm.TriangleCotangents(ti, true, out cotVals[ti]);
+                    }
+                });
+                for (int ti = 0; ti < nt; ++ti) {
+                    Index3i t = pm.Tris[ti];
+                    angleSum[t.a] += corners[3 * ti];
+                    angleSum[t.b] += corners[3 * ti + 1];
+                    angleSum[t.c] += corners[3 * ti + 2];
+                }
+            } else {
+                double[] corner = new double[3];
+                for (int ti = 0; ti < nt; ++ti) {
+                    TriangleFrame f = pm.Frames[ti];
+                    Index3i t = pm.Tris[ti];
+                    if (f.Degenerate)
+                        degenerateAngles(pm.Pos[t.a], pm.Pos[t.b], pm.Pos[t.c], corner);
+                    else
+                        for (int j = 0; j < 3; ++j) corner[j] = Math.Atan2(1, f.Cot[j]);
+                    for (int j = 0; j < 3; ++j)
+                        angleSum[t[j]] += corner[j];
+                    cotOk[ti] = pm.TriangleCotangents(ti, true, out cotVals[ti]);
+                }
             }
             double[] K = new double[N];   // interior curvature, boundary entries 0
             double[] kb = new double[m];  // boundary geodesic curvature
@@ -103,13 +137,32 @@ namespace g3
             bool[] nFixed = new bool[N];
             nFixed[loop[0]] = true;
             ConstrainedQuadratic neu = new ConstrainedQuadratic(N, nFixed, new double[N]);
-            pm.ForEachCotanEdge((i, j, w) => {
-                dir.Add(i, i, w); dir.Add(j, j, w); dir.Add(i, j, -w);
-                neu.Add(i, i, w); neu.Add(j, j, w); neu.Add(i, j, -w);
-            }, true);
-            if (!dir.Factorize())
+            dir.Reserve(9 * nt);
+            neu.Reserve(9 * nt);
+            for (int ti = 0; ti < nt; ++ti) {
+                if (!cotOk[ti]) continue;
+                Vector3d cot = cotVals[ti];
+                Index3i t = pm.Tris[ti];
+                for (int j = 0; j < 3; ++j) {
+                    int ia = t[(j + 1) % 3], jb = t[(j + 2) % 3];
+                    double w = 0.5 * cot[j];
+                    dir.Add(ia, ia, w); dir.Add(jb, jb, w); dir.Add(ia, jb, -w);
+                    neu.Add(ia, ia, w); neu.Add(jb, jb, w); neu.Add(ia, jb, -w);
+                }
+            }
+            bool dirOk = false, neuOk = false;
+            if (N >= 2048) {
+                gParallel.ForRange(2, which => {
+                    if (which == 0) dirOk = dir.Factorize();
+                    else neuOk = neu.Factorize();
+                });
+            } else {
+                dirOk = dir.Factorize();
+                if (dirOk) neuOk = neu.Factorize();
+            }
+            if (!dirOk)
                 return Result = ParameterizationResult.Failure(ParameterizationStatus.SolverFailed, "BFF Dirichlet system: " + dir.Error);
-            if (!neu.Factorize())
+            if (!neuOk)
                 return Result = ParameterizationResult.Failure(ParameterizationStatus.SolverFailed, "BFF Neumann system: " + neu.Error);
 
             double[] negK = new double[N];
@@ -139,7 +192,7 @@ namespace g3
                             TargetScaleFactors.TryGetValue(pm.ToVertex[loop[k]], out s);
                         ub[k] = s;
                     }
-                    dirichletToNeumann(pm, dir, dValue, negK, loop, kb, ub, kt, x);
+                    dirichletToNeumann(pm, dir, dValue, negK, loop, kb, ub, kt, x, cotOk, cotVals);
                     break;
 
                 case BoundaryModes.TargetAngles: {
@@ -324,13 +377,23 @@ namespace g3
 
         // given u on the boundary: flat interior (C u)_I = -K_I, then target angles k~ = k + (C u)_B
         static void dirichletToNeumann(ParamMesh pm, ConstrainedQuadratic dir, double[] dValue, double[] negK,
-            int[] loop, double[] kb, double[] ub, double[] kt, double[] x)
+            int[] loop, double[] kb, double[] ub, double[] kt, double[] x, bool[] cotOk, Vector3d[] cotVals)
         {
             int m = loop.Length;
             for (int k = 0; k < m; ++k) dValue[loop[k]] = ub[k];
             dir.Solve(negK, x);
             double[] Cu = new double[pm.N];
-            pm.ForEachCotanEdge((i, j, w) => { double d = w * (x[i] - x[j]); Cu[i] += d; Cu[j] -= d; }, true);
+            int nt = pm.Tris.Count;
+            for (int ti = 0; ti < nt; ++ti) {
+                if (!cotOk[ti]) continue;
+                Vector3d cot = cotVals[ti];
+                Index3i t = pm.Tris[ti];
+                for (int j = 0; j < 3; ++j) {
+                    int ia = t[(j + 1) % 3], jb = t[(j + 2) % 3];
+                    double d = 0.5 * cot[j] * (x[ia] - x[jb]);
+                    Cu[ia] += d; Cu[jb] -= d;
+                }
+            }
             for (int k = 0; k < m; ++k)
                 kt[k] = kb[k] + Cu[loop[k]];
         }
