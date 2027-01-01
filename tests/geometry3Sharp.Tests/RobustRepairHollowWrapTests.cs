@@ -88,7 +88,7 @@ namespace geometry3Sharp.Tests
             DMesh3 bowl = Bowl(8, -0.2);
             Assert.False(bowl.IsClosed());
             // SkipSolidifyForTests reaches AlphaWrap deliberately (Solidify succeeds on Bowl(8, -0.2) since #2135, even at resolution 4)
-            var r = new MeshRobustRepair(bowl) { SolidifyResolution = 80, SkipSolidifyForTests = true, SimplifyAlphaWrap = false, WrapRelativeAlpha = 50, WrapRelativeOffset = 500 };
+            var r = new MeshRobustRepair(bowl) { WrapInput = MeshRobustRepair.InputWraps.None, SolidifyResolution = 80, SkipSolidifyForTests = true, SimplifyAlphaWrap = false, WrapRelativeAlpha = 50, WrapRelativeOffset = 500 };
             bool ok = r.Apply();
             double volume = RepairSoups.Volume(r.Mesh), area = RepairSoups.Area(r.Mesh);
             output.WriteLine($"ok {ok} path {r.ResultPath} reason '{r.ResultReason}' volume {volume} area {area}");

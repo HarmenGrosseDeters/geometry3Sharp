@@ -277,6 +277,8 @@ namespace g3
 
         /// <summary>
         /// Repairs a mesh copy into a clean closed solid using <see cref="MeshRobustRepair"/> without mutating the input.
+        /// A file that cannot be repaired comes back as a rough closed shell around its surfaces: a success with <see cref="GeometryResult{T}.IsRoughShell"/> true and a warning. Check it where you need the solid of the file, eg for its
+        /// volume or for booleans; <see cref="MeshRobustRepair"/> with <see cref="MeshRobustRepair.WrapInput"/> = None refuses such a file instead.
         /// Surfaces any non-zero <see cref="MeshRobustRepair.ResultLosses"/> flags and fallback paths as warnings.
         /// </summary>
         public static GeometryResult<DMesh3> Repair(
@@ -347,9 +349,10 @@ namespace g3
             if (postReason.Length > 0)
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.NotClean, "Repair returned an unclean mesh: " + postReason, warnings);
 
-            return warnings.Count > 0
+            GeometryResult<DMesh3> repaired = warnings.Count > 0
                 ? GeometryResult<DMesh3>.OkWithWarnings(repair.Mesh, warnings)
                 : GeometryResult<DMesh3>.Ok(repair.Mesh);
+            return repair.InputWrapReason != "" ? repaired.AsRoughShell() : repaired;
         }
 
         /// <summary>
@@ -1403,6 +1406,8 @@ namespace g3
         internal static List<string> CollectRepairWarnings(MeshRobustRepair repair)
         {
             var warnings = new List<string>();
+            if (repair.InputWrapWarning != "")
+                warnings.Add("Repair: " + repair.InputWrapWarning + ".");
             if (repair.ResultLosses != MeshRobustRepair.Losses.None)
             {
                 string detail = "Repair reported losses (" + repair.ResultLosses + ")";

@@ -343,7 +343,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = TwoBoxesWithATube();
             Assert.True(m.IsClosed());
             m = Soup(Joined(m, Box(new Vector3d(4.5, 0.5, 0.5), 0.5, 1)), t => false, false);
-            var r = new MeshRobustRepair(m);
+            var r = new MeshRobustRepair(m) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(r.Apply());
             Assert.Contains(MeshRobustRepair.InsideOutPartLost, r.ResultReason);
             Assert.True(r.Mesh.TriangleCount > 0);

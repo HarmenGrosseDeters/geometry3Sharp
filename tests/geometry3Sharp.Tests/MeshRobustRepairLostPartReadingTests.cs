@@ -81,16 +81,21 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void AHollowThatFacesOutwardIsFilled_StaysRefused(bool mixed)
+        public void AHollowThatFacesOutwardIsFilled_StaysRefusedWithoutTheShell(bool mixed)
         {
             // the nonzero rule fills a hollow whose wall faces outward (#2609): the reading that says no part is lost has turned that wall by the nesting alone
             DMesh3 input = Hollow(2.5, true);
             MeshEditor.Append(input, Box(0, -2.5, 1, true));
             if (mixed)
                 MeshEditor.Append(input, Mixed(-2.5, 0, 0.8));
-            var r = new MeshRobustRepair(input) { NoClusterRepair = true };
+            DMesh3 file = new DMesh3(input);
+            var r = new MeshRobustRepair(input) { WrapInput = MeshRobustRepair.InputWraps.None, NoClusterRepair = true };
             Assert.False(r.Apply());
             Assert.Contains("is lost", r.ResultReason);
+            // (by default the rough shell takes the place of the refusal, and says that hollow space may be filled)
+            var shell = new MeshRobustRepair(file) { NoClusterRepair = true, SurfaceWrapAlpha = 0.02, SurfaceWrapOffset = 0.006 };
+            Assert.True(shell.Apply(), shell.ResultReason);
+            Assert.True((shell.ResultLosses & MeshRobustRepair.Losses.HollowSpaceFilled) != 0, shell.InputWrapWarning);
         }
 
         [Fact]
@@ -131,7 +136,7 @@ namespace geometry3Sharp.Tests
             // the result without the part across the side
             DMesh3 input = Hollow(2.5, reversed);
             MeshEditor.Append(input, Box(20, 0, 1, true));
-            var r = new MeshRobustRepair(input) {
+            var r = new MeshRobustRepair(input) { WrapInput = MeshRobustRepair.InputWraps.None,
                 NoLostPartCheck = true, NoClusterRepair = true,
                 AfterApplyCoreTestHook = (m) => {
                     double x = 0.7 * m.GetBounds().Max.x;       // (the working frame is scaled)
@@ -149,7 +154,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = Hollow(2.5, true);
             MeshEditor.Append(input, Box(0, 2.5, 0.5, true));
-            var r = new MeshRobustRepair(input) {
+            var r = new MeshRobustRepair(input) { WrapInput = MeshRobustRepair.InputWraps.None,
                 NoLostPartCheck = true, NoClusterRepair = true,
                 AfterApplyCoreTestHook = (m) => {
                     var parts = new MeshConnectedComponents(m);

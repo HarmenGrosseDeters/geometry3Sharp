@@ -568,7 +568,7 @@ namespace geometry3Sharp.Tests
             bool prevDisable = MeshRobustRepair.DisableApplyCacheOnThisThread;
             MeshRobustRepair.DisableApplyCacheOnThisThread = false;
             try {
-                var r = new MeshRobustRepair(new DMesh3(input)) {
+                var r = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None,
                     AfterApplyCoreTestHook = (m) => {
                         // Translate the repaired mesh completely off the input so lost_part MUST re-run and reject it.
                         foreach (int vid in m.VertexIndices())
