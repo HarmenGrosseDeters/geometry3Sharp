@@ -34,6 +34,10 @@ on:
       shards:
         description: 'Jobs (1 to 11)'
         default: '1'
+      repair_only:
+        description: 'Only read and repair (which files come back as a rough shell); no summary'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -99,6 +103,7 @@ jobs:
       COUNT: ${{ inputs.count }}
       SHARDS: ${{ inputs.shards }}
       SHARD: ${{ matrix.shard }}
+      REPAIR_ONLY: ${{ inputs.repair_only }}
     steps:
       - uses: actions/checkout@v4
         with: { ref: '${{ github.sha }}', path: probe, persist-credentials: false }
@@ -131,7 +136,7 @@ jobs:
 
   summary:
     needs: measure
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !inputs.repair_only }}
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 5
     env:

@@ -61,7 +61,7 @@ def model(shard, uid, turn):
     p, why = call(["dotnet", os.path.join(old, "ConvexShapeAB.dll"), "repair", src, binary, inp], LIMIT)
     if why: return dict(row, skipped="repair " + why)
     row.update(json.loads(p.stdout.splitlines()[-1]))
-    if "skipped" in row: return row
+    if "skipped" in row or os.environ.get("REPAIR_ONLY") == "true" and uid != CANARY[1]: return row
     arms = [("old", old, None), ("new", new, None)]
     if row["tris"] > 50000: arms.append(("nogrid", new, {"G3_SET": "GridProxyTriangleThreshold=0"}))
     for name, build, env in (arms if turn % 2 == 0 else arms[::-1]):

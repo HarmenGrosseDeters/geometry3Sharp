@@ -27,10 +27,12 @@ static class Ab
         if (mesh == null || mesh.TriangleCount == 0) { Row(new() { ["skipped"] = "unreadable" }); return 0; }
         string dirty = MeshRobustRepair.NotCleanReason(mesh);
         int tris = mesh.TriangleCount;
+        string shell = "";   // not empty: the repair was refused and this is a rough shell around the surfaces (#3248)
         if (dirty != "") {
             var repair = new MeshRobustRepair(mesh);
             if (!repair.Apply() || MeshRobustRepair.NotCleanReason(repair.Mesh) != "") { Row(new() { ["skipped"] = "not clean and not repaired", ["reason"] = repair.ResultReason.ToString(), ["tris"] = tris }); return 0; }
             mesh = repair.Mesh;
+            shell = repair.InputWrapReason.ToString();
         }
         double s = sw.Elapsed.TotalSeconds;
         mesh = new DMesh3(mesh, true);
@@ -40,7 +42,7 @@ static class Ab
             foreach (int t in mesh.TriangleIndices()) { var f = mesh.GetTriangle(t); w.Write(f.a); w.Write(f.b); w.Write(f.c); }
         }
         Write(obj, new[] { mesh });
-        Row(new() { ["read"] = tris, ["tris"] = mesh.TriangleCount, ["repaired"] = dirty != "", ["repair_s"] = s });
+        Row(new() { ["read"] = tris, ["tris"] = mesh.TriangleCount, ["repaired"] = dirty != "", ["repair_s"] = s, ["shell"] = shell });
         return 0;
     }
 
