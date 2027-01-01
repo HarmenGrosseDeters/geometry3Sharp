@@ -6,8 +6,9 @@ A='join+cut2+build+repair+peel:FREE=1:GRIDN=500'; OLD='old@'+A; FAST=A+':FASTPAC
 R2=':VH=75:VR=1:BXH=.05'; S2=':BEST2=.03:STARTS=20'; PQ=':PQ=.99'; H=FAST.replace('peel:','peel+hidden:')
 N=H+R2+S2+PQ; N_R2=FAST+S2+PQ; N_S2=H+R2+PQ; N_PQ=H+R2+S2   # the whole, and without each part
 Q=H+R2+PQ+':EM=1.5:ATT=.25:BEST2=.03:STARTS=k20'; Q1=H+R2+PQ+':EM=1.5:ATT=.25:C1=20'   # round 2: quicker second start; only that start
+QN=Q.replace(':ATT=.25','')   # diagnosis on the models of the second check: without attaching
 USED=set(open(os.path.dirname(os.path.abspath(__file__))+'/used.txt').read().split())
-NAME={OLD:'old',FAST:'fast',N:'new',N_R2:'new-round2',N_S2:'new-start2',N_PQ:'new-sliver','xatlass':'xatlas','master':'master',Q:'quick',Q1:'single'}; WARM={OLD,FAST,Q,Q1}
+NAME={OLD:'old',FAST:'fast',N:'new',N_R2:'new-round2',N_S2:'new-start2',N_PQ:'new-sliver','xatlass':'xatlas','master':'master',Q:'quick',Q1:'single',QN:'noattach'}; WARM={OLD,FAST,Q,Q1,QN}
 def organic(m):
     v,F,A0,n,E,reg,ra,(big,rig)=ev.geom(f'/tmp/m/in/{m}.obj'); s=t=0
     for (a,b),q in E: l=np.linalg.norm(v[a]-v[b]); t+=l; d=n[q[0]]@n[q[1]]; s+=l*(np.cos(np.radians(30))<d<np.cos(np.radians(.1)))
@@ -27,7 +28,7 @@ open('/tmp/m/in/plate.obj','w').write(''.join('v %g %g %g\n'%p for p in V)+''.jo
 c={(m,t):runv(m,t) for m in('cube','plate') for t in('master','xatlass','build',OLD,FAST,Q)}; [ev.show(r) for r in c.values()]
 assert c['cube','master']['charts']==3 and c['cube','build']['charts']==6 and all(c['cube',t]['split']+c['cube',t]['slit']==0 for t in('master','xatlass','build',OLD,FAST,Q)) and c['cube',Q]['charts']==6
 assert c['plate','master']['slit']==2 and c['plate','xatlass']['slit']==0 and c['plate','build']['slit']==0 and c['plate',Q]['slit']==0 and all(c[m,OLD]['charts']==c[m,FAST]['charts'] for m in('cube','plate')); print('CANARY PASS',flush=True)
-org=k[0]=='o'; k=k[1:] if org else k; rows=get.T if k=='thingi' else get.W; done=0; L=k[0]; ARMS=[OLD,FAST,Q,Q1,'xatlass']; import time; t0=time.time()
+org=k[0]=='o'; k=k[1:] if org else k; rows=get.T if k=='thingi' else get.W; done=0; L=k[0]; ARMS=[OLD,Q,QN]; import time; t0=time.time()
 with open(out,'w') as f:
     for i in range(lo,min(hi,len(rows))):
         if done>=n or time.time()-t0>1260: break
@@ -39,5 +40,5 @@ with open(out,'w') as f:
         done+=1; z=done%len(ARMS); outs={}
         for t in ARMS[z:]+ARMS[:z]:
             R=runv(name,t); outs[t]=R.pop('out',None); ev.show(R); R.pop('ct',None); R['org']=org; f.write(json.dumps(R)+'\n'); f.flush(); print('ROW '+json.dumps(R),flush=True)
-        a,b=outs[OLD],outs[FAST]; print('SAME '+json.dumps([name,bool(a and b and os.path.exists(a) and os.path.exists(b) and filecmp.cmp(a,b,False))]),flush=True)
+        a,b=outs[Q],outs[QN]; print('SAME '+json.dumps([name,bool(a and b and os.path.exists(a) and os.path.exists(b) and filecmp.cmp(a,b,False))]),flush=True)
         for d in('/tmp/m/raw/','/tmp/m/in/',ev.O): [os.remove(d+x) for x in os.listdir(d) if x.startswith(name)]

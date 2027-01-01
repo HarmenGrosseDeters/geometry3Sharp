@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 4
       matrix:
         shard: ['thingi 7620 7700 14', 'thingi 7920 8000 14', 'web 1576 1655 14', 'web 1655 1700 14', 'web 1790 1850 14', 'othingi 5000 5400 12', 'othingi 5400 5800 12', 'othingi 5800 6200 12']
     steps:
