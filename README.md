@@ -118,7 +118,7 @@ the conventions: [getting started](docs/guides/getting-started.md). Longer walk-
 
 Three groups. **Supported:** a wrong result is fixed first, and the API stays compatible. **Usable:** works, with the named limit. **Experimental:** may change or go in any version (classes of upstream `1.0.324` keep their API). "Supported" is a promise about defects, not a claim that nothing fails.
 
-"Clean" means closed, manifold, no self-intersection, no degenerate triangle. Rates are measured on [Thingi10K](https://ten-thousand-models.appspot.com/) print files, Objaverse web models or scanned objects, in November and December 2026, on different commits. The web models of the boolean and repair rows are drawn at random from all of Objaverse's metadata, with permissive licences only.
+"Clean" means closed, manifold, no self-intersection, no degenerate triangle. Rates are measured on [Thingi10K](https://ten-thousand-models.appspot.com/) print files, Objaverse web models or scanned objects, from November 2026 to January 2027, on different commits. The web models of the boolean and repair rows are drawn at random from all of Objaverse's metadata, with permissive licences only.
 
 A separate program, not the library, decides whether a shape is "right". For booleans: the result is clean and at most 1 % of the solid is wrong at random sample points. For repair: the result is clean and what can be seen from outside is kept to 1 % of the model's diagonal. "Cannot be judged": the files are too open to say what the solid is.
 
@@ -130,7 +130,7 @@ A separate program, not the library, decides whether a shape is "right". For boo
 | `ExactMeshBoolean` | 3,300 of 3,300 operations on clean Thingi10K pairs clean or consistently empty | Input must be closed and outward: an inside-out input is refused where the result would lack that solid. Exact contact and nearly coplanar sheets can end not clean (reported as such) |
 | `SolidBooleanPipeline` with its defaults | Web models, 2,100 operations on 700 new pairs: 576 right, none known to be wrong, 1,497 refused, 24 with an answer that cannot be judged, 3 without an answer in 120 s | Refuses 7 of 10 operations on web models. Print files (238 of 240 pairs) and scans (60 of 60) were measured before the pipeline repaired inputs itself, with `MeshRobustRepair` where it refused |
 | `MeshRobustRepair` | Right shape on 197 of 200 new print files and 146 of 300 new web files. Web files closed or with holes up to 0.1 % of the surface: 104 of 118; with a hole above 1 %: 14 of 90; with neighbouring triangles that face opposite ways: 17 of 72 | 17 of the 300 web results are wrong without a mark. Can lose thin walls. Some files take more than 20 s |
-| `MeshAlphaWrap` | 200 of 200 wraps (100 print files of at most 50,000 triangles, two settings each) clean, around the input and at most offset + alpha from it | Can leak through gaps narrower than the ball and goes inside through wide openings, so an open file can lose solid (3 of the 100). On a made triangle soup the distance reached 1.45 times offset + alpha. Size and time depend on tiny changes of the input |
+| `MeshAlphaWrap` | 200 of 200 wraps (100 print files up to 50,000 triangles, two settings) clean, around the input, within offset + alpha. Defaults: median 0.5 s, longest 4.1 s | Gaps narrower than the ball can leak. Open files can lose solid (3 of 100). Results can be hollow where 1/20 of the diagonal gave a solid (8 of 100 by a tenth or more). A made triangle soup reached 1.7 times offset + alpha (alpha 1/40). Size and time depend on tiny changes of the input |
 | 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | `QualityMesh2` on print-file cross-sections given as plain points and segments stops at its point limit on 17 of 100 and reports it (status `PointLimit`); many triangles can then stay below the asked angle. With closed outlines passed as `Mesh2Ring`: 0 of 86 |
 | Winding numbers | No sign mismatch between fast and exact on 300 clean models | On self-intersecting models at most 0.02 % of points differ away from the surface; within 1e-5 of the diagonal 0.49 % (clearly wrong in 8 of 300 models) |
 
@@ -140,7 +140,7 @@ Sources:
 - reading [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7934546162) and [#3326](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/3326)
 - exact boolean [BooleanComparison](benchmarks/BooleanComparison/README.md) (November)
 - repair [#4098](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4098#issuecomment-8122300761) (27 December)
-- alpha wrap [#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494#issuecomment-8147206059) (28 December)
+- alpha wrap [#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494#issuecomment-8275056333) (1 January), its triangle soup [#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494#issuecomment-8275244136)
 - 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743), `QualityMesh2` point limit [#4516](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/4516)
 - winding numbers [WindingAgreementThingi](benchmarks/WindingAgreementThingi/README.md#results)
 
@@ -165,7 +165,7 @@ Hole filling, `MeshOffset` (slow at small distances), `Remesher` (use `GuardedRe
 
 ### Experimental
 
-`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), `MeshSlicer`, `MeshSheetExtension` (refuses most trimmed real sheets, and an accepted extension can miss a curved surface), `OverhangAnalysis`, `Nesting2d`, `CatmullClarkSubdivision`, `LoopSubdivision`, glTF PBR materials (`PbrMaterial`), `MeshTangents`, `MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter, and every other new class without a rate on real data.
+`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, sweep of a tool that turns (slow on tools with many triangles), `MeshSkinWeights` (can put vertices on a wrong limb), `MeshSlicer`, `MeshSheetExtension` (refuses most trimmed real sheets, and an accepted extension can miss a curved surface), `OverhangAnalysis`, `Nesting2d`, `CatmullClarkSubdivision`, `LoopSubdivision`, glTF PBR materials (`PbrMaterial`), `MeshTangents`, `MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter, and every other new class without a rate on real data.
 
 The classes whose results are not reliable yet (and did not exist in upstream 1.0.324) carry `[Experimental("G3EXPxxx")]`; a compiler that knows the attribute (.NET 8 SDK or newer) reports an error, whatever the project targets, until you acknowledge the ID. Diagnostic IDs are grouped by area:
 
@@ -174,8 +174,9 @@ The classes whose results are not reliable yet (and did not exist in upstream 1.
 - `G3EXP003` — skin weights (`MeshSkinWeights`)
 - `G3EXP004` — quad remeshing (`QuadRemesher`, `QuadRemeshStatus`, `QuadResultCheckMode`, `SizeAdaptationMode`, `PureQuadStatus`, `PositionField`, `PositionFieldStatus`, `IntegrableFrames`, `IntegrableFramesStatus`)
 - `G3EXP005` — mitered offset (`MeshMiteredOffset`, including its nested `OffsetModes` and `OffsetStatus`)
-- `G3EXP006` — tiled multi-LOD terrain (`TerrainTilePyramid`, `TerrainTile`, `TerrainTilePyramidStatus`)
+- `G3EXP006` — tiled multi-LOD terrain (`TerrainTilePyramid`, `TerrainTile`, `TerrainTilePyramidStatus`, `TerrainTileUpdateResult`)
 - `G3EXP007` — PBR texture baking (`TextureWrapMode`, `BakeTexture`, `BakeMaterial`)
+- `G3EXP008` — balanced building pads (`TerrainBuildingPad`, `TerrainBuildingPadStatus`)
 
 To opt into an experimental area at a call site, wrap it in `#pragma warning disable G3EXPxxx` / `#pragma warning restore G3EXPxxx`, or add the ID to `<NoWarn>` in your project file (for example `<NoWarn>$(NoWarn);G3EXP004</NoWarn>`). Other classes labelled experimental in `docs/OPERATIONS.md` are marked in documentation only (no compile error), and upstream 1.0.324 classes are never marked `[Experimental]`.
 

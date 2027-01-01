@@ -28,7 +28,7 @@ namespace geometry3Sharp.Tests
         public void ParallelTrials_MastersPinsUnchanged(int seed, double relAlpha, double relOffset, string hash)
         {
             foreach (int threads in new[] { 2, 4, 8 }) {
-                var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(seed)) { RelativeAlpha = relAlpha, RelativeOffset = relOffset,
+                var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(seed)) { SkipNearFacets = false, RelativeAlpha = relAlpha, RelativeOffset = relOffset,
                     RoundWindow = 0, MaxThreads = threads, MinParallelTrialCells = 0 };
                 Assert.True(w.Compute(), w.Error);
                 Assert.True(w.Counts["pinch_rounds"] >= 1);
@@ -42,14 +42,14 @@ namespace geometry3Sharp.Tests
         public void ParallelTrials_SameAsSerial_EveryThreadCount()
         {
             DMesh3 input = AlphaWrapTests.RandomSoup(42);
-            var serial = new MeshAlphaWrap(input) { RelativeAlpha = 120, RelativeOffset = 1200, MaxThreads = 4, ParallelTrials = false };
+            var serial = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 120, RelativeOffset = 1200, MaxThreads = 4, ParallelTrials = false };
             Assert.True(serial.Compute(), serial.Error);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(serial.Result));
             Assert.True(serial.Counts["pinch_rounds"] >= 1 && serial.Counts["manifold_flips"] > 0);
             Assert.True(serial.Counts["cells"] >= 4 * 4096, $"{serial.Counts["cells"]} cells: below the parallel threshold");
             string reference = Fingerprint(serial);
             foreach (int threads in new[] { 1, 2, 4, 8, 4 }) {
-                var w = new MeshAlphaWrap(input) { RelativeAlpha = 120, RelativeOffset = 1200, MaxThreads = threads };
+                var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 120, RelativeOffset = 1200, MaxThreads = threads };
                 Assert.True(w.Compute(), w.Error);
                 Assert.Equal(reference, Fingerprint(w));
             }
@@ -63,10 +63,10 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 input = AlphaWrapTests.RandomSoup(42);
-            var w0 = new MeshAlphaWrap(input) { RelativeAlpha = 60, RelativeOffset = 600, MaxThreads = 1 };
+            var w0 = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600, MaxThreads = 1 };
             Assert.True(w0.Compute(), w0.Error);
             Assert.True(w0.Counts["pinch_rounds"] >= 1 && w0.Counts["manifold_flips"] > 0);
-            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { RelativeAlpha = 60, RelativeOffset = 600, MaxThreads = 4,
+            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600, MaxThreads = 4,
                 MinParallelTrialCells = 0 };
             if (s.IsRotated) {
                 w.Alpha = s.ApplyLength(w0.UsedAlpha);
@@ -131,7 +131,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ParallelTrials_Pockets_SameAsSerial()
         {
-            var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(42)) { RelativeAlpha = 60, RelativeOffset = 600 };
+            var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(42)) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600 };
             Assert.True(w.Compute(), w.Error);
             foreach (double share in new[] { 0.3, 0.5, 0.7 }) {
                 Func<int, bool> outside = c => (uint)(c * 2654435761u) % 1000 < share * 1000;

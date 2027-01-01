@@ -46,6 +46,7 @@ namespace geometry3Sharp.Tests
             { typeof(TerrainTilePyramid), "G3EXP006" },
             { typeof(TerrainTile), "G3EXP006" },
             { typeof(TerrainTilePyramidStatus), "G3EXP006" },
+            { typeof(TerrainTileUpdateResult), "G3EXP006" },
 
             // G3EXP007: PBR texture baking input types (#4634)
 #pragma warning disable G3EXP007
@@ -53,6 +54,12 @@ namespace geometry3Sharp.Tests
             { typeof(BakeTexture), "G3EXP007" },
             { typeof(BakeMaterial), "G3EXP007" },
 #pragma warning restore G3EXP007
+
+            // G3EXP008: balanced building pads (#4635)
+#pragma warning disable G3EXP008
+            { typeof(TerrainBuildingPad), "G3EXP008" },
+            { typeof(TerrainBuildingPadStatus), "G3EXP008" },
+#pragma warning restore G3EXP008
         };
 
         static string GetExperimentalDiagnosticId(MemberInfo member)

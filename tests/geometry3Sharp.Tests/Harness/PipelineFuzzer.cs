@@ -216,8 +216,8 @@ namespace geometry3Sharp.Tests
         /// <summary> all sets (1-4): the chains of GenerateLong, and the steps a chain's names are looked up in </summary>
         public static readonly List<PipelineStep> AllSteps = ExtendedSteps.Concat(FourthSteps).ToList();
 
-        /// <summary> AllSteps with the remesher at its default (RemeshStep.SeparateSweeps) </summary>
-        public static readonly List<PipelineStep> DefaultRemesherSteps = AllSteps.Select(s => s is RemeshStep ? new RemeshStep { SeparateSweeps = true } : s).ToList();
+        /// <summary> AllSteps with the remesher and the reducer at their defaults (RemeshStep.SeparateSweeps, ReduceStep.KeepShape) </summary>
+        public static readonly List<PipelineStep> DefaultSettingSteps = AllSteps.Select(s => s is RemeshStep ? new RemeshStep { SeparateSweeps = true } : s is ReduceStep ? new ReduceStep { KeepShape = true } : s).ToList();
 
         public static PipelineStep FindStep(string name, IList<PipelineStep> steps = null)
         {

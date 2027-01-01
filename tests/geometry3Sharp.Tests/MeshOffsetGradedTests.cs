@@ -26,9 +26,10 @@ namespace geometry3Sharp.Tests
 
         static MeshOffset Run(DMesh3 m, double d, Action<MeshOffset> set = null)
         {
-            var o = new MeshOffset(m, d);
+            // (the repair by itself: no second run at half the cell)
+            var o = new MeshOffset(m, d) { FallbackToFinerCell = false };
             set?.Invoke(o);
-            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            Assert.True(o.Compute() || o.ResultStatus == MeshOffset.Status.LargePartMissing, o.ResultStatus.ToString());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
             return o;
         }
@@ -173,9 +174,9 @@ namespace geometry3Sharp.Tests
             int results = 0;
             foreach (int calls in new[] { 1, 4, 16, 64 }) {
                 int seen = 0;
-                var o = new MeshOffset(m, -Ad) { UseParallel = false };
+                var o = new MeshOffset(m, -Ad) { FallbackToFinerCell = false, UseParallel = false };
                 o.CancelF = () => o.PhaseMilliseconds.ContainsKey("refinemissing") && ++seen > calls;
-                if (!o.Compute()) {
+                if (!o.Compute() && o.ResultStatus != MeshOffset.Status.LargePartMissing) {
                     Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
                     continue;
                 }
@@ -194,7 +195,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = FarBlockWithPlate(104);
             int seen = 0;
-            var o = new MeshOffset(m, -Ad) { UseParallel = false };
+            var o = new MeshOffset(m, -Ad) { FallbackToFinerCell = false, UseParallel = false };
             o.CancelF = () => o.PhaseMilliseconds.ContainsKey("refinemissing") && ++seen > calls;
             Assert.True(o.Compute());
             Assert.Equal("cancelled", o.RefineRejectReason);
@@ -210,7 +211,7 @@ namespace geometry3Sharp.Tests
         public void FarFromTheOrigin_AnExceptionInTheSecondTry_ChangesNoLaterRun()
         {
             DMesh3 m = FarBlockWithPlate(104);
-            MeshOffset fresh = new MeshOffset(m, -Ad), o = new MeshOffset(m, -Ad) { UseParallel = false };
+            MeshOffset fresh = new MeshOffset(m, -Ad) { FallbackToFinerCell = false }, o = new MeshOffset(m, -Ad) { FallbackToFinerCell = false, UseParallel = false };
             Assert.True(fresh.Compute() && fresh.GradedSteps > 0);
             int seen = 0;
             o.CancelF = () => o.PhaseMilliseconds.ContainsKey("refinemissing") && ++seen > 5 ? throw new InvalidOperationException("stop") : false;

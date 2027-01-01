@@ -70,7 +70,7 @@ namespace geometry3Sharp.Tests
             return new[] { Cells(lattice), Cells(random) };
 #else
             var sphere = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
-            var wrap = new MeshAlphaWrap(sphere) { RelativeAlpha = 20, RelativeOffset = 300 };
+            var wrap = new MeshAlphaWrap(sphere) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 300 };
             Assert.True(wrap.Compute());
             var tm = new MeshTetrahedralization(sphere) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RelativeOffset = 200, Improve = false };
             Assert.True(tm.Compute());

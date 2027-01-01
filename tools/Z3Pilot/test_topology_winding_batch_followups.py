@@ -60,6 +60,26 @@ class TopologyWindingBatchFollowupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             t.parse_cull_ops('missesMeshBox = meshBox.Max.x < bx.Min.x || bx.Max.x < meshBox.Min.x;')
 
+    def test_unknown_forms_of_execute_are_refused(self):
+        execute = t.span('spatial/MeshBatchQueries.cs', 'static BatchStatus Execute(')
+        t.parse_execute(execute)
+        answer = 'one(order != null ? order[i] : i);'
+        for before, after in ((answer, 'if (cancelF != null && cancelF()) return;\n' + answer),      # an exit that no model reads
+                              (answer, answer + ' if (i == 7) break;'),
+                              ('int cancelled = 0;', 'int cancelled = 0; n = 0;'),
+                              ('BatchStatus.Cancelled : BatchStatus.Ok', 'BatchStatus.MeshModified : BatchStatus.Ok'),
+                              ('Volatile.Write(ref cancelled, 1);', 'Volatile.Write(ref cancelled, 0);')):
+            with self.subTest(after=after):
+                self.assertIn(before, execute)
+                with self.assertRaises(ValueError):
+                    t.parse_execute(execute.replace(before, after, 1))
+        for before, after in (('(i & 63) == 0', '(i & 65) == 0'), ('(i & 63) == 0', '(i % 64) == 0'),
+                              ('i > start && ', 'i > start && options.Parallel && ')):
+            with self.subTest(after=after):
+                self.assertIn(before, execute)
+                with self.assertRaises(ValueError):
+                    t.cancellation_rows(1000, execute.replace(before, after, 1))
+
     def test_guard_parsing_follows_the_flip_text(self):
         flip = t.span('mesh/DMesh3_edge_operators.cs', 'public MeshResult FlipEdge(int eab')
         self.assertEqual({('c', 1), ('d', 1)}, t.parse_flip_guards(flip))

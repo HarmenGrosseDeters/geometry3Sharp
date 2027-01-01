@@ -75,6 +75,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 |---|---|
 | [ALPHA_WRAP_LOST_PART_RETRY.md](ALPHA_WRAP_LOST_PART_RETRY.md) | Opt-in retry of the alpha wrap at alpha x2, x4 after a lost-part refusal (#3019) |
 | [ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md) | Paper notes on Portaneri et al. (2022) alpha wrapping |
+| [ALPHA_WRAP_NEAR_FACETS.md](ALPHA_WRAP_NEAR_FACETS.md) | Facets near the input are not refined (`MeshAlphaWrap.SkipNearFacets`, internal, off, #4708): proof that no opening is lost, limits |
 | [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md) | Quality-aware manifold step for `MeshAlphaWrap` |
 | [REPAIR_ALGORITHM.md](../../algorithms/REPAIR_ALGORITHM.md) | How `MeshRobustRepair` works: idea, steps, guarantees, limits, measured rates |
 | [REPAIR_NOTES.md](REPAIR_NOTES.md) | Repair: traps and dead ends for maintainers |

@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
             double d = 0.25;
 
             int localBaselinePolls = 0;
-            var localBase = new MeshOffset(tilted, d) {
+            var localBase = new MeshOffset(tilted, d) { FallbackToFinerCell = false,
                 RefineMissingSurface = false,
                 CheckMissingSurface = false,
                 RefineUncertified = true,
@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(localBase.Result, checkSelfIntersections: true));
 
             // Determinism check: parallel run matches serial run on uncancelled RefineUncertified.
-            var localPar = new MeshOffset(tilted, d) {
+            var localPar = new MeshOffset(tilted, d) { FallbackToFinerCell = false,
                 RefineMissingSurface = false,
                 CheckMissingSurface = false,
                 RefineUncertified = true,
@@ -68,7 +68,7 @@ namespace geometry3Sharp.Tests
                 int cut = localBaselinePolls - 10;
                 int p = 0;
                 bool fired = false;
-                var off = new MeshOffset(tilted, d) {
+                var off = new MeshOffset(tilted, d) { FallbackToFinerCell = false,
                     RefineMissingSurface = false,
                     CheckMissingSurface = checkMissing,
                     RefineUncertified = true,
@@ -84,7 +84,7 @@ namespace geometry3Sharp.Tests
 
             // Reuse after cancel must succeed cleanly.
             int pReuse = 0;
-            var offReuse = new MeshOffset(tilted, d) {
+            var offReuse = new MeshOffset(tilted, d) { FallbackToFinerCell = false,
                 RefineMissingSurface = false,
                 CheckMissingSurface = false,
                 RefineUncertified = true,
@@ -108,7 +108,7 @@ namespace geometry3Sharp.Tests
 
             // Cancel flipping true right at the entry guard of the RefineUncertified block (CheckMissingSurface = false).
             int bandPolls = 0;
-            var bandOnly = new MeshOffset(tilted, d) {
+            var bandOnly = new MeshOffset(tilted, d) { FallbackToFinerCell = false,
                 RefineMissingSurface = false,
                 CheckMissingSurface = false,
                 RefineUncertified = false,
@@ -118,7 +118,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(bandOnly.Compute());
             int pEntry = 0;
-            var offEntry = new MeshOffset(tilted, d) {
+            var offEntry = new MeshOffset(tilted, d) { FallbackToFinerCell = false,
                 RefineMissingSurface = false,
                 CheckMissingSurface = false,
                 RefineUncertified = true,
@@ -132,7 +132,7 @@ namespace geometry3Sharp.Tests
 
             // Whole-grid refinement path (ExtraCertifyDepth = 1 -> dc.Generate() + band_deviation).
             int wholePolls = 0;
-            var wholeBase = new MeshOffset(tilted, d) {
+            var wholeBase = new MeshOffset(tilted, d) { FallbackToFinerCell = false,
                 RefineMissingSurface = false,
                 CheckMissingSurface = false,
                 RefineUncertified = true,
@@ -147,7 +147,7 @@ namespace geometry3Sharp.Tests
             foreach (int cut in new[] { bandPolls + 3, wholePolls - 5 }) {
                 int pw = 0;
                 bool fw = false;
-                var offW = new MeshOffset(tilted, d) {
+                var offW = new MeshOffset(tilted, d) { FallbackToFinerCell = false,
                     RefineMissingSurface = false,
                     CheckMissingSurface = false,
                     RefineUncertified = true,

@@ -60,7 +60,7 @@ namespace geometry3Sharp.Tests
 
         static DMesh3 Raw(DMesh3 input, out double offset)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = 70, RelativeOffset = 700 };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 70, RelativeOffset = 700 };
             Assert.True(w.Compute(), w.Error);
             offset = w.UsedOffset;
             return w.Result;

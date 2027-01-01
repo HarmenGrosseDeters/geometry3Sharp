@@ -14,7 +14,8 @@ run in a (5, 6) float format: it does not prove the binary64 conversion, and `Ma
 
 What is not shown. The early return `Failed_HitValenceLimit` of FlipEdge and SetTriangle (a vertex count is a short, #1684) is a refusal before any change and is not modelled: the flip rows are about the successful path. Spans that are anchored but not modelled are only drift detectors: `Array.Sort(keys, order)`
 returns a permutation of `order` (assumed, not modelled), the exact ray behind `cull_outside` certifies that a point is
-outside a closed mesh (assumed), winding numbers do not wrap int32 (a premise of the `add` rows), and `IntersectBatch`
+outside a closed mesh (assumed), winding numbers do not wrap int32 (a premise of the `add` rows: `dec_add` and the reset of a thread's own numbers;
+what the blocks of the decision loop add, the merge and the replay, is in winding_decision_blocks.py), and `IntersectBatch`
 and `RunRays` are neither pinned nor modelled. Real-arithmetic rows are over the reals or bit vectors as stated;
 the Unit rows use binary64 comparisons with a free quotient and the Q10 rows a (5, 6) float format (power-of-two scaling and truncation do not depend on the significand width).
 """
@@ -43,10 +44,12 @@ WINDING_PATH = 'mesh_ops/ExactMeshBoolean.cs'
 WINDING_ANCHORS = [
     ('bool inside(int[] winding,', 'internal bool InsideOf(',
      'b2ea2cdb82d8334efd27643e7d8ae4c846e608ea4138cecdc6e6c6a623185da3'),
-    ('Action<int, int> add = (m, d)', 'var openInputs =',
-     '9c439ee817a73b14da5e6b02c23c0f5b8520013794dcc7d91a2871f553f657ec'),
-    ('foreach (int m in touched) {\n                    winding[m] = 0;', 'classifiedWithoutEffect =',
+    ('static void dec_add(int[] winding,', 'bool dec_inside_with(',
+     'b7fdabc8eb378e90f5aab18ac315611d9efa78b9e120bd67d303c8f752c1168e'),
+    ('foreach (int m in touched) {\n                        winding[m] = 0;', 'if (parallel) {',
      '125c428ba108574d4036281c08223b33bea564f11a27e39a21aef62c2107ef55'),
+    ('foreach (int m in touched) {\n                                    winding[m] = 0;', 'classifiedWithoutEffect =',
+     '1f0a9b913bf87c488fc825730ce53f2c0c399017d8b66ffc27029d5b3edb6afb'),
     ('if (CullOutsideA && WindingPredicate is null', 'arr.Compute();',
      'fa4d2ec09d93e763f3a9df1aa74c21874b8abe3c12c3e4821a272fc5d4370d6b'),
 ]
@@ -55,7 +58,7 @@ BATCH_ANCHORS = [
     ('const int BlockSize =', 'public static BatchStatus IntersectBatch(',
      '5837ed9d4679e7653d90d27a708d762cb68d3235e2dec3b03f78808e70773630'),
     ('static BatchStatus Execute(', 'static double HitParameter(',
-     '549f0fc2a322d703ac4a0bfc504fddcd8a348a6f10deed2dbd813bdaffbcae06'),
+     '169d68ddd29e259792244d711587d09a73809b53cc047bda89a351cb0d27f3d1'),
     ('static ulong[] RayKeys(', 'static ulong[] PointKeys(',
      'de7f0a2ad321dc90e4253b2549b0766c5f75f39d9f1ff048008fddf9da2f3206'),
     ('static double Unit(', 'static ulong Morton3(',
@@ -374,7 +377,7 @@ def batch_morton(timeout_ms):
                     ['min_1023_removed'])
 
     # Block scheduling of Execute: blocks = (int)(((long)n + BlockSize - 1) / BlockSize); block b visits
-    # [b * BlockSize, min(n, (b + 1) * BlockSize)).
+    # [b * BlockSize, min(n, (b + 1) * BlockSize)), unless a cancel ends it early (topology_winding_batch_followups.py: then never Ok).
     text = (ROOT / BATCH_PATH).read_text(encoding='utf-8-sig')
     block_size = int(re.search(r'const int BlockSize = (\d+);', text).group(1))
     max_int = 2**31 - 1

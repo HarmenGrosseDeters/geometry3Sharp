@@ -1,3 +1,4 @@
+using System.Linq;
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 #pragma warning disable G3EXP004
 using System;
@@ -158,6 +159,7 @@ namespace geometry3Sharp.Tests
             Assert.Null(qr.NotCleanReason);
             Assert.Equal(0, qr.FoldedFaces);
             Assert.Equal(0, qr.SelfIntersections);
+            Assert.True(qr.VolumeRatio >= 0.75);
             Assert.True(qr.ResultDistance <= 1.0, $"ResultDistance={qr.ResultDistance}");
 
             for (int v = 0; v < qr.Result.VertexCount; ++v)
@@ -227,8 +229,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CurvatureRunFallback_ClosesCleanly_AndRestoresCurvatureAlignment()
         {
-            DMesh3 ring = MakeRing(rOuter: 0.5, wall: 0.0272, height: 0.1038, segs: 40);
-            AssertFallbackIsSolo(ring, 0.0532, 0, QuadRemesher.CleanFallbackSteps.CurvatureRun,
+            DMesh3 slot = MakeSlot(0.0251, 0.3441);
+            AssertFallbackIsSolo(slot, 0.1475, 2, QuadRemesher.CleanFallbackSteps.CurvatureRun,
                 qr => Assert.Equal(0.0, qr.CurvatureAlignment));
         }
 
@@ -345,6 +347,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(without.RemeshedRun, with.RemeshedRun);
             Assert.Equal(Hash(without.Result), Hash(with.Result));
         }
+
+        static double Vol(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+        [Fact] public void VCurv2(){ AssertFallbackIsSolo(MakeSlot(0.0114,0.2558),0.1017,2,QuadRemesher.CleanFallbackSteps.CurvatureRun, qr => Assert.Equal(0.0, qr.CurvatureAlignment)); }
+        [Theory] [InlineData(0)][InlineData(1)][InlineData(2)][InlineData(3)]
+        public void VLater(int k){ var (m,e)= k==0?(MakeU(0.0428,0.3111),0.133):k==1?(MakeSlot(0.0596,0.2941),0.119):k==2?(MakeU(0.0486,0.3393),0.107):(MakeBox(1,0.3509,0.0238),0.0898);
+            var l=new List<int>(); var q=new QuadRemesher(m){TargetEdgeLength=e,CleanFallbackResultProbe=(t,si)=>l.Add(si)}; q.Compute(); AssertCleanClosed(q,m,2); Assert.True(l.Count(x=>x==0)>=2, string.Join(",",l)); }
+        [Theory] [InlineData(0)][InlineData(1)][InlineData(2)]
+        public void VAll(int k){ var (m,e)= k==0?(MakeBox(1,0.076,0.0533),0.1338):k==1?(MakeSlot(0.059,0.0715),0.096):(MakeBox(1,0.1226,0.0623),0.1469);
+            var a=new QuadRemesher(new DMesh3(m)){TargetEdgeLength=e,EnabledCleanFallbacks=QuadRemesher.CleanFallbackSteps.None}; a.Compute(); var l=new List<int>();
+            var b=new QuadRemesher(new DMesh3(m)){TargetEdgeLength=e,CleanFallbackResultProbe=(t,si)=>l.Add(si)}; b.Compute(); Assert.Contains(0,l);
+            Assert.Equal((a.Status,a.Error,a.NotCleanReason,a.FoldedFaces,a.SelfIntersections,a.FinerScale,a.RemeshedRun),(b.Status,b.Error,b.NotCleanReason,b.FoldedFaces,b.SelfIntersections,b.FinerScale,b.RemeshedRun));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(a.ResultDistance),BitConverter.DoubleToInt64Bits(b.ResultDistance)); Assert.Equal(BitConverter.DoubleToInt64Bits(a.VolumeRatio),BitConverter.DoubleToInt64Bits(b.VolumeRatio)); Assert.Equal(Hash(a.Result),Hash(b.Result)); }
+        [Theory] [InlineData(0)][InlineData(1)]
+        public void VOld(int k){ var (m,e)= k==0?(MakeBox(1,0.1617,0.0683),0.1149):(MakeBox(1,0.3119,0.0169),0.1398); var q=new QuadRemesher(m){TargetEdgeLength=e}; q.Compute();
+            Assert.Equal(QuadRemeshStatus.Success,q.Status); Assert.Null(q.NotCleanReason); Assert.True(q.VolumeRatio<0.75); Assert.Equal(Vol(q.Result.ToDMesh3(out int[] _))/Vol(m),q.VolumeRatio,9);
+            q.ResultCheck=QuadResultCheckMode.Off; q.Compute(); Assert.True(double.IsNaN(q.VolumeRatio)); }
+        [Fact] public void VSerial(){ var l=new List<long>(); foreach(bool p in new[]{true,false}){ var q=new QuadRemesher(MakeU(0.0428,0.3111)){TargetEdgeLength=0.133,Parallel=p}; q.Compute(); l.Add(BitConverter.DoubleToInt64Bits(q.VolumeRatio)); } Assert.Equal(l[0],l[1]); }
 
         [Fact]
         public void Fallback_EarlierVariantCrosses_LaterZeroCrossingVariantWins()

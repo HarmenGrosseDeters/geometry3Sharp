@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Security.Cryptography;
 using g3;
 using gs;
 using Xunit;
@@ -131,7 +130,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, withPre.ArrangementUsedPrecomputedSelfPairs);
             Assert.Equal(withoutPre.SelfIntersectingPairs, withPre.SelfIntersectingPairs);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(withPre.Result, true));
-            Assert.Equal(HashMesh(withoutPre.Result), HashMesh(withPre.Result));
+            Assert.Equal(MeshFingerprint.Sha256(withoutPre.Result), MeshFingerprint.Sha256(withPre.Result));
 
             // Also verify ExactMeshArrangement directly for both SelfJoin = true and SelfJoin = false.
             foreach (bool selfJoin in new[] { true, false }) {
@@ -178,7 +177,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, withPre.ArrangementUsedPrecomputedSelfPairs);
             Assert.Equal(withoutPre.SelfIntersectingPairs, withPre.SelfIntersectingPairs);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(withPre.Result, true));
-            Assert.Equal(HashMesh(withoutPre.Result), HashMesh(withPre.Result));
+            Assert.Equal(MeshFingerprint.Sha256(withoutPre.Result), MeshFingerprint.Sha256(withPre.Result));
         }
 
         [Fact]
@@ -201,7 +200,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, withPre.ArrangementUsedPrecomputedSelfPairs);
             Assert.Equal(withoutPre.SelfIntersectingPairs, withPre.SelfIntersectingPairs);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(withPre.Result, true));
-            Assert.Equal(HashMesh(withoutPre.Result), HashMesh(withPre.Result));
+            Assert.Equal(MeshFingerprint.Sha256(withoutPre.Result), MeshFingerprint.Sha256(withPre.Result));
 
             // End-to-end through MeshRobustRepair (gate on vs gate off).
             var rGate = new MeshRobustRepair(new DMesh3(m)) {
@@ -221,7 +220,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, rGate.ExactResolvePrecomputedSelfPairsUsed);
             Assert.Equal(0, rNoGate.ExactResolvePrecomputedSelfPairsUsed);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(rGate.Mesh, true));
-            Assert.Equal(HashMesh(rNoGate.Mesh), HashMesh(rGate.Mesh));
+            Assert.Equal(MeshFingerprint.Sha256(rNoGate.Mesh), MeshFingerprint.Sha256(rGate.Mesh));
         }
 
         [Fact]
@@ -264,7 +263,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, bWith.ArrangementUsedPrecomputedSelfPairs);
             Assert.Equal(bWithout.SelfIntersectingPairs, bWith.SelfIntersectingPairs);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(bWith.Result, true));
-            Assert.Equal(HashMesh(bWithout.Result), HashMesh(bWith.Result));
+            Assert.Equal(MeshFingerprint.Sha256(bWithout.Result), MeshFingerprint.Sha256(bWith.Result));
         }
 
         [Fact]
@@ -298,7 +297,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, withGate.ExactResolvePrecomputedSelfPairsUsed);
             Assert.Equal(0, withoutGate.ExactResolvePrecomputedSelfPairsUsed);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(withGate.Mesh, true));
-            Assert.Equal(HashMesh(withoutGate.Mesh), HashMesh(withGate.Mesh));
+            Assert.Equal(MeshFingerprint.Sha256(withoutGate.Mesh), MeshFingerprint.Sha256(withGate.Mesh));
         }
 
         [Fact]
@@ -357,16 +356,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, rExact.ExactResolvePrecomputedSelfPairsUsed);
             Assert.Equal(1, rDefault.ExactResolvePrecomputedSelfPairsUsed);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(rExact.Mesh, true));
-            string hZero = HashMesh(rZero.Mesh);
-            Assert.Equal(hZero, HashMesh(rExact.Mesh));
-            Assert.Equal(hZero, HashMesh(rDefault.Mesh));
+            byte[] hZero = MeshFingerprint.Sha256(rZero.Mesh);
+            Assert.Equal(hZero, MeshFingerprint.Sha256(rExact.Mesh));
+            Assert.Equal(hZero, MeshFingerprint.Sha256(rDefault.Mesh));
 
             // Reuse on one MeshRobustRepair instance resets ExactResolvePrecomputedSelfPairsUsed when gate is disabled.
             rDefault.Mesh = new DMesh3(m);
             rDefault.ExactResolveMaxPairs = 0;
             Assert.True(rDefault.Apply());
             Assert.Equal(0, rDefault.ExactResolvePrecomputedSelfPairsUsed);
-            Assert.Equal(hZero, HashMesh(rDefault.Mesh));
+            Assert.Equal(hZero, MeshFingerprint.Sha256(rDefault.Mesh));
 
             // Repair at ExactResolveMaxPairs = k - 1: must reject at the gate.
             var rReject = new MeshRobustRepair(new DMesh3(m)) {
@@ -390,7 +389,7 @@ namespace geometry3Sharp.Tests
                 AlphaWrapFallback = false
             };
             Assert.True(idRef.Apply());
-            string idHash = HashMesh(idRef.Mesh);
+            byte[] idHash = MeshFingerprint.Sha256(idRef.Mesh);
             int exactFrames = 0;
 
             foreach (Similarity sim in Similarity.All()) {
@@ -412,13 +411,13 @@ namespace geometry3Sharp.Tests
                 Assert.True(withoutGate.Apply(), sim.Name);
                 Assert.True(withGate.UsedExactResolve, sim.Name);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(withGate.Mesh, true));
-                Assert.Equal(HashMesh(withoutGate.Mesh), HashMesh(withGate.Mesh));
+                Assert.Equal(MeshFingerprint.Sha256(withoutGate.Mesh), MeshFingerprint.Sha256(withGate.Mesh));
 
                 if (sim.IsExact) {
                     exactFrames++;
                     DMesh3 unmoved = new DMesh3(withGate.Mesh);
                     MeshTransforms.PerVertexTransform(unmoved, p => sim.Inverse(p));
-                    Assert.Equal(idHash, HashMesh(unmoved));
+                    Assert.Equal(idHash, MeshFingerprint.Sha256(unmoved));
                 }
             }
             Assert.True(exactFrames >= 3);
@@ -437,21 +436,21 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Compute());
             Assert.Equal(1, op.ArrangementUsedPrecomputedSelfPairs);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
-            string h1 = HashMesh(op.Result);
+            byte[] h1 = MeshFingerprint.Sha256(op.Result);
             int si1 = op.SelfIntersectingPairs;
 
             // Second Compute() on the same instance must reuse cleanly and match bit for bit.
             Assert.True(op.Compute());
             Assert.Equal(1, op.ArrangementUsedPrecomputedSelfPairs);
             Assert.Equal(si1, op.SelfIntersectingPairs);
-            Assert.Equal(h1, HashMesh(op.Result));
+            Assert.Equal(h1, MeshFingerprint.Sha256(op.Result));
 
             // Third Compute() after clearing PrecomputedSelfPairs must reset the diagnostic and stay bit-identical.
             op.PrecomputedSelfPairs = null;
             Assert.True(op.Compute());
             Assert.Equal(0, op.ArrangementUsedPrecomputedSelfPairs);
             Assert.Equal(si1, op.SelfIntersectingPairs);
-            Assert.Equal(h1, HashMesh(op.Result));
+            Assert.Equal(h1, MeshFingerprint.Sha256(op.Result));
 
             // Serial vs parallel determinism with PrecomputedSelfPairs.
             bool prevSerial = gParallel.SerialOnThisThread;
@@ -463,7 +462,7 @@ namespace geometry3Sharp.Tests
                 };
                 Assert.True(serialOp.Compute());
                 Assert.Equal(1, serialOp.ArrangementUsedPrecomputedSelfPairs);
-                Assert.Equal(h1, HashMesh(serialOp.Result));
+                Assert.Equal(h1, MeshFingerprint.Sha256(serialOp.Result));
             } finally {
                 gParallel.SerialOnThisThread = prevSerial;
             }
@@ -515,7 +514,7 @@ namespace geometry3Sharp.Tests
             Assert.True(withGuard.SelfIntersectingPairs > 0);
             Assert.Equal(withoutPre.SelfIntersectingPairs, withGuard.SelfIntersectingPairs);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(withGuard.Result, true));
-            Assert.Equal(HashMesh(withoutPre.Result), HashMesh(withGuard.Result));
+            Assert.Equal(MeshFingerprint.Sha256(withoutPre.Result), MeshFingerprint.Sha256(withGuard.Result));
         }
 
         [Fact]
@@ -579,7 +578,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(bRef.Compute());
             Assert.True(bDirty.Compute());
-            Assert.Equal(HashMesh(bRef.Result), HashMesh(bDirty.Result));
+            Assert.Equal(MeshFingerprint.Sha256(bRef.Result), MeshFingerprint.Sha256(bDirty.Result));
 
             // (b) Degenerate triangle filter on BOTH ti and ui: place one piercing collinear triangle BEFORE the
             // crossing boxes (tid 0 -> ti is degenerate after ti < ui) and one AFTER them (ui is degenerate).
@@ -653,7 +652,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, diffRef.SelfIntersectingPairs);
             Assert.Equal(0, diffPre.SelfIntersectingPairs);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(diffPre.Result, true));
-            Assert.Equal(HashMesh(diffRef.Result), HashMesh(diffPre.Result));
+            Assert.Equal(MeshFingerprint.Sha256(diffRef.Result), MeshFingerprint.Sha256(diffPre.Result));
         }
 
         static List<long> SortedSet(List<long> list)
@@ -661,27 +660,6 @@ namespace geometry3Sharp.Tests
             var copy = new List<long>(list);
             copy.Sort();
             return copy;
-        }
-
-        static string HashMesh(DMesh3 mesh)
-        {
-            var compacted = new DMesh3(mesh, true);
-            using (var sha = SHA256.Create()) {
-                var bytes = new List<byte>(compacted.VertexCount * 24 + compacted.TriangleCount * 12);
-                foreach (int vid in compacted.VertexIndices()) {
-                    Vector3d v = compacted.GetVertex(vid);
-                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.x)));
-                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.y)));
-                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.z)));
-                }
-                foreach (int tid in compacted.TriangleIndices()) {
-                    Index3i t = compacted.GetTriangle(tid);
-                    bytes.AddRange(BitConverter.GetBytes(t.a));
-                    bytes.AddRange(BitConverter.GetBytes(t.b));
-                    bytes.AddRange(BitConverter.GetBytes(t.c));
-                }
-                return BitConverter.ToString(sha.ComputeHash(bytes.ToArray())).Replace("-", "");
-            }
         }
     }
 }

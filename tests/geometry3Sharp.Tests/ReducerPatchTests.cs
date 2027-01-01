@@ -49,7 +49,7 @@ namespace geometry3Sharp.Tests
 
         static Reducer Make(DMesh3 m, ReducerPatchMode mode = ReducerPatchMode.On)
         {
-            return new Reducer(m) { PatchMode = mode, PatchTriangles = Patch };
+            return new Reducer(m) { PatchMode = mode, PatchTriangles = Patch, KeepShape = false };
         }
 
         static DMesh3 Reduced(DMesh3 m, int count, Action<Reducer> set = null, ReducerPatchStatus expected = ReducerPatchStatus.Used)
@@ -431,7 +431,7 @@ namespace geometry3Sharp.Tests
                     m.AppendTriangle(first + n + 1, first + (k + 1) % n, first + k);
                 }
             }
-            var reducer = new Reducer(m) { PatchMode = ReducerPatchMode.On, PatchTriangles = 150, PreventFoldOver = false };
+            var reducer = new Reducer(m) { PatchMode = ReducerPatchMode.On, PatchTriangles = 150, PreventFoldOver = false, KeepShape = false };
             reducer.ReduceToTriangleCount((int)(m.TriangleCount * 0.33));
             Assert.Equal(ReducerPatchStatus.Used, reducer.PatchStatus);
             // (a tetrahedron is left of each part: a third of the triangles would be fewer)
@@ -824,13 +824,13 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < 4; ++k) {
                 DMesh3 m = GroundUnderSmallParts(0.13 * (k + 1));
                 double Off(DMesh3 to) { return Mean(Fidelity(m, to)); }
-                one += Off(OnOneCore(m, count, r => r.CheckSelfIntersections = false));
+                one += Off(OnOneCore(m, count, r => { r.CheckSelfIntersections = false; r.KeepShape = false; }));
                 Reducer used = null;
-                DMesh3 c = Reduced(m, count, r => { used = r; r.PatchTriangles = 1000; });
+                DMesh3 c = Reduced(m, count, r => { used = r; r.PatchTriangles = 1000; r.KeepShape = false; });
                 Assert.Equal(reached, used.TargetReached);
                 Assert.True(c.CheckValidity(eFailMode: FailMode.ReturnOnly));
                 patches += Off(c);
-                without += Off(Reduced(m, count, r => { r.PatchTriangles = 1000; r.PatchErrorShare = double.PositiveInfinity; }));
+                without += Off(Reduced(m, count, r => { r.PatchTriangles = 1000; r.PatchErrorShare = double.PositiveInfinity; r.KeepShape = false; }));
             }
             string what = $"one core {one}, patches {patches}, without the limit {without}";
             Assert.True(patches <= 1.2 * one, what);
@@ -1069,7 +1069,7 @@ namespace geometry3Sharp.Tests
         public void EverySettingReachesThePatches()
         {
             // public settings that a patch does not need: what the whole mesh does (once), what runs on one core, debugging
-            var whole = new HashSet<string> { "PatchMode", "CheckSelfIntersections", "MaxDeviation", "MaxDeviationTwoSided", "MaxDeviationDepth", "FastCollapseEndpointFallback",
+            var whole = new HashSet<string> { "PatchMode", "KeepShape", "CheckSelfIntersections", "MaxDeviation", "MaxDeviationTwoSided", "MaxDeviationDepth", "FastCollapseEndpointFallback",
                 "PairCoincidentVertices", "KeepClearOf", "MinComponentVolumeRelative", "PreserveBoundaryShape", "NonFiniteVertices", "DebugEdges", "ENABLE_DEBUG_CHECKS", "ENABLE_PROFILING" };
             var from = new Reducer(new DMesh3()); var to = new Reducer(new DMesh3());
             object other(object x) => x is bool b ? !b : x is double d ? d + 0.125 : x is int i ? i + 1 : x is Enum e ? Enum.GetValues(e.GetType()).Cast<object>().First(o => !o.Equals(e)) : null;

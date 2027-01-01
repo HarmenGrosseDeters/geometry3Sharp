@@ -84,9 +84,12 @@ namespace g3
                 Vector3d pa = Mesh.GetVertex(a), pb = Mesh.GetVertex(b);
                 bool fa = is_fixed(a), fb = is_fixed(b);
                 // (keep b at p)
+                // (the fixed end stays, except that of a tiny feature on a large face: it would take the face with it, #4682)
                 if (fa && fb == false) {
+                    if (drags_large_faces(b, a) && try_collapse(a, b, pb)) return true;
                     if (try_collapse(b, a, pa)) return true;
                 } else if (fb && fa == false) {
+                    if (drags_large_faces(a, b) && try_collapse(b, a, pa)) return true;
                     if (try_collapse(a, b, pb)) return true;
                 } else {
                     if ((OrderVariant & 2) != 0 ? (try_collapse(b, a, pa) || try_collapse(a, b, pb)) : (try_collapse(a, b, pb) || try_collapse(b, a, pa))) return true;

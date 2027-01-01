@@ -30,7 +30,7 @@ namespace geometry3Sharp.Tests
         public void Rounds_SameResultForEveryThreadCount_AndRun()
         {
             DMesh3 input = Input();
-            var w1 = new MeshAlphaWrap(input) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = 1 };
+            var w1 = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = 1 };
             Assert.True(w1.Compute(), w1.Error);
             AlphaWrapTests.CheckWrap(w1, AlphaWrapTests.Vertices(input));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w1.Result));
@@ -43,7 +43,7 @@ namespace geometry3Sharp.Tests
             Assert.True(w1.Counts["round_shared_outside"] > 0, "no two kept carvings of a round with the same outside cell");
             string reference = Fingerprint(w1);
             foreach (int threads in new[] { 2, 4, 8, 4 }) {
-                var w = new MeshAlphaWrap(input) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = threads };
+                var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = threads };
                 Assert.True(w.Compute(), w.Error);
                 Assert.Equal(reference, Fingerprint(w));
             }
@@ -74,13 +74,13 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RoundWindowZero_IsTheSerialLoop()
         {
-            var serial = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(17)) { RelativeAlpha = 20, RelativeOffset = 200, RoundWindow = 0 };
+            var serial = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(17)) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200, RoundWindow = 0 };
             Assert.True(serial.Compute(), serial.Error);
             Assert.Equal("614F77D53A96BA60", AlphaWrapManifoldStepTests.Hash(serial.Result));
             Assert.False(serial.Counts.ContainsKey("rounds"));
 
-            var w0 = new MeshAlphaWrap(Input()) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, RoundWindow = 0 };
-            var wr = new MeshAlphaWrap(Input()) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset };
+            var w0 = new MeshAlphaWrap(Input()) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, RoundWindow = 0 };
+            var wr = new MeshAlphaWrap(Input()) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset };
             Assert.True(w0.Compute(), w0.Error);
             Assert.True(wr.Compute(), wr.Error);
             Assert.NotEqual(AlphaWrapManifoldStepTests.Hash(w0.Result), AlphaWrapManifoldStepTests.Hash(wr.Result));
@@ -98,7 +98,7 @@ namespace geometry3Sharp.Tests
         [InlineData(1, 40.0, 400.0, "7766673AF63F80D2")]
         public void Rounds_Pinned(int seed, double relAlpha, double relOffset, string hash)
         {
-            var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(seed)) { RelativeAlpha = relAlpha, RelativeOffset = relOffset };
+            var w = new MeshAlphaWrap(AlphaWrapTests.RandomSoup(seed)) { SkipNearFacets = false, RelativeAlpha = relAlpha, RelativeOffset = relOffset };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
             AlphaWrapTests.AssertSeparationBound(w, "soup " + seed);
@@ -250,7 +250,7 @@ namespace geometry3Sharp.Tests
                     foreach (int vid in scaled.VertexIndices())
                         scaled.SetVertex(vid, scaled.GetVertex(vid) * scale);
                 }
-                var w = new MeshAlphaWrap(scaled) { RelativeAlpha = 20, RelativeOffset = 200 };
+                var w = new MeshAlphaWrap(scaled) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200 };
                 Assert.True(w.Compute(), w.Error);
                 Delaunay3 dt = w.Triangulation;
                 int checkedFacets = 0;
@@ -282,7 +282,7 @@ namespace geometry3Sharp.Tests
             checkMesh(soup, ExactPoint3.ScaleB(1.0, 120), 60);
 
             // Collinear/degenerate facet (FacetCircumcenter returns false -> NaN) matches dual_edge + EmptyBallRadius bit for bit
-            var wDeg = new MeshAlphaWrap(soup) { RelativeAlpha = 20, RelativeOffset = 200 };
+            var wDeg = new MeshAlphaWrap(soup) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200 };
             Assert.True(wDeg.Compute(), wDeg.Error);
             int degCell = wDeg.Triangulation.CellIndices().First();
             Index3i degFacet = wDeg.Triangulation.FacetVertices(degCell, 0);
@@ -355,7 +355,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Input();
             Func<int, int, MeshAlphaWrap> wrap = (limit, threads) => {
                 int calls = 0;
-                var w = new MeshAlphaWrap(input) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = threads, MaxSteinerPoints = limit,
+                var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = threads, MaxSteinerPoints = limit,
                     RefineNonManifold = false, RefineMinAngleDegrees = 0, RejectInsertF = (rule) => rule == 2 && ++calls % 2 == 0 };
                 Assert.False(w.Compute());
                 return w;

@@ -74,6 +74,47 @@ namespace g3
         public static Vector3d ToG3d(this Vector3 v, Vector3d originOffset)
             => new Vector3d((double)v.X + originOffset.x, (double)v.Y + originOffset.y, (double)v.Z + originOffset.z);
 
+        // Single canonical Z-up <-> Y-up proper rotation (det = +1):
+        //   g3 Z-up -> Godot Y-up: (x, y, z) -> (x, z, -y)
+        //   Godot Y-up -> g3 Z-up: (x, y, z) -> (x, -z, y)
+        static Vector3 ZUpToGodotCore(double x, double y, double z)
+            => new Vector3((float)x, (float)z, (float)(-y));
+
+        static Vector3d GodotToZUpCore(double x, double y, double z)
+            => new Vector3d(x, -z, y);
+
+        internal static Vector3 ConvertZUpToGodot(double x, double y, double z)
+            => ZUpToGodotCore(x, y, z);
+
+        internal static Vector3 ConvertZUpToGodot(Vector3 v)
+            => ZUpToGodotCore(v.X, v.Y, v.Z);
+
+        internal static Vector3d ConvertGodotToZUp(Vector3 v)
+            => GodotToZUpCore(v.X, v.Y, v.Z);
+
+        /// <summary>
+        /// Convert a Z-up world-space <see cref="Vector3d"/> to a Godot Y-up <see cref="Vector3"/>.
+        /// Subtracts <paramref name="originOffset"/> in <c>double</c> precision in g3 Z-up axes first, then rotates
+        /// <c>(x, y, z)</c> to <c>(x, z, -y)</c> and narrows to <c>float</c>.
+        /// Uses the same shared rotation as <see cref="GodotMeshExportOptions.ZUpMesh"/> and the collider helpers.
+        /// Callers whose data has z as up turn it on, and all others must not change.
+        /// </summary>
+        public static Vector3 ToGodotFromZUp(this Vector3d v, Vector3d originOffset = default)
+            => ZUpToGodotCore(v.x - originOffset.x, v.y - originOffset.y, v.z - originOffset.z);
+
+        /// <summary>
+        /// Convert a local Godot Y-up <see cref="Vector3"/> back to a Z-up world-space <see cref="Vector3d"/>.
+        /// Rotates <c>(x, y, z)</c> to <c>(x, -z, y)</c> first, then adds <paramref name="originOffset"/> in <c>double</c>
+        /// precision in g3 Z-up axes.
+        /// Uses the same shared rotation as <see cref="GodotMeshImportOptions.ZUpMesh"/>.
+        /// Callers whose data has z as up turn it on, and all others must not change.
+        /// </summary>
+        public static Vector3d ToG3dZUp(this Vector3 v, Vector3d originOffset = default)
+        {
+            Vector3d local = GodotToZUpCore(v.X, v.Y, v.Z);
+            return new Vector3d(local.x + originOffset.x, local.y + originOffset.y, local.z + originOffset.z);
+        }
+
         // --- Vector4 ---
 
         /// <summary>Convert a single-precision 4D vector to <see cref="Vector4"/>.</summary>

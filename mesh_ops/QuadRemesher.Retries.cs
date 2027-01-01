@@ -626,6 +626,12 @@ namespace gs
         internal Action<string, int> CleanFallbackResultProbe;
 
         public static Action<string, DMesh3, DPolyMesh, int, bool, double> Rec;
+        /// <summary>
+        /// a candidate of the wall-keeping copy fallbacks that has less than this share of the input's volume is refused and the next one is tried. On 546 Thingi10K models (edge 0.04 of the
+        /// diagonal, #2535) the 51 first candidates lost 38 and 29 %, then 17 % and less: 0.75 lies in that gap, and 50 of the 51 keep a result
+        /// </summary>
+        internal const double MinFallbackVolumeRatio = 0.75;
+
         bool TryCleanAttemptOnCopy(DMesh3 copy, double copySec, string prefix, bool runPlain, bool alignCreases, double creaseAngle, double curvatureAlignment)
         {
             QuadResultCheckMode ownCheck = ResultCheck;
@@ -687,6 +693,7 @@ namespace gs
                     Rec(tag, Mesh, second.Result, second.SelfIntersections, nearer, second.ResultDistance); return false;
                 }
                 if (second.SelfIntersections != 0) return false;
+                if (second.VolumeRatio < MinFallbackVolumeRatio) return false;   // (NaN, no volume to compare: not refused)
                 if (Status == QuadRemeshStatus.Success && !folded && ownCheck != QuadResultCheckMode.Refuse && !(second.ResultDistance < ResultDistance)) return false;
 
                 SharedRuns own = shared;

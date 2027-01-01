@@ -106,6 +106,9 @@ namespace g3
 
             public long HullTests;
 
+            // the place of each patch in the list that Join returns; -1 for the patches that it did not reach (more than max clusters)
+            public int[] ClusterOfPatch { get { return clusterOfPatch; } }
+
             public ConvexPatchJoiner(List<CoplanarPatch> patches, ExactInt3[] grid, GridMesh source, int toolVertices,
                 System.Threading.CancellationToken cancellation)
             {
@@ -152,7 +155,7 @@ namespace g3
 
             /// <summary>
             /// the clusters in the order in which they are grown; a patch that joins no other one is returned as it is. More than max of
-            /// them are refused, so the work ends there (max + 1 clusters)
+            /// them are refused, so the work ends there (max + 1 clusters, and patches without one: the list then lacks surface, no caller may use it)
             /// </summary>
             public List<CoplanarPatch> Join(int max)
             {

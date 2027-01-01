@@ -457,7 +457,7 @@ namespace geometry3Sharp.Tests
         [InlineData(4)]
         public void LargeOffsets_BelowHalfOfAlpha_AreGuarded(double offset)
         {
-            var w = new MeshAlphaWrap(Block(2, 60)) { Alpha = Alpha, Offset = offset };
+            var w = new MeshAlphaWrap(Block(2, 60)) { SkipNearFacets = false, Alpha = Alpha, Offset = offset };
             Assert.True(w.Compute(), w.Error);
             Assert.True(Count(w, "steiner_passage") > 0);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result, true));

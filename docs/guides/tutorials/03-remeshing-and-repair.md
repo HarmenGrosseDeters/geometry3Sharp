@@ -137,7 +137,7 @@ DMesh3 robustResult = robust.Mesh;
 
 When an input cannot be closed by topology repair or resolved exactly — such as `CreateBrokenSoup`, an unwelded open channel with an internal box baffle where `MeshAutoRepair` leaves `151` self-intersecting pairs — `MeshRobustRepair` (`SolidifyResolution = 32`) escalates to `ResultPath = Solidify`, producing a clean closed solid of `702` triangles (`LostOutsideShare = 0.0000`, without a Hausdorff distance bound). The grid fills the open channel. The example keeps that result with `WrapInput = None`; by default `MeshRobustRepair` notices the filled space and returns an alpha wrap of the file, in which the channel is open ([repair guide](../repair-and-wrapping.md)).
 
-For inputs where a provably enclosing surface is preferred over volumetric grid contouring, `MeshAlphaWrap` builds a closed manifold wrap strictly outside the input (`1,088` triangles at `Alpha = 0.6579`, `Offset = 0.0658`). For the model itself instead of a shell around it, set `FitToInput = true`: the surface moves onto the input and is refined at inner corners (`1,364` clean triangles; the mean distance to the input falls from `0.114` to `0.021`, and what is left lies over the gaps the ball does not enter):
+For inputs where a provably enclosing surface is preferred over volumetric grid contouring, `MeshAlphaWrap` builds a closed manifold wrap strictly outside the input (`614` triangles at `Alpha = 0.6579`, `Offset = 0.0658`). For the model itself instead of a shell around it, set `FitToInput = true`: the surface moves onto the input and is refined at inner corners (`870` clean triangles; the mean distance to the input falls from `0.109` to `0.007`, and what is left lies over the gaps the ball does not enter):
 
 <!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-alpha-wrap-fit -->
 ```csharp
@@ -164,7 +164,7 @@ if (!wrapFitOp.Compute() || wrapFitOp.Result == null)
 | Cracked + flipped box (`106` tris) | Closed (`IsClosed = true`) | `ResultPaths.Repair` | Clean (`""`) | Input preserved |
 | Overlapping cracked bars | Closed, **`128` SI** (`"self-intersections"`) | `ResultPaths.ExactResolve` | `0` SI, clean (`""`) | `IoU = 1.0000` |
 | Unwelded open CAD soup | **`151` SI** (`"self-intersections"`) | `ResultPaths.Solidify` | `702` tris, clean (`""`) | `LostOutside = 0.0000` |
-| Same soup + `MeshAlphaWrap` | **`151` SI** (`"self-intersections"`) | `FitToInput = true` | `1,364` tris, clean (`""`) | mean distance `0.114` to `0.021` |
+| Same soup + `MeshAlphaWrap` | **`151` SI** (`"self-intersections"`) | `FitToInput = true` | `870` tris, clean (`""`) | mean distance `0.109` to `0.007` |
 
 > [!NOTE]
 > `MeshAlphaWrap` also works directly on disconnected point clouds, and `MeshRobustRepair` exposes `AlphaWrapSharpFeatures` (plus `AlphaWrapSharpFeaturesOnSoups` via unoriented varifolds) when the alpha-wrap fallback runs on sharp mechanical parts. Both `MeshRobustRepair` and `MeshAlphaWrap` preserve exact behavior under `2^k` coordinate scaling.

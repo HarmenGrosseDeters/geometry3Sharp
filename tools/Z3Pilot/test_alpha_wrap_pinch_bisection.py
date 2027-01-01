@@ -12,7 +12,7 @@ class AlphaWrapPinchBisectionZ3Tests(unittest.TestCase):
         run_test(self, pilot.run, 'Z3_ALPHA_WRAP_PINCH_BISECTION_REPORT')
 
     def test_source_drift_is_rejected(self):
-        # drift mutations covering every pinned anchor (6 wrap, 1 oracle) via digest mismatch
+        # drift mutations covering every pinned anchor (7 wrap, 1 oracle) via digest mismatch
         cases = [
             (pilot.WRAP_SOURCE, pilot.WRAP_ANCHORS,
              'internal const double PullMaxOffsets = 2.0;',
@@ -24,8 +24,10 @@ class AlphaWrapPinchBisectionZ3Tests(unittest.TestCase):
              'if (insert) {\n                    if (steiner >= MaxSteinerPoints) {',
              'if (insert) {\n                    if (steiner > MaxSteinerPoints) {'),
             (pilot.WRAP_SOURCE, pilot.WRAP_ANCHORS,
-             'if (inserted == 0)\n                    break;',
-             'if (inserted < 0)\n                    break;'),
+             'if (inserted == 0 && !marked)\n                    break;',
+             'if (inserted < 0 && !marked)\n                    break;'),
+            (pilot.WRAP_SOURCE, pilot.WRAP_ANCHORS,
+             'added |= fullRule.Add(', 'added |= !fullRule.Add('),
             (pilot.WRAP_SOURCE, pilot.WRAP_ANCHORS,
              'if (PullPinchPoints && pulled_pinch_point(c, cc, depth, out p)) {',
              'if (pulled_pinch_point(c, cc, depth, out p)) {'),

@@ -42,8 +42,18 @@ namespace gs
          *  Outputs
          */
 
-        /// <summary> Currently never set by Apply() (stays null): use MinimalHoleFill directly to get the fill triangles </summary>
+        /// <summary> the new triangles (ids in Mesh) of the fill after a true Apply(), empty after a false one, null before the first </summary>
         public int[] FillTriangles;
+
+        /// <summary>
+        /// Triangles of <see cref="FillTriangles"/> that are flat, as <see cref="SmoothedHoleFill.FlatTriangleCount"/>: the altitude is less than a
+        /// millionth of the longest edge. 0 after a false Apply(), usually 0 after a true one. A very narrow slit can be closed by such a
+        /// needle on a clean mesh too: flat is judged by the triangle's own shape, <see cref="MeshRobustRepair.NotCleanReason"/> by its area
+        /// in the model, so the result can pass that check (and <see cref="MeshRobustRepair"/> keeps the needle). A mesh that has degenerate
+        /// triangles already can get a slit closed by zero-area ones (on a mesh without them such a fill is refused): where NotCleanReason
+        /// reports degenerate triangles, run <see cref="MeshRobustRepair"/>
+        /// </summary>
+        public int FlatTriangleCount { get; private set; }
 
         /// <summary> (tests) the longest loop the Liepa stage takes; null = its default </summary>
         internal int? LiepaMaxLoopVertices;
@@ -96,6 +106,8 @@ namespace gs
             failures.Clear();
             SmoothingFailed = false;
             FillEdgeLength = FillRise = double.NaN;
+            FillTriangles = new int[0];
+            FlatTriangleCount = 0;
 
             bool bResult = false;
 
@@ -123,6 +135,8 @@ namespace gs
                 if (bResult) UsedFill = "smoothed";
             }
 
+            if (bResult)
+                FlatTriangleCount = SmoothedHoleFill.CountSlivers(Mesh, FillTriangles);
             if (bResult == false)
                 FailureReason = failures.Count > 0 ? string.Join("; ", failures) : "no filler could fill the hole";
             return bResult;
@@ -178,7 +192,9 @@ namespace gs
         {
             LiepaHoleFill liepa = new LiepaHoleFill(Mesh, FillLoop);
             if (LiepaMaxLoopVertices.HasValue) liepa.MaxLoopVertices = LiepaMaxLoopVertices.Value;
-            return liepa.Apply() || failed("liepa fill", liepa.FailureReason);
+            bool ok = liepa.Apply();
+            if (ok) FillTriangles = liepa.FillTriangles;
+            return ok || failed("liepa fill", liepa.FailureReason);
         }
 
 
@@ -190,6 +206,7 @@ namespace gs
             fill.ConstrainToHoleInterior = true;
             //fill.SmoothSolveIterations = 3;   // do this if we have a complicated hole - should be able to tell by normal histogram...
             bool ok = fill.Apply();
+            if (ok) FillTriangles = fill.FillTriangles;
             SmoothingFailed = fill.SmoothingFailed;
             FillEdgeLength = fill.FillEdgeLength;
             FillRise = fill.FillRise;
@@ -225,6 +242,7 @@ namespace gs
             if (SkipMinimal) return false;
             MinimalHoleFill minfill = new MinimalHoleFill(Mesh, FillLoop);
             bool bOK = minfill.Apply();
+            if (bOK) FillTriangles = minfill.FillTriangles;
             return bOK || failed("minimal fill", minfill.FailureReason);
         }
 
