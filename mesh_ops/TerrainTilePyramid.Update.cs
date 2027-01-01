@@ -84,7 +84,7 @@ namespace gs
         /// Calls rejected upfront for invalid arguments or changed grid/pyramid settings return <see cref="TerrainTilePyramidStatus.InvalidInput"/>
         /// and record no box (preserving any existing pending boxes). Once an in-bounds edit is accepted, a non-<see cref="TerrainTilePyramidStatus.Ok"/>
         /// status or a thrown <see cref="CancelF"/> exception leaves the previously computed pyramid unchanged and keeps the clamped edit box
-        /// in a bounded pending list (up to <c>16</c> boxes; overlapping or low-added-area boxes merge, and when full the pair adding the least
+        /// in a bounded pending list (up to <c>256</c> boxes; overlapping or low-added-area boxes merge, and when full the pair adding the least
         /// area merges) processed on later <c>UpdateRegion</c> calls until one commits or <see cref="Compute"/> resets the pyramid.
         /// Re-upload <see cref="TerrainTile.SurfaceMesh"/> for <see cref="TerrainTileUpdateResult.RebuiltTileCoords"/>,
         /// <see cref="TerrainTile.MeshWithWalls"/> for <see cref="TerrainTileUpdateResult.RebuiltWallTileCoords"/>, and update
@@ -138,7 +138,7 @@ namespace gs
         /// Calls rejected upfront for invalid arguments or changed grid/pyramid settings return <see cref="TerrainTilePyramidStatus.InvalidInput"/>
         /// and record no box (preserving any existing pending boxes). Once an in-bounds edit is accepted, a non-<see cref="TerrainTilePyramidStatus.Ok"/>
         /// status or a thrown <see cref="CancelF"/> exception leaves the previously computed pyramid unchanged and keeps the clamped edit box
-        /// in a bounded pending list (up to <c>16</c> boxes; overlapping or low-added-area boxes merge, and when full the pair adding the least
+        /// in a bounded pending list (up to <c>256</c> boxes; overlapping or low-added-area boxes merge, and when full the pair adding the least
         /// area merges) processed on later <c>UpdateRegion</c> calls until one commits or <see cref="Compute"/> resets the pyramid.
         /// Re-upload <see cref="TerrainTile.SurfaceMesh"/> for <see cref="TerrainTileUpdateResult.RebuiltTileCoords"/>,
         /// <see cref="TerrainTile.MeshWithWalls"/> for <see cref="TerrainTileUpdateResult.RebuiltWallTileCoords"/>, and update
@@ -745,7 +745,8 @@ namespace gs
             }
             _pendingBoxes.Add(box);
 
-            while (_pendingBoxes.Count > MaxPendingBoxes) {
+            int maxBoxes = MaxPendingBoxesOverride > 0 ? MaxPendingBoxesOverride : MaxPendingBoxes;
+            while (_pendingBoxes.Count > maxBoxes) {
                 int bestI = -1, bestJ = -1;
                 long bestAdded = long.MaxValue;
                 for (int i = 0; i < _pendingBoxes.Count; ++i) {

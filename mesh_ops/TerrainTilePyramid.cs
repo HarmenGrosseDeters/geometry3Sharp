@@ -151,9 +151,10 @@ namespace gs
         public IReadOnlyList<double> LevelErrors { get; private set; } = new double[0];
 
         // Internal state retained for diagnostics and Stage 3 incremental digging.
-        internal const int MaxPendingBoxes = 16;
+        internal const int MaxPendingBoxes = 256;
         internal bool UseWallLockedPrepass = true;
         internal int MaxRescuePassesOverride;
+        internal int MaxPendingBoxesOverride;
         internal int PendingBoxCount => _pendingBoxes.Count;
         internal int TotalRescuePasses { get; private set; }
         internal int TotalRescuedSeams { get; private set; }

@@ -2177,6 +2177,7 @@ namespace geometry3Sharp.Tests
             g[4, 128] = 5.0;
             g[5, 128] = -5.0;
             TerrainTilePyramid p = Run(g, tileSize: 8, levels: 1, eps: 0.25);
+            p.MaxPendingBoxesOverride = 16;
 
             var sites = new (int x, int y)[] {
                 (2, 2), (2, 10),
@@ -2184,7 +2185,7 @@ namespace geometry3Sharp.Tests
                 (4, 44), (36, 44), (68, 44), (100, 44),
                 (4, 84), (36, 84), (68, 84), (100, 84),
                 (4, 124), (36, 124), (68, 124),
-                // Beyond MaxPendingBoxes (16):
+                // Beyond MaxPendingBoxesOverride (16):
                 (124, 124), (124, 4), (124, 44),
             };
             p.CancelF = () => true;
@@ -2192,7 +2193,7 @@ namespace geometry3Sharp.Tests
                 var (x, y) = sites[k];
                 g[x, y] = -1.5;
                 Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(x, y, x, y).Status);
-                int expectedCount = Math.Min(k + 1, TerrainTilePyramid.MaxPendingBoxes);
+                int expectedCount = Math.Min(k + 1, 16);
                 Assert.Equal(expectedCount, p.PendingBoxCount);
             }
 
@@ -2203,6 +2204,19 @@ namespace geometry3Sharp.Tests
             // Merging least-added-area pairs keeps rebuilt tiles tightly bounded (vs ~256 if opposite corners merged).
             Assert.True(r.RebuiltTiles <= 25, $"Expected <= 25 rebuilt tiles, got {r.RebuiltTiles}");
             AssertBitIdenticalToFullRebuild(p, g, 8, 1, 0.25, fullCheck: false);
+
+            // Also verify the default MaxPendingBoxes (256) cap directly with 260 non-merging 1x1 cancelled digs.
+            p.MaxPendingBoxesOverride = 0;
+            p.CancelF = () => true;
+            for (int k = 0; k < 260; ++k) {
+                int x = 4 + 6 * (k % 17);
+                int y = 4 + 6 * (k / 17);
+                Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(x, y, x, y).Status);
+                Assert.Equal(Math.Min(k + 1, TerrainTilePyramid.MaxPendingBoxes), p.PendingBoxCount);
+            }
+            p.CancelF = null;
+            Assert.True(p.Compute());
+            Assert.Equal(0, p.PendingBoxCount);
         }
 
         [Fact]
