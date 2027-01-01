@@ -182,7 +182,7 @@ namespace geometry3Sharp.Tests
             // Torus refused at default scale, closes at a finer scale; probe substitutes a wrong-genus closed cube before TryFinerRun judges it (kills mutant G4).
             DMesh3 torus = Torus(1.0, 0.3, 32, 8, Vector3d.Zero);
             double edge = 0.2 * torus.GetBounds().DiagonalLength;
-            Assert.Equal(QuadRemeshStatus.NoFaces, new QuadRemesher(new DMesh3(torus)) { TargetEdgeLength = edge }.Compute());
+            Assert.Equal(QuadRemeshStatus.NoFaces, new QuadRemesher(new DMesh3(torus)) { TargetEdgeLength = edge, RetryNotClean = false }.Compute());
 
             var wrongCube = new DPolyMesh();
             for (int i = 0; i < 8; ++i) wrongCube.AppendVertex(i & 1, (i >> 1) & 1, (i >> 2) & 1);
@@ -193,6 +193,7 @@ namespace geometry3Sharp.Tests
             var q = new QuadRemesher(new DMesh3(torus)) {
                 TargetEdgeLength = edge,
                 RetryFinerScales = true,
+                RetryNotClean = false,
                 FinerRunProbe = (second, _) => {
                     if (second.Status == QuadRemeshStatus.Success) {
                         ++probed;

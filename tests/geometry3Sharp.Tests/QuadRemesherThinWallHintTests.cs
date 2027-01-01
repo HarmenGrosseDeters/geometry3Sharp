@@ -16,9 +16,9 @@ namespace geometry3Sharp.Tests
         static DMesh3 MakeSphere(double r)
             => new Sphere3Generator_NormalizedCube { Radius = r, EdgeVertices = 16 }.Generate().MakeDMesh();
 
-        static QuadRemesher RunDefault(DMesh3 m, double edge, bool parallel = true)
+        static QuadRemesher RunDefault(DMesh3 m, double edge, bool parallel = true, bool retryNotClean = true)
         {
-            var qr = new QuadRemesher(m) { TargetEdgeLength = edge, Parallel = parallel };
+            var qr = new QuadRemesher(m) { TargetEdgeLength = edge, Parallel = parallel, RetryNotClean = retryNotClean };
             qr.Compute();
             return qr;
         }
@@ -30,7 +30,7 @@ namespace geometry3Sharp.Tests
             double edge = 2.0;
             QuadRemesher.AdaptedEdgeCalls = 0;
 
-            QuadRemesher qr = RunDefault(plate, edge);
+            QuadRemesher qr = RunDefault(plate, edge, retryNotClean: false);
             Assert.Equal(QuadRemeshStatus.NoFaces, qr.Status);
             Assert.InRange(qr.SuggestedEdgeLength, 0.3, 0.5);
             Assert.True(qr.SuggestedEdgeLength <= 0.97 * edge);
@@ -55,7 +55,7 @@ namespace geometry3Sharp.Tests
             double edge = 0.2;
             QuadRemesher.AdaptedEdgeCalls = 0;
 
-            QuadRemesher qr = RunDefault(plate, edge);
+            QuadRemesher qr = RunDefault(plate, edge, retryNotClean: false);
             Assert.Equal(QuadRemeshStatus.NoFaces, qr.Status);
             Assert.InRange(qr.SuggestedEdgeLength, 0.03, 0.05);
             Assert.Contains("thin walls", qr.Error);
@@ -89,7 +89,7 @@ namespace geometry3Sharp.Tests
             double diag = ultraThin.GetBounds().DiagonalLength;
             double edge = 2.0;
 
-            QuadRemesher qr = RunDefault(ultraThin, edge);
+            QuadRemesher qr = RunDefault(ultraThin, edge, retryNotClean: false);
             Assert.Equal(QuadRemeshStatus.NoFaces, qr.Status);
             Assert.True(qr.SuggestedEdgeLength > 0.05 && qr.SuggestedEdgeLength < 0.20,
                 $"suggested={qr.SuggestedEdgeLength}, floor={qr.AdaptedEdgeFloor * diag}");
@@ -109,6 +109,7 @@ namespace geometry3Sharp.Tests
             var qr = new QuadRemesher(ultraThin) {
                 TargetEdgeLength = edge,
                 RetryAdaptedEdge = true,
+                RetryNotClean = false,
                 AdaptedEdgeFloor = 0.05
             };
             qr.Compute();
@@ -211,12 +212,12 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 plate = MakeBox(20, 20, 0.2);
             DMesh3 sphere = MakeSphere(10.0);
-            QuadRemesher freshPlate = RunDefault(plate, 2.0);
-            QuadRemesher freshSphere = RunDefault(sphere, 1.5);
+            QuadRemesher freshPlate = RunDefault(plate, 2.0, retryNotClean: false);
+            QuadRemesher freshSphere = RunDefault(sphere, 1.5, retryNotClean: false);
             Assert.True(freshPlate.SuggestedEdgeLength > 0);
             Assert.Equal(0.0, freshSphere.SuggestedEdgeLength);
 
-            var qr = new QuadRemesher(plate) { TargetEdgeLength = 2.0 };
+            var qr = new QuadRemesher(plate) { TargetEdgeLength = 2.0, RetryNotClean = false };
             qr.Compute();
             Assert.Equal(freshPlate.SuggestedEdgeLength, qr.SuggestedEdgeLength);
             Assert.Equal(freshPlate.Error, qr.Error);
@@ -241,9 +242,9 @@ namespace geometry3Sharp.Tests
         public void Determinism_SerialParallelAndSharedSeparate_MatchBitForBit()
         {
             DMesh3 plate = MakeBox(20, 20, 0.2);
-            QuadRemesher ser = RunDefault(plate, 2.0, parallel: false);
-            QuadRemesher par = RunDefault(plate, 2.0, parallel: true);
-            var sep = new QuadRemesher(plate) { TargetEdgeLength = 2.0, Parallel = false, ShareRuns = false };
+            QuadRemesher ser = RunDefault(plate, 2.0, parallel: false, retryNotClean: false);
+            QuadRemesher par = RunDefault(plate, 2.0, parallel: true, retryNotClean: false);
+            var sep = new QuadRemesher(plate) { TargetEdgeLength = 2.0, Parallel = false, ShareRuns = false, RetryNotClean = false };
             sep.Compute();
 
             Assert.Equal(BitConverter.DoubleToInt64Bits(ser.SuggestedEdgeLength), BitConverter.DoubleToInt64Bits(par.SuggestedEdgeLength));
@@ -260,11 +261,11 @@ namespace geometry3Sharp.Tests
             Similarity sim = Similarity.ByName(frame);
             DMesh3 plate = MakeBox(20, 20, 0.2);
             double edge = 2.0;
-            QuadRemesher baseQr = RunDefault(plate, edge);
+            QuadRemesher baseQr = RunDefault(plate, edge, retryNotClean: false);
             Assert.Equal(QuadRemeshStatus.NoFaces, baseQr.Status);
             Assert.True(baseQr.SuggestedEdgeLength > 0);
 
-            QuadRemesher qr = RunDefault(Invariance.Transformed(plate, sim), sim.ApplyLength(edge));
+            QuadRemesher qr = RunDefault(Invariance.Transformed(plate, sim), sim.ApplyLength(edge), retryNotClean: false);
             if (sim.IsExact) {
                 Assert.Equal(baseQr.Status, qr.Status);
                 Assert.Equal(baseQr.SuggestedEdgeLength * sim.Scale, qr.SuggestedEdgeLength);
@@ -308,12 +309,12 @@ namespace geometry3Sharp.Tests
             Assert.True(ring.IsClosed());
             double edge = 4.0;
 
-            QuadRemesher plain = RunDefault(ring, edge);
+            QuadRemesher plain = RunDefault(ring, edge, retryNotClean: false);
             Assert.Equal(QuadRemeshStatus.NoFaces, plain.Status);
             Assert.True(plain.SuggestedEdgeLength > 0.0, "expected plain thin-ring refusal to suggest an edge length");
 
             QuadRemesher.AdaptedEdgeCalls = 0;
-            var adapted = new QuadRemesher(ring) { TargetEdgeLength = edge, RetryAdaptedEdge = true };
+            var adapted = new QuadRemesher(ring) { TargetEdgeLength = edge, RetryAdaptedEdge = true, RetryNotClean = false };
             adapted.Compute();
             Assert.Equal(QuadRemeshStatus.NoFaces, adapted.Status);
             Assert.Equal(1, QuadRemesher.AdaptedEdgeCalls);
@@ -354,7 +355,7 @@ namespace geometry3Sharp.Tests
         {
             // Kills review mutant: "cache not cleared between runs".
             DMesh3 plate = MakeBox(1.2, 1.2, 0.02);
-            var qr = new QuadRemesher(plate) { TargetEdgeLength = 0.2 };
+            var qr = new QuadRemesher(plate) { TargetEdgeLength = 0.2, RetryNotClean = false };
             Assert.Equal(QuadRemeshStatus.NoFaces, qr.Compute());
             double first = qr.SuggestedEdgeLength;
             Assert.InRange(first, 0.03, 0.05);
@@ -394,7 +395,7 @@ namespace geometry3Sharp.Tests
             // Kills review mutants: "ratio in the text inverted" and "hint replaces the reason instead of following it".
             DMesh3 plate = MakeBox(20, 20, 0.2);
             double edge = 2.0;
-            QuadRemesher qr = RunDefault(plate, edge);
+            QuadRemesher qr = RunDefault(plate, edge, retryNotClean: false);
             Assert.Equal(QuadRemeshStatus.NoFaces, qr.Status);
             double ratio = qr.SuggestedEdgeLength / edge;
             string expectedSuffix = "; thin walls: try " + ratio.ToString("G3", System.Globalization.CultureInfo.InvariantCulture) + " times TargetEdgeLength (see SuggestedEdgeLength)";
