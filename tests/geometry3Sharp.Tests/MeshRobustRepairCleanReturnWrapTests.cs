@@ -27,7 +27,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 s = Sphere(1.0, Vector3d.Zero, 6);
             s.RemoveTriangle(s.TriangleIndices().First(), true, false);
-            return new MeshRobustRepair(s) {
+            return new MeshRobustRepair(s) { WrapInput = MeshRobustRepair.InputWraps.None,
                 RepairF = m => new DMesh3(m),
                 ExactResolve = false,
                 SkipSolidifyForTests = true,

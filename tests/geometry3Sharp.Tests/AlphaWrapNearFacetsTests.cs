@@ -177,6 +177,100 @@ namespace geometry3Sharp.Tests
             Assert.True(near > 300 && far > 300, $"points: {near} near, {far} far");
         }
 
+        // the midpoints a test remembers: the same distance and primitive as a search of its own, whatever the hint. Lattice points
+        // and the halves between them: many primitives at exactly the same distance, so the hint decides which one the search gives
+        [Fact]
+        public void RememberedMidpoints_AnswerAsTheSearch_AtTies()
+        {
+            var points = new List<Vector3d>();
+            for (int i = 0; i < 8; ++i) for (int j = 0; j < 8; ++j) for (int k = 0; k < 2; ++k) points.Add(new Vector3d(i, j, k));
+            var oracle = new AlphaWrapOracle(new List<Vector3d>(), points);
+            var rnd = new Random(4708);
+            var seen = new Dictionary<Vector3d, AlphaWrapOracle.Midpoint>();
+            int tiedHints = 0, movedHints = 0;
+            for (int n = 0; n < 40000; ++n) {
+                var p = new Vector3d(rnd.Next(1, 13) * 0.5, rnd.Next(1, 13) * 0.5, rnd.Next(0, 3) * 0.5);
+                // (half of the hints among the points at the smallest distance or near it)
+                int hint = rnd.Next(points.Count);
+                if (n % 2 == 0) {
+                    int i = Math.Min(7, (int)Math.Floor(p.x + rnd.Next(2) * 0.5)), j = Math.Min(7, (int)Math.Floor(p.y + rnd.Next(2) * 0.5));
+                    var wanted = new Vector3d(i, j, Math.Min(1, (int)p.z + rnd.Next(2)));
+                    hint = points.IndexOf(wanted);
+                }
+                int expected = hint, actual = hint;
+                double d = oracle.nearest_primitive(p, ref expected);
+                double e = oracle.nearest_midpoint(p, ref actual, seen);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(d), BitConverter.DoubleToInt64Bits(e));
+                Assert.Equal(expected, actual);
+                if (expected == hint) tiedHints++; else movedHints++;
+            }
+            Assert.True(tiedHints > 1000 && movedHints > 1000, $"{tiedHints} hints kept, {movedHints} replaced");
+            Assert.True(seen.Count < 1000, $"{seen.Count} midpoints: they have to come back");
+        }
+
+        // the remembered midpoints belong to one test: the same triangle against another input, on the same thread
+        [Fact]
+        public void RememberedMidpoints_NotKeptForTheNextTest()
+        {
+            var fine = new List<Vector3d>();
+            for (int i = 0; i <= 20; ++i) for (int j = 0; j <= 20; ++j) fine.Add(new Vector3d(0.1 * i, 0.1 * j, 0));
+            var dense = new AlphaWrapOracle(new List<Vector3d>(), fine);
+            Vector3d a = new Vector3d(0.1, 0.1, 0), b = new Vector3d(1.9, 0.2, 0), c = new Vector3d(0.3, 1.8, 0);
+            // (points at the corners and at the centroid only: the midpoints of the edges are far from them)
+            var sparse = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { a, b, c, (a + b + c) / 3.0 });
+            int na = -1, nb = -1, nc = -1;
+            Assert.True(dense.FacetReachesBeyond(a, b, c, 0.0708, out bool limit, ref na, ref nb, ref nc));
+            Assert.True(limit);
+            na = nb = nc = -1;
+            Assert.True(sparse.FacetReachesBeyond(a, b, c, 0.0708, out limit, ref na, ref nb, ref nc));
+            Assert.False(limit);
+        }
+
+        // the remembered answers about facets change nothing, neither the wrap nor the reported distance
+        [Theory]
+        [InlineData(1)]
+        [InlineData(4)]
+        public void RememberedAnswers_SameWrapAndBound(int threads)
+        {
+            var box = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 0.8, 0.5)), EdgeVertices = 4 }.Generate().MakeDMesh();
+            var cases = new[] {
+                (Slotted(new double[] { 1, 3, 6 }), 30.0, 900.0), (AlphaWrapTests.RandomSoup(17), 30.0, 900.0), (AlphaWrapTests.RandomSoup(28), 30.0, 900.0),
+                // (a remembered answer must not pass by the full rule around a cell that the manifold step would fill)
+                (AlphaWrapTests.RandomSoup(23), 8.0, 40.0),
+                // (an answer that ran out of splits is "beyond")
+                (box, 20.0, 1200.0)
+            };
+            foreach (var (m, alphaShare, offsetShare) in cases) {
+                double diagonal = m.CachedBounds.DiagonalLength;
+                MeshAlphaWrap with = Wrap(m, diagonal / alphaShare, diagonal / offsetShare, true, threads);
+                var without = new MeshAlphaWrap(m) { Alpha = diagonal / alphaShare, Offset = diagonal / offsetShare, MaxThreads = threads, RememberNearFacets = false };
+                Assert.True(without.Compute(), without.Error);
+                Assert.True(Count(with, "gates_near") > 0);
+                Assert.Equal("", Invariance.Difference(without.Result, with.Result));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(without.ResultDistanceBound), BitConverter.DoubleToInt64Bits(with.ResultDistanceBound));
+            }
+        }
+
+        // no answer about one input is used for the next: the same box with and without its lid share many points
+        [Fact]
+        public void RememberedAnswers_NotKeptForTheNextInput()
+        {
+            DMesh3 closed = Slotted(new double[] { 3 });
+            DMesh3 open = new DMesh3(closed);
+            foreach (int t in open.TriangleIndices().ToArray())
+                if (open.GetTriNormal(t).z > 0.9) open.RemoveTriangle(t);
+            foreach (var pair in new[] { (closed, open), (open, closed) }) {
+                var used = Wrap(pair.Item1, 2, 0.07, true);
+                used.Mesh = pair.Item2;
+                Assert.True(used.Compute(), used.Error);
+                MeshAlphaWrap fresh = Wrap(pair.Item2, 2, 0.07, true);
+                Assert.True(fresh.RememberedFacets > 0);
+                Assert.Equal(fresh.RememberedFacets, used.RememberedFacets);
+                Assert.Equal("", Invariance.Difference(fresh.Result, used.Result));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fresh.ResultDistanceBound), BitConverter.DoubleToInt64Bits(used.ResultDistanceBound));
+            }
+        }
+
         [Fact]
         public void Threads_RepeatedAndReused_SameWrap()
         {

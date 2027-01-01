@@ -66,7 +66,7 @@ static class Program
         if (repairFirst) {
             try {
                 var rsw = Stopwatch.StartNew();
-                var repair = new MeshRobustRepair(new DMesh3(mesh)) { CheckSelfIntersections = true };
+                var repair = new MeshRobustRepair(new DMesh3(mesh)) { CheckSelfIntersections = true, WrapInput = MeshRobustRepair.InputWraps.None };
                 bool rok = repair.Apply();
                 row["rep_repair_ms"] = rsw.ElapsedMilliseconds;
                 row["rep_repair_ok"] = rok;

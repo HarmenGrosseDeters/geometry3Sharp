@@ -411,7 +411,7 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(input, sheet);
             MeshRobustRepair Run(bool on)
             {
-                var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => RepairedWithAFlatPart(), AcceptInputAsGiven = on, SolidifyResolution = 32 };
+                var r = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, RepairF = (m) => RepairedWithAFlatPart(), AcceptInputAsGiven = on, SolidifyResolution = 32 };
                 r.Apply();
                 return r;
             }
@@ -610,7 +610,7 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(input, sheet);
             MeshRobustRepair Run(bool on)
             {
-                var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => Box(0, 1), AcceptInputAsGiven = on, SolidifyResolution = 32 };
+                var r = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, RepairF = (m) => Box(0, 1), AcceptInputAsGiven = on, SolidifyResolution = 32 };
                 r.Apply();
                 return r;
             }

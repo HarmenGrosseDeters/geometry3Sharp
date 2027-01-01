@@ -89,7 +89,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AHollowSpaceThatIsNotPutBack_IsRefused_OrReported()
         {
-            var r = new MeshRobustRepair(TwoHollows()) { ExactResolve = false, SolidifyResolution = 48, NoHollowsPutBack = true };
+            var r = new MeshRobustRepair(TwoHollows()) { WrapInput = MeshRobustRepair.InputWraps.None, ExactResolve = false, SolidifyResolution = 48, NoHollowsPutBack = true };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.HollowFilled, r.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
@@ -106,7 +106,7 @@ namespace geometry3Sharp.Tests
         {
             // a hollow ball 0.02 below the face, with cells of 0.8 at the crossing box: the solidify's face runs through it
             Func<DMesh3> input = () => Joined(Box(0, 5, 6), Ball(4.45, 0.5, false), Ball(-2.5, 0.05, false), Box(5, 1, 3));
-            var r = new MeshRobustRepair(input()) { ExactResolve = false, SolidifyResolution = 14 };
+            var r = new MeshRobustRepair(input()) { WrapInput = MeshRobustRepair.InputWraps.None, ExactResolve = false, SolidifyResolution = 14 };
             bool ok = r.Apply();
             Assert.False(ok, "V " + Invariance.Volume(r.Mesh));
             Assert.StartsWith(MeshRobustRepair.HollowFilled, r.ResultReason);
@@ -424,7 +424,7 @@ namespace geometry3Sharp.Tests
         public void AResultRefusedForAnotherReason_StillCountsItsHollowSpaces()
         {
             // the repair drops a separate small ball too
-            var r = new MeshRobustRepair(Joined(Box(0, 5, 6), Ball(-2.5, 0.05, false), Ball(9, 0.3, true))) { RepairF = (m) => Box(0, 5, 2), NoHollowsPutBack = true };
+            var r = new MeshRobustRepair(Joined(Box(0, 5, 6), Ball(-2.5, 0.05, false), Ball(9, 0.3, true))) { WrapInput = MeshRobustRepair.InputWraps.None, RepairF = (m) => Box(0, 5, 2), NoHollowsPutBack = true };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.HollowFilled + "; " + MeshRobustRepair.LostSeparatePart, r.ResultReason);
             Assert.Equal(1, r.HollowSpacesFilled);
@@ -435,7 +435,7 @@ namespace geometry3Sharp.Tests
         public void AFailedCall_GetsNoWallsBack()
         {
             Func<DMesh3> filled = () => Joined(Box(0, 5, 2), Ball(1e7, 1, true));
-            var r = new MeshRobustRepair(Joined(Box(0, 5, 6), Ball(-2.5, 0.5, false), Ball(1e7, 1, true))) { RepairF = (m) => filled(), ForceLostPartForTests = (alpha) => true };
+            var r = new MeshRobustRepair(Joined(Box(0, 5, 6), Ball(-2.5, 0.5, false), Ball(1e7, 1, true))) { WrapInput = MeshRobustRepair.InputWraps.None, RepairF = (m) => filled(), ForceLostPartForTests = (alpha) => true };
             Assert.False(r.Apply());
             Assert.StartsWith(MeshRobustRepair.HollowFilled + "; scale disparity", r.ResultReason);
             Assert.False(r.HollowSpacesPutBack);
@@ -484,7 +484,7 @@ namespace geometry3Sharp.Tests
             AssertClean(r.Mesh);
             Assert.Equal(volume, Invariance.Volume(r.Mesh), 6);
             foreach (bool wrap in new[] { false, true }) {
-                r = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = false, SolidifyResolution = 32, SkipSolidifyForTests = wrap, WrapRelativeAlpha = 15 };
+                r = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, ExactResolve = false, SolidifyResolution = 32, SkipSolidifyForTests = wrap, WrapRelativeAlpha = 15 };
                 r.RepairF = m => new DMesh3();      // (no result of its own: the fallbacks)
                 r.Apply();
                 Assert.Equal(0, r.HollowSpacesFilled);
@@ -1135,7 +1135,7 @@ namespace geometry3Sharp.Tests
         [InlineData(1.1e-4, false)]
         public void AGapAtRoundingLevel_OfLooseTriangles_IsNoLostPart(double thickness, bool passes)
         {
-            var r = new MeshRobustRepair(Loose(Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), TiltedGap(thickness)))) { ExactResolve = false, SolidifyResolution = 48, NoHollowsPutBack = true };
+            var r = new MeshRobustRepair(Loose(Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), TiltedGap(thickness)))) { WrapInput = MeshRobustRepair.InputWraps.None, ExactResolve = false, SolidifyResolution = 48, NoHollowsPutBack = true };
             Assert.True(passes == r.Apply(), r.ResultReason);
             // (the weld of the reading joins the two sides of so thin a gap: only the check for lost parts sees it)
             Assert.Equal(passes ? "" : MeshRobustRepair.LostHollowSpace, r.ResultReason);
@@ -1162,7 +1162,7 @@ namespace geometry3Sharp.Tests
         [InlineData(1.1e-4, false)]
         public void AGapAtRoundingLevel_IsCounted_NotRefused(double thickness, bool passes)
         {
-            var r = new MeshRobustRepair(Joined(Box(0, 5, 4), TiltedGap(thickness))) { ExactResolve = false, SolidifyResolution = 48, NoHollowsPutBack = true };
+            var r = new MeshRobustRepair(Joined(Box(0, 5, 4), TiltedGap(thickness))) { WrapInput = MeshRobustRepair.InputWraps.None, ExactResolve = false, SolidifyResolution = 48, NoHollowsPutBack = true };
             for (int run = 0; run < 2; ++run) {
                 r.Mesh = Joined(Box(0, 5, 4), Ball(4.8, 0.5, true), TiltedGap(thickness));
                 Assert.True(passes == r.Apply(), r.ResultReason);

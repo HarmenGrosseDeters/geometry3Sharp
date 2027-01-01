@@ -123,7 +123,7 @@ namespace geometry3Sharp.Tests
         public void ALargeLostSheet_IsNamed_AndTheResultStaysAsItWas(bool onRefusal)
         {
             DMesh3 a = OpenCubeWithSheet(3);
-            var alone = new MeshRobustRepair(new DMesh3(a));
+            var alone = new MeshRobustRepair(new DMesh3(a)) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(alone.Apply());
             Assert.Equal(MeshRobustRepair.SurfaceLost, alone.ResultReason);
             var used = new List<MeshRobustRepair>();

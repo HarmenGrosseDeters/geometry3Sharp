@@ -2131,6 +2131,228 @@ namespace geometry3Sharp.Tests
             Assert.Contains(new Index3i(1, 0, 0), rH.RebuiltTileCoords);
             AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.1);
         }
+
+        [Fact]
+        public void UpdateRegion_CancelCornerThenDigFarCorner_RebuildsOnlyCornerTiles()
+        {
+            // Pin datum in tile (0,3) so corner digs of +/-2.5 do not shift SharedDatumZ.
+            var g = new HeightGrid(new double[65 * 65], 65, 65, 0, 0, 1.0);
+            g[0, 64] = 10.0;
+            g[0, 63] = -10.0;
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.15);
+            TerrainTile untouchedMid = p.GetTile(1, 1, 0);
+
+            for (int j = 2; j <= 4; ++j)
+                for (int i = 2; i <= 4; ++i)
+                    g[i, j] -= 2.5;
+            p.CancelF = () => true;
+            Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(2, 2, 4, 4).Status);
+            Assert.Equal(1, p.PendingBoxCount);
+
+            p.CancelF = null;
+            for (int j = 60; j <= 62; ++j)
+                for (int i = 60; i <= 62; ++i)
+                    g[i, j] -= 2.5;
+            TerrainTileUpdateResult r = p.UpdateRegion(60, 60, 62, 62);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, r.Status);
+            Assert.Equal(0, p.PendingBoxCount);
+            Assert.False(r.SharedDatumChanged);
+            Assert.Equal(0, r.RebuiltSeams);
+            Assert.Equal(4, r.RebuiltTiles);
+            var expected = new[] { new Index3i(0, 0, 0), new Index3i(3, 3, 0), new Index3i(0, 0, 1), new Index3i(3, 3, 1) };
+            Assert.Equal(expected, r.RebuiltTileCoords);
+            Assert.Equal(expected, r.RebuiltWallTileCoords);
+            Assert.Same(untouchedMid, p.GetTile(1, 1, 0));
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
+
+            TerrainTileUpdateResult rAfter = p.UpdateRegion(-5, -5, -1, -1);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rAfter.Status);
+            Assert.Equal(0, rAfter.RebuiltTiles);
+        }
+
+        [Fact]
+        public void UpdateRegion_PendingBoxesBeyondLimit_MergesLeastAddedAreaAndMatchesFullRebuild()
+        {
+            var g = new HeightGrid(new double[129 * 129], 129, 129, 0, 0, 1.0);
+            g[4, 128] = 5.0;
+            g[5, 128] = -5.0;
+            TerrainTilePyramid p = Run(g, tileSize: 8, levels: 1, eps: 0.25);
+            p.MaxPendingBoxesOverride = 16;
+
+            var sites = new (int x, int y)[] {
+                (2, 2), (2, 10),
+                (36, 4), (68, 4), (100, 4),
+                (4, 44), (36, 44), (68, 44), (100, 44),
+                (4, 84), (36, 84), (68, 84), (100, 84),
+                (4, 124), (36, 124), (68, 124),
+                // Beyond MaxPendingBoxesOverride (16):
+                (124, 124), (124, 4), (124, 44),
+            };
+            p.CancelF = () => true;
+            for (int k = 0; k < sites.Length; ++k) {
+                var (x, y) = sites[k];
+                g[x, y] = -1.5;
+                Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(x, y, x, y).Status);
+                int expectedCount = Math.Min(k + 1, 16);
+                Assert.Equal(expectedCount, p.PendingBoxCount);
+            }
+
+            p.CancelF = null;
+            TerrainTileUpdateResult r = p.UpdateRegion(-5, -5, -1, -1);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, r.Status);
+            Assert.Equal(0, p.PendingBoxCount);
+            // Merging least-added-area pairs keeps rebuilt tiles tightly bounded (vs ~256 if opposite corners merged).
+            Assert.True(r.RebuiltTiles <= 25, $"Expected <= 25 rebuilt tiles, got {r.RebuiltTiles}");
+            AssertBitIdenticalToFullRebuild(p, g, 8, 1, 0.25, fullCheck: false);
+
+            // Also verify the default MaxPendingBoxes (256) cap directly with 260 non-merging 1x1 cancelled digs.
+            p.MaxPendingBoxesOverride = 0;
+            p.CancelF = () => true;
+            for (int k = 0; k < 260; ++k) {
+                int x = 4 + 6 * (k % 17);
+                int y = 4 + 6 * (k / 17);
+                Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(x, y, x, y).Status);
+                Assert.Equal(Math.Min(k + 1, TerrainTilePyramid.MaxPendingBoxes), p.PendingBoxCount);
+            }
+            p.CancelF = null;
+            Assert.True(p.Compute());
+            Assert.Equal(0, p.PendingBoxCount);
+        }
+
+        [Fact]
+        public void UpdateRegion_OverlappingAndNearbyPendingBoxes_MergeAndRebuildEachTileOnce()
+        {
+            var g = new HeightGrid(new double[49 * 49], 49, 49, 0, 0, 1.0);
+            g[0, 48] = 10.0;
+            g[0, 47] = -10.0;
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.15);
+
+            // Part A: 3 overlapping cancelled boxes crossing vertical seam x=16 collapse into 1 box.
+            p.CancelF = () => true;
+            for (int k = 0; k < 3; ++k) {
+                for (int j = 20 + k; j <= 24 + k; ++j)
+                    for (int i = 14 + k; i <= 18 + k; ++i)
+                        g[i, j] -= 1.0;
+                Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(14 + k, 20 + k, 18 + k, 24 + k).Status);
+                Assert.Equal(1, p.PendingBoxCount);
+            }
+            p.CancelF = null;
+            TerrainTileUpdateResult rA = p.UpdateRegion(-5, -5, -1, -1);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rA.Status);
+            Assert.Equal(0, p.PendingBoxCount);
+            Assert.Equal(4, rA.RebuiltTiles);
+            Assert.Equal(2, rA.RebuiltSeams);
+            Assert.Equal(rA.RebuiltTileCoords.Count, rA.RebuiltTileCoords.Distinct().Count());
+            Assert.Equal(rA.RebuiltWallTileCoords.Count, rA.RebuiltWallTileCoords.Distinct().Count());
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
+
+            // Part B: two nearby 3x3 digs (addedArea=6 <= min(18, 64)) merge eagerly; distant collinear 1x1 stays separate.
+            p.CancelF = () => true;
+            for (int j = 2; j <= 4; ++j)
+                for (int i = 2; i <= 4; ++i)
+                    g[i, j] -= 1.5;
+            Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(2, 2, 4, 4).Status);
+            for (int j = 2; j <= 4; ++j)
+                for (int i = 7; i <= 9; ++i)
+                    g[i, j] -= 1.5;
+            Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(7, 2, 9, 4).Status);
+            Assert.Equal(1, p.PendingBoxCount);
+
+            g[40, 2] -= 1.5;
+            Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(40, 2, 40, 2).Status);
+            Assert.Equal(2, p.PendingBoxCount);
+
+            p.CancelF = null;
+            TerrainTileUpdateResult rB = p.UpdateRegion(-5, -5, -1, -1);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rB.Status);
+            Assert.Equal(4, rB.RebuiltTiles);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
+
+            // Part C: two separate boxes strictly inside tile (1,1) (outside 2-cell seam strips) rebuild it only once per level.
+            p.CancelF = () => true;
+            g[18, 18] -= 2.0;
+            Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(18, 18, 18, 18).Status);
+            g[30, 30] -= 2.0;
+            Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(30, 30, 30, 30).Status);
+            Assert.Equal(2, p.PendingBoxCount);
+
+            p.CancelF = null;
+            TerrainTileUpdateResult rC = p.UpdateRegion(-5, -5, -1, -1);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rC.Status);
+            Assert.Equal(2, rC.RebuiltTiles);
+            Assert.Equal(new[] { new Index3i(1, 1, 0), new Index3i(1, 1, 1) }, rC.RebuiltTileCoords);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
+        }
+
+        [Fact]
+        public void UpdateRegion_DatumShiftWithTwoDistantBoxes_UpdatesOriginsAndPreservesWallOrder()
+        {
+            HeightGrid g = HillsAndCliffs(49, 49);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.15);
+            TerrainTile midBefore = p.GetTile(1, 1, 0);
+
+            g[2, 2] = -200.0;
+            p.CancelF = () => true;
+            Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(2, 2, 2, 2).Status);
+            Assert.Equal(1, p.PendingBoxCount);
+
+            p.CancelF = null;
+            g[46, 46] = 300.0;
+            TerrainTileUpdateResult r = p.UpdateRegion(46, 46, 46, 46);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, r.Status);
+            Assert.True(r.SharedDatumChanged);
+            Assert.Equal(0, p.PendingBoxCount);
+            Assert.Equal(4, r.RebuiltTiles);
+            var expected = new[] { new Index3i(0, 0, 0), new Index3i(2, 2, 0), new Index3i(0, 0, 1), new Index3i(2, 2, 1) };
+            Assert.Equal(expected, r.RebuiltTileCoords);
+            Assert.Equal(expected, r.RebuiltWallTileCoords);
+            Assert.Same(midBefore.SurfaceMesh, p.GetTile(1, 1, 0).SurfaceMesh);
+            Assert.Same(midBefore.MeshWithWalls, p.GetTile(1, 1, 0).MeshWithWalls);
+            Assert.Equal(p.SharedDatumZ, p.GetTile(1, 1, 0).TileOrigin.z);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
+        }
+
+        [Fact]
+        public void UpdateRegion_RejectedUpfrontInvalidCalls_KeepNoBox()
+        {
+            HeightGrid g = HillsAndCliffs(49, 49);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.15);
+            double[] origZ = g.Z;
+
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(5, 0, 4, 5).Status);
+            Assert.Equal(0, p.PendingBoxCount);
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(new AxisAlignedBox2d(double.NaN, 0, 1, 1)).Status);
+            Assert.Equal(0, p.PendingBoxCount);
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(AxisAlignedBox2d.Empty).Status);
+            Assert.Equal(0, p.PendingBoxCount);
+
+            p.TileSize = 8;
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(2, 2, 4, 4).Status);
+            Assert.Equal(0, p.PendingBoxCount);
+            p.TileSize = 16;
+
+            g.Z = (double[])origZ.Clone();
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(2, 2, 4, 4).Status);
+            Assert.Equal(0, p.PendingBoxCount);
+            g.Z = origZ;
+
+            Assert.Equal(0, p.UpdateRegion(-5, -5, -1, -1).RebuiltTiles);
+
+            // With one pending box in (0,0), an upfront InvalidInput call for (2,2) leaves PendingBoxCount==1 and does not add (2,2).
+            g[2, 2] -= 1.0;
+            p.CancelF = () => true;
+            Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(2, 2, 2, 2).Status);
+            Assert.Equal(1, p.PendingBoxCount);
+            p.CancelF = null;
+            p.TileSize = 8;
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(40, 40, 42, 42).Status);
+            Assert.Equal(1, p.PendingBoxCount);
+            p.TileSize = 16;
+            TerrainTileUpdateResult rDrain = p.UpdateRegion(-5, -5, -1, -1);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rDrain.Status);
+            Assert.DoesNotContain(new Index3i(2, 2, 0), rDrain.RebuiltTileCoords);
+            Assert.Contains(new Index3i(0, 0, 0), rDrain.RebuiltTileCoords);
+        }
     }
 }
 #pragma warning restore G3EXP006

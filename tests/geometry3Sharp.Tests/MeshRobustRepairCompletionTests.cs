@@ -50,7 +50,7 @@ namespace geometry3Sharp.Tests
         static void Same(DMesh3 a, DMesh3 b) => Assert.Equal("", Invariance.Difference(a, b));
 
         // a repair whose stages keep only the unit ball of the input: the small solid beside it is lost
-        static MeshRobustRepair Losing(DMesh3 input, bool completion = true) => new MeshRobustRepair(new DMesh3(input)) {
+        static MeshRobustRepair Losing(DMesh3 input, bool completion = true) => new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None,
             RepairF = m => Ball(0, 1), PassThroughCleanParts = false, MinVolumeIoU = 0.9, MeasureResultVolumeIoU = true, MarkLostSurface = false, NoCompletion = completion == false
         };
 
@@ -197,7 +197,7 @@ namespace geometry3Sharp.Tests
         public void APartInsideTheResult_IsNotPutBack()
         {
             DMesh3 around = Box(3, 1), input = Join(Ball(0, 1), Box(3, 0.02));
-            var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = m => Join(Ball(0, 1), around), PassThroughCleanParts = false, MinVolumeIoU = 0.7 };
+            var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = m => Join(Ball(0, 1), around), PassThroughCleanParts = false, MinVolumeIoU = 0.7, WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(r.Apply());
             Assert.Equal(0, r.LostPartsPutBack);
             Assert.Equal(MeshRobustRepair.LostSeparatePart, r.ResultReason);
@@ -289,7 +289,7 @@ namespace geometry3Sharp.Tests
 
         // four thin plates, one with a hole, which the exact resolve refuses: the solidify's contour crosses itself (its own repair is off, MeshRobustRepairTests.WithUnrepairedContour)
         static DMesh3 Plates() { DMesh3 all = MeshRobustRepairTests.ThinPlates(6); return Holed(new DSubmesh3(all, all.TriangleIndices().Take(4 * 12)).SubMesh, 1); }
-        static MeshRobustRepair Crossing(DMesh3 input, bool completion = true) => new MeshRobustRepair(new DMesh3(input)) {
+        static MeshRobustRepair Crossing(DMesh3 input, bool completion = true) => new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None,
             RepairF = m => new DMesh3(m), PassThroughCleanParts = false, AlphaWrapFallback = false, SolidifyResolution = 16, NoCompletion = completion == false
         };
         static bool Applied(MeshRobustRepair r) => MeshRobustRepairTests.WithUnrepairedContour(() => r.Apply());

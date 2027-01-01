@@ -117,7 +117,7 @@ namespace MinkowskiSumBenchmark
             foreach (var item in loaded) {
                 DMesh3 part = item.mesh;
                 if (opt.RepairOpen && (!ExactMeshBoolean.IsWindingClosed(part) || MeshMeasurements.VolumeArea(part, part.TriangleIndices(), part.GetVertex).x < 0)) {
-                    var rep = new MeshRobustRepair(new DMesh3(part));
+                    var rep = new MeshRobustRepair(new DMesh3(part)) { WrapInput = MeshRobustRepair.InputWraps.None };
                     if (rep.Apply() && rep.Mesh != null && MeshRobustRepair.NotCleanReason(rep.Mesh, true).Length == 0)
                         part = rep.Mesh;
                 }
