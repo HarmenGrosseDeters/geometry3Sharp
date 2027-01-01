@@ -268,19 +268,23 @@ namespace gs
         /// <summary>
         /// the space that is empty in given and solid in its wrap, as a share (0 to 1) of the solid of the wrap, by places farther than the clearance of MeshRobustRepairFilledOpenings from the surface. Empty is a place as in
         /// FilledShare, with each triangle once (a wall stored twice turns the winding number behind it), or one that bodies (given without its sheets, or null) close in and have empty: a large sheet that goes through a
-        /// hollow space takes up to 1/2 from the winding number there, and makes half of the rays odd
+        /// hollow space takes up to 1/2 from the winding number there, and makes half of the rays odd.
+        /// withGaps: the same by all places farther than skin (in diagonals) from the surface, so with the narrow gaps that the wrap closes
         /// </summary>
-        internal static double FilledByWrap(DMesh3 given, DMesh3 bodies, DMesh3 wrap, bool parallel = true, int grid = Grid)
+        internal static double FilledByWrap(DMesh3 given, DMesh3 bodies, DMesh3 wrap, double skin, out double withGaps, bool parallel = true, int grid = Grid)
         {
+            withGaps = 0;
             given = MeshRobustRepairLoss.without_repeats(given);
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
             if (given.TriangleCount == 0 || wrap.TriangleCount == 0)
                 return 0;
             DMeshAABBTree3 givenTree = tree(given, box.Center), bodyTree = bodies == null ? null : tree(MeshRobustRepairLoss.without_repeats(bodies), box.Center), wrapTree = tree(wrap, box.Center);
             double clearance = MeshRobustRepairFilledOpenings.MinClearance * box.DiagonalLength;
+            skin *= box.DiagonalLength;
             var rays = directions();
             var solid = new int[grid];
             var filled = new int[grid];
+            var gaps = new int[grid];
             Action<int> slab = (i) => {
                 for (int j = 0; j < grid; ++j)
                     for (int k = 0; k < grid; ++k) {
@@ -290,12 +294,16 @@ namespace gs
                         if (!(wrapTree.FastWindingNumber(q) > 0.5))
                             continue;
                         ++solid[i];
-                        if (givenTree.FindNearestTriangle(q, clearance) != DMesh3.InvalidID)
+                        if (givenTree.FindNearestTriangle(q, Math.Min(skin, clearance)) != DMesh3.InvalidID)
                             continue;
                         double w = Math.Abs(givenTree.FastWindingNumber(q));
                         if ((w < 0.5 && crossed_oddly(givenTree, q, rays) == false)
-                            || (bodyTree != null && w < Winding && Math.Abs(bodyTree.FastWindingNumber(q)) < 0.5 && closed_in(bodyTree, q, rays) && crossed_oddly(bodyTree, q, rays) == false))
-                            ++filled[i];
+                            || (bodyTree != null && w < Winding && Math.Abs(bodyTree.FastWindingNumber(q)) < 0.5 && closed_in(bodyTree, q, rays) && crossed_oddly(bodyTree, q, rays) == false)) {
+                            if (skin <= clearance || givenTree.FindNearestTriangle(q, skin) == DMesh3.InvalidID)
+                                ++gaps[i];
+                            if (givenTree.FindNearestTriangle(q, clearance) == DMesh3.InvalidID)
+                                ++filled[i];
+                        }
                     }
             };
             if (parallel)
@@ -303,15 +311,21 @@ namespace gs
             else
                 for (int i = 0; i < grid; ++i)
                     slab(i);
-            int all = 0, n = 0;
+            int all = 0, n = 0, near = 0;
             for (int i = 0; i < grid; ++i) {
                 all += solid[i];
                 n += filled[i];
+                near += gaps[i];
             }
+            withGaps = near < MinFilledPlaces ? 0 : near / (double)all;
+            // (a thin shell has few places, too few for a number: 1 in 20 of 300 is 15 +- 4)
+            if (all < MinPlacesForAShare && grid == Grid)
+                FilledByWrap(given, bodies, wrap, skin / box.DiagonalLength, out withGaps, parallel, 2 * grid);
             return n < MinFilledPlaces ? 0 : n / (double)all;
         }
         // (a place or two say nothing)
         const int MinFilledPlaces = 3;
+        const int MinPlacesForAShare = 2000;
 
         // at most one in ten directions leaves (a place whose walls the result lost is not kept)
         static bool closed_in(DMeshAABBTree3 tree, Vector3d q, Vector3d[] rays)

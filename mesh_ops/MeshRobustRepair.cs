@@ -1991,6 +1991,7 @@ namespace gs
             SurfaceInputSolidShare = double.NaN;
             UsedSurfaceThickness = 0;
             InputWrapReason = "";
+            InputWrapFilledShare = double.NaN;
             NextStep = "";
             ResultLosses = Losses.None;
             BodiesPutBack = BodiesLost = 0;

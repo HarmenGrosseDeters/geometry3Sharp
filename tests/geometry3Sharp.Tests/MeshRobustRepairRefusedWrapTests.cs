@@ -37,6 +37,7 @@ namespace geometry3Sharp.Tests
         }
         static DMesh3 Beside() => Sheet(1.3, -1, 3.3, 2, 0.5);
         static DMesh3 Through() => Sheet(-0.5, -0.5, 1.5, 1.5, 0.5);
+        const double Skinless = 1e-4;
         static DMesh3 SheetAt(string where) => where == "beside" ? Beside() : where == "through" ? Through() : Sheet(-1, -1, 2, 2, -0.1);
         static DMesh3 Cube(double wall, bool insideOut = false) => Box(wall * Vector3d.One, (1 - wall) * Vector3d.One, true, 3, insideOut);
         static DMesh3 Torn(DMesh3 m, double share, int seed)
@@ -63,7 +64,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
-            Assert.NotEqual("", r.InputWrapReason);
+            Assert.True(r.InputWrapReason != "", r.ResultPath + " " + r.ResultLosses);
             Assert.StartsWith("the result is a rough shell around the surfaces of the file, with some thickness and its narrow gaps closed, and not its repair: " + r.InputWrapReason, r.InputWrapWarning);
             Assert.True((r.ResultLosses & Skin) != 0);
             Assert.Equal((r.ResultLosses & Filled) != 0, r.InputWrapWarning.Contains("Hollow space of the file may be solid in it"));
@@ -319,11 +320,11 @@ namespace geometry3Sharp.Tests
         public void TheCountByPlacesIsTheSameInParallel()
         {
             DMesh3 bodies = Joined(Cube(0), Cube(0.2, true)), input = Joined(bodies, Through());
-            double serial = MeshRobustRepairWrapVolume.FilledByWrap(input, bodies, Cube(-0.01), false);
+            double serial = MeshRobustRepairWrapVolume.FilledByWrap(input, bodies, Cube(-0.01), Skinless, out _, false);
             Assert.InRange(serial, 0.15, 0.21);      // (at most 0.6^3 of 1.02^3: near the sheet a place is not sure)
-            Assert.Equal(serial, MeshRobustRepairWrapVolume.FilledByWrap(input, bodies, Cube(-0.01), true));
-            Assert.True(MeshRobustRepairWrapVolume.FilledByWrap(input, null, Cube(-0.01)) < serial);       // (the sheet hides places that the bodies alone show)
-            Assert.Equal(0, MeshRobustRepairWrapVolume.FilledByWrap(input, bodies, bodies));
+            Assert.Equal(serial, MeshRobustRepairWrapVolume.FilledByWrap(input, bodies, Cube(-0.01), Skinless, out _, true));
+            Assert.True(MeshRobustRepairWrapVolume.FilledByWrap(input, null, Cube(-0.01), Skinless, out _) < serial);       // (the sheet hides places that the bodies alone show)
+            Assert.Equal(0, MeshRobustRepairWrapVolume.FilledByWrap(input, bodies, bodies, Skinless, out _));
         }
 
         // faces in mixed directions: the winding number says empty, the crossings say solid
@@ -333,8 +334,58 @@ namespace geometry3Sharp.Tests
             DMesh3 body = Cube(0), turned = new DMesh3();
             foreach (Index3i t in body.Triangles())
                 turned.AppendTriangle(turned.AppendVertex(body.GetVertex(t.a)), turned.AppendVertex(body.GetVertex(turned.TriangleCount % 2 == 0 ? t.b : t.c)), turned.AppendVertex(body.GetVertex(turned.TriangleCount % 2 == 0 ? t.c : t.b)));
-            Assert.Equal(0, MeshRobustRepairWrapVolume.FilledByWrap(turned, null, Cube(-0.01)));
-            Assert.Equal(0, MeshRobustRepairWrapVolume.FilledByWrap(Joined(turned, Through()), turned, Cube(-0.01)));
+            Assert.Equal(0, MeshRobustRepairWrapVolume.FilledByWrap(turned, null, Cube(-0.01), Skinless, out _));
+            Assert.Equal(0, MeshRobustRepairWrapVolume.FilledByWrap(Joined(turned, Through()), turned, Cube(-0.01), Skinless, out _));
+        }
+
+        // plates in a stack: the wrap closes the gaps between them, and says how much of the result that is
+        static DMesh3 Stack(double gap)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 12; ++i)
+                MeshEditor.Append(m, Box(new Vector3d(0, 0, i * (0.06 + gap)), new Vector3d(1, 1, i * (0.06 + gap) + 0.06), true, 1));
+            return m;
+        }
+        [Theory]
+        [InlineData(0.04, true)] [InlineData(0.004, false)] [InlineData(0.15, false)]
+        public void HowMuchTheClosedGapsAreIsNamed(double gap, bool named)
+        {
+            DMesh3 input = Joined(Stack(gap), Sheet(-1, -1, 2, 2, 0.03));      // (through the first plate)
+            MeshRobustRepair r = Repair(input, set: x => { x.SurfaceWrapOffset = 0.1 * x.SurfaceWrapAlpha; x.MaxLostSurfaceShare = 0.01; });
+            Shell(r);
+            // (11 gaps of 0.04 beside 12 plates of 0.06, without the skin of 0.011 on each side: 0.17; narrower gaps are all skin, wider ones stay open)
+            if (named)
+                Assert.InRange(r.InputWrapFilledShare, 0.12, 0.2);
+            else
+                Assert.InRange(r.InputWrapFilledShare, 0, 0.02);
+            Assert.Equal(named, r.InputWrapWarning.Contains("About " + Math.Round(100 * r.InputWrapFilledShare) + " % of its solid is empty space in the file"));
+            r.Mesh = Cube(0);       // (the next input starts without it)
+            Assert.True(r.Apply());
+            Assert.True(double.IsNaN(r.InputWrapFilledShare));
+            Assert.Equal("", r.InputWrapWarning);
+        }
+
+        // a thin plate has few places on the usual grid: its share comes from a finer one, and that of a cube does not
+        [Fact]
+        public void AThinShellIsCountedOnAFinerGrid()
+        {
+            DMesh3 plates = Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 0.005), true, 1), Box(new Vector3d(0, 0, 0.007), new Vector3d(1, 1, 0.012), true, 1), Box(new Vector3d(1, 1, 0.98), Vector3d.One, true, 1));
+            MeshRobustRepairWrapVolume.FilledByWrap(plates, null, Box(Vector3d.Zero, new Vector3d(1, 1, 0.012), true, 1), Skinless, out double share);
+            MeshRobustRepairWrapVolume.FilledByWrap(plates, null, Box(Vector3d.Zero, new Vector3d(1, 1, 0.012), true, 1), Skinless, out double fine, true, 2 * MeshRobustRepairWrapVolume.Grid);
+            Assert.Equal(fine, share);
+            MeshRobustRepairWrapVolume.FilledByWrap(Cube(0), null, Cube(-0.01), Skinless, out double cube);
+            MeshRobustRepairWrapVolume.FilledByWrap(Cube(0), null, Cube(-0.01), Skinless, out double coarse, true, 2 * MeshRobustRepairWrapVolume.Grid);
+            Assert.True(share > 0.05 && cube < 0.07 && coarse < 0.07, share + " " + cube + " " + coarse);
+        }
+
+        // the wider skin of a coarse wrap hides no filled space
+        [Fact]
+        public void TheSkinHidesNoFilledSpace()
+        {
+            DMesh3 input = Joined(Cube(0), Cube(0.2, true));
+            double filled = MeshRobustRepairWrapVolume.FilledByWrap(input, null, Cube(-0.01), 0.1, out double withGaps), same = MeshRobustRepairWrapVolume.FilledByWrap(input, null, Cube(-0.01), Skinless, out double all);
+            Assert.Equal(same, filled);
+            Assert.True(withGaps > 0.01 && withGaps < filled && filled <= all);
         }
 
         // a crack is no space that one would miss
@@ -353,11 +404,14 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.All().ElementAt(frame);
             DMesh3 input = Joined(Cube(0), Cube(0.2, true), Through());
-            MeshRobustRepair r = Repair(input, alpha: 0.03), q = Repair(Invariance.Transformed(input, s), alpha: 0.03);
+            MeshRobustRepair r = Repair(input, alpha: 0.033), q = Repair(Invariance.Transformed(input, s), alpha: 0.033);
             Shell(r);
             Assert.Equal(r.ResultLosses, q.ResultLosses);
-            Assert.Equal(r.InputWrapWarning, q.InputWrapWarning);
+            // (the wrap is as fine as the box of the file is large: a turned file has another share of filled space)
+            Assert.Equal(r.InputWrapWarning.Replace(". About", "\n").Split('\n')[0], q.InputWrapWarning.Replace(". About", "\n").Split('\n')[0]);
             Assert.Equal(r.HollowSpacesFilled, q.HollowSpacesFilled);
+            if (s.IsExact)
+                Assert.Equal(r.InputWrapFilledShare, q.InputWrapFilledShare);
             if (s.IsExact)
                 Assert.Equal(Bits(r.Mesh), Bits(Invariance.MappedBack(q.Mesh, s)));
         }

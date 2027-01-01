@@ -19,15 +19,24 @@ namespace gs
                     return "";
                 return "the result is a rough shell around the surfaces of the file, with some thickness and its narrow gaps closed, and not its repair: " + InputWrapReason
                     + ((ResultLosses & Losses.HollowSpaceFilled) != 0 ? ". Hollow space of the file may be solid in it" : "")
-                    + ((ResultLosses & Losses.EnclosedSpace) != 0 ? ". A solid of the file may be only an empty skin in it" : "");
+                    + ((ResultLosses & Losses.EnclosedSpace) != 0 ? ". A solid of the file may be only an empty skin in it" : "")
+                    + (InputWrapFilledShare > FilledShareToName ? ". About " + Math.Round(100 * InputWrapFilledShare).ToString(System.Globalization.CultureInfo.InvariantCulture) + " % of its solid is empty space in the file, eg narrow gaps" : "");
             }
         }
+
+        /// <summary>
+        /// The share (0 to 1; sampled) of the result's solid that is empty in the file, where the result is a wrap of the file as given (InputWrapReason): hollow spaces, and the gaps that the wrap closes because they are narrower than
+        /// about 0.7 % of the diagonal. The thickness that the wrap adds to every surface does not count. InputWrapWarning names it above 6 %. NaN where it was not asked (no such wrap, or one made before any repair)
+        /// </summary>
+        public double InputWrapFilledShare { get; private set; } = double.NaN;
+        // (of 11 wraps of web files that were judged right, the 9 without a filled hollow space have at most 4.6 %; walls of stacked plates with narrow gaps between them have 8 %, #3248)
+        internal const double FilledShareToName = 0.06;
 
         // a filled share of the wrap's solid above which the space is named as filled; a smaller one is often a tiny body stored inside out, eg a screw in a beam, and is named as unclear
         internal const double FilledByWrapMarkShare = 0.001;
 
         // what a wrap of the file fills and leaves out
-        struct WrapFaults { public Losses Losses; public int Filled; public double Missing; }
+        struct WrapFaults { public Losses Losses; public int Filled; public double Missing, FilledShare; }
 
         // the caller allows the wrap in place of a refusal. (SurfaceFilesAndFailures has made it already; with RefuseOpenSurfaces the caller wants the refusal of open surfaces, which the wrap makes plates of)
         bool wraps_refused { get { return (WrapInput == InputWraps.GridFilledSpaces || WrapInput == InputWraps.SurfaceFiles) && AlphaWrapFallback && NewSurfaceFallback && RefuseOpenSurfaces == false; } }
@@ -92,8 +101,7 @@ namespace gs
             if (CancelF())
                 return faults;
             // (and by places: a space between bodies, or behind a wall that is torn or stored twice, has no wall of its own)
-            if (filled <= FilledByWrapMarkShare)
-                filled = Math.Max(filled, MeshRobustRepairWrapVolume.FilledByWrap(given, bodies, wrap));
+            filled = Math.Max(filled, MeshRobustRepairWrapVolume.FilledByWrap(given, bodies, wrap, 2 * SurfaceWrapOffset, out faults.FilledShare));
             end_phase("surface.filled");
             if (filled > FilledByWrapMarkShare)
                 faults.Losses |= Losses.HollowSpaceFilled;
@@ -114,6 +122,7 @@ namespace gs
             ResultLosses |= faults.Losses;
             HollowSpacesFilled = faults.Filled;
             WrapMissingVolumeShare = faults.Missing;
+            InputWrapFilledShare = faults.FilledShare;
         }
 
         // the parts of m that are no sheets (closed but for some holes); null if that is all of it or nothing
