@@ -114,10 +114,10 @@ jobs:
   measure:
     needs: plan
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 345
+    timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 8   # (one run must not take the whole runner pool)
+      max-parallel: 12   # (measuring branch: shares the 12 jobs with other runs)
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
@@ -140,8 +140,14 @@ jobs:
         run: |
           git rev-parse HEAD; nproc; dotnet --version
           if [ "$WHAT" = repair ]; then
-            dotnet build benchmarks/MeshAutoRepairThingi -c Release
-            g++ -O3 -std=c++17 -pthread -Wall -Wextra -Werror -o benchmarks/MeshAutoRepairThingi/bin/Release/judge_autorepair benchmarks/MeshAutoRepairThingi/judge_autorepair.cpp
+            # (this branch only, #3248: the same probe source built against beta 1, master and the new version)
+            cd benchmarks/RepairRefused; . ./commits.sh
+            for arm in beta master new; do
+              c=${!arm}; git fetch -q --depth 1 origin "$c"; git worktree add -q "$RUNNER_TEMP/src_$arm" "$c"
+              (cd "$RUNNER_TEMP/src_$arm"; git rev-parse HEAD; dotnet build geometry3Sharp_netstandard.csproj -c Release -f net10.0 -v q -clp:ErrorsOnly -p:RunAnalyzers=false)
+              rm -rf obj; LIB=$(find "$RUNNER_TEMP/src_$arm/bin" -path '*net10.0*' -name 'geometry3Sharp*.dll' | head -1); echo "$arm $LIB"
+              LIB="$LIB" dotnet build probe.csproj -c Release -o "bin_$arm" -v q -clp:ErrorsOnly
+            done
           else
             dotnet build benchmarks/FileWritersAnd3mfImport -c Release
             python3 -m venv "$RUNNER_TEMP/venv"
@@ -156,12 +162,11 @@ jobs:
           PY="$RUNNER_TEMP/venv/bin/python"; F=benchmarks/FileWritersAnd3mfImport
           mine() { awk -v n="$SHARDS" -v s="$SHARD" '(NR - 1) % n == s' "$C.all" > "$C"; wc -l "$C.all" "$C"; cp "$C" "$RUNNER_TEMP/rows/cases-$SHARD.jsonl"; }
           if [ -z "$FIRST" ]; then FIRST=1600; if [ "$WHAT" = write ]; then FIRST=130; fi; fi
-          if [ "$WHAT" = repair ]; then (cd benchmarks/MeshAutoRepairThingi && python3 -m unittest test_random_rates); else (cd $F && "$PY" -m unittest test_read_formats); fi
+          if [ "$WHAT" != repair ]; then (cd $F && "$PY" -m unittest test_read_formats); fi
           case "$WHAT" in
             repair)
-              S=benchmarks/MeshAutoRepairThingi/random_rates.py
-              python3 $S plan "$C" --source "$LIST" --first "$FIRST" --count "$COUNT" --shard "$SHARD" --shards "$SHARDS"
-              python3 $S run "$C" "$R" --data "$D" ;;
+              B=benchmarks/RepairRefused; . $B/commits.sh; export G3_COMMITS="beta $beta master $master new $new"
+              python3 $B/three.py run $B/refused_web.csv "$R" --data "$D" --shard "$SHARD" --shards "$SHARDS" --first "$FIRST" --files "$COUNT" --minutes 17 --jobs 3 ;;
             read)
               "$PY" $F/read_formats.py plan "$C" --kind "$LIST" --first "$FIRST" --count "$COUNT" --shard "$SHARD" --shards "$SHARDS"
               "$PY" $F/read_formats.py run "$C" "$R" --data "$D" ;;
@@ -186,7 +191,7 @@ jobs:
 
   report:
     needs: [plan, measure]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    if: ${{ !cancelled() && needs.measure.result != 'skipped' && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -214,7 +219,7 @@ jobs:
           fi
           PY="$RUNNER_TEMP/venv/bin/python"
           case "$WHAT" in
-            repair) python3 benchmarks/MeshAutoRepairThingi/random_rates.py summary art/rows-*.jsonl --planned "$COUNT" --shards "$SHARDS" ;;
+            repair) python3 benchmarks/RepairRefused/three.py summary art/rows-*.jsonl --planned "$COUNT" --shards "$SHARDS" ;;
             read) "$PY" $F/read_formats.py summary art/rows-*.jsonl --planned "$COUNT" --shards "$SHARDS" ;;
             write) "$PY" $F/read_formats.py complete --shards "$SHARDS" --cases art/cases-*.jsonl --rows art/rows-*.jsonl || bad=3
                    "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split main; if grep -q '"split": "stress"' art/cases-*.jsonl; then "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split stress; fi; exit ${bad:-0} ;;
