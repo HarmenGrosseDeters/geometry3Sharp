@@ -32,11 +32,12 @@ jobs:
             dotnet build $v/benchmarks/UVProfile -c Release -v q -p:RunAnalyzers=false -o /tmp/b/$v
           done
           pip install -q numpy
+          mkdir -p /tmp/m/raw /tmp/m/in
           (cd /tmp && G3=$GITHUB_WORKSPACE/tools python3 -I $GITHUB_WORKSPACE/tools/benchmarks/UVProfile/canary.py)
           cd /tmp && G3=$GITHUB_WORKSPACE/tools python3 $GITHUB_WORKSPACE/tools/benchmarks/UVProfile/fetch.py w1810_b7371d95
       - name: Run
         run: |
-          M="/tmp/m/in/cube.obj bumpy40 bumpy70 /tmp/m/in/w1810_b7371d95.obj"
+          M="/tmp/m/in/cube.obj /tmp/m/in/w1810_b7371d95.obj"; ls -l $M
           for round in 1 2; do
             for v in master 4817; do
               echo "== $v round $round"
