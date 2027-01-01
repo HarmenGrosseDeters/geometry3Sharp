@@ -40,17 +40,26 @@ namespace geometry3Sharp.Tests
         }
 
         // Success, every UV finite and in the unit square, the stored float UVs those, no overlapping or inverted UV triangles,
-        // and the charts at least about Padding from the border
+        // and the charts at least about AchievedPadding from the border (with PaddingLowered allowed only for > 1 chart)
         static void AssertPacked(UVAtlasGenerator g, DMesh3 input, string step)
         {
             Assert.True(g.Compute(), $"{step}: {g.Status} {g.Error}");
             Assert.Equal(UVAtlasStatus.Success, g.Status);
+            if (g.ChartCount == 1)
+                Assert.False(g.PaddingLowered, step);
+            if (g.PaddingLowered) {
+                Assert.True(g.ChartCount > 1, step);
+                Assert.True(g.AchievedPadding > 0 && g.AchievedPadding < g.Padding, $"{step}: achieved {g.AchievedPadding:R} vs {g.Padding:R}");
+            } else {
+                Assert.True(g.AchievedPadding >= g.Padding * (1 - 1e-9), $"{step}: achieved {g.AchievedPadding:R} < {g.Padding:R}");
+            }
             DMesh3 m = g.AtlasMesh;
             Assert.Equal(input.TriangleCount, m.TriangleCount);
+            double border = g.AchievedPadding * 0.99;
             foreach (int v in m.VertexIndices()) {
                 Vector2d uv = g.UV[v];
                 Assert.True(MathUtil.IsFinite(uv.x) && MathUtil.IsFinite(uv.y), $"{step}: vertex {v} {uv}");
-                Assert.True(uv.x >= g.Padding * 0.99 && uv.x <= 1 - g.Padding * 0.99 && uv.y >= g.Padding * 0.99 && uv.y <= 1 - g.Padding * 0.99, $"{step}: vertex {v} {uv}");
+                Assert.True(uv.x >= border && uv.x <= 1 - border && uv.y >= border && uv.y <= 1 - border, $"{step}: vertex {v} {uv}");
                 Assert.Equal((Vector2f)uv, m.GetVertexUV(v));
             }
             UVOverlap ov = UVOverlap.Compute(m, g.UV);
@@ -83,13 +92,15 @@ namespace geometry3Sharp.Tests
 
         // a Padding just below the bound, and zero, pack into the unit square without overlaps
         [Theory]
-        [InlineData(NearMax)]
-        [InlineData(0.0)]
-        public void Padding_InRange_PacksIntoTheUnitSquare(double padding)
+        [InlineData(NearMax, UVAtlasGenerator.Methods.Auto)]
+        [InlineData(0.0, UVAtlasGenerator.Methods.Auto)]
+        [InlineData(NearMax, UVAtlasGenerator.Methods.Cones)]
+        [InlineData(0.0, UVAtlasGenerator.Methods.Cones)]
+        public void Padding_InRange_PacksIntoTheUnitSquare(double padding, UVAtlasGenerator.Methods method)
         {
             DMesh3 sphere = UVAtlasTests.Sphere(8);
-            var g = new UVAtlasGenerator(sphere) { Method = UVAtlasGenerator.Methods.Cones, Padding = padding };
-            AssertPacked(g, sphere, "padding " + padding);
+            var g = new UVAtlasGenerator(sphere) { Method = method, Padding = padding };
+            AssertPacked(g, sphere, $"{method} padding {padding}");
         }
 
         // in every frame: the invalid Padding is InvalidInput, the one just below the bound packs; the 2^k frames give the same UVs
@@ -102,13 +113,15 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Invariance.Transformed(sphere, s);
             AssertInvalidPadding(Atlas(input, 0.3), s.Name);
             AssertInvalidPadding(Atlas(input, double.NaN), s.Name);
-            var g = new UVAtlasGenerator(input) { Method = UVAtlasGenerator.Methods.Cones, Padding = NearMax };
-            AssertPacked(g, input, s.Name);
-            if (s.IsExact) {
-                var identity = new UVAtlasGenerator(sphere) { Method = UVAtlasGenerator.Methods.Cones, Padding = NearMax };
-                Assert.True(identity.Compute());
-                Assert.Equal(identity.UV, g.UV);
-                Assert.Equal(identity.ChartCount, g.ChartCount);
+            foreach (UVAtlasGenerator.Methods method in new[] { UVAtlasGenerator.Methods.Auto, UVAtlasGenerator.Methods.Cones }) {
+                var g = new UVAtlasGenerator(input) { Method = method, Padding = NearMax };
+                AssertPacked(g, input, $"{method} {s.Name}");
+                if (s.IsExact) {
+                    var identity = new UVAtlasGenerator(sphere) { Method = method, Padding = NearMax };
+                    Assert.True(identity.Compute());
+                    Assert.Equal(identity.UV, g.UV);
+                    Assert.Equal(identity.ChartCount, g.ChartCount);
+                }
             }
         }
 
@@ -177,20 +190,22 @@ namespace geometry3Sharp.Tests
         }
 
         // a second Compute on one instance: an invalid Padding clears the earlier result, a valid one after it gives the same bits
-        [Fact]
-        public void Padding_Reuse_ComputeTwice()
+        [Theory]
+        [InlineData(UVAtlasGenerator.Methods.Auto)]
+        [InlineData(UVAtlasGenerator.Methods.Cones)]
+        public void Padding_Reuse_ComputeTwice(UVAtlasGenerator.Methods method)
         {
             DMesh3 sphere = UVAtlasTests.Sphere(8);
-            var g = new UVAtlasGenerator(sphere) { Method = UVAtlasGenerator.Methods.Cones, Padding = NearMax };
-            AssertPacked(g, sphere, "first");
+            var g = new UVAtlasGenerator(sphere) { Method = method, Padding = NearMax };
+            AssertPacked(g, sphere, $"{method} first");
             Vector2d[] first = g.UV.ToArray();
-            AssertPacked(g, sphere, "second");
+            AssertPacked(g, sphere, $"{method} second");
             Assert.Equal(first, g.UV);
             g.Padding = 0.3;
-            AssertInvalidPadding(g, "invalid after valid");
-            AssertInvalidPadding(g, "invalid twice");
+            AssertInvalidPadding(g, $"{method} invalid after valid");
+            AssertInvalidPadding(g, $"{method} invalid twice");
             g.Padding = NearMax;
-            AssertPacked(g, sphere, "valid after invalid");
+            AssertPacked(g, sphere, $"{method} valid after invalid");
             Assert.Equal(first, g.UV);
         }
     }

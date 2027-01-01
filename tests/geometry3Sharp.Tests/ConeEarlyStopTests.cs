@@ -106,17 +106,42 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual("cone placement stopped early", (given.Result.Error ?? "").Split(':')[0]);
         }
 
+        static DMesh3 SmoothSpikyBall()
+        {
+            // 26 sharp spikes along axis, face-diagonal, and corner directions (pure polynomial, no trig, no coplanar flat faces).
+            DMesh3 m = UVAtlasTests.Sphere(16);
+            double invSqrt2 = 1.0 / Math.Sqrt(2.0);
+            double invSqrt3 = 1.0 / Math.Sqrt(3.0);
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v).Normalized;
+                double ax = Math.Abs(p.x), ay = Math.Abs(p.y), az = Math.Abs(p.z);
+                double a = Math.Max(ax, Math.Max(ay, az));
+                double d = (ax + ay + az) * invSqrt3;
+                double e = Math.Max(ax + ay, Math.Max(ay + az, az + ax)) * invSqrt2;
+                double mx = Math.Max(a, Math.Max(d, e));
+                double p2 = mx * mx, p4 = p2 * p2, p8 = p4 * p4, p16 = p8 * p8, p24 = p16 * p8;
+                m.SetVertex(v, p * (0.6 + 5.0 * p24));
+            }
+            return m;
+        }
+
         [Fact]
         public void Atlas_Auto_GivesTheSameAtlas_WithAndWithoutTheEarlyStop_WhenTheConeAttemptIsDiscarded()
         {
-            DMesh3 mesh = SpikyBall();
+            DMesh3 mesh = SmoothSpikyBall();
             var off = new UVAtlasGenerator(mesh) { MaxNormalAngle = 180, MaxCharts = 1, ConeEarlyStop = false };
             var on = new UVAtlasGenerator(mesh) { MaxNormalAngle = 180, MaxCharts = 1 };
             Assert.True(on.ConeEarlyStop);
             off.Compute();
             on.Compute();
-            Assert.NotEmpty(off.ConeAttempts);
-            Assert.Equal(off.ConeAttempts.Count, on.ConeAttempts.Count);
+            var aOff = Assert.Single(off.ConeAttempts);
+            var aOn = Assert.Single(on.ConeAttempts);
+            Assert.False(aOff.Accepted);
+            Assert.False(aOff.StoppedEarly);
+            Assert.True(aOn.StoppedEarly);
+            Assert.False(aOn.Accepted);
+            Assert.True(aOn.Trace.Count <= 13);
+            Assert.True(aOff.Trace.Count > aOn.Trace.Count);
             Assert.Equal(off.Status, on.Status);
             Assert.Equal(off.ChartCount, on.ChartCount);
             Assert.Equal(Hash(off), Hash(on));

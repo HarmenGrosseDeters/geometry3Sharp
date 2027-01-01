@@ -650,6 +650,41 @@ namespace g3
             return true;
         }
 
+        internal bool TryPackAtScaleForTest(double[] ws, double[] hs, double scale, int G, double pad, out int[] outX, out int[] outY, out int[] outRot)
+        {
+            var charts = new List<Chart>(ws.Length);
+            for (int i = 0; i < ws.Length; ++i) {
+                double w = ws[i], h = hs[i];
+                var c = new Chart {
+                    Index = i, MinTid = 2 * i, W = w, H = h, BoxArea = w * h, UvArea = w * h, SurfArea = w * h,
+                    LocalP = new[] { new Vector2d(0, 0), new Vector2d(w, 0), new Vector2d(w, h), new Vector2d(0, h) }
+                };
+                c.Verts.AddRange(new[] { 4 * i, 4 * i + 1, 4 * i + 2, 4 * i + 3 });
+                c.Tris.AddRange(new[] { 0, 1, 2, 0, 2, 3 });
+                charts.Add(c);
+            }
+            charts.Sort((a, b) => {
+                int cmp = b.BoxArea.CompareTo(a.BoxArea);
+                if (cmp != 0) return cmp;
+                cmp = Math.Max(b.W, b.H).CompareTo(Math.Max(a.W, a.H));
+                if (cmp != 0) return cmp;
+                cmp = b.Verts.Count.CompareTo(a.Verts.Count);
+                if (cmp != 0) return cmp;
+                return a.MinTid.CompareTo(b.MinTid);
+            });
+            double padCellsF = pad * G;
+            int margin = (int)Math.Ceiling(padCellsF);
+            int atlasWords = (G + 63) >> 6;
+            var dilateOffsets = BuildDilateOffsets(padCellsF);
+            bool unitDilation = padCellsF > 0 && padCellsF <= 1.0;
+            int rotCount = AllowFourRotations ? 4 : 2;
+            outX = new int[charts.Count];
+            outY = new int[charts.Count];
+            outRot = new int[charts.Count];
+            int checks;
+            return TryPackAtScale(charts, scale, G, margin, atlasWords, dilateOffsets, unitDilation, rotCount, outX, outY, outRot, out checks);
+        }
+
         struct Start { public int UW, UH, R, Y, X; }
 
         struct MaskKey : IEquatable<MaskKey>

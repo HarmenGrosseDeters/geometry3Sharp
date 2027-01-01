@@ -52,6 +52,9 @@ namespace g3
 
         // Step 7: rounding-defect peel passes.
         const int AutoMaxPeelPasses = 6;
+        // CubeWithCaps(4) needs 1.12, web 1585 reaches 1.56.
+        internal const double AutoPeelMaxOutlineRatio = 1.25;
+        internal int AutoPeelExtraChartBudget = 4096;
 
         // Diagnostic counters and internal test switches (counters reset on every Compute() call).
         internal int AutoRefitAttempts;
@@ -67,8 +70,10 @@ namespace g3
         internal int AutoGlueRefusedCache;
         internal int AutoEarlyOutlineRefused;
         internal bool AutoSecondStartKept;
+        internal bool AutoFallbackEarlyAborted;
 
         internal bool AutoDisableEarlyOutlineRefusal;
+        internal bool AutoDisableFallbackEarlyAbort;
         internal bool AutoSerialStarts;
         internal bool AutoSerialGlue;
         internal bool AutoSerialCut;
@@ -126,6 +131,7 @@ namespace g3
             AutoGlueRefusedCache = 0;
             AutoEarlyOutlineRefused = 0;
             AutoSecondStartKept = false;
+            AutoFallbackEarlyAborted = false;
             workTriInputV = null;
             workHasSplitInputVertices = false;
             autoArea = null;
@@ -254,7 +260,7 @@ namespace g3
             }
 
             // Steps 7, 8, 9: assemble with PR #4755 repair, no trySplitLongCharts, optional peel and 512-cell grid.
-            int phaseBBudget = charts.Count + 4096;
+            int phaseBBudget = charts.Count + AutoPeelExtraChartBudget;
             assemble(allowLongSplit: false, autoMode: true, autoPhaseBBudget: phaseBBudget, autoSplitsExceeded: autoSplitsExceeded);
 
             // Step 1 tail: restore exact original input vertex ids where joined vertices differed.
@@ -263,16 +269,19 @@ namespace g3
 
             // Step 10: never worse than today's Charts mode.
             if (Status != UVAtlasStatus.Success && Status != UVAtlasStatus.InvalidInput && Status != UVAtlasStatus.InvalidMesh) {
+                bool autoValid = AtlasMesh != null && UV != null
+                    && (Status == UVAtlasStatus.DistortionLimitExceeded || Status == UVAtlasStatus.ChartLimitExceeded);
                 var fallback = (UVAtlasGenerator)MemberwiseClone();
                 fallback.Method = Methods.Charts;
+                fallback.abortAssembleIfOverLimit = autoValid && !AutoDisableFallbackEarlyAbort;
+                fallback.AutoFallbackEarlyAborted = false;
                 bool ok = fallback.Compute();
+                AutoFallbackEarlyAborted = fallback.AutoFallbackEarlyAborted;
                 if (ok) {
                     take(fallback);
                     AutoFallbackUsed = 1;
                     return true;
                 }
-                bool autoValid = AtlasMesh != null && UV != null
-                    && (Status == UVAtlasStatus.DistortionLimitExceeded || Status == UVAtlasStatus.ChartLimitExceeded);
                 if (!autoValid && fallback.AtlasMesh != null && fallback.UV != null
                     && (fallback.Status == UVAtlasStatus.DistortionLimitExceeded || fallback.Status == UVAtlasStatus.ChartLimitExceeded)) {
                     take(fallback);
@@ -626,6 +635,8 @@ namespace g3
             var newToT = new List<int>();
             var newTriInputV = new List<Index3i>();
             bool hasSplitInputV = false;
+            Dictionary<(int, int), int> layerCopy = null;
+            int[] maskOrder = { 1, 2, 4, 3, 5, 6, 7 };
 
             foreach (int t in work.TriangleIndices()) {
                 Index3i q = work.GetTriangle(t);
@@ -645,12 +656,73 @@ namespace g3
                 }
                 int grp = Mesh.HasTriangleGroups ? work.GetTriangleGroup(t) : -1;
                 if (joined.AppendTriangle(r, grp) < 0) {
-                    for (int j = 0; j < 3; ++j) {
-                        int nv = joined.AppendVertex(work, q[j]);
-                        newToV.Add(inV[j]);
-                        r[j] = nv;
+                    if (layerCopy == null)
+                        layerCopy = new Dictionary<(int, int), int>();
+                    int bestShared = -1, bestLayer = 0, bestMask = 0;
+                    for (int layer = 1; layer <= 4 && bestShared < 3; ++layer) {
+                        int c0, c1, c2;
+                        int l0 = layerCopy.TryGetValue((r.a, layer), out c0) ? c0 : -1;
+                        int l1 = layerCopy.TryGetValue((r.b, layer), out c1) ? c1 : -1;
+                        int l2 = layerCopy.TryGetValue((r.c, layer), out c2) ? c2 : -1;
+                        for (int mi = 0; mi < maskOrder.Length; ++mi) {
+                            int mask = maskOrder[mi];
+                            bool m0 = (mask & 1) != 0, m1 = (mask & 2) != 0, m2 = (mask & 4) != 0;
+                            if ((m0 == m1 && r.a == r.b) || (m1 == m2 && r.b == r.c) || (m2 == m0 && r.c == r.a))
+                                continue;
+                            int v0 = m0 ? l0 : r.a;
+                            int v1 = m1 ? l1 : r.b;
+                            int v2 = m2 ? l2 : r.c;
+                            if ((v0 >= 0 && v0 == v1) || (v1 >= 0 && v1 == v2) || (v2 >= 0 && v2 == v0))
+                                continue;
+                            int shared = 0;
+                            bool fits = true;
+                            for (int e = 0; e < 3; ++e) {
+                                int u = e == 0 ? v0 : (e == 1 ? v1 : v2);
+                                int v = e == 0 ? v1 : (e == 1 ? v2 : v0);
+                                if (u < 0 || v < 0) continue;
+                                int eid = joined.FindEdge(u, v);
+                                if (eid == DMesh3.InvalidID) continue;
+                                Index2i et = joined.GetEdgeT(eid);
+                                if (et.b != DMesh3.InvalidID) { fits = false; break; }
+                                Index3i ot = joined.GetTriangle(et.a);
+                                bool opp = (ot.a == v && ot.b == u) || (ot.b == v && ot.c == u) || (ot.c == v && ot.a == u);
+                                if (!opp) { fits = false; break; }
+                                shared++;
+                            }
+                            if (fits && shared > bestShared) {
+                                bestShared = shared;
+                                bestLayer = layer;
+                                bestMask = mask;
+                                if (bestShared == 3) break;
+                            }
+                        }
                     }
-                    joined.AppendTriangle(r, grp);
+                    bool placed = false;
+                    if (bestLayer > 0) {
+                        Index3i placedTri = r;
+                        for (int j = 0; j < 3; ++j) {
+                            if (((bestMask >> j) & 1) == 0) continue;
+                            var key = (r[j], bestLayer);
+                            int nv;
+                            if (!layerCopy.TryGetValue(key, out nv)) {
+                                nv = joined.AppendVertex(work, q[j]);
+                                layerCopy[key] = nv;
+                                newToV.Add(inV[j]);
+                            } else if (newToV[nv] != inV[j]) {
+                                hasSplitInputV = true;
+                            }
+                            placedTri[j] = nv;
+                        }
+                        placed = joined.AppendTriangle(placedTri, grp) >= 0;
+                    }
+                    if (!placed) {
+                        for (int j = 0; j < 3; ++j) {
+                            int nv = joined.AppendVertex(work, q[j]);
+                            newToV.Add(inV[j]);
+                            r[j] = nv;
+                        }
+                        joined.AppendTriangle(r, grp);
+                    }
                 }
                 newToT.Add(workToT[t]);
                 newTriInputV.Add(inV);
@@ -1314,7 +1386,24 @@ namespace g3
             Vector2d[] uvArr = uv.ToArray();
             var pr = new ParameterizationResult { UV = uvArr, Distortion = ParameterizationDistortion.Compute(m, uvArr) };
             evaluate(M, pr, "glued", stopAtFirstOverlap: true);
-            return M.Injective ? M : null;
+            if (!M.Injective) return null;
+            if (A.Info.WithinLimits && B.Info.WithinLimits && !M.Info.WithinLimits) return null;
+            return M;
+        }
+
+        internal bool TestJoinRigidRespectsLimits(DMesh3 discA, Vector2d[] uvA, DMesh3 discB, Vector2d[] uvB, Dictionary<int, int> weld)
+        {
+            var a = new Chart { Disc = discA, ToWorkV = new int[discA.MaxVertexID], ToWorkT = new int[discA.MaxTriangleID] };
+            var b = new Chart { Disc = discB, ToWorkV = new int[discB.MaxVertexID], ToWorkT = new int[discB.MaxTriangleID] };
+            for (int i = 0; i < a.ToWorkV.Length; ++i) a.ToWorkV[i] = i;
+            for (int i = 0; i < a.ToWorkT.Length; ++i) a.ToWorkT[i] = i;
+            for (int i = 0; i < b.ToWorkV.Length; ++i) b.ToWorkV[i] = i + a.ToWorkV.Length;
+            for (int i = 0; i < b.ToWorkT.Length; ++i) b.ToWorkT[i] = i + a.ToWorkT.Length;
+            a.Info.Triangles = discA.TriangleCount;
+            b.Info.Triangles = discB.TriangleCount;
+            evaluate(a, new ParameterizationResult { UV = uvA, Distortion = ParameterizationDistortion.Compute(discA, uvA) }, "flat");
+            evaluate(b, new ParameterizationResult { UV = uvB, Distortion = ParameterizationDistortion.Compute(discB, uvB) }, "flat");
+            return joinRigidCharts(a, b, uvB, weld) != null;
         }
 
         Chart flattenWithHoles(List<int> tris, bool stopAtFirstOverlap = false, Func<Chart, bool> earlyReject = null)
@@ -1526,7 +1615,9 @@ namespace g3
             };
             Func<Chart, bool> discEarly = c => {
                 ParameterizationDistortion q = c.Info.Distortion;
-                if (q == null || !(q.MeanConformal <= AutoRefitMaxConformal) || !(q.MeanAreaDistortion <= AutoRefitMaxArea)) {
+                if (q == null
+                    || !(q.MeanConformal <= AutoRefitMaxConformal) || !(q.MeanAreaDistortion <= AutoRefitMaxArea)
+                    || (q.Triangles > 0 && (!(q.MeanConformal <= MaxConformalDistortion) || !(q.MeanAreaDistortion <= MaxAreaDistortion)))) {
                     earlyWhy = AutoRefitRefusal.Mean;
                     return true;
                 }
@@ -1558,7 +1649,7 @@ namespace g3
                 return null;
             }
             ParameterizationDistortion d = M.Info.Distortion;
-            if (d == null || !(d.MeanConformal <= AutoRefitMaxConformal) || !(d.MeanAreaDistortion <= AutoRefitMaxArea)) {
+            if (d == null || !M.Info.WithinLimits || !(d.MeanConformal <= AutoRefitMaxConformal) || !(d.MeanAreaDistortion <= AutoRefitMaxArea)) {
                 refusal = AutoRefitRefusal.Mean;
                 return null;
             }
@@ -1930,6 +2021,7 @@ namespace g3
 
             anyChanged = false;
             var res = new List<Chart>(charts.Count);
+            var pieceRes = new List<Chart>();
             var st = new Stack<int>();
             for (int ci = 0; ci < charts.Count; ++ci) {
                 Chart c = charts[ci];
@@ -1941,7 +2033,8 @@ namespace g3
                     res.Add(c);
                     continue;
                 }
-                anyChanged = true;
+                pieceRes.Clear();
+                bool pieceAborted = false;
                 var seen = new bool[c.Disc.MaxTriangleID];
                 foreach (int s0 in c.Disc.TriangleIndices()) {
                     if (seen[s0]) continue;
@@ -1965,15 +2058,22 @@ namespace g3
                     if (isBad) {
                         var w1 = new List<int> { c.ToWorkT[s0] };
                         Chart q = projectPlanar(w1);
-                        if (q != null) res.Add(q);
-                        else res.AddRange(splitToSingleTriangleCharts(w1));
+                        if (q != null) pieceRes.Add(q);
+                        else pieceRes.AddRange(splitToSingleTriangleCharts(w1));
                         continue;
                     }
                     Chart peeled = subChart(c, list, "peeled");
-                    if (!peeled.Info.WithinLimits && c.Info.WithinLimits)
-                        res.AddRange(splitToSingleTriangleCharts(new List<int>(peeled.ToWorkT)));
-                    else
-                        res.Add(peeled);
+                    if (!peeled.Info.WithinLimits && c.Info.WithinLimits) {
+                        pieceAborted = true;
+                        break;
+                    }
+                    pieceRes.Add(peeled);
+                }
+                if (pieceAborted) {
+                    res.Add(c);
+                } else {
+                    res.AddRange(pieceRes);
+                    anyChanged = true;
                 }
             }
             return res;

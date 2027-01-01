@@ -321,12 +321,12 @@ namespace geometry3Sharp.Tests
             var gRow = new UVAtlasGenerator(row);
             Assert.True(gRow.Compute(), gRow.Error);
             Assert.Equal(UVAtlasStatus.Success, gRow.Status);
-            // Reference d0f1d640 keeps the 4 outer 6x1 side faces (12 tris each) and 2 end caps (2 tris each) whole,
-            // while 5 coincident opposite-facing interior wall pairs split across non-manifold shared edges (21 flat charts total).
-            Assert.Equal(21, gRow.ChartCount);
+            // Keeps the 4 outer 6x1 side faces (12 tris each), 2 end caps (2 tris each), and all 10 faces
+            // of the 5 coincident opposite-facing interior wall pairs whole via layered corner copies (16 flat charts, 0 split).
+            Assert.Equal(16, gRow.ChartCount);
             Assert.All(gRow.Charts, c => Assert.Equal("flat", c.Method));
             Assert.Equal(4, gRow.Charts.Count(c => c.Triangles == 12));
-            Assert.Equal(5, CountSplitFlatRegions(row, gRow));
+            Assert.Equal(0, CountSplitFlatRegions(row, gRow));
             AssertValidAtlas(row, gRow);
 
             var edgePair = new DMesh3();
@@ -448,12 +448,10 @@ namespace geometry3Sharp.Tests
             AssertValidAtlas(rect, g);
         }
 
-        [Fact]
-        public void Step8_OutlinePacker_Uses512GridFrom500Charts()
+        static DMesh3 MakeLTiles(int count)
         {
-            // 500 identical L-shaped flat tiles: at >= 500 charts, UseFinerGridForManyCharts switches grid 192 -> 512.
             var m = new DMesh3();
-            for (int k = 0; k < 500; ++k) {
+            for (int k = 0; k < count; ++k) {
                 double ox = (k % 25) * 4.0, oy = (k / 25) * 4.0;
                 int v0 = m.AppendVertex(new Vector3d(ox, oy, 0));
                 int v1 = m.AppendVertex(new Vector3d(ox + 2, oy, 0));
@@ -466,14 +464,24 @@ namespace geometry3Sharp.Tests
                 m.AppendTriangle(v0, v3, v4);
                 m.AppendTriangle(v0, v4, v5);
             }
-            var g = new UVAtlasGenerator(m);
+            return m;
+        }
+
+        [Fact]
+        public void Step8_OutlinePacker_Uses512GridFrom500Charts()
+        {
+            // 500 identical L-shaped flat tiles: at >= 500 charts, Auto's UseFinerGridForManyCharts switches grid 192 -> 512.
+            DMesh3 m500 = MakeLTiles(500);
+            var g = new UVAtlasGenerator(m500);
             Assert.True(g.Compute(), g.Error);
             Assert.Equal(500, g.ChartCount);
             Assert.True(g.UsedOutlinePacking);
 
-            var p192 = new UVOutlinePacker(g.AtlasMesh) { UV = g.UV, Padding = g.Padding, ScaleChartsToSurfaceArea = true, UseFinerGridForManyCharts = false };
-            var p512 = new UVOutlinePacker(g.AtlasMesh) { UV = g.UV, Padding = g.Padding, ScaleChartsToSurfaceArea = true, UseFinerGridForManyCharts = true };
-            var b = new UVPacker(g.AtlasMesh) { UV = g.UV, Padding = g.Padding, ScaleChartsToSurfaceArea = true };
+            var g500Raw = new UVAtlasGenerator(m500) { Pack = false };
+            Assert.True(g500Raw.Compute(), g500Raw.Error);
+            var p192 = new UVOutlinePacker(g500Raw.AtlasMesh) { UV = g500Raw.UV, Padding = g.Padding, ScaleChartsToSurfaceArea = true, UseFinerGridForManyCharts = false };
+            var p512 = new UVOutlinePacker(g500Raw.AtlasMesh) { UV = g500Raw.UV, Padding = g.Padding, ScaleChartsToSurfaceArea = true, UseFinerGridForManyCharts = true };
+            var b = new UVPacker(g500Raw.AtlasMesh) { UV = g500Raw.UV, Padding = g.Padding, ScaleChartsToSurfaceArea = true };
             var br = b.Compute();
             Assert.True(br.Succeeded);
             var r192 = p192.ComputeWithBaseline(b, br, false);
@@ -481,7 +489,25 @@ namespace geometry3Sharp.Tests
             Assert.True(r192.Succeeded && r512.Succeeded);
             Assert.True(!p192.UsedFallback && Math.Abs(1.0 / p192.GridCellSize - 192.0) < 1e-6, $"expected 192 grid, got cell={p192.GridCellSize} fb={p192.UsedFallback}");
             Assert.True(!p512.UsedFallback && Math.Abs(1.0 / p512.GridCellSize - 512.0) < 1e-6, $"expected 512 grid, got cell={p512.GridCellSize} fb={p512.UsedFallback}");
-            AssertValidAtlas(m, g, allowStoredRounding: true);
+            Assert.True(p512.Coverage > p192.Coverage + 1e-4, $"expected 512 grid coverage ({p512.Coverage:F5}) > 192 ({p192.Coverage:F5})");
+            Assert.Equal(BitConverter.DoubleToInt64Bits(p512.Coverage), BitConverter.DoubleToInt64Bits(g.Coverage));
+            AssertValidAtlas(m500, g, allowStoredRounding: true);
+
+            // Below 500 charts (499 tiles), Auto keeps the 192 grid.
+            DMesh3 m499 = MakeLTiles(499);
+            var g499 = new UVAtlasGenerator(m499);
+            Assert.True(g499.Compute(), g499.Error);
+            Assert.Equal(499, g499.ChartCount);
+            Assert.True(g499.UsedOutlinePacking);
+            var g499Raw = new UVAtlasGenerator(m499) { Pack = false };
+            Assert.True(g499Raw.Compute(), g499Raw.Error);
+            var b499 = new UVPacker(g499Raw.AtlasMesh) { UV = g499Raw.UV, Padding = g499.Padding, ScaleChartsToSurfaceArea = true };
+            var br499 = b499.Compute();
+            Assert.True(br499.Succeeded);
+            var p499 = new UVOutlinePacker(g499Raw.AtlasMesh) { UV = g499Raw.UV, Padding = g499.Padding, ScaleChartsToSurfaceArea = true, UseFinerGridForManyCharts = true };
+            p499.ComputeWithBaseline(b499, br499, false);
+            Assert.True(Math.Abs(1.0 / p499.GridCellSize - 192.0) < 1e-6, $"expected 192 grid at 499 charts, got cell={p499.GridCellSize}");
+            Assert.Equal(BitConverter.DoubleToInt64Bits(p499.Coverage), BitConverter.DoubleToInt64Bits(g499.Coverage));
         }
 
         [Fact]
@@ -498,13 +524,46 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Step10_FallbackToCharts_WhenAutoSplitsExceedLimitAndChartsSucceeds()
         {
-            // Sphere(8) with MaxAreaDistortion = 0.04: Step 5 glues up to its fixed 0.1 limit, so Step 10 falls back to Charts.
-            DMesh3 s8 = UVAtlasTests.Sphere(8);
-            var g = new UVAtlasGenerator(s8) { MaxAreaDistortion = 0.04 };
+            // Two unwelded open hemispheres sharing exact z = 0 equator positions: Step 1 welds them into one closed
+            // sphere, which exceeds distortion limits at MaxCharts = 1, MaxCones = 2; Step 10 falls back to Methods.Charts,
+            // which sees two disc components and succeeds within limits.
+            var m = new DMesh3();
+            const int nu = 48, nvHalf = 24;
+            for (int side = 0; side < 2; ++side) {
+                double sign = side == 0 ? 1.0 : -1.0;
+                int pole = m.AppendVertex(new Vector3d(0, 0, sign));
+                var ring = new int[nvHalf][];
+                for (int j = 0; j < nvHalf; ++j) {
+                    double phi = (j + 1) * (0.5 * Math.PI / nvHalf);
+                    double z = j == nvHalf - 1 ? 0.0 : sign * Math.Cos(phi);
+                    double r = j == nvHalf - 1 ? 1.0 : Math.Sin(phi);
+                    ring[j] = new int[nu];
+                    for (int i = 0; i < nu; ++i) {
+                        double th = 2.0 * Math.PI * i / nu;
+                        ring[j][i] = m.AppendVertex(new Vector3d(r * Math.Cos(th), r * Math.Sin(th), z));
+                    }
+                }
+                for (int i = 0; i < nu; ++i) {
+                    int i1 = (i + 1) % nu;
+                    if (side == 0) m.AppendTriangle(pole, ring[0][i], ring[0][i1]);
+                    else m.AppendTriangle(pole, ring[0][i1], ring[0][i]);
+                    for (int j = 0; j < nvHalf - 1; ++j) {
+                        if (side == 0) {
+                            m.AppendTriangle(ring[j][i], ring[j + 1][i], ring[j + 1][i1]);
+                            m.AppendTriangle(ring[j][i], ring[j + 1][i1], ring[j][i1]);
+                        } else {
+                            m.AppendTriangle(ring[j][i], ring[j + 1][i1], ring[j + 1][i]);
+                            m.AppendTriangle(ring[j][i], ring[j][i1], ring[j + 1][i1]);
+                        }
+                    }
+                }
+            }
+            var g = new UVAtlasGenerator(m) { MaxCharts = 1, MaxCones = 2, MaxNormalAngle = 180, MaxAreaDistortion = 0.40, MaxConformalDistortion = 1.20 };
             Assert.True(g.Compute(), g.Error);
             Assert.Equal(UVAtlasStatus.Success, g.Status);
             Assert.Equal(1, g.AutoFallbackUsed);
-            AssertValidAtlas(s8, g, allowStoredRounding: true);
+            Assert.Equal(2, g.ChartCount);
+            AssertValidAtlas(m, g, allowStoredRounding: true);
         }
 
         [Fact]
@@ -1066,6 +1125,619 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => UVOverlap.Compute(m, shortUv));
             Assert.Throws<NullReferenceException>(() => ParameterizationDistortion.Compute(m, null));
             Assert.Throws<ArgumentOutOfRangeException>(() => ParameterizationDistortion.Compute(m, shortUv));
+        }
+
+        // ---- Review round 2 tests (PR #4817): limits in joining, peel restore, unchecked rules ----
+
+        static DMesh3 MakeBumpySphere(int n, double amp, int freq)
+        {
+            DMesh3 m = UVAtlasTests.Sphere(n);
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                double r = 1.0 + amp * Math.Sin(freq * p.x) * Math.Cos(freq * p.y) * Math.Sin(freq * p.z);
+                m.SetVertex(v, p * r);
+            }
+            return m;
+        }
+
+        [Fact]
+        public void Step5_CallerLimits_RespectedOnSphereAndBumpySphere()
+        {
+            foreach (DMesh3 mesh in new[] { UVAtlasTests.Sphere(10), MakeBumpySphere(10, 0.2, 3) }) {
+                var auto = new UVAtlasGenerator(mesh) { MaxConformalDistortion = 1.02, MaxAreaDistortion = 0.05 };
+                var charts = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxConformalDistortion = 1.02, MaxAreaDistortion = 0.05 };
+                Assert.True(auto.Compute(), auto.Error);
+                Assert.True(charts.Compute(), charts.Error);
+                Assert.Equal(UVAtlasStatus.Success, auto.Status);
+                Assert.Equal(0, auto.AutoFallbackUsed);
+                Assert.Equal(0, auto.ChartsOverLimit);
+                Assert.True(auto.ChartCount < charts.ChartCount, $"expected Auto charts ({auto.ChartCount}) < Charts ({charts.ChartCount})");
+                Assert.True(auto.SeamLength < charts.SeamLength, $"expected Auto seams ({auto.SeamLength:F3}) < Charts ({charts.SeamLength:F3})");
+                AssertValidAtlas(mesh, auto, allowStoredRounding: true);
+            }
+        }
+
+        [Fact]
+        public void Step5_JoinRigidCharts_RefusesWhenJoinedExceedsCallerLimits()
+        {
+            // Chart A: right triangle of base 1, height 0.2 (area 0.1) at exact 1:1 UV scale (WithinLimits).
+            var discA = new DMesh3();
+            discA.AppendVertex(new Vector3d(0, 0, 0));
+            discA.AppendVertex(new Vector3d(1, 0, 0));
+            discA.AppendVertex(new Vector3d(0, 0.2, 0));
+            discA.AppendTriangle(0, 1, 2);
+            var uvA = new[] { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(0, 0.2) };
+
+            // Chart B: triangle along x = 0..1, height 0.05 (area 0.025, 20% of total), at exact 1:1 UV scale (WithinLimits).
+            // Welding B's (0, 0) onto A's (0, 0) and B's (1, 0) onto A's (1, 0) when B's UV is shifted by y = -0.05
+            // stretches B's height by 2x (injective, but pushes area-weighted mean distortion well past 1.02 / 0.05).
+            var discB = new DMesh3();
+            discB.AppendVertex(new Vector3d(0, 0, 0));
+            discB.AppendVertex(new Vector3d(0.5, -0.05, 0));
+            discB.AppendVertex(new Vector3d(1, 0, 0));
+            discB.AppendTriangle(0, 1, 2);
+            var uvB = new[] { new Vector2d(0, -0.05), new Vector2d(0.5, -0.10), new Vector2d(1, -0.05) };
+            var weld = new Dictionary<int, int> { { 0, 0 }, { 2, 1 } };
+
+            var tight = new UVAtlasGenerator(discA) { MaxConformalDistortion = 1.02, MaxAreaDistortion = 0.05 };
+            Assert.False(tight.TestJoinRigidRespectsLimits(discA, uvA, discB, uvB, weld));
+
+            var loose = new UVAtlasGenerator(discA) { MaxConformalDistortion = 10.0, MaxAreaDistortion = 10.0 };
+            Assert.True(loose.TestJoinRigidRespectsLimits(discA, uvA, discB, uvB, weld));
+        }
+
+        static DMesh3 MakeDiagonalSliverSquares(int cleanSquares, int sliverSquares, int sliversPerSquare, double hScale = 5e-8, double cleanSize = 1.0)
+        {
+            var m = new DMesh3();
+            for (int sq = 0; sq < cleanSquares; ++sq) {
+                double ox = sq * (cleanSize + 1.0);
+                int a = m.AppendVertex(new Vector3d(ox, 0, 0));
+                int b = m.AppendVertex(new Vector3d(ox + cleanSize, 0, 0));
+                int c = m.AppendVertex(new Vector3d(ox + cleanSize, cleanSize, 0));
+                int d = m.AppendVertex(new Vector3d(ox, cleanSize, 0));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            double baseOx = cleanSquares * (cleanSize + 1.0);
+            for (int sIdx = 0; sIdx < sliverSquares; ++sIdx) {
+                double ox = baseOx + sIdx * 3.0;
+                var diag = new int[sliversPerSquare + 1];
+                var mid = new int[sliversPerSquare];
+                for (int i = 0; i <= sliversPerSquare; ++i) {
+                    double t = i / (double)sliversPerSquare;
+                    diag[i] = m.AppendVertex(new Vector3d(ox + t, t, 0));
+                }
+                for (int i = 0; i < sliversPerSquare; ++i) {
+                    double t = (i + 0.5) / sliversPerSquare;
+                    double h = hScale * (0.15 + 0.08 * ((i * 5 + sIdx * 3) % 16));
+                    mid[i] = m.AppendVertex(new Vector3d(ox + t - h, t + h, 0));
+                }
+                int br = m.AppendVertex(new Vector3d(ox + 1, 0, 0));
+                int tl = m.AppendVertex(new Vector3d(ox + 0, 1, 0));
+                for (int i = 0; i < sliversPerSquare; ++i)
+                    m.AppendTriangle(diag[i], br, diag[i + 1]);
+                for (int i = 0; i < sliversPerSquare; ++i) {
+                    m.AppendTriangle(diag[i], diag[i + 1], mid[i]);
+                    m.AppendTriangle(diag[i], mid[i], tl);
+                    m.AppendTriangle(mid[i], diag[i + 1], tl);
+                }
+            }
+            return m;
+        }
+
+        [Fact]
+        public void Step7_PeelStopsBeforePacking_WhenOutlineExceedsLimit()
+        {
+            // 16 squares each with 16 diagonal slivers: pass 1's peeled outline exceeds 1.25x pre-peel outline,
+            // so Step 7 must stop before packing (AutoPeelPasses == 0) and keep the pre-peel piece count and seam length.
+            const int nSq = 16;
+            DMesh3 m = MakeDiagonalSliverSquares(0, nSq, 16);
+
+            var g = new UVAtlasGenerator(m);
+            Assert.True(g.Compute(), g.Error);
+            Assert.Equal(UVAtlasStatus.Success, g.Status);
+            Assert.Equal(0, g.AutoPeelPasses);
+            Assert.Equal(nSq, g.ChartCount);
+            Assert.Equal(0.0, g.SeamLength, 12);
+            Assert.True(g.FloatRoundingDefects > 0);
+            Assert.True(g.StoredOverlap.OverlappingPairs + g.StoredOverlap.InvertedTriangles > 0);
+            Assert.Contains("stored-float UV rounding defect", g.Error);
+            AssertValidAtlas(m, g, allowStoredRounding: true);
+        }
+
+        [Fact]
+        public void Step7_PeelStopsBeforePacking_WhenChartBudgetExceeded()
+        {
+            // CubeWithCaps(4) normally peels in Step 7 (outline ratio ~1.12 <= 1.25) and clears all rounding defects.
+            // Lowering AutoPeelExtraChartBudget to 1 makes pass 1 exceed effectiveBudget before packing.
+            DMesh3 caps = UVAtlasTests.CubeWithCaps(4);
+
+            var clean = new UVAtlasGenerator(caps);
+            Assert.True(clean.Compute(), clean.Error);
+            Assert.Equal(UVAtlasStatus.Success, clean.Status);
+            Assert.True(clean.AutoPeelPasses > 0);
+            Assert.Equal(0, clean.StoredOverlap.OverlappingPairs + clean.StoredOverlap.InvertedTriangles);
+            Assert.Equal(0, clean.FloatRoundingDefects);
+
+            var capped = new UVAtlasGenerator(caps) { AutoPeelExtraChartBudget = 1 };
+            Assert.True(capped.Compute(), capped.Error);
+            Assert.Equal(UVAtlasStatus.Success, capped.Status);
+            Assert.Equal(0, capped.AutoPeelPasses);
+            Assert.True(capped.ChartCount < clean.ChartCount);
+            Assert.True(capped.FloatRoundingDefects > 0);
+            Assert.Contains("stored-float UV rounding defect", capped.Error);
+            AssertValidAtlas(caps, capped, allowStoredRounding: true);
+        }
+
+        [Fact]
+        public void Step7_PeelRestoresPrePeelMap_WhenDefectsRemainAfterPasses()
+        {
+            // 32 clean 8x8 squares + 16 diagonal-sliver 1x1 squares: the large clean squares keep outline growth
+            // below 1.25x through all 6 peel passes, yet stored-float overlaps/inversions remain at loop end,
+            // so Step 7 must restore the exact pre-peel state (48 charts, 0 seam length).
+            DMesh3 m = MakeDiagonalSliverSquares(32, 16, 16, hScale: 2.0e-6, cleanSize: 8.0);
+
+            var g = new UVAtlasGenerator(m);
+            Assert.True(g.Compute(), g.Error);
+            Assert.Equal(UVAtlasStatus.Success, g.Status);
+            Assert.True(g.AutoPeelPasses > 0, $"expected peel passes to run under 1.25x outline, got {g.AutoPeelPasses}");
+            Assert.Equal(48, g.ChartCount);
+            Assert.Equal(0.0, g.SeamLength, 12);
+            Assert.True(g.FloatRoundingDefects > 0);
+            Assert.True(g.StoredOverlap.OverlappingPairs + g.StoredOverlap.InvertedTriangles > 0);
+            Assert.Contains("stored-float UV rounding defect", g.Error);
+            AssertValidAtlas(m, g, allowStoredRounding: true);
+        }
+
+        [Fact]
+        public void Step7_PeelKeepsPieceIntact_WhenRemainderExceedsDistortionLimits()
+        {
+            // 16 clean 8x8 squares (outline 512, so even single-triangle explosion of the dome stays well under 1.25x)
+            // plus one smooth 1x1 sheet whose low-distortion left half and curved right dome are separated by a thin
+            // sliver strip along x = 0.5. Peeling the collapsed strip isolates the right dome whose distortion exceeds
+            // the tight caller limits: Point 2d must drop the peel for that piece and keep it intact.
+            const int cleanCount = 16;
+            const double cleanSize = 8.0;
+            var m = new DMesh3();
+            for (int sq = 0; sq < cleanCount; ++sq) {
+                double ox = 2.0 + sq * (cleanSize + 1.0);
+                int a = m.AppendVertex(new Vector3d(ox, 0, 0));
+                int b = m.AppendVertex(new Vector3d(ox + cleanSize, 0, 0));
+                int c = m.AppendVertex(new Vector3d(ox + cleanSize, cleanSize, 0));
+                int d = m.AppendVertex(new Vector3d(ox, cleanSize, 0));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            const int nx = 6, ny = 8;
+            const double eps = 1e-9;
+            Func<double, double, double> zAt = (x, y) => {
+                double z = 0.02 * (x * x + y * y);
+                if (x > 0.5) {
+                    double u = (x - 0.5) * 2.0;
+                    z += 0.16 * u * u * (1.0 - u) * 4.0 * Math.Sin(Math.PI * y);
+                }
+                return z;
+            };
+            var left = new int[nx + 1, ny + 1];
+            var right = new int[nx + 1, ny + 1];
+            for (int j = 0; j <= ny; ++j) {
+                double y = j / (double)ny;
+                for (int i = 0; i <= nx; ++i) {
+                    double x = 0.5 * i / nx;
+                    left[i, j] = m.AppendVertex(new Vector3d(x, y, zAt(x, y)));
+                }
+                Vector3d pEdge = m.GetVertex(left[nx, j]);
+                right[0, j] = m.AppendVertex(new Vector3d(pEdge.x + eps, pEdge.y, pEdge.z));
+                for (int i = 1; i <= nx; ++i) {
+                    double x = 0.5 + 0.5 * i / nx;
+                    right[i, j] = m.AppendVertex(new Vector3d(x, y, zAt(x, y)));
+                }
+            }
+            for (int i = 0; i < nx; ++i)
+                for (int j = 0; j < ny; ++j) {
+                    m.AppendTriangle(left[i, j], left[i + 1, j], left[i + 1, j + 1]);
+                    m.AppendTriangle(left[i, j], left[i + 1, j + 1], left[i, j + 1]);
+                }
+            for (int j = 0; j < ny; ++j) {
+                m.AppendTriangle(left[nx, j], right[0, j], right[0, j + 1]);
+                m.AppendTriangle(left[nx, j], right[0, j + 1], left[nx, j + 1]);
+            }
+            for (int i = 0; i < nx; ++i)
+                for (int j = 0; j < ny; ++j) {
+                    m.AppendTriangle(right[i, j], right[i + 1, j], right[i + 1, j + 1]);
+                    m.AppendTriangle(right[i, j], right[i + 1, j + 1], right[i, j + 1]);
+                }
+
+            int baseCharts = cleanCount + 1;
+            var probe = new UVAtlasGenerator(m) {
+                MaxFloatRepairPasses = 0,
+                AutoPeelExtraChartBudget = 0,
+                MaxConformalDistortion = 10.0,
+                MaxAreaDistortion = 10.0
+            };
+            Assert.True(probe.Compute(), probe.Error);
+            Assert.Equal(baseCharts, probe.ChartCount);
+            Assert.True(probe.FloatRoundingDefects > 0);
+            UVAtlasGenerator.ChartInfo dome = probe.Charts.OrderByDescending(c => c.Triangles).First();
+            double domeConf = dome.Distortion.MeanConformal;
+            double domeArea = dome.Distortion.MeanAreaDistortion;
+
+            // Control: loose limits allow peeling the 16 strip slivers and splitting the two halves.
+            var loose = new UVAtlasGenerator(m) {
+                MaxFloatRepairPasses = 0,
+                MaxConformalDistortion = 10.0,
+                MaxAreaDistortion = 10.0
+            };
+            Assert.True(loose.Compute(), loose.Error);
+            Assert.True(loose.AutoPeelPasses > 0);
+            Assert.True(loose.ChartCount > baseCharts);
+
+            // Tight limits (1.3x whole-sheet distortion): whole chart is within limits, isolated right dome exceeds them.
+            var tight = new UVAtlasGenerator(m) {
+                MaxFloatRepairPasses = 0,
+                MaxConformalDistortion = 1.0 + (domeConf - 1.0) * 1.30,
+                MaxAreaDistortion = domeArea * 1.30
+            };
+            Assert.True(tight.Compute(), tight.Error);
+            Assert.Equal(UVAtlasStatus.Success, tight.Status);
+            Assert.Equal(baseCharts, tight.ChartCount);
+            Assert.Equal(0, tight.AutoPeelPasses);
+            Assert.True(tight.FloatRoundingDefects > 0);
+            AssertValidAtlas(m, tight, allowStoredRounding: true);
+        }
+
+        [Fact]
+        public void Step10_FallbackEarlyAbort_MatchesFullFallback_WhenBothExceedLimits()
+        {
+            // Sphere(12) with MaxCharts = 1 and tight distortion limits: both Auto and Charts end over limits.
+            // Early abort stops the Charts fallback before assemble() and must leave the atlas bit-identical.
+            DMesh3 sphere = UVAtlasTests.Sphere(12);
+
+            var withEarly = new UVAtlasGenerator(sphere) {
+                MaxCharts = 1,
+                MaxConformalDistortion = 1.01,
+                MaxAreaDistortion = 0.01
+            };
+            var withoutEarly = new UVAtlasGenerator(sphere) {
+                MaxCharts = 1,
+                MaxConformalDistortion = 1.01,
+                MaxAreaDistortion = 0.01,
+                AutoDisableFallbackEarlyAbort = true
+            };
+
+            Assert.False(withEarly.Compute());
+            Assert.False(withoutEarly.Compute());
+            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, withEarly.Status);
+            Assert.True(withEarly.AutoFallbackEarlyAborted);
+            Assert.False(withoutEarly.AutoFallbackEarlyAborted);
+            Assert.Equal(0, withEarly.AutoFallbackUsed);
+            Assert.Equal(0, withoutEarly.AutoFallbackUsed);
+            Assert.Equal(withoutEarly.Status, withEarly.Status);
+            Assert.Equal(withoutEarly.ChartCount, withEarly.ChartCount);
+            Assert.Equal(withoutEarly.ChartsOverLimit, withEarly.ChartsOverLimit);
+            Assert.Equal(withoutEarly.Coverage, withEarly.Coverage);
+            Assert.Equal(withoutEarly.SeamLength, withEarly.SeamLength);
+            Assert.Equal(AtlasHash(withoutEarly), AtlasHash(withEarly));
+        }
+
+        [Fact]
+        public void Step1_JoinWorkForAuto_LayeredCornerCopies_PreservesComponentsAndInputIds()
+        {
+            // Two face-touching 1x1x1 cubes: 4 triangles meet along all 4 perimeter edges of the shared x = 1 wall
+            // (2 outer side triangles + 2 opposite-facing interior wall triangles).
+            // Union-find merges the shared perimeter corners; layered corner copies keep the interior double wall intact
+            // as 1 closed component beside the 1 outer shell (hand-counted ComponentCount == 2, ChartCount == 8),
+            // whereas allocating 3 own corners per refused triangle leaves isolated triangles (ComponentCount > 2).
+            var m = new DMesh3();
+            AppendMesh(m, MakeBox(Vector3d.Zero, Vector3d.One, 1, 1, 1), Vector3d.Zero);
+            AppendMesh(m, MakeBox(new Vector3d(1, 0, 0), new Vector3d(2, 1, 1), 1, 1, 1), Vector3d.Zero);
+
+            var baseline = new UVAtlasGenerator(m);
+            Assert.True(baseline.Compute(), baseline.Error);
+            Assert.Equal(UVAtlasStatus.Success, baseline.Status);
+            Assert.Equal(2, baseline.ComponentCount);
+            Assert.Equal(8, baseline.ChartCount);
+            AssertValidAtlas(m, baseline);
+            foreach (int t in baseline.AtlasMesh.TriangleIndices()) {
+                Index3i at = baseline.AtlasMesh.GetTriangle(t);
+                Index3i expected = m.GetTriangle(baseline.AtlasToInputTriangle[t]);
+                Assert.Equal(expected.a, baseline.AtlasToInputVertex[at.a]);
+                Assert.Equal(expected.b, baseline.AtlasToInputVertex[at.b]);
+                Assert.Equal(expected.c, baseline.AtlasToInputVertex[at.c]);
+            }
+
+            ulong baseHash = AtlasHash(baseline);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 tm = Invariance.Transformed(m, s);
+                var g = new UVAtlasGenerator(tm);
+                Assert.True(g.Compute(), $"{s.Name}: {g.Error}");
+                Assert.Equal(UVAtlasStatus.Success, g.Status);
+                Assert.Equal(2, g.ComponentCount);
+                Assert.Equal(8, g.ChartCount);
+                AssertValidAtlas(tm, g);
+                foreach (int t in g.AtlasMesh.TriangleIndices()) {
+                    Index3i at = g.AtlasMesh.GetTriangle(t);
+                    Index3i expected = tm.GetTriangle(g.AtlasToInputTriangle[t]);
+                    Assert.Equal(expected.a, g.AtlasToInputVertex[at.a]);
+                    Assert.Equal(expected.b, g.AtlasToInputVertex[at.b]);
+                    Assert.Equal(expected.c, g.AtlasToInputVertex[at.c]);
+                }
+                if (s.IsExact)
+                    Assert.Equal(baseHash, AtlasHash(g));
+            }
+        }
+
+        [Fact]
+        public void Part2_RuleB_Round2SeventyFiveDegrees_Glues72DegPrism()
+        {
+            // Open 5-sided prism: dihedral between adjacent flat side panels is 360/5 = 72 deg (60 < 72 < 75).
+            // Round 2 (75 deg) glues all 5 panels into 1 chart; mutating 75 deg to 60 deg leaves 5 charts.
+            var prism = new DMesh3();
+            const int sides = 5;
+            var bot = new int[sides];
+            var top = new int[sides];
+            for (int i = 0; i < sides; ++i) {
+                double ang = 2.0 * Math.PI * i / sides;
+                bot[i] = prism.AppendVertex(new Vector3d(Math.Cos(ang), Math.Sin(ang), 0));
+                top[i] = prism.AppendVertex(new Vector3d(Math.Cos(ang), Math.Sin(ang), 5.5));
+            }
+            for (int i = 0; i < sides; ++i) {
+                int j = (i + 1) % sides;
+                prism.AppendTriangle(bot[i], bot[j], top[j]);
+                prism.AppendTriangle(bot[i], top[j], top[i]);
+            }
+            var g = new UVAtlasGenerator(prism);
+            Assert.True(g.Compute(), g.Error);
+            Assert.Equal(UVAtlasStatus.Success, g.Status);
+            Assert.Equal(1, g.ChartCount);
+            AssertValidAtlas(prism, g);
+        }
+
+        [Fact]
+        public void Part2_RuleC_SecondStart_MinGainThreePercent_RejectsSmallGain()
+        {
+            // Bump(24, 1.2, 0.5): Start 2 beats Start 1's seam score by 2.83% (< 3%), so Start 1 must be kept.
+            var bump = new DMesh3();
+            const int bn = 24;
+            var bids = new int[bn + 1, bn + 1];
+            for (int i = 0; i <= bn; ++i)
+                for (int j = 0; j <= bn; ++j) {
+                    double x = (i / (double)bn - 0.5) * 4.0, y = (j / (double)bn - 0.5) * 4.0;
+                    double z = 1.2 * Math.Exp(-(x * x + y * y) / (2.0 * 0.5 * 0.5));
+                    bids[i, j] = bump.AppendVertex(new Vector3d(x, y, z));
+                }
+            for (int i = 0; i < bn; ++i)
+                for (int j = 0; j < bn; ++j) {
+                    bump.AppendTriangle(bids[i, j], bids[i + 1, j], bids[i + 1, j + 1]);
+                    bump.AppendTriangle(bids[i, j], bids[i + 1, j + 1], bids[i, j + 1]);
+                }
+            var g = new UVAtlasGenerator(bump);
+            Assert.True(g.Compute(), g.Error);
+            Assert.Equal(UVAtlasStatus.Success, g.Status);
+            Assert.False(g.AutoSecondStartKept);
+            AssertValidAtlas(bump, g, allowStoredRounding: true);
+        }
+
+        [Fact]
+        public void Part2_RuleC_SecondStart_OverLimitAreaGuard_RejectsWorseDistortion()
+        {
+            // Smooth 18-deg paraboloid cap (32x32 = 2,048 tris) at MaxCharts = 1, MaxAreaDistortion = 0.002:
+            // Start 1 uses cone fallback to stay within limits (overArea = 0, positive cone-cut seam);
+            // Start 2 stays a single zero-seam disc that exceeds MaxAreaDistortion (overArea > 0).
+            // The autoOverArea(start2) <= autoOverArea(start1) guard must keep Start 1.
+            var cap = new DMesh3();
+            const int n = 32;
+            var ids = new int[n + 1, n + 1];
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j) {
+                    double x = (i / (double)n - 0.5) * 2.0, y = (j / (double)n - 0.5) * 2.0;
+                    double z = 0.12 * (2.0 - x * x - y * y);
+                    ids[i, j] = cap.AppendVertex(new Vector3d(x, y, z));
+                }
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    cap.AppendTriangle(ids[i, j], ids[i + 1, j], ids[i + 1, j + 1]);
+                    cap.AppendTriangle(ids[i, j], ids[i + 1, j + 1], ids[i, j + 1]);
+                }
+            var g = new UVAtlasGenerator(cap) { MaxCharts = 1, MaxAreaDistortion = 0.002, MaxConformalDistortion = 1.05, MaxConeScaleFactor = 0.001 };
+            Assert.True(g.Compute(), g.Error);
+            Assert.Equal(UVAtlasStatus.Success, g.Status);
+            Assert.False(g.AutoSecondStartKept);
+            Assert.True(g.ConeCount > 0);
+            Assert.Equal(0, g.ChartsOverLimit);
+            AssertValidAtlas(cap, g, allowStoredRounding: true);
+        }
+
+        [Fact]
+        public void Part2_RuleD_LongSideEarlyOutlineRefusal_TriggersOnCurvedLongStrip()
+        {
+            // Doubly curved 20x1 strip bent 65 deg at midpoint: triggers Rule D early outline refusal.
+            var m = new DMesh3();
+            const int nx = 24, ny = 6;
+            var ids = new int[nx + 1, ny + 1];
+            double ang = 32.5 * MathUtil.Deg2Rad;
+            for (int i = 0; i <= nx; ++i)
+                for (int j = 0; j <= ny; ++j) {
+                    double x = (i / (double)nx - 0.5) * 20.0;
+                    double y = (j / (double)ny - 0.5) * 1.0;
+                    double s = Math.Abs(x);
+                    double rx = (x < 0 ? -s : s) * Math.Cos(ang);
+                    double rz = s * Math.Sin(ang) + 0.15 * Math.Sin(s * 0.6) * Math.Cos(y * 2.0);
+                    ids[i, j] = m.AppendVertex(new Vector3d(rx, y, rz));
+                }
+            for (int i = 0; i < nx; ++i)
+                for (int j = 0; j < ny; ++j) {
+                    m.AppendTriangle(ids[i, j], ids[i + 1, j], ids[i + 1, j + 1]);
+                    m.AppendTriangle(ids[i, j], ids[i + 1, j + 1], ids[i, j + 1]);
+                }
+            var g = new UVAtlasGenerator(m);
+            Assert.True(g.Compute(), g.Error);
+            Assert.True(g.AutoEarlyOutlineRefused > 0, $"expected Rule D early outline refusal, got {g.AutoEarlyOutlineRefused}");
+            AssertValidAtlas(m, g, allowStoredRounding: true);
+        }
+
+        [Fact]
+        public void Step6_CutStepGainTenPercent_StopsSecondCutAndUsefulCoverageStopsOutlineSearch()
+        {
+            // Part A: 12x1 strip + two 4x4 L-shapes (waste > 5% keeps the L-shapes cut-eligible after the strip is cut).
+            // At AutoCutKeepStepGain = 0.10, cutting stops after 2 cuts (5 charts, cov ~0.677); mutating the step gain to 0
+            // accepts 4 further cuts for only +2.3% coverage (9 charts, cov ~0.693).
+            var m = new DMesh3();
+            Action<double, double, double, double, int, int> addRect = (ox, oy, lx, ly, nx, ny) => {
+                var ids = new int[nx + 1, ny + 1];
+                for (int i = 0; i <= nx; ++i)
+                    for (int j = 0; j <= ny; ++j)
+                        ids[i, j] = m.AppendVertex(new Vector3d(ox + lx * i / nx, oy + ly * j / ny, 0));
+                for (int i = 0; i < nx; ++i)
+                    for (int j = 0; j < ny; ++j) {
+                        m.AppendTriangle(ids[i, j], ids[i + 1, j], ids[i + 1, j + 1]);
+                        m.AppendTriangle(ids[i, j], ids[i + 1, j + 1], ids[i, j + 1]);
+                    }
+            };
+            Action<double, double, int, int> addL = (ox, oy, arm, thick) => {
+                var ids = new int[arm + 1, arm + 1];
+                for (int i = 0; i <= arm; ++i)
+                    for (int j = 0; j <= arm; ++j)
+                        ids[i, j] = (i <= thick || j <= thick) ? m.AppendVertex(new Vector3d(ox + i, oy + j, 0)) : -1;
+                for (int i = 0; i < arm; ++i)
+                    for (int j = 0; j < arm; ++j)
+                        if (i < thick || j < thick) {
+                            m.AppendTriangle(ids[i, j], ids[i + 1, j], ids[i + 1, j + 1]);
+                            m.AppendTriangle(ids[i, j], ids[i + 1, j + 1], ids[i, j + 1]);
+                        }
+            };
+            addRect(0, 0, 12.0, 1.0, 24, 2);
+            addL(0, 3, 4, 1);
+            addL(6, 3, 4, 1);
+            var g = new UVAtlasGenerator(m);
+            Assert.True(g.Compute(), g.Error);
+            Assert.Equal(5, g.ChartCount);
+            Assert.Equal(2, g.AutoCutsApplied);
+            AssertValidAtlas(m, g);
+
+            // Part B: UVOutlinePacker.UsefulCoverage stops binary search early when achievable coverage is below threshold.
+            DMesh3 tiles = MakeLTiles(16);
+            var uv = new Vector2d[tiles.MaxVertexID];
+            foreach (int v in tiles.VertexIndices()) {
+                Vector3d p = tiles.GetVertex(v);
+                uv[v] = new Vector2d(p.x, p.y);
+            }
+            var baseP = new UVPacker(tiles) { UV = uv, Padding = 0.005, ScaleChartsToSurfaceArea = true, Serial = true };
+            ParameterizationResult baseR = baseP.Compute();
+            Assert.True(baseR.Succeeded);
+
+            var full = new UVOutlinePacker(tiles) { UV = uv, Padding = 0.005, ScaleChartsToSurfaceArea = true, Serial = true, UsefulCoverage = 0.0 };
+            full.ComputeWithBaseline(baseP, baseR, false);
+            Assert.False(full.UsedFallback);
+            Assert.True(full.Coverage > baseP.Coverage);
+
+            // Set UsefulCoverage strictly above full.Coverage (but below grid ceiling) so the search stops early.
+            double unreachable = Math.Min(0.95, full.Coverage * 1.15);
+            var early = new UVOutlinePacker(tiles) { UV = uv, Padding = 0.005, ScaleChartsToSurfaceArea = true, Serial = true, UsefulCoverage = unreachable };
+            early.ComputeWithBaseline(baseP, baseR, false);
+            Assert.True(early.UsedFallback);
+            Assert.True(early.BinarySearchSteps < full.BinarySearchSteps,
+                $"expected UsefulCoverage to stop early ({early.BinarySearchSteps} < {full.BinarySearchSteps})");
+        }
+
+        [Fact]
+        public void MeshDiscCut_ShuffledVerticesAndBowtieDiscs_MatchSplitAlongEdges()
+        {
+            // Case 1: compact disc whose vertices are added out of triangle-scan order.
+            var shuffled = new DMesh3();
+            int v0 = shuffled.AppendVertex(new Vector3d(1, 1, 0));
+            int v1 = shuffled.AppendVertex(new Vector3d(0, 1, 0));
+            int v2 = shuffled.AppendVertex(new Vector3d(1, 0, 0));
+            int v3 = shuffled.AppendVertex(new Vector3d(0, 0, 0));
+            shuffled.AppendTriangle(v3, v2, v0);
+            shuffled.AppendTriangle(v3, v0, v1);
+            Assert.True(shuffled.IsCompact);
+
+            var cut1 = new MeshDiscCut(shuffled);
+            Assert.True(cut1.Compute(), cut1.Error);
+            int[] toV1, toT1;
+            DMesh3 split1 = MeshDiscCut.SplitAlongEdges(shuffled, null, out toV1, out toT1);
+            Assert.Equal(1, cut1.Components);
+            Assert.Equal(0, cut1.Genus);
+            Assert.Equal(1, cut1.InputBoundaryLoops);
+            Assert.Equal(toV1, cut1.CutToInputVertex);
+            Assert.Equal(toT1, cut1.CutToInputTriangle);
+            Assert.Equal(split1.VertexCount, cut1.CutMesh.VertexCount);
+            Assert.Equal(split1.TriangleCount, cut1.CutMesh.TriangleCount);
+
+            // Case 2: two discs touching in a single bowtie vertex.
+            var bowtie = new DMesh3();
+            int b0 = bowtie.AppendVertex(new Vector3d(0, 0, 0)); // shared bowtie vertex
+            int b1 = bowtie.AppendVertex(new Vector3d(1, 0, 0));
+            int b2 = bowtie.AppendVertex(new Vector3d(0, 1, 0));
+            int b3 = bowtie.AppendVertex(new Vector3d(-1, 0, 0));
+            int b4 = bowtie.AppendVertex(new Vector3d(0, -1, 0));
+            bowtie.AppendTriangle(b0, b1, b2);
+            bowtie.AppendTriangle(b0, b3, b4);
+            Assert.True(bowtie.IsCompact);
+            Assert.True(bowtie.IsBowtieVertex(b0));
+
+            var cut2 = new MeshDiscCut(bowtie);
+            Assert.True(cut2.Compute(), cut2.Error);
+            int[] toV2, toT2;
+            DMesh3 split2 = MeshDiscCut.SplitAlongEdges(bowtie, null, out toV2, out toT2);
+            Assert.Equal(2, cut2.Components);
+            Assert.Equal(0, cut2.Genus);
+            Assert.Equal(2, cut2.InputBoundaryLoops);
+            Assert.Equal(6, cut2.CutMesh.VertexCount);
+            Assert.Equal(toV2, cut2.CutToInputVertex);
+            Assert.Equal(toT2, cut2.CutToInputTriangle);
+            Assert.Equal(split2.VertexCount, cut2.CutMesh.VertexCount);
+        }
+
+        [Fact]
+        public void SparseCholesky_FactorizePrecompressed_ClearsColumnCopyAndMatchesFreshFactorization()
+        {
+            // Build a 16x16 SPD grid Laplacian + diagonal shift with ColumnCopy enabled on small supernodes.
+            const int n = 16;
+            Action<SparseCholesky, double> fill = (s, shift) => {
+                for (int i = 0; i < n; ++i) {
+                    s.Add(i, i, 4.0 + shift + 0.1 * i);
+                    if (i + 1 < n) s.Add(i + 1, i, -1.0);
+                    if (i + 4 < n) s.Add(i + 4, i, -0.5);
+                }
+            };
+            var b = new double[n];
+            for (int i = 0; i < n; ++i) b[i] = Math.Sin(i + 1.0);
+
+            var reused = new SparseCholesky(n) { ColumnCopyMinWidth = 1, ColumnCopyMinEntries = 1 };
+            fill(reused, 1.0);
+            Assert.True(reused.Factorize(), reused.Error);
+            var x1 = new double[n];
+            reused.Solve(b, x1);
+            Assert.True(reused.ColumnCopyInUse);
+
+            // Build new compressed lower-triangle values for shift = 5.0 matching the exact same pattern.
+            int[] cp = reused.CompressedColPtr;
+            int[] row = reused.CompressedRow;
+            var newVal = new double[row.Length];
+            for (int c = 0; c < n; ++c) {
+                for (int q = cp[c]; q < cp[c + 1]; ++q) {
+                    int r = row[q];
+                    if (r == c) newVal[q] = 4.0 + 5.0 + 0.1 * c;
+                    else if (r == c + 1) newVal[q] = -1.0;
+                    else if (r == c + 4) newVal[q] = -0.5;
+                }
+            }
+            Assert.True(reused.FactorizePrecompressed(newVal), reused.Error);
+            var x2 = new double[n];
+            reused.Solve(b, x2);
+
+            var fresh = new SparseCholesky(n) { ColumnCopyMinWidth = 1, ColumnCopyMinEntries = 1 };
+            fill(fresh, 5.0);
+            Assert.True(fresh.Factorize(), fresh.Error);
+            var xFresh = new double[n];
+            fresh.Solve(b, xFresh);
+
+            for (int i = 0; i < n; ++i) {
+                Assert.NotEqual(BitConverter.DoubleToInt64Bits(x1[i]), BitConverter.DoubleToInt64Bits(x2[i]));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(xFresh[i]), BitConverter.DoubleToInt64Bits(x2[i]));
+            }
         }
     }
 }

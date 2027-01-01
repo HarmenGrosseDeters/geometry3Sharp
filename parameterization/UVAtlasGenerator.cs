@@ -264,14 +264,17 @@ namespace g3
             var more = (UVAtlasGenerator)MemberwiseClone();
             more.MaxCharts = RetryLimit;
             more.isRetryRun = true;
-            if (!more.compute(LocalFrom))
+            if (!more.compute(LocalFrom)) {
+                AutoFallbackEarlyAborted |= more.AutoFallbackEarlyAborted;
                 return false;
+            }
             take(more);
             return true;
         }
 
         bool limitStopped;          // a component had charts over the limits with its share of MaxCharts used up
         bool isRetryRun;
+        bool abortAssembleIfOverLimit;
         /// <summary> the value of MaxCharts that allows the try with more charts (tests lower it) </summary>
         internal int RetryLimitFrom = DefaultMaxCharts;
         /// <summary> the limit of that try (tests lower it) </summary>
@@ -428,6 +431,23 @@ namespace g3
                     if (!flattenCharts(comp, budget, localFrom, ahead, out used))
                         return fail(UVAtlasStatus.Failed, Error);
                     firstPassCharts += used;
+                }
+            }
+            if (abortAssembleIfOverLimit) {
+                int over = 0, unfolded = 0;
+                for (int i = 0; i < charts.Count; ++i) {
+                    Chart c = charts[i];
+                    if (c.Injective && !c.Info.WithinLimits) over++;
+                    if (c.Info.Method == "unfold") unfolded++;
+                }
+                if (over > 0) {
+                    ChartCount = charts.Count;
+                    ChartsOverLimit = over;
+                    UnfoldedChartCount = unfolded;
+                    AutoFallbackEarlyAborted = true;
+                    Status = UVAtlasStatus.DistortionLimitExceeded;
+                    Error = over + " of " + ChartCount + " charts exceed the distortion limits";
+                    return false;
                 }
             }
             assemble();
@@ -2154,10 +2174,14 @@ namespace g3
 
             // Step 7 (Auto mode): peel remaining stored-float rounding defects for up to 6 passes.
             if (autoMode && Pack && packError == null && !overflow && !doubleBad && FloatRoundingDefects > 0) {
+                PackSnapshot prePeel = saveSnapshot(metricsDirty);
+                double prePeelOutline = chartOutlineLength(prePeel.ChartsList);
                 for (int pp = 0; pp < AutoMaxPeelPasses && FloatRoundingDefects > 0; ++pp) {
                     bool peeledAny;
                     List<Chart> nextCharts = peelRoundingDefects(out peeledAny);
                     if (!peeledAny)
+                        break;
+                    if (nextCharts.Count > effectiveBudget || chartOutlineLength(nextCharts) > AutoPeelMaxOutlineRatio * prePeelOutline)
                         break;
                     PackSnapshot saved = saveSnapshot(metricsDirty);
                     bool pOverflow;
@@ -2171,6 +2195,8 @@ namespace g3
                     }
                     metricsDirty = false;
                 }
+                if (StoredOverlap != null && StoredOverlap.OverlappingPairs + StoredOverlap.InvertedTriangles > 0)
+                    restoreSnapshot(prePeel, out metricsDirty);
             }
 
             if (metricsDirty && packError == null && AtlasMesh != null && UV != null) {

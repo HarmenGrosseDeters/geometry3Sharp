@@ -577,12 +577,20 @@ namespace g3
             var w = new double[N];
             var h = new double[N];
             for (int i = 0; i < N; ++i) { w[i] = order[i].W; h[i] = order[i].H; }
-            var span = new double[Ws.Count];
+            double bestSide;
+            double bestW = chooseBestWidth(w, h, Ws, pad, s0, !Serial && !gParallel.SerialOnThisThread && N > 64, false, out bestSide);
+            skylineFast(w, h, bestW, pad, double.PositiveInfinity, order);
+            return bestSide;
+        }
+
+        internal double chooseBestWidth(double[] w, double[] h, IList<double> ws, double pad, double fallbackW, bool parallel, bool reverseOrder, out double bestSide)
+        {
+            var span = new double[ws.Count];
             double known = double.PositiveInfinity;
             object lk = new object();
             Action<int> one = k => {
                 double lim = System.Threading.Volatile.Read(ref known);
-                double s = skylineFast(w, h, Ws[k], pad, lim, null);
+                double s = skylineFast(w, h, ws[k], pad, lim, null);
                 span[k] = s;
                 if (s < lim) {
                     lock (lk) {
@@ -591,24 +599,26 @@ namespace g3
                     }
                 }
             };
-            if (!Serial && !gParallel.SerialOnThisThread && N > 64)
-                System.Threading.Tasks.Parallel.For(0, Ws.Count, one);
+            if (parallel)
+                System.Threading.Tasks.Parallel.For(0, ws.Count, one);
+            else if (reverseOrder)
+                for (int k = ws.Count - 1; k >= 0; --k) one(k);
             else
-                for (int k = 0; k < Ws.Count; ++k) one(k);
+                for (int k = 0; k < ws.Count; ++k) one(k);
 
-            double bestSide = double.PositiveInfinity, bestW = s0;
-            for (int k = 0; k < Ws.Count; ++k) {
+            bestSide = double.PositiveInfinity;
+            double bestW = fallbackW;
+            for (int k = 0; k < ws.Count; ++k) {
                 double side = span[k] + pad;
-                if (side < bestSide) { bestSide = side; bestW = Ws[k]; }
+                if (side < bestSide) { bestSide = side; bestW = ws[k]; }
             }
-            skylineFast(w, h, bestW, pad, double.PositiveInfinity, order);
-            return bestSide;
+            return bestW;
         }
 
         struct Segment { public double X, Y, W; }
 
         // skyline bottom-left: each rectangle goes where its top is lowest (then leftmost); returns max(used width, height),
-        // or PositiveInfinity as soon as the used square exceeds known.
+        // or PositiveInfinity as soon as the padded square side strictly exceeds known + pad.
         double skylineFast(double[] cw, double[] ch, double W, double pad, double known, List<Chart> apply)
         {
             var sky = new Segment[64];
@@ -642,7 +652,7 @@ namespace g3
                 if (apply != null) { apply[q].X = bestX; apply[q].Rotated = bestRot; }
                 height = Math.Max(height, bestTop);
                 usedW = Math.Max(usedW, bestX + w);
-                if (height > known || usedW > known)
+                if (height + pad > known + pad || usedW + pad > known + pad)
                     return double.PositiveInfinity;
                 // update the skyline over [bestX, bestX + w] in place via scratch buffer
                 double x0 = bestX, x1 = bestX + w;
