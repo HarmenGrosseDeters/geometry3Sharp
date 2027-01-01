@@ -5,6 +5,7 @@ WB="https://huggingface.co/datasets/allenai/objaverse/resolve/main/"
 T=list(csv.DictReader(open(G+'demos/PrintPrep/data/random_order.csv')));W=list(csv.DictReader(open(G+'demos/PrintPrep/data/web_random_order.csv')))
 ex={l.strip() for f in('thingi','web') for l in open(G+f'benchmarks/UVAtlasBenchmark/exclude_{f}.txt')}
 os.makedirs('/tmp/m/raw',exist_ok=True);os.makedirs('/tmp/m/in',exist_ok=True)
+CAPB=8e6   # largest file
 LAST=None   # the joined triangles of the last model
 def weld(raw,out):
     global LAST
@@ -34,7 +35,7 @@ def one0(a):
         if not os.path.exists(p):
             B=TB if k=='t' else WB
             s=int(urllib.request.urlopen(urllib.request.Request(B+r['path'],method='HEAD'),timeout=20).headers['Content-Length'])
-            if s>8e6: return name,'big'
+            if s>CAPB: return name,'big'
             urllib.request.urlretrieve(B+r['path'],p)
         return name,weld(p,f'/tmp/m/in/{name}.obj')
     except Exception as e: return name,repr(e)[:80]

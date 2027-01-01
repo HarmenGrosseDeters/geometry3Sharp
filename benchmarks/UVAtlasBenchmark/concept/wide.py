@@ -3,7 +3,7 @@ import sys,os,json,csv,time,collections; H=os.path.dirname(os.path.abspath(__fil
 import get,ev,numpy as np
 stage,k,n,out=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),sys.argv[4]; ARMS=['master','pr','xatlass']; CAP={'1':20000,'2':100000,'3':100000,'pilot':100000}[stage]
 os.makedirs(ev.O,exist_ok=True); IN='/tmp/m/in/'; os.makedirs(IN,exist_ok=True)
-run0=ev.run
+get.CAPB=40e6   # web files carry their pictures: a limit of 8 MB would drop many small meshes
 def topo(F):   # of the joined triangles, before the library splits anything
     ed=collections.defaultdict(list); at=collections.defaultdict(list)
     for t,f in enumerate(F):
