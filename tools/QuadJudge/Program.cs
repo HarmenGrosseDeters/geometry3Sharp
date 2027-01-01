@@ -13,14 +13,14 @@ namespace QuadJudging
     /// <summary> Runs QuadRemesher (default options or with its retries) or reads the output of another quad tool, and prints one JSON row with the verdict of QuadJudge. </summary>
     static class Program
     {
-        const string Usage = "usage: quad_judge <default|retries> <input_mesh> <edge_rel>\n       quad_judge external <input_mesh> <edge_rel> <quad_output.obj>\n       quad_judge canary";
+        const string Usage = "usage: quad_judge <default|retries|plain> <input_mesh> <edge_rel>\n       quad_judge external <input_mesh> <edge_rel> <quad_output.obj>\n       quad_judge canary";
 
         static int Main(string[] args)
         {
             string mode = args.Length > 0 ? args[0] : "";
             if (mode == "canary") return Canary();
             bool external = mode == "external";
-            if ((!external && mode != "default" && mode != "retries") || args.Length != (external ? 4 : 3)
+            if ((!external && mode != "default" && mode != "retries" && mode != "plain") || args.Length != (external ? 4 : 3)
                 || !double.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double rel) || !(rel > 0 && rel < 1)) {
                 Console.Error.WriteLine(Usage);
                 return 2;
@@ -66,17 +66,25 @@ namespace QuadJudging
                 success = read.code == IOCode.Ok && result != null;
                 row["q_status"] = success ? "Success" : "ReadFailed";
             } else {
-                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.RefuseFolded };   // MEASUREMENT ONLY: plain defaults
-                QuadRemesher.FbAll = true; QuadRemesher.FbClock.Restart();
-                if (mode == "retries") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;   // the ladder of run 49402455027
+                // MEASUREMENT ONLY (re-review of PR 4811, not for master): plain defaults, with and without the new fallbacks, in one process
+                var f = typeof(QuadRemesher).GetField("EnabledCleanFallbacks", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                string H(DPolyMesh m) { if (m == null) return "null"; using var sha = System.Security.Cryptography.SHA256.Create(); using var ms = new MemoryStream(); using var w = new BinaryWriter(ms);
+                    for (int v = 0; v < m.VertexCount; ++v) { var p = m.GetVertex(v); w.Write(p.x); w.Write(p.y); w.Write(p.z); } for (int k = 0; k < m.FaceCount; ++k) foreach (int i in m.GetFace(k)) w.Write(i); w.Flush(); return Convert.ToHexString(sha.ComputeHash(ms.ToArray())).Substring(0, 12); }
+                var warm = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.6, 0.6, 0.01)) }.Generate().MakeDMesh();
+                new QuadRemesher(warm) { TargetEdgeLength = 0.2 }.Compute();
+                var off = new QuadRemesher(mesh) { TargetEdgeLength = edge };
+                f.SetValue(off, Enum.ToObject(f.FieldType, 0));
+                var sw0 = Stopwatch.StartNew(); off.Compute(); row["off_ms"] = sw0.ElapsedMilliseconds;
+                bool offOk = off.Status == QuadRemeshStatus.Success && off.NotCleanReason == null;
+                if (offOk) { var j0 = new QuadJudge(); j0.Compute(mesh, off.Result, edge); offOk = j0.Clean && j0.AtDensity; }
+                row["off_clean"] = offOk; row["off_status"] = off.Status.ToString(); row["off_si"] = off.SelfIntersections; row["off_hash"] = H(off.Result); row["off_reason"] = off.NotCleanReason ?? "";
+                var tags = new System.Collections.Generic.List<string>();
+                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge };
+                typeof(QuadRemesher).GetField("CleanFallbackResultProbe", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(qr, (Action<string, int>)((t, si) => tags.Add(t + ":" + si)));
                 var sw = Stopwatch.StartNew();
                 success = qr.Compute() == QuadRemeshStatus.Success;
-                row["t_total_ms"] = sw.ElapsedMilliseconds;
-                row["q_status"] = qr.Status.ToString();
-                row["q_error"] = qr.Error == null ? "" : qr.Error.Substring(0, Math.Min(160, qr.Error.Length));
-                row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
-                row["reason"] = qr.NotCleanReason ?? ""; row["fb"] = string.Join(" ", QuadRemesher.FbLog);
-                if (QuadRemesher.FbLog.Count > 0) { row["before"] = QuadRemesher.FbBeforeStatus.ToString(); row["before_reason"] = QuadRemesher.FbBeforeReason ?? ""; }
+                row["ms"] = sw.ElapsedMilliseconds; row["hash"] = H(qr.Result); row["fb"] = string.Join(" ", tags); row["reason"] = qr.NotCleanReason ?? "";
+                row["q_status"] = qr.Status.ToString(); row["q_self_int"] = qr.SelfIntersections;
                 result = qr.Result;
             }
             if (!success) return;   // a refusal is not judged

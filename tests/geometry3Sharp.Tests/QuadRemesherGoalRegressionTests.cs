@@ -11,8 +11,9 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Procedural regression, invariance, reuse, and determinism tests for the QuadRemesher
-    /// default-path improvements (feat/quad-goal, #2535). All test meshes are generated procedurally.
+    /// Procedural regression, invariance, reuse, determinism, and self-intersection tests for the
+    /// QuadRemesher default-path improvements (feat/quad-goal, #2535, PR #4811).
+    /// All test meshes are generated procedurally.
     /// </summary>
     public class QuadRemesherGoalRegressionTests
     {
@@ -21,30 +22,67 @@ namespace geometry3Sharp.Tests
                 Box = new Box3d(Vector3d.Zero, new Vector3d(sx / 2, sy / 2, sz / 2))
             }.Generate().MakeDMesh();
 
+        static DMesh3 Extrude2D(Vector2d[] p, int[] caps, double h)
+        {
+            var m = new DMesh3();
+            int n = p.Length;
+            foreach (double z in new[] { 0.0, h })
+                foreach (Vector2d v in p) m.AppendVertex(new Vector3d(v.x, v.y, z));
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(i, j, n + j);
+                m.AppendTriangle(i, n + j, n + i);
+            }
+            for (int k = 0; k < caps.Length; k += 3) {
+                m.AppendTriangle(caps[k + 2], caps[k + 1], caps[k]);
+                m.AppendTriangle(n + caps[k], n + caps[k + 1], n + caps[k + 2]);
+            }
+            Assert.True(m.IsClosed());
+            Assert.True(Invariance.Volume(m) > 0);
+            return m;
+        }
+
+        static DMesh3 MakeU(double w, double h)
+        {
+            var p = new[] {
+                new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(1, 0.5),
+                new Vector2d(1 - w, 0.5), new Vector2d(1 - w, w), new Vector2d(w, w),
+                new Vector2d(w, 0.5), new Vector2d(0, 0.5)
+            };
+            int[] caps = { 0, 1, 4, 1, 2, 4, 2, 3, 4, 0, 4, 5, 0, 5, 7, 5, 6, 7 };
+            return Extrude2D(p, caps, h);
+        }
+
+        static DMesh3 MakeSlot(double w, double h)
+        {
+            double sx = 1.0, sy = 0.6;
+            var p = new[] {
+                new Vector2d(0, 0), new Vector2d(sx, 0), new Vector2d(sx, sy), new Vector2d(0, sy),
+                new Vector2d(0, sy - w), new Vector2d(sx - w, sy - w), new Vector2d(sx - w, w), new Vector2d(0, w)
+            };
+            int[] caps = { 0, 1, 6, 1, 2, 6, 2, 5, 6, 2, 3, 5, 3, 4, 5, 0, 6, 7 };
+            return Extrude2D(p, caps, h);
+        }
+
         static DMesh3 MakeHollowCollar(double rInner, double rOuter, double height, int segs)
         {
             var m = new DMesh3();
             int ring = segs;
-            // Rings: 0=outer-bottom, 1=outer-top, 2=inner-bottom, 3=inner-top
             for (int i = 0; i < segs; ++i) {
                 double a = 2.0 * Math.PI * i / segs;
-                double ca = Math.Cos(a), sa = Math.Sin(a);
-                m.AppendVertex(new Vector3d(rOuter * ca, rOuter * sa, 0));
+                m.AppendVertex(new Vector3d(rOuter * Math.Cos(a), rOuter * Math.Sin(a), 0));
             }
             for (int i = 0; i < segs; ++i) {
                 double a = 2.0 * Math.PI * i / segs;
-                double ca = Math.Cos(a), sa = Math.Sin(a);
-                m.AppendVertex(new Vector3d(rOuter * ca, rOuter * sa, height));
+                m.AppendVertex(new Vector3d(rOuter * Math.Cos(a), rOuter * Math.Sin(a), height));
             }
             for (int i = 0; i < segs; ++i) {
                 double a = 2.0 * Math.PI * i / segs;
-                double ca = Math.Cos(a), sa = Math.Sin(a);
-                m.AppendVertex(new Vector3d(rInner * ca, rInner * sa, 0));
+                m.AppendVertex(new Vector3d(rInner * Math.Cos(a), rInner * Math.Sin(a), 0));
             }
             for (int i = 0; i < segs; ++i) {
                 double a = 2.0 * Math.PI * i / segs;
-                double ca = Math.Cos(a), sa = Math.Sin(a);
-                m.AppendVertex(new Vector3d(rInner * ca, rInner * sa, height));
+                m.AppendVertex(new Vector3d(rInner * Math.Cos(a), rInner * Math.Sin(a), height));
             }
             for (int i = 0; i < segs; ++i) {
                 int j = (i + 1) % segs;
@@ -52,16 +90,12 @@ namespace geometry3Sharp.Tests
                 int ot0 = ring + i, ot1 = ring + j;
                 int ib0 = 2 * ring + i, ib1 = 2 * ring + j;
                 int it0 = 3 * ring + i, it1 = 3 * ring + j;
-                // Outer wall (+r outward)
                 m.AppendTriangle(ob0, ob1, ot1);
                 m.AppendTriangle(ob0, ot1, ot0);
-                // Inner wall (-r outward)
                 m.AppendTriangle(ib1, ib0, it0);
                 m.AppendTriangle(ib1, it0, it1);
-                // Top cap (+Z outward)
                 m.AppendTriangle(ot0, ot1, it1);
                 m.AppendTriangle(ot0, it1, it0);
-                // Bottom cap (-Z outward)
                 m.AppendTriangle(ob1, ob0, ib0);
                 m.AppendTriangle(ob1, ib0, ib1);
             }
@@ -70,8 +104,32 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        static DMesh3 MakeRing(double rOuter, double wall, double height, int segs)
+            => MakeHollowCollar(rOuter - wall, rOuter, height, segs);
+
+        static DPolyMesh MakeTorusPoly(double majorR, double minorR, int major, int minor)
+        {
+            var p = new DPolyMesh();
+            var id = new int[major, minor];
+            for (int i = 0; i < major; ++i)
+                for (int j = 0; j < minor; ++j) {
+                    double u = 2.0 * Math.PI * i / major, v = 2.0 * Math.PI * j / minor;
+                    id[i, j] = p.AppendVertex(new Vector3d(
+                        (majorR + minorR * Math.Cos(v)) * Math.Cos(u),
+                        (majorR + minorR * Math.Cos(v)) * Math.Sin(u),
+                        minorR * Math.Sin(v)));
+                }
+            for (int i = 0; i < major; ++i)
+                for (int j = 0; j < minor; ++j) {
+                    int i2 = (i + 1) % major, j2 = (j + 1) % minor;
+                    p.AppendFace(new[] { id[i, j], id[i2, j], id[i2, j2], id[i, j2] }, 0);
+                }
+            return p;
+        }
+
         static string Hash(DPolyMesh m)
         {
+            if (m == null) return "<null>";
             using var sha = SHA256.Create();
             using var ms = new MemoryStream();
             using var bw = new BinaryWriter(ms);
@@ -92,13 +150,14 @@ namespace geometry3Sharp.Tests
             return BitConverter.ToString(sha.ComputeHash(ms.GetBuffer(), 0, (int)ms.Length)).Replace("-", "");
         }
 
-        static void AssertCleanClosed(QuadRemesher qr, DMesh3 input, double edge, int expectedEuler)
+        static void AssertCleanClosed(QuadRemesher qr, DMesh3 input, int expectedEuler)
         {
             Assert.Equal(QuadRemeshStatus.Success, qr.Status);
             Assert.NotNull(qr.Result);
             Assert.True(qr.Result.FaceCount > 0);
             Assert.Null(qr.NotCleanReason);
             Assert.Equal(0, qr.FoldedFaces);
+            Assert.Equal(0, qr.SelfIntersections);
             Assert.True(qr.ResultDistance <= 1.0, $"ResultDistance={qr.ResultDistance}");
 
             for (int v = 0; v < qr.Result.VertexCount; ++v)
@@ -115,76 +174,233 @@ namespace geometry3Sharp.Tests
             Assert.True(tris.IsClosed());
             Assert.Equal(expectedEuler, QuadRemesher.UsedEulerCharacteristic(tris));
             Assert.Equal(QuadRemesher.ConnectedComponentCount(input), QuadRemesher.ConnectedComponentCount(qr.Result));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(tris));
         }
 
-        static DMesh3 Transform(DMesh3 src, Quaterniond rot, Vector3d offset)
+        static void AssertFallbackIsSolo(DMesh3 mesh, double edge, int expectedEuler, QuadRemesher.CleanFallbackSteps step, Action<QuadRemesher> extraChecks = null)
         {
-            var m = new DMesh3(src);
-            foreach (int v in m.VertexIndices())
-                m.SetVertex(v, rot * m.GetVertex(v) + offset);
-            return m;
+            var qr = new QuadRemesher(new DMesh3(mesh)) { TargetEdgeLength = edge };
+            qr.Compute();
+            AssertCleanClosed(qr, mesh, expectedEuler);
+            Assert.True(qr.RemeshedRun);
+            Assert.Equal(0.0, qr.CurvatureAlignment);
+            Assert.False(qr.AlignCreases);
+            Assert.False(qr.PreserveCreases);
+            Assert.Equal(30.0, qr.CreaseAngleDegrees);
+            Assert.Equal(edge, qr.TargetEdgeLength);
+            extraChecks?.Invoke(qr);
+
+            var without = new QuadRemesher(new DMesh3(mesh)) {
+                TargetEdgeLength = edge,
+                EnabledCleanFallbacks = QuadRemesher.CleanFallbackSteps.All & ~step
+            };
+            without.Compute();
+            Assert.False(without.Status == QuadRemeshStatus.Success && without.NotCleanReason == null && without.SelfIntersections == 0,
+                $"expected switching off {step} alone to fail, but got {without.Status} nc={without.NotCleanReason} si={without.SelfIntersections}");
         }
 
-        static DMesh3 ScalePow2(DMesh3 src, int exp)
-        {
-            var m = new DMesh3(src);
-            foreach (int v in m.VertexIndices()) {
-                Vector3d p = m.GetVertex(v);
-                m.SetVertex(v, new Vector3d(
-                    ExactPoint3.ScaleB(p.x, exp),
-                    ExactPoint3.ScaleB(p.y, exp),
-                    ExactPoint3.ScaleB(p.z, exp)));
-            }
-            return m;
-        }
-
-        // ---- Iteration 1: feature-preserving 45 deg wall-keeping copy fallback ----
+        // ---- End-to-end fallback tests (each fails when that fallback alone is switched off, all assert 0 crossings) ----
 
         [Fact]
         public void ThinSharpPlate_DefaultPath_ClosesCleanly()
         {
             // Longest edge of 1.2 x 1.2 x 0.02 box is sqrt(2)*1.2 ~= 1.697 in [1, 2), so unscaled path runs.
-            // On origin/master this returned NoFaces; with TryCreaseAlignedCopyClean it closes cleanly.
+            // Without the new fallbacks this returns NoFaces; with defaults it closes cleanly with 0 crossings.
             DMesh3 plate = MakeBox(1.2, 1.2, 0.02);
             double edge = 0.2;
 
             var qr = new QuadRemesher(plate) { TargetEdgeLength = edge };
             qr.Compute();
-
-            AssertCleanClosed(qr, plate, edge, 2);
+            AssertCleanClosed(qr, plate, 2);
             Assert.True(qr.RemeshedRun);
             Assert.Equal(0.0, qr.CurvatureAlignment);
             Assert.False(qr.AlignCreases);
             Assert.Equal(30.0, qr.CreaseAngleDegrees);
-        }
 
-        // ---- Iteration 2: curvature-aligned retry on cached copy preserves caller options ----
+            var withoutAll = new QuadRemesher(new DMesh3(plate)) {
+                TargetEdgeLength = edge,
+                EnabledCleanFallbacks = QuadRemesher.CleanFallbackSteps.None
+            };
+            Assert.Equal(QuadRemeshStatus.NoFaces, withoutAll.Compute());
+        }
 
         [Fact]
-        public void HollowCollar_DefaultPath_ClosesWithGenusOne_AndPreservesOptions()
+        public void CurvatureRunFallback_ClosesCleanly_AndRestoresCurvatureAlignment()
         {
-            DMesh3 collar = MakeHollowCollar(rInner: 0.72, rOuter: 1.0, height: 0.6, segs: 32);
-            double edge = 0.14;
-
-            var qr = new QuadRemesher(collar) { TargetEdgeLength = edge };
-            qr.Compute();
-
-            AssertCleanClosed(qr, collar, edge, 0);
-            Assert.Equal(edge, qr.TargetEdgeLength);
-            Assert.Equal(0.0, qr.CurvatureAlignment);
-            Assert.False(qr.AlignCreases);
-            Assert.False(qr.PreserveCreases);
-            Assert.Equal(30.0, qr.CreaseAngleDegrees);
+            DMesh3 ring = MakeRing(rOuter: 0.5, wall: 0.0272, height: 0.1038, segs: 40);
+            AssertFallbackIsSolo(ring, 0.0532, 0, QuadRemesher.CleanFallbackSteps.CurvatureRun,
+                qr => Assert.Equal(0.0, qr.CurvatureAlignment));
         }
 
-        // ---- Iteration 3: normal-guarded Extract & CleanupGraph ----
+        [Fact]
+        public void GuardedExtractionFallback_ClosesCleanly()
+        {
+            DMesh3 u = MakeU(0.0155, 0.325);
+            AssertFallbackIsSolo(u, 0.128, 2, QuadRemesher.CleanFallbackSteps.GuardedExtract);
+        }
+
+        [Fact]
+        public void Coarsen0PlainFallback_ClosesCleanly()
+        {
+            DMesh3 ring = MakeRing(rOuter: 0.5, wall: 0.021, height: 0.307, segs: 40);
+            AssertFallbackIsSolo(ring, 0.0906, 0, QuadRemesher.CleanFallbackSteps.Coarsen0Plain);
+        }
+
+        [Fact]
+        public void Coarsen05ParallelTransportFallback_ClosesCleanly()
+        {
+            DMesh3 u = MakeU(0.0777, 0.1349);
+            AssertFallbackIsSolo(u, 0.138, 2, QuadRemesher.CleanFallbackSteps.Coarsen05Pt);
+        }
+
+        [Fact]
+        public void Coarsen0ParallelTransportFallback_ClosesCleanly()
+        {
+            DMesh3 ring = MakeRing(rOuter: 0.5, wall: 0.0305, height: 0.4264, segs: 32);
+            AssertFallbackIsSolo(ring, 0.1292, 0, QuadRemesher.CleanFallbackSteps.Coarsen0Pt);
+        }
+
+        [Fact]
+        public void Coarsen07ParallelTransportFallback_ClosesCleanly()
+        {
+            DMesh3 slot = MakeSlot(0.0337, 0.3758);
+            AssertFallbackIsSolo(slot, 0.1134, 2, QuadRemesher.CleanFallbackSteps.Coarsen07Pt);
+        }
+
+        // ---- PureQuads skips guarded/coarsening variants & wrong-Euler candidate is rejected ----
+
+        [Fact]
+        public void PureQuads_SkipsCoarseningAndGuardedVariants()
+        {
+            DMesh3 u = MakeU(0.0194, 0.305);
+            var seen = new List<string>();
+            var qr = new QuadRemesher(u) {
+                TargetEdgeLength = 0.135,
+                PureQuads = true,
+                CleanFallbackResultProbe = (tag, _) => seen.Add(tag)
+            };
+            qr.Compute();
+
+            Assert.NotEmpty(seen);
+            Assert.NotEqual(PureQuadStatus.Success, qr.PureQuadStatus);
+            Assert.All(seen, tag => Assert.EndsWith("_plain", tag));
+        }
+
+        [Fact]
+        public void FallbackCandidate_WrongEulerCharacteristic_IsNotTaken()
+        {
+            DMesh3 plate = MakeBox(1.2, 1.2, 0.02);
+            DPolyMesh wrongGenus = MakeTorusPoly(0.4, 0.1, 16, 8);
+            Assert.NotNull(QuadRemesher.TopologyRefusal(wrongGenus, plate));
+            int probed = 0, measured = 0;
+
+            var qr = new QuadRemesher(plate) {
+                TargetEdgeLength = 0.2,
+                CleanFallbackCandidateProbe = (cand, _) => {
+                    ++probed;
+                    return wrongGenus;
+                },
+                CleanFallbackResultProbe = (_, _) => ++measured
+            };
+            QuadRemeshStatus status = qr.Compute();
+
+            Assert.True(probed > 0, "expected fallback candidate probe to run");
+            Assert.Equal(0, measured);
+            Assert.Equal(QuadRemeshStatus.NoFaces, status);
+            Assert.False(ReferenceEquals(qr.Result, wrongGenus));
+        }
+
+        // ---- Point 3: refuse crossing fallback candidates ----
+
+        [Fact]
+        public void Fallback_AllVariantsCross_ReturnsSameResultBitForBitAsWithoutFallbacks()
+        {
+            DMesh3 plate = MakeBox(20.0, 20.0, 0.05);
+            double edge = 2.0;
+
+            var without = new QuadRemesher(new DMesh3(plate)) {
+                TargetEdgeLength = edge,
+                EnabledCleanFallbacks = QuadRemesher.CleanFallbackSteps.None
+            };
+            without.Compute();
+
+            var crossed = new List<string>();
+            var with = new QuadRemesher(new DMesh3(plate)) {
+                TargetEdgeLength = edge,
+                CleanFallbackResultProbe = (tag, si) => {
+                    if (si > 0) crossed.Add(tag + ":" + si);
+                }
+            };
+            with.Compute();
+
+            Assert.NotEmpty(crossed);
+            Assert.Equal(without.Status, with.Status);
+            Assert.Equal(without.Error, with.Error);
+            Assert.Equal(without.NotCleanReason, with.NotCleanReason);
+            Assert.Equal(without.FoldedFaces, with.FoldedFaces);
+            Assert.Equal(without.SelfIntersections, with.SelfIntersections);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(without.ResultDistance), BitConverter.DoubleToInt64Bits(with.ResultDistance));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(without.SuggestedEdgeLength), BitConverter.DoubleToInt64Bits(with.SuggestedEdgeLength));
+            Assert.Equal(without.FinerScale, with.FinerScale);
+            Assert.Equal(without.RemeshedRun, with.RemeshedRun);
+            Assert.Equal(Hash(without.Result), Hash(with.Result));
+        }
+
+        [Fact]
+        public void Fallback_EarlierVariantCrosses_LaterZeroCrossingVariantWins()
+        {
+            DMesh3 u = MakeU(0.0194, 0.305);
+            var events = new List<(string Tag, int Si)>();
+            var qr = new QuadRemesher(u) {
+                TargetEdgeLength = 0.135,
+                CleanFallbackResultProbe = (tag, si) => events.Add((tag, si))
+            };
+            qr.Compute();
+
+            AssertCleanClosed(qr, u, 2);
+            int firstCross = events.FindIndex(e => e.Si > 0);
+            int winIdx = events.FindIndex(e => e.Si == 0);
+            Assert.True(firstCross >= 0, "expected an earlier fallback variant to cross");
+            Assert.True(winIdx > firstCross, $"expected a later variant to win after crossing (firstCross={firstCross}, winIdx={winIdx})");
+        }
+
+        // ---- Point 2: SelfIntersections reported on old-path Success, -1 when unchecked, reset on reuse ----
+
+        [Fact]
+        public void SelfIntersections_ReportedOnOldPathSuccess_UncheckedIsMinusOne_AndResetOnReuse()
+        {
+            DMesh3 ring = MakeRing(rOuter: 0.5, wall: 0.0901, height: 0.1529, segs: 40);
+            double edge = 0.1261;
+
+            var qr = new QuadRemesher(ring) { TargetEdgeLength = edge, RetryNotClean = false };
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            Assert.Null(qr.NotCleanReason);
+            Assert.True(qr.SelfIntersections > 0, $"expected old-path Success to report crossings, got {qr.SelfIntersections}");
+            Assert.Equal(MeshRepairMetrics.SelfIntersections(qr.Result.ToDMesh3(out int[] _)), qr.SelfIntersections);
+
+            // Unchecked mode resets SelfIntersections to -1
+            qr.ResultCheck = QuadResultCheckMode.Off;
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            Assert.Equal(-1, qr.SelfIntersections);
+
+            // Re-enabling check restores the exact crossing count
+            qr.ResultCheck = QuadResultCheckMode.RefuseFolded;
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            Assert.True(qr.SelfIntersections > 0);
+
+            // Switching to a clean mesh resets SelfIntersections to 0
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 16 }.Generate().MakeDMesh();
+            qr.Mesh = sphere;
+            qr.TargetEdgeLength = 0.15;
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            Assert.Equal(0, qr.SelfIntersections);
+        }
+
+        // ---- Algorithm unit tests (normal guard, coarsen normal dot, parallel transport, safe midpoint) ----
 
         [Fact]
         public void CleanupGraph_NormalGuard_BlocksOppositeNormalCollapseOnly()
         {
-            // Two disjoint triangles (so PruneDangling does not remove isolated edges):
-            // triangle 1 has one short same-normal edge (0.3 < 0.6);
-            // triangle 2 has one short opposite-normal edge (0.3 < 0.6).
             var gUn = new QuadRemesher.PolyGraph();
             int a0 = gUn.Add(new Vector3d(0, 0, 0), new Vector3d(0, 0, 1), 1);
             int b0 = gUn.Add(new Vector3d(0.3, 0, 0), new Vector3d(0, 0, 1), 1);
@@ -234,8 +450,6 @@ namespace geometry3Sharp.Tests
                 Assert.True(poly.GetVertex(v).IsFinite);
         }
 
-        // ---- Iteration 4 & 6: PositionField.Coarsen normal guard (0.0 and 0.7) ----
-
         [Theory]
         [InlineData(0.0)]
         [InlineData(0.7)]
@@ -258,7 +472,6 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < pf.Origins.Length; ++i)
                 Assert.True(pf.Origins[i].IsFinite);
 
-            // Verify level 0 -> level 1 coarsening never merges two vertices whose normal dot < minDot.
             if (pf.LevelList.Count >= 2) {
                 PositionField.Level l0 = pf.LevelList[0];
                 var coarseMembers = new Dictionary<int, List<int>>();
@@ -276,14 +489,9 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // ---- Iteration 5: parallel-transport CompatOrientFor & SafeMiddlePoint ----
-
         [Fact]
         public void CompatOrientFor_ParallelTransport_RemovesSharpCreaseTwist()
         {
-            // 90-degree edge: q0 = +X aligns directly with n1 = +X, so plain CompatOrient
-            // sees q0.q1 == 0 and q0.t1 == 0 and arbitrarily returns q1 = +Y (90 deg twist).
-            // Parallel transport maps q0 = +X along n0 (+Z) -> n1 (+X) to -Z = -t1.
             var n0 = new Vector3d(0, 0, 1);
             var n1 = new Vector3d(1, 0, 0);
             var q0 = new Vector3d(1, 0, 0);
@@ -310,7 +518,6 @@ namespace geometry3Sharp.Tests
             Assert.True(unstable.Distance(mid) > 0.025,
                 $"expected MiddlePoint to overshoot on nearly antiparallel walls, got dist={unstable.Distance(mid)}");
 
-            // Build a 3-vertex single-triangle mesh containing that nearly antiparallel edge.
             var m = new DMesh3();
             int v0 = m.AppendVertex(p0);
             int v1 = m.AppendVertex(p1);
@@ -328,7 +535,7 @@ namespace geometry3Sharp.Tests
             Assert.True(pf.Origin(v0).IsFinite && pf.Origin(v1).IsFinite);
         }
 
-        // ---- Determinism, Reuse, Scale & Rigid Invariance on the Fallback Path ----
+        // ---- Determinism, Reuse, and Similarity.All() Invariance on the Fallback Path ----
 
         [Fact]
         public void ThinSharpPlate_Determinism_Reuse_And_Invariance()
@@ -341,6 +548,8 @@ namespace geometry3Sharp.Tests
             var parallel = new QuadRemesher(plate) { TargetEdgeLength = edge, Parallel = true };
             Assert.Equal(QuadRemeshStatus.Success, serial.Compute());
             Assert.Equal(QuadRemeshStatus.Success, parallel.Compute());
+            AssertCleanClosed(serial, plate, 2);
+            AssertCleanClosed(parallel, plate, 2);
             string hSerial = Hash(serial.Result);
             string hParallel = Hash(parallel.Result);
             Assert.Equal(hSerial, hParallel);
@@ -348,35 +557,30 @@ namespace geometry3Sharp.Tests
             // 2. Reuse (calling Compute() twice on the same instance)
             Assert.Equal(QuadRemeshStatus.Success, parallel.Compute());
             Assert.Equal(hParallel, Hash(parallel.Result));
+            Assert.Equal(0, parallel.SelfIntersections);
             Assert.Equal(edge, parallel.TargetEdgeLength);
             Assert.Equal(0.0, parallel.CurvatureAlignment);
             Assert.False(parallel.AlignCreases);
 
-            // 3. Exact power-of-two scale invariance (2^-3 and 2^4)
-            foreach (int exp in new[] { -3, 4 }) {
-                DMesh3 scaled = ScalePow2(plate, exp);
-                double scaledEdge = ExactPoint3.ScaleB(edge, exp);
-                var qrS = new QuadRemesher(scaled) { TargetEdgeLength = scaledEdge };
+            // 3. Similarity.All() invariance
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 moved = Invariance.Transformed(plate, s);
+                double movedEdge = s.ApplyLength(edge);
+                var qrS = new QuadRemesher(moved) { TargetEdgeLength = movedEdge };
                 qrS.Compute();
-                AssertCleanClosed(qrS, scaled, scaledEdge, 2);
-                Assert.Equal(serial.Result.VertexCount, qrS.Result.VertexCount);
-                Assert.Equal(serial.Result.FaceCount, qrS.Result.FaceCount);
-                for (int v = 0; v < serial.Result.VertexCount; ++v) {
-                    Vector3d expected = serial.Result.GetVertex(v);
-                    Vector3d got = qrS.Result.GetVertex(v);
-                    Assert.Equal(ExactPoint3.ScaleB(expected.x, exp), got.x);
-                    Assert.Equal(ExactPoint3.ScaleB(expected.y, exp), got.y);
-                    Assert.Equal(ExactPoint3.ScaleB(expected.z, exp), got.z);
+                AssertCleanClosed(qrS, moved, 2);
+                if (s.IsExact) {
+                    Assert.Equal(serial.Result.VertexCount, qrS.Result.VertexCount);
+                    Assert.Equal(serial.Result.FaceCount, qrS.Result.FaceCount);
+                    for (int v = 0; v < serial.Result.VertexCount; ++v) {
+                        Vector3d expected = serial.Result.GetVertex(v);
+                        Vector3d got = qrS.Result.GetVertex(v);
+                        Assert.Equal(s.Scale * expected.x, got.x);
+                        Assert.Equal(s.Scale * expected.y, got.y);
+                        Assert.Equal(s.Scale * expected.z, got.z);
+                    }
                 }
             }
-
-            // 4. Rigid rotation + translation invariance (valid clean closed mesh, exact topology)
-            var rot = Quaterniond.AxisAngleD(new Vector3d(1, 2, -1).Normalized, 37.0);
-            var offset = new Vector3d(1.75, -2.5, 0.8);
-            DMesh3 moved = Transform(plate, rot, offset);
-            var qrM = new QuadRemesher(moved) { TargetEdgeLength = edge };
-            qrM.Compute();
-            AssertCleanClosed(qrM, moved, edge, 2);
         }
     }
 }
