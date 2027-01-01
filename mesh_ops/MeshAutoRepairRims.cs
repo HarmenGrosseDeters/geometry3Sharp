@@ -16,7 +16,7 @@ namespace gs
         const double RimGapOfEdge = 0.1;        // of the median edge of the coarser rim: the sagitta of a chord of a circle of n points is about 0.8/n of it
         const double RimGapOfSize = 0.01;       // of the diagonal of the box of the smaller rim: a rim of few long edges may stand well apart
         const double RimGapOfWidth = 0.25;      // of the mean width of the narrower rim (twice its area by its length; a circle: its radius)
-        const int RimMinCorners = 8;
+        const int RimMinCorners = 4;        // (a square pocket, #1786; a loop of 3 corners is one missing triangle)
         const double RimSameWall = 1e-5;        // of the same: two surfaces this close along a rim are one surface stored twice, whichever way they face, and no thin wall
         const double RimSameCorner = 1e-6;      // of the diagonal of the box of a rim: corners this close are one corner stored twice
 
