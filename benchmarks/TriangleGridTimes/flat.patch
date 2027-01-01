@@ -1,0 +1,267 @@
+diff --git a/mesh/Reducer.Setup.cs b/mesh/Reducer.Setup.cs
+index 29a885ca..8f40c113 100644
+--- a/mesh/Reducer.Setup.cs
++++ b/mesh/Reducer.Setup.cs
+@@ -337,6 +337,7 @@ namespace g3
+                 sum += mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)); n++;
+             }
+             triangleGrid = new TriangleHashGrid(mesh.CachedBounds.Min, Math.Max(GridCellEdgeLengths * sum / Math.Max(1, n), MathUtil.ZeroTolerance));
++            triangleGrid.Reserve(mesh.MaxTriangleID);
+             foreach (int tid in mesh.TriangleIndices())
+                 triangleGrid.Insert(tid, tri_box(tid));
+         }
+diff --git a/mesh/Remesher.SelfIntersection.cs b/mesh/Remesher.SelfIntersection.cs
+index a2303bd9..947606bd 100644
+--- a/mesh/Remesher.SelfIntersection.cs
++++ b/mesh/Remesher.SelfIntersection.cs
+@@ -58,6 +58,7 @@ namespace g3 {
+             if (!(cell > 0) || double.IsInfinity(cell))
+                 cell = Math.Max(mesh.CachedBounds.MaxDim, double.Epsilon);
+             triangleGrid = new TriangleHashGrid(mesh.CachedBounds.Min, cell);
++            triangleGrid.Reserve(mesh.MaxTriangleID);
+             foreach (int tid in mesh.TriangleIndices())
+                 add_to_grid(tid);
+             // (a checked pass compares at its end which parts lie inside which)
+diff --git a/mesh_ops/AlphaWrapFeaturePass.cs b/mesh_ops/AlphaWrapFeaturePass.cs
+index 09cebec1..5262f817 100644
+--- a/mesh_ops/AlphaWrapFeaturePass.cs
++++ b/mesh_ops/AlphaWrapFeaturePass.cs
+@@ -936,6 +936,7 @@ namespace gs
+                 cell = Math.Min(double.MaxValue * 0.25, ExactPoint3.ScaleB(1.5 * meanQ, 2));
+             }
+             var g = new TriangleHashGrid(mesh.CachedBounds.Min, Math.Max(cell, MinNormal));
++            g.Reserve(mesh.MaxTriangleID);
+             foreach (int tid in mesh.TriangleIndices()) {
+                 Index3i t = mesh.GetTriangle(tid);
+                 g.Insert(tid, box(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c)));
+diff --git a/mesh_ops/AlphaWrapQualityPass.cs b/mesh_ops/AlphaWrapQualityPass.cs
+index adb2d38e..410336e7 100644
+--- a/mesh_ops/AlphaWrapQualityPass.cs
++++ b/mesh_ops/AlphaWrapQualityPass.cs
+@@ -350,6 +350,7 @@ namespace gs
+                 cell = Math.Min(double.MaxValue * 0.25, ExactPoint3.ScaleB(1.5 * meanQ, 2));
+             }
+             var g = new TriangleHashGrid(Mesh.CachedBounds.Min, Math.Max(cell, MinNormal));
++            g.Reserve(Mesh.MaxTriangleID);
+             foreach (int tid in Mesh.TriangleIndices())
+                 g.Insert(tid, box(Mesh.GetVertex(Mesh.GetTriangle(tid).a), Mesh.GetVertex(Mesh.GetTriangle(tid).b), Mesh.GetVertex(Mesh.GetTriangle(tid).c)));
+             return g;
+diff --git a/mesh_ops/RemeshQualityPass.cs b/mesh_ops/RemeshQualityPass.cs
+index 9a2a4beb..a2d9c3a7 100644
+--- a/mesh_ops/RemeshQualityPass.cs
++++ b/mesh_ops/RemeshQualityPass.cs
+@@ -679,6 +679,7 @@ namespace gs
+                 sum += Mesh.GetVertex(ev.a).Distance(Mesh.GetVertex(ev.b)); n++;
+             }
+             var g = new TriangleHashGrid(Mesh.CachedBounds.Min, Math.Max(1.5 * sum / Math.Max(1, n), MathUtil.ZeroTolerance));
++            g.Reserve(Mesh.MaxTriangleID);
+             foreach (int tid in Mesh.TriangleIndices()) {
+                 Index3i tv = Mesh.GetTriangle(tid);
+                 g.Insert(tid, AlphaWrapQualityPass.box(Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c)));
+diff --git a/spatial/TriangleHashGrid.cs b/spatial/TriangleHashGrid.cs
+index 1985dd95..c5e3be70 100644
+--- a/spatial/TriangleHashGrid.cs
++++ b/spatial/TriangleHashGrid.cs
+@@ -338,18 +338,13 @@ namespace g3
+         List<LevelTable> levels = new List<LevelTable>();
+         readonly double[] levelSizes;
+ 
+-        // Per-triangle SoA arrays. Boxes are stored in non-LOH 24 KB blocks (512 boxes/block) to avoid LOH
+-        // resize churn on large meshes; stamps/versions/states stay flat for minimal indirection in hot loops.
++        // Per-triangle arrays (one look-up per box: a query reads many; Reserve avoids the copies while a mesh is put in)
+         // states[tid]: 0 = absent, 1 = unplaced (Level == -1), level + 2 = placed on level
+-        const int BoxBlockShift = 9;
+-        const int BoxBlockSize = 1 << BoxBlockShift;
+-        const int BoxBlockMask = BoxBlockSize - 1;
+ 
+         byte[] states = Array.Empty<byte>();
+         int[] stamps = Array.Empty<int>();
+         int[] versions = Array.Empty<int>();
+-        AxisAlignedBox3d[][] boxBlocks = Array.Empty<AxisAlignedBox3d[]>();
+-        int boxBlockCount;
++        AxisAlignedBox3d[] boxes = Array.Empty<AxisAlignedBox3d>();
+ 
+         int count_present;
+         int stamp;
+@@ -408,24 +403,28 @@ namespace g3
+             return new Vector3i((int)((kk & mask) - Bias), (int)(((kk >> 21) & mask) - Bias), (int)(((kk >> 42) & mask) - Bias));
+         }
+ 
++        /// <summary>
++        /// (internal) room for the triangle ids 0 .. n-1 before they are inserted, so that the arrays do not grow (and are not
++        /// copied) while a mesh of known size is put in
++        /// </summary>
++        internal void Reserve(int n)
++        {
++            if (n > states.Length)
++                resize(n);
++        }
++
+         void ensure_capacity(int tid)
+         {
+-            if (tid >= states.Length) {
+-                int newLen = Math.Max(tid + 1, states.Length == 0 ? 64 : states.Length * 2);
+-                Array.Resize(ref states, newLen);
+-                Array.Resize(ref stamps, newLen);
+-                Array.Resize(ref versions, newLen);
+-            }
+-            int bi = tid >> BoxBlockShift;
+-            if (bi >= boxBlockCount) {
+-                if (bi >= boxBlocks.Length) {
+-                    int newBlocks = Math.Max(bi + 1, boxBlocks.Length == 0 ? 8 : boxBlocks.Length * 2);
+-                    Array.Resize(ref boxBlocks, newBlocks);
+-                }
+-                for (int b = boxBlockCount; b <= bi; ++b)
+-                    boxBlocks[b] = new AxisAlignedBox3d[BoxBlockSize];
+-                boxBlockCount = bi + 1;
+-            }
++            if (tid >= states.Length)
++                resize((int)Math.Min(int.MaxValue, Math.Max((long)tid + 1, Math.Max(64L, states.Length + (long)(states.Length >> 1)))));
++        }
++
++        void resize(int n)
++        {
++            Array.Resize(ref states, n);
++            Array.Resize(ref stamps, n);
++            Array.Resize(ref versions, n);
++            Array.Resize(ref boxes, n);
+         }
+ 
+         [MethodImpl(JitHints.Optimize)]
+@@ -435,9 +434,9 @@ namespace g3
+                 throw new ArgumentOutOfRangeException("tid");
+             if (tid < states.Length && states[tid] != 0)
+                 Remove(tid);
+-            if (tid >= states.Length || (tid >> BoxBlockShift) >= boxBlockCount)
++            if (tid >= states.Length)
+                 ensure_capacity(tid);
+-            boxBlocks[tid >> BoxBlockShift][tid & BoxBlockMask] = box;
++            boxes[tid] = box;
+             ++versions[tid];
+             byte placedState = 1;
+             for (int level = 0; level < MaxLevels; ++level) {
+@@ -474,7 +473,7 @@ namespace g3
+         {
+             if ((uint)tid < (uint)states.Length && states[tid] == 2) {
+                 double s = levelSizes[0];
+-                ref AxisAlignedBox3d oldBox = ref boxBlocks[tid >> BoxBlockShift][tid & BoxBlockMask];
++                ref AxisAlignedBox3d oldBox = ref boxes[tid];
+                 double ax = Math.Floor((box.Min.x - origin.x) / s);
+                 double bx = Math.Floor((box.Max.x - origin.x) / s);
+                 if (ax >= -Bias + 1 && bx < Bias - 1 && ax <= bx
+@@ -516,7 +515,7 @@ namespace g3
+             }
+             int level = st - 2;
+             LevelTable table = levels[level];
+-            if (cell_range(ref boxBlocks[tid >> BoxBlockShift][tid & BoxBlockMask], level, out Vector3i lo, out Vector3i hi)) {
++            if (cell_range(ref boxes[tid], level, out Vector3i lo, out Vector3i hi)) {
+                 for (int k = lo.z; k <= hi.z; ++k)
+                     for (int j = lo.y; j <= hi.y; ++j) {
+                         long kk = key(lo.x, j, k);
+@@ -541,7 +540,7 @@ namespace g3
+                 box = AxisAlignedBox3d.Empty;
+                 return false;
+             }
+-            box = boxBlocks[tid >> BoxBlockShift][tid & BoxBlockMask];
++            box = boxes[tid];
+             return true;
+         }
+ 
+@@ -558,7 +557,7 @@ namespace g3
+                 curStamp = stamp = 1;
+             }
+             int[] st = stamps;
+-            AxisAlignedBox3d[][] bx = boxBlocks;
++            AxisAlignedBox3d[] bx = boxes;
+             double qMinX = box.Min.x, qMinY = box.Min.y, qMinZ = box.Min.z;
+             double qMaxX = box.Max.x, qMaxY = box.Max.y, qMaxZ = box.Max.z;
+ 
+@@ -609,7 +608,7 @@ namespace g3
+             }
+             if (unplaced.Count > 0) {
+                 foreach (int tid in unplaced) {
+-                    ref AxisAlignedBox3d b = ref bx[tid >> BoxBlockShift][tid & BoxBlockMask];
++                    ref AxisAlignedBox3d b = ref bx[tid];
+                     if (is_finite(ref b) == false || overlap(ref b, ref box))
+                         f(tid);
+                 }
+@@ -618,7 +617,7 @@ namespace g3
+ 
+         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+         static void visit_bucket(
+-            ref Bucket bucket, int[][] blocks, int[] st, AxisAlignedBox3d[][] bx, int curStamp,
++            ref Bucket bucket, int[][] blocks, int[] st, AxisAlignedBox3d[] bx, int curStamp,
+             double qMinX, double qMinY, double qMinZ, double qMaxX, double qMaxY, double qMaxZ,
+             Action<int> f)
+         {
+@@ -627,7 +626,7 @@ namespace g3
+                 int tid = bucket.Head;
+                 if (st[tid] != curStamp) {
+                     st[tid] = curStamp;
+-                    ref AxisAlignedBox3d b = ref bx[tid >> BoxBlockShift][tid & BoxBlockMask];
++                    ref AxisAlignedBox3d b = ref bx[tid];
+                     if (b.Min.x <= qMaxX && qMinX <= b.Max.x && b.Min.y <= qMaxY && qMinY <= b.Max.y && b.Min.z <= qMaxZ && qMinZ <= b.Max.z)
+                         f(tid);
+                 }
+@@ -648,7 +647,7 @@ namespace g3
+                         if (st[tid] == curStamp)
+                             continue;
+                         st[tid] = curStamp;
+-                        ref AxisAlignedBox3d b = ref bx[tid >> BoxBlockShift][tid & BoxBlockMask];
++                        ref AxisAlignedBox3d b = ref bx[tid];
+                         if (b.Min.x <= qMaxX && qMinX <= b.Max.x && b.Min.y <= qMaxY && qMinY <= b.Max.y && b.Min.z <= qMaxZ && qMinZ <= b.Max.z)
+                             f(tid);
+                     }
+@@ -724,7 +723,7 @@ namespace g3
+         internal void QueryReadOnly(AxisAlignedBox3d box, QueryBuffer buf)
+         {
+             buf.Clear();
+-            AxisAlignedBox3d[][] bx = boxBlocks;
++            AxisAlignedBox3d[] bx = boxes;
+             double qMinX = box.Min.x, qMinY = box.Min.y, qMinZ = box.Min.z;
+             double qMaxX = box.Max.x, qMaxY = box.Max.y, qMaxZ = box.Max.z;
+ 
+@@ -774,7 +773,7 @@ namespace g3
+             }
+             if (unplaced.Count > 0) {
+                 foreach (int tid in unplaced) {
+-                    ref AxisAlignedBox3d b = ref bx[tid >> BoxBlockShift][tid & BoxBlockMask];
++                    ref AxisAlignedBox3d b = ref bx[tid];
+                     if (is_finite(ref b) == false || overlap(ref b, ref box))
+                         buf.Add(tid);
+                 }
+@@ -783,14 +782,14 @@ namespace g3
+ 
+         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+         static void visit_bucket_readonly(
+-            ref Bucket bucket, int[][] blocks, AxisAlignedBox3d[][] bx,
++            ref Bucket bucket, int[][] blocks, AxisAlignedBox3d[] bx,
+             double qMinX, double qMinY, double qMinZ, double qMaxX, double qMaxY, double qMaxZ,
+             QueryBuffer buf)
+         {
+             int cnt = bucket.Count;
+             if (cnt == 1) {
+                 int tid = bucket.Head;
+-                ref AxisAlignedBox3d b = ref bx[tid >> BoxBlockShift][tid & BoxBlockMask];
++                ref AxisAlignedBox3d b = ref bx[tid];
+                 if (b.Min.x <= qMaxX && qMinX <= b.Max.x && b.Min.y <= qMaxY && qMinY <= b.Max.y && b.Min.z <= qMaxZ && qMinZ <= b.Max.z)
+                     buf.Add(tid);
+                 return;
+@@ -807,7 +806,7 @@ namespace g3
+                 if ((uint)end <= (uint)blk.Length) {
+                     for (int p = off + 2; p < end; ++p) {
+                         int tid = blk[p];
+-                        ref AxisAlignedBox3d b = ref bx[tid >> BoxBlockShift][tid & BoxBlockMask];
++                        ref AxisAlignedBox3d b = ref bx[tid];
+                         if (b.Min.x <= qMaxX && qMinX <= b.Max.x && b.Min.y <= qMaxY && qMinY <= b.Max.y && b.Min.z <= qMaxZ && qMinZ <= b.Max.z)
+                             buf.Add(tid);
+                     }
+@@ -827,7 +826,7 @@ namespace g3
+             byte st = states[tid];
+             if (st == 0)
+                 return false;
+-            ref AxisAlignedBox3d b = ref boxBlocks[tid >> BoxBlockShift][tid & BoxBlockMask];
++            ref AxisAlignedBox3d b = ref boxes[tid];
+             if (st == 1 && is_finite(ref b) == false)
+                 return true;
+             return overlap(ref b, ref box);

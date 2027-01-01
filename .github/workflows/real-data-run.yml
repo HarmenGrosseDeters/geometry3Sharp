@@ -91,7 +91,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         group: ${{ fromJSON(inputs.args) }}
         threads: ['4', '1']
@@ -108,7 +108,8 @@ jobs:
       - name: Build
         run: |
           set -e
-          for s in old new; do
+          cp -r lib_new lib_var; git -C lib_var apply "$PWD/harness/benchmarks/TriangleGridTimes/flat.patch"; git -C lib_var diff --stat
+          for s in old new var; do
             echo "commit $s $(git -C lib_$s rev-parse HEAD)"
             dotnet build lib_$s/geometry3Sharp_netstandard.csproj -c Release -f net10.0 -p:RunAnalyzers=false -o "$RUNNER_TEMP/dll_$s" | tail -3
             mkdir "$RUNNER_TEMP/p_$s"; cp harness/benchmarks/TriangleGridTimes/P.* "$RUNNER_TEMP/p_$s/"
