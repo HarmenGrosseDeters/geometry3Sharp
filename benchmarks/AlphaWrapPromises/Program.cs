@@ -25,25 +25,25 @@ static class Program
         gpp.WaitForExit();
         if (gpp.ExitCode != 0) return 1;
 
-        if (!Canary()) { Console.WriteLine("CANARY FAIL"); return 1; }
+        if (!Canary() || !HollowCanary()) { Console.WriteLine("CANARY FAIL"); return 1; }
+        // (rerun of 1 January on the finer default: "i/n" takes every n-th file from the i-th)
+        int part = 0, parts = 1;
+        if (args.Length > 1) { var p = args[0].Split('/'); part = int.Parse(p[0]); parts = int.Parse(p[1]); }
         Console.WriteLine("CANARY PASS");
 
-        foreach (var (name, mesh) in Made())
-            foreach (var (arm, alpha, offset) in Arms)
-                Run(name, arm, mesh, alpha, offset);
+        if (part == 0)
+            foreach (var (name, mesh) in Made())
+                All(name, mesh);
 
         int cases = 0, passed = 0;
         if (args.Length > 0 && Directory.Exists(args[^1])) {
-            foreach (string file in Directory.GetFiles(args[^1]).Where(f => Path.GetFileName(f).StartsWith("thingi_")).OrderBy(f => f, StringComparer.Ordinal)) {
+            foreach (string file in Directory.GetFiles(args[^1]).Where(f => Path.GetFileName(f).StartsWith("thingi_")).OrderBy(f => f, StringComparer.Ordinal).Where((f, i) => i % parts == part)) {
                 cases++;
                 string name = Path.GetFileNameWithoutExtension(file);
                 DMesh3 mesh = null;
                 try { mesh = StandardMeshReader.ReadMergedMesh(file); } catch (Exception e) { Console.WriteLine($"row| {{\"case\":\"{name}\",\"read\":\"{e.GetType().Name}\"}}"); }
                 if (mesh == null || mesh.TriangleCount == 0) continue;
-                bool all = true;
-                foreach (var (arm, alpha, offset) in Arms)
-                    all &= Run(name, arm, mesh, alpha, offset);
-                if (all) passed++;
+                if (All(name, mesh)) passed++;
             }
         }
         // ("passed" = read, wrapped or refused, and judged: the faults are in the rows)
@@ -52,19 +52,116 @@ static class Program
         return 0;
     }
 
-    static readonly (string, double, double)[] Arms = { ("default", 20, 600), ("repair", 300, 3000) };
+    // "default": nothing set (1/100, 1/3000); "repair": the alpha and offset of the repair's fallback, all else default;
+    // "old": the default before #4708 (1/20, 1/600, every facet refined), for the time and for the hollow share of "default"
+    static readonly (string, double, double)[] Arms = { ("old", 20, 600), ("default", 0, 0), ("repair", 300, 3000) };
+
+    static readonly Dictionary<string, DMesh3> results = new Dictionary<string, DMesh3>();
+
+    static bool All(string name, DMesh3 mesh)
+    {
+        results.Clear();
+        bool all = true;
+        foreach (var (arm, alpha, offset) in Arms)
+            all &= Run(name, arm, mesh, alpha, offset);
+        if (results.TryGetValue("old", out DMesh3 a) && results.TryGetValue("default", out DMesh3 b)) {
+            int gone = HollowCount(mesh, a, b, out int inside, out int enclosed);
+            int deepGone = HollowCount(mesh, a, b, out _, out int deep, true);
+            Console.WriteLine($"deep| {{\"case\":\"{name}\",\"enclosed\":{deep},\"share\":{(deep < 40 ? -1 : deepGone / (double)deep).ToString("F3", CultureInfo.InvariantCulture)}}}");
+            Console.WriteLine($"hollow| {{\"case\":\"{name}\",\"points\":{inside},\"enclosed\":{enclosed},\"share\":{(enclosed < 40 ? -1 : gone / (double)enclosed).ToString("F3", CultureInfo.InvariantCulture)}}}");
+        }
+        return all;
+    }
+
+    // (as RealDataModulesThingi/Program.WrapHollow.cs: random points inside the old wrap that the input surrounds, at least 58 of 64 directions
+    // hit it; counted are those outside the new wrap)
+    static int HollowCount(DMesh3 mesh, DMesh3 old, DMesh3 now, out int inside, out int enclosed, bool deep = false)
+    {
+        // deep: only points farther than twice the old offset from the input, so that the thinner walls of the new wrap around single
+        // sheets do not count
+        var t0 = new DMeshAABBTree3(old, true);
+        var t1 = new DMeshAABBTree3(now, true);
+        var tree = new DMeshAABBTree3(mesh, true);
+        var box = old.CachedBounds;
+        var rng = new Random(1);
+        inside = enclosed = 0;
+        int gone = 0;
+        for (int k = 0; k < 80000 && inside < 2000; ++k) {
+            var p = new Vector3d(box.Min.x + rng.NextDouble() * box.Width, box.Min.y + rng.NextDouble() * box.Height, box.Min.z + rng.NextDouble() * box.Depth);
+            if (Math.Abs(t0.FastWindingNumber(p)) < 0.5) continue;
+            inside++;
+            int miss = 0;
+            for (int i = 0; i < 64 && miss <= 6; ++i) {
+                double z = 1 - (2 * i + 1) / 64.0, r = Math.Sqrt(1 - z * z), a = i * Math.PI * (3 - Math.Sqrt(5));
+                if (tree.FindNearestHitTriangle(new Ray3d(p, new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z), true)) == DMesh3.InvalidID) miss++;
+            }
+            if (miss > 6) continue;
+            if (deep) {
+                int t = tree.FindNearestTriangle(p);
+                var q = new DistPoint3Triangle3(p, new Triangle3d(mesh.GetVertex(mesh.GetTriangle(t).a), mesh.GetVertex(mesh.GetTriangle(t).b), mesh.GetVertex(mesh.GetTriangle(t).c)));
+                if (Math.Sqrt(q.GetSquared()) < 2 * mesh.CachedBounds.DiagonalLength / 600) continue;
+            }
+            enclosed++;
+            if (Math.Abs(t1.FastWindingNumber(p)) < 0.5) gone++;
+        }
+        return gone;
+    }
+
+    // a closed box stays filled under the finer default; a box of single sheets with a window 0.04 diagonals wide is filled
+    // by the old wrap and hollow under the default (ball 0.02 wide)
+    static bool HollowCanary()
+    {
+        foreach (bool window in new[] { false, true }) {
+            double w = window ? 0.04 * 6 * Math.Sqrt(3) : 0, lo = 3 - w / 2, hi = 3 + w / 2;
+            var m = new DMesh3();
+            Action<Vector3d, Vector3d, Vector3d, Vector3d> quad = (a, b, c, d) => {
+                int i = m.AppendVertex(a), j = m.AppendVertex(b), k = m.AppendVertex(c), l = m.AppendVertex(d);
+                m.AppendTriangle(i, j, k); m.AppendTriangle(i, k, l);
+            };
+            quad(new Vector3d(0, 0, 0), new Vector3d(0, 6, 0), new Vector3d(6, 6, 0), new Vector3d(6, 0, 0));
+            quad(new Vector3d(0, 0, 0), new Vector3d(6, 0, 0), new Vector3d(6, 0, 6), new Vector3d(0, 0, 6));
+            quad(new Vector3d(6, 0, 0), new Vector3d(6, 6, 0), new Vector3d(6, 6, 6), new Vector3d(6, 0, 6));
+            quad(new Vector3d(6, 6, 0), new Vector3d(0, 6, 0), new Vector3d(0, 6, 6), new Vector3d(6, 6, 6));
+            quad(new Vector3d(0, 6, 0), new Vector3d(0, 0, 0), new Vector3d(0, 0, 6), new Vector3d(0, 6, 6));
+            Action<double, double, double, double> lid = (x0, y0, x1, y1) => { if (x1 > x0 && y1 > y0) quad(new Vector3d(x0, y0, 6), new Vector3d(x1, y0, 6), new Vector3d(x1, y1, 6), new Vector3d(x0, y1, 6)); };
+            lid(0, 0, 6, lo); lid(0, hi, 6, 6); lid(0, lo, lo, hi); lid(hi, lo, 6, hi);
+            var old = Wrapper(m, 20, 600);
+            var now = Wrapper(m, 0, 0);
+            if (!old.Compute() || !now.Compute()) return false;
+            int gone = HollowCount(m, old.Result, now.Result, out _, out int enclosed);
+            Console.WriteLine($"canary hollow window={window}: {gone} of {enclosed}");
+            int deepGone = HollowCount(m, old.Result, now.Result, out _, out int deep, true);
+            Console.WriteLine($"canary deep window={window}: {deepGone} of {deep}");
+            if (deep < 1000 || (window ? deepGone < 0.8 * deep : deepGone > 0.1 * deep)) return false;
+            if (enclosed < 1000 || (window ? gone < 0.8 * enclosed : gone > 0.1 * enclosed)) return false;
+        }
+        return true;
+    }
+
+    static MeshAlphaWrap Wrapper(DMesh3 mesh, double relAlpha, double relOffset)
+    {
+        var wrap = new MeshAlphaWrap(new DMesh3(mesh, true));
+        if (relAlpha > 0) { wrap.RelativeAlpha = relAlpha; wrap.RelativeOffset = relOffset; }
+        if (relAlpha == 20) {
+            var f = typeof(MeshAlphaWrap).GetField("SkipNearFacets", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            f.SetValue(wrap, false);
+        }
+        return wrap;
+    }
 
     static bool Run(string name, string arm, DMesh3 mesh, double relAlpha, double relOffset)
     {
         var sw = Stopwatch.StartNew();
-        var wrap = new MeshAlphaWrap(new DMesh3(mesh, true)) { RelativeAlpha = relAlpha, RelativeOffset = relOffset };
-        wrap.CancelF = () => sw.Elapsed.TotalSeconds > 120;
+        var wrap = Wrapper(mesh, relAlpha, relOffset);
+        wrap.CancelF = () => sw.Elapsed.TotalSeconds > 300;
         bool ok;
         try { ok = wrap.Compute(); }
         catch (Exception e) { Console.WriteLine($"row| {{\"case\":\"{name}\",\"arm\":\"{arm}\",\"status\":\"Exception\",\"faults\":[\"exception {e.GetType().Name}\"]}}"); return true; }
         long ms = sw.ElapsedMilliseconds;
         string head = $"row| {{\"case\":\"{name}\",\"arm\":\"{arm}\",\"status\":\"{wrap.Status}\",\"ok\":{(ok ? "true" : "false")},\"ms\":{ms}";
         if (!ok || wrap.Result == null) { Console.WriteLine(head + "}"); return true; }
+        results[arm] = wrap.Result;
+        head += $",\"tris\":{wrap.Result.TriangleCount},\"alpha\":{(wrap.UsedAlpha / mesh.CachedBounds.DiagonalLength).ToString("G4", CultureInfo.InvariantCulture)},\"offset\":{(wrap.UsedOffset / mesh.CachedBounds.DiagonalLength).ToString("G4", CultureInfo.InvariantCulture)}";
         head += $",\"manifold_flips\":{(wrap.Counts.TryGetValue("manifold_flips", out long f) ? f : 0)}";
         string verdict = Judge(mesh, wrap.Result, wrap.UsedAlpha, wrap.UsedOffset, out var faults);
         if (verdict == null) { Console.WriteLine(head + ",\"judge\":\"failed\"}"); return false; }
