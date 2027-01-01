@@ -117,8 +117,11 @@ namespace g3
                 return crossings;
             }
 
-            if (NodeValuesAreStored && F == 1 && HiddenGapF == null && HiddenWallF == null && candidate_crossings(crossings))
-                return crossings;
+            if (NodeValuesAreStored && F == 1 && HiddenGapF == null && HiddenWallF == null) {
+                bool ok = DisableParallelSurfaceForTests ? candidate_crossings(crossings) : candidate_crossings_fast(crossings);
+                if (ok || is_cancelled())
+                    return crossings;
+            }
 
             // sparse: the edges of each candidate cell, then of every cell around a crossing edge that was
             // not a candidate (its other edges can cross too; without them the surface would have holes),
