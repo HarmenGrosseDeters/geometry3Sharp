@@ -2805,6 +2805,9 @@ namespace geometry3Sharp.Tests
             Assert.True(t.SurfaceMesh.TriangleCount > 0);
             Assert.True(t.MeshWithWalls.TriangleCount > t.SurfaceMesh.TriangleCount);
             Assert.True(t.MeshWithWalls.CheckValidity(false, FailMode.ReturnOnly));
+            TerrainTileUpdateResult update = TerrainTilePyramidExample.DigAndUpdate(pyramid);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, update.Status);
+            Assert.Equal(3, update.RebuiltTiles);
 #pragma warning restore G3EXP006
         }
 
