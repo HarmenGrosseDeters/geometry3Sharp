@@ -11,7 +11,7 @@ namespace g3
     {
         /// <summary>The operation succeeded and passed all configured cleanliness checks with no warnings.</summary>
         Success = 0,
-        /// <summary>The operation succeeded with a usable result, but produced warnings (for example contacts, fallbacks, or repair losses).</summary>
+        /// <summary>The operation succeeded with a usable result, but produced warnings (for example contacts, fallbacks, repair losses, or a rough shell in place of a repair, see <see cref="GeometryResult{T}.IsRoughShell"/>).</summary>
         SuccessWithWarnings = 1,
         /// <summary>An input mesh, parameter, or option value was null, empty, non-finite, or out of range.</summary>
         InvalidInput = 2,
@@ -57,6 +57,17 @@ namespace g3
 
         /// <summary>Non-fatal diagnostics collected during execution (empty when none).</summary>
         public IReadOnlyList<string> Warnings { get; }
+
+        /// <summary>
+        /// True where <see cref="Value"/> is a rough shell around the surfaces of the input and not its repair: <see cref="SolidOps.Repair"/> and <see cref="MeshOps.Repair"/> return it, as a success with a warning that says why,
+        /// for a file that they cannot repair. It is closed and clean, but not the solid of the file: narrow gaps are closed, surfaces have some thickness, hollow space may be solid. False for every other operation.
+        /// </summary>
+        public bool IsRoughShell { get; private set; }
+
+        internal GeometryResult<T> AsRoughShell()
+        {
+            return new GeometryResult<T>(Status, Value, Error, Warnings) { IsRoughShell = true };
+        }
 
         /// <summary>Creates a successful result with no warnings.</summary>
         /// <param name="value">Computed output value.</param>

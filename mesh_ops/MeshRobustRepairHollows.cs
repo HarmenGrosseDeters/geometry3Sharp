@@ -133,16 +133,18 @@ namespace gs
             return shells == null || didCancel() ? new Counts { Cancelled = true } : count(shells);
         }
 
-        /// <summary> the volume of the hollow spaces of the input that result fills (without the thin ones, see Counts), and their number. Of a wall with an open edge about the volume, as seen from the middle of its box </summary>
-        internal static double FilledVolume(DMesh3 reading, DMesh3 given, DMesh3 result, out int filled, Func<bool> cancelF)
+        /// <summary> the volume of the hollow spaces of the input that result fills (without the thin ones, see Counts), and their number. Of a wall with an open edge about the volume, as seen from the middle of its box. Unclear: as in Counts </summary>
+        internal static double FilledVolume(DMesh3 reading, DMesh3 given, DMesh3 result, out int filled, out int unclear, Func<bool> cancelF)
         {
-            filled = 0;
+            filled = unclear = 0;
             Func<bool> latched = latch_cancel(cancelF, default(System.Threading.CancellationToken), out Func<bool> didCancel);
             Shell[] shells = judge(reading, given, result, true, latched, default(System.Threading.CancellationToken));
             if (shells == null || didCancel())
                 return double.NaN;
             double volume = 0;
             foreach (Shell shell in shells) {
+                if (shell.Kind == Kinds.SameFilled)
+                    ++unclear;
                 if (shell.Kind != Kinds.HollowFilled || shell.Thin)
                     continue;
                 ++filled;

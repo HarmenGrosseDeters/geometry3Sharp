@@ -142,11 +142,8 @@ namespace gs
             WrapFaults faults = faults_of_wrap(given, welded_reading(given, CancelF, false, out _) ?? given, wrap.Mesh);
             if (CancelF())
                 return false;
-            bool unclear = ResultReason.Contains(NestingAmbiguous);
             take_input_wrap(wrap, given, repaired ? InputWrapLostSurface : ResultReason);
             name_faults(faults);
-            if (unclear)
-                ResultLosses |= Losses.UnclearHollowSpace;
             return true;
         }
 

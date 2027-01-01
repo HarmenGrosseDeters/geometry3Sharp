@@ -10,7 +10,7 @@ namespace gs
     {
         /// <summary>
         /// The warning for the user where the result is a wrap of the file as given (InputWrapReason), "" otherwise: that it is a rough shell and no repair, and what is known to be wrong with it: hollow space that
-        /// became solid (HollowSpaceFilled in ResultLosses) or a solid that may be an empty skin (EnclosedSpace; both asked only after a refusal, or of the wraps of SurfaceFilesAndFailures)
+        /// became solid (HollowSpaceFilled in ResultLosses), an inner shell that may be the wall of a hollow space (UnclearHollowSpace), or a solid that may be an empty skin (EnclosedSpace; both asked only after a refusal, or of the wraps of SurfaceFilesAndFailures)
         /// </summary>
         public string InputWrapWarning
         {
@@ -19,24 +19,22 @@ namespace gs
                     return "";
                 return "the result is a rough shell around the surfaces of the file, with some thickness and its narrow gaps closed, and not its repair: " + InputWrapReason
                     + ((ResultLosses & Losses.HollowSpaceFilled) != 0 ? ". Hollow space of the file may be solid in it" : "")
-                    + ((ResultLosses & Losses.EnclosedSpace) != 0 ? ". A solid of the file may be only an empty skin in it" : "")
-                    + (InputWrapFilledShare > FilledShareToName ? ". About " + Math.Round(100 * InputWrapFilledShare).ToString(System.Globalization.CultureInfo.InvariantCulture) + " % of its solid is empty space in the file, eg narrow gaps" : "");
+                    + ((ResultLosses & Losses.UnclearHollowSpace) != 0 ? ". An inner shell of the file may be the wall of a hollow space, and its inside may be solid in it" : "")
+                    + ((ResultLosses & Losses.EnclosedSpace) != 0 ? ". A solid of the file may be only an empty skin in it" : "");
             }
         }
 
         /// <summary>
         /// The share (0 to 1; sampled) of the result's solid that is empty in the file, where the result is a wrap of the file as given (InputWrapReason): hollow spaces, and the gaps that the wrap closes because they are narrower than
-        /// about 0.7 % of the diagonal. The thickness that the wrap adds to every surface does not count. InputWrapWarning names it above 6 %. NaN where it was not asked (no such wrap, or one made before any repair)
+        /// about 0.7 % of the diagonal. The thickness that the wrap adds to every surface does not count. A share of the whole solid: a small part that melts in a large file hardly changes it. NaN where it was not asked (no such wrap, or one made before any repair)
         /// </summary>
         public double InputWrapFilledShare { get; private set; } = double.NaN;
-        // (of 11 wraps of web files that were judged right, the 9 without a filled hollow space have at most 4.6 %; walls of stacked plates with narrow gaps between them have 8 %, #3248)
-        internal const double FilledShareToName = 0.06;
 
         // a filled share of the wrap's solid above which the space is named as filled; a smaller one is often a tiny body stored inside out, eg a screw in a beam, and is named as unclear
         internal const double FilledByWrapMarkShare = 0.001;
 
         // what a wrap of the file fills and leaves out
-        struct WrapFaults { public Losses Losses; public int Filled; public double Missing, FilledShare; }
+        struct WrapFaults { public Losses Losses; public int Filled, Unclear; public double Missing, FilledShare; }
 
         // the caller allows the wrap in place of a refusal. (SurfaceFilesAndFailures has made it already; with RefuseOpenSurfaces the caller wants the refusal of open surfaces, which the wrap makes plates of)
         bool wraps_refused { get { return (WrapInput == InputWraps.GridFilledSpaces || WrapInput == InputWraps.SurfaceFiles) && AlphaWrapFallback && NewSurfaceFallback && RefuseOpenSurfaces == false; } }
@@ -93,19 +91,21 @@ namespace gs
             foreach (DMesh3 m in new[] { reading, bodies, refused }) {
                 if (m == null || CancelF() || MeshRobustRepairHollows.HasInnerShell(m) == false)
                     continue;
-                double volume = MeshRobustRepairHollows.FilledVolume(m, m == reading ? given : m, wrap, out int count, CancelF);
+                double volume = MeshRobustRepairHollows.FilledVolume(m, m == reading ? given : m, wrap, out int count, out int unclear, CancelF);
                 faults.Filled = Math.Max(faults.Filled, count);
+                faults.Unclear = Math.Max(faults.Unclear, unclear);
                 filled = Math.Max(filled, volume / solid);
             }
             end_phase("surface.hollows");
             if (CancelF())
                 return faults;
             // (and by places: a space between bodies, or behind a wall that is torn or stored twice, has no wall of its own)
-            filled = Math.Max(filled, MeshRobustRepairWrapVolume.FilledByWrap(given, bodies, wrap, 2 * SurfaceWrapOffset, out faults.FilledShare));
+            filled = Math.Max(filled, MeshRobustRepairWrapVolume.FilledByWrap(given, bodies, wrap, 2 * SurfaceWrapOffset, out faults.FilledShare, cancelF: CancelF));
             end_phase("surface.filled");
             if (filled > FilledByWrapMarkShare)
                 faults.Losses |= Losses.HollowSpaceFilled;
-            else if (faults.Filled > 0)
+            // (an inner shell that runs outward too, also a torn one: a body in a body, or a double wall whose inner side runs the wrong way. Solid in the wrap in both cases, and no place shows it: the winding number is 2 there)
+            if (faults.Unclear > 0 || (faults.Filled > 0 && filled <= FilledByWrapMarkShare))
                 faults.Losses |= Losses.UnclearHollowSpace;
             if (CancelF())
                 return faults;

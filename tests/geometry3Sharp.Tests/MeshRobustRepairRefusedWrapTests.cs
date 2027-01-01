@@ -68,6 +68,7 @@ namespace geometry3Sharp.Tests
             Assert.StartsWith("the result is a rough shell around the surfaces of the file, with some thickness and its narrow gaps closed, and not its repair: " + r.InputWrapReason, r.InputWrapWarning);
             Assert.True((r.ResultLosses & Skin) != 0);
             Assert.Equal((r.ResultLosses & Filled) != 0, r.InputWrapWarning.Contains("Hollow space of the file may be solid in it"));
+            Assert.Equal((r.ResultLosses & Unclear) != 0, r.InputWrapWarning.Contains("An inner shell of the file may be the wall of a hollow space, and its inside may be solid in it"));
             Assert.Equal((r.ResultLosses & Emptied) != 0, r.InputWrapWarning.Contains("only an empty skin"));
             Assert.Equal("", r.NextStep);
         }
@@ -206,7 +207,50 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WithoutTheVolumeCheck_TheNestingIsNotAsked()
         {
-            Shell(Repair(Joined(Cube(0), Cube(0.05), Through()), set: x => x.MinVolumeIoU = 0));
+            MeshRobustRepair r = Repair(Joined(Cube(0), Cube(0.05), Through()), set: x => x.MinVolumeIoU = 0);
+            Shell(r);
+            Assert.Equal(Skin | Unclear, r.ResultLosses);
+        }
+
+        // a double wall, both sides outward, that does not refuse: small beside a large body, torn, or without its lid. The shell fills it, and no place tells (the file counts as solid twice there)
+        [Theory]
+        [InlineData("small", 0.005)] [InlineData("small", 0.1)] [InlineData("torn", 0.005)] [InlineData("torn", 0.05)] [InlineData("torn", 0.2)] [InlineData("lid", 0.02)] [InlineData("lid", 0.2)]
+        public void AFilledDoubleWallIsUnclear(string how, double wall)
+        {
+            DMesh3 inner = how == "torn" ? Torn(Box(wall * Vector3d.One, (1 - wall) * Vector3d.One, true, 6), 0.05, 1) : how == "lid" ? Box(wall * Vector3d.One, (1 - wall) * Vector3d.One, false, 3) : Cube(wall);
+            DMesh3 input = Joined(Cube(0), inner, Beside());
+            if (how == "small")
+                MeshEditor.Append(input, Joined(Box(new Vector3d(4, 0, 0), new Vector3d(6, 2, 2), true, 3), Sheet(3.5, -1, 6.5, 3, 1), Sheet(3.5, -1, 6.5, 3, 2.5)));
+            Assert.NotEqual("", Repair(input, MeshRobustRepair.InputWraps.None).ResultReason);
+            MeshRobustRepair r = Repair(input, alpha: how == "small" ? 0.02 : 0.03);
+            Shell(r);
+            Assert.True((r.ResultLosses & Unclear) != 0, r.ResultLosses.ToString());
+            Assert.Equal(0, r.HollowSpacesFilled);
+        }
+
+        [Fact]
+        public void SurfaceFilesAndFailuresNamesADoubleWall()
+        {
+            MeshRobustRepair r = Repair(Joined(Cube(0), Cube(0.05)), MeshRobustRepair.InputWraps.SurfaceFilesAndFailures, 0.03);
+            Shell(r);
+            Assert.Equal(Skin | Unclear, r.ResultLosses);
+        }
+
+        // (a cancel while the faults are counted: no success without the marks)
+        [Theory]
+        [InlineData(MeshRobustRepair.InputWraps.GridFilledSpaces)] [InlineData(MeshRobustRepair.InputWraps.SurfaceFilesAndFailures)]
+        public void ACancelWhileTheFaultsAreCountedIsNoShell(MeshRobustRepair.InputWraps wraps)
+        {
+            MeshRobustRepair r = Repair(Joined(Cube(0), Cube(0.2, true), Beside()), wraps, 0.03, x => x.CancelF = () => x.PhaseMilliseconds.ContainsKey("surface.hollows"));
+            Assert.Equal(("", ""), (r.InputWrapReason, r.InputWrapWarning));
+            Assert.True(r.ResultReason != "" || r.CutShortByCancel, r.ResultPath + " " + r.ResultLosses);
+        }
+        [Fact]
+        public void TheCountByPlacesStopsAtACancel()
+        {
+            int asked = 0;
+            MeshRobustRepairWrapVolume.FilledByWrap(Cube(0), null, Cube(-0.01), Skinless, out _, false, cancelF: () => ++asked > 0);
+            Assert.InRange(asked, 1, 3 * MeshRobustRepairWrapVolume.Grid);       // (once per slab, of both grids)
         }
 
         // a wrap that goes into a body and leaves a skin
@@ -348,17 +392,17 @@ namespace geometry3Sharp.Tests
         }
         [Theory]
         [InlineData(0.04, true)] [InlineData(0.004, false)] [InlineData(0.15, false)]
-        public void HowMuchTheClosedGapsAreIsNamed(double gap, bool named)
+        public void HowMuchTheClosedGapsAreIsCounted(double gap, bool counted)
         {
             DMesh3 input = Joined(Stack(gap), Sheet(-1, -1, 2, 2, 0.03));      // (through the first plate)
             MeshRobustRepair r = Repair(input, set: x => { x.SurfaceWrapOffset = 0.1 * x.SurfaceWrapAlpha; x.MaxLostSurfaceShare = 0.01; });
             Shell(r);
             // (11 gaps of 0.04 beside 12 plates of 0.06, without the skin of 0.011 on each side: 0.17; narrower gaps are all skin, wider ones stay open)
-            if (named)
+            if (counted)
                 Assert.InRange(r.InputWrapFilledShare, 0.12, 0.2);
             else
                 Assert.InRange(r.InputWrapFilledShare, 0, 0.02);
-            Assert.Equal(named, r.InputWrapWarning.Contains("About " + Math.Round(100 * r.InputWrapFilledShare) + " % of its solid is empty space in the file"));
+            Assert.DoesNotContain("%", r.InputWrapWarning);
             r.Mesh = Cube(0);       // (the next input starts without it)
             Assert.True(r.Apply());
             Assert.True(double.IsNaN(r.InputWrapFilledShare));
@@ -407,9 +451,9 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair r = Repair(input, alpha: 0.033), q = Repair(Invariance.Transformed(input, s), alpha: 0.033);
             Shell(r);
             Assert.Equal(r.ResultLosses, q.ResultLosses);
-            // (the wrap is as fine as the box of the file is large: a turned file has another share of filled space)
-            Assert.Equal(r.InputWrapWarning.Replace(". About", "\n").Split('\n')[0], q.InputWrapWarning.Replace(". About", "\n").Split('\n')[0]);
+            Assert.Equal(r.InputWrapWarning, q.InputWrapWarning);
             Assert.Equal(r.HollowSpacesFilled, q.HollowSpacesFilled);
+            // (the wrap is as fine as the box of the file is large: a turned file has another share of filled space)
             if (s.IsExact)
                 Assert.Equal(r.InputWrapFilledShare, q.InputWrapFilledShare);
             if (s.IsExact)
@@ -421,6 +465,26 @@ namespace geometry3Sharp.Tests
         {
             MeshRobustRepair r = Repair(Joined(Cube(0), Cube(0.2, true), Beside()));
             Assert.Contains("Repair: " + r.InputWrapWarning + ".", SolidOps.CollectRepairWarnings(r));
+        }
+
+        // the result of the facade says by itself that it is no repair
+        [Theory]
+        [InlineData("solid")] [InlineData("mesh")]
+        public void TheFacadeSaysThatItIsARoughShell(string facade)
+        {
+            var coarse = new SolidRepairFacadeOptions { WrapRelativeAlpha = 20 };
+            DMesh3 file = Joined(Box(Vector3d.Zero, new Vector3d(1, 0.1, 0.1), true, 1), Sheet(0.3, -0.2, 0.7, 0.3, 0.05));
+            GeometryResult<DMesh3> r = facade == "solid" ? SolidOps.Repair(file, coarse) : MeshOps.Repair(file, coarse);
+            Assert.True(r.IsSuccess && r.IsRoughShell, r.Error);
+            Assert.Equal(GeometryStatus.SuccessWithWarnings, r.Status);
+            Assert.Contains(r.Warnings, w => w.Contains("rough shell") && w.Contains(MeshRobustRepair.SurfaceLost));
+        }
+        [Fact]
+        public void ARepairIsNoRoughShell()
+        {
+            GeometryResult<DMesh3> repaired = SolidOps.Repair(Torn(Cube(0), 0.05, 1));
+            Assert.True(repaired.IsSuccess && repaired.IsRoughShell == false);
+            Assert.False(SolidOps.Repair(new DMesh3()).IsRoughShell);
         }
     }
 }

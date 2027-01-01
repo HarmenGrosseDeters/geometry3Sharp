@@ -269,9 +269,9 @@ namespace gs
         /// the space that is empty in given and solid in its wrap, as a share (0 to 1) of the solid of the wrap, by places farther than the clearance of MeshRobustRepairFilledOpenings from the surface. Empty is a place as in
         /// FilledShare, with each triangle once (a wall stored twice turns the winding number behind it), or one that bodies (given without its sheets, or null) close in and have empty: a large sheet that goes through a
         /// hollow space takes up to 1/2 from the winding number there, and makes half of the rays odd.
-        /// withGaps: the same by all places farther than skin (in diagonals) from the surface, so with the narrow gaps that the wrap closes
+        /// withGaps: the same by all places farther than skin (in diagonals) from the surface, so with the narrow gaps that the wrap closes. After a cancel both say nothing
         /// </summary>
-        internal static double FilledByWrap(DMesh3 given, DMesh3 bodies, DMesh3 wrap, double skin, out double withGaps, bool parallel = true, int grid = Grid)
+        internal static double FilledByWrap(DMesh3 given, DMesh3 bodies, DMesh3 wrap, double skin, out double withGaps, bool parallel = true, int grid = Grid, Func<bool> cancelF = null)
         {
             withGaps = 0;
             given = MeshRobustRepairLoss.without_repeats(given);
@@ -286,7 +286,7 @@ namespace gs
             var filled = new int[grid];
             var gaps = new int[grid];
             Action<int> slab = (i) => {
-                for (int j = 0; j < grid; ++j)
+                for (int j = 0; j < grid && (cancelF == null || cancelF() == false); ++j)
                     for (int k = 0; k < grid; ++k) {
                         double u = LineU + k * Golden, v = LineV + j * Golden;
                         Vector3d at = new Vector3d(i + 0.5, j + u - Math.Floor(u), k + v - Math.Floor(v)) / grid, size = box.Max - box.Min;
@@ -320,7 +320,7 @@ namespace gs
             withGaps = near < MinFilledPlaces ? 0 : near / (double)all;
             // (a thin shell has few places, too few for a number: 1 in 20 of 300 is 15 +- 4)
             if (all < MinPlacesForAShare && grid == Grid)
-                FilledByWrap(given, bodies, wrap, skin / box.DiagonalLength, out withGaps, parallel, 2 * grid);
+                FilledByWrap(given, bodies, wrap, skin / box.DiagonalLength, out withGaps, parallel, 2 * grid, cancelF);
             return n < MinFilledPlaces ? 0 : n / (double)all;
         }
         // (a place or two say nothing)

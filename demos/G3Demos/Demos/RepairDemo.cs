@@ -148,6 +148,8 @@ namespace G3Demos.Demos
                 g.Add("exception", exception, RowState.Bad);
             g.Add("ResultPath", robust.ResultPath.ToString());
             g.Add("ResultReason", robust.ResultReason == "" ? "\"\"" : robust.ResultReason, robust.ResultReason == "" ? RowState.Info : RowState.Warn);
+            if (robust.InputWrapWarning != "")
+                g.Add("InputWrapWarning", robust.InputWrapWarning, RowState.Warn);
             g.Add("FallbackReason", robust.FallbackReason == "" ? "\"\"" : robust.FallbackReason);
             // why the exact resolve was not used (empty when it was, or was not tried) and whether it would have changed the genus
             g.Add("ExactResolveReason", robust.ExactResolveReason == "" ? "\"\"" : robust.ExactResolveReason, robust.ExactResolveReason == "" ? RowState.Info : RowState.Warn);
@@ -208,6 +210,9 @@ namespace G3Demos.Demos
             } else if (after == null || !after.Clean) {
                 res.Headline = $"Apply() returned true, but the result is not clean: {after?.NotCleanReasons}";
                 res.HeadlineState = RowState.Bad;
+            } else if (robust.InputWrapWarning != "") {
+                res.Headline = "No repair, but a rough shell around the surfaces of the file (see InputWrapWarning)";
+                res.HeadlineState = RowState.Warn;
             } else if (!double.IsNaN(rel) && !(rel <= 0.02)) {
                 res.Headline = $"Clean ({robust.ResultPath}), but the volume is {rel:P2} off the known volume";
                 res.HeadlineState = RowState.Warn;

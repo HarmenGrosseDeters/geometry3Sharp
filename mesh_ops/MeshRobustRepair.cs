@@ -611,7 +611,7 @@ namespace gs
             None = 0,
             /// <summary>
             /// hollow space of the file is solid in the result: more than a thousandth of the solid of a wrap of the file as given, which cannot get into it, eg a room, a bore behind a narrow opening, the inside of a vase
-            /// (only where the wrap took the place of a refused repair, see WrapInput and InputWrapWarning; HollowSpacesFilled counts the walls inside, 0 for a space between several bodies). A smaller one sets UnclearHollowSpace
+            /// (only where the wrap took the place of a refused repair, see WrapInput and InputWrapWarning; HollowSpacesFilled counts the walls inside, 0 for a space between several bodies). A smaller one sets UnclearHollowSpace instead
             /// </summary>
             HollowSpaceFilled = 1,
             // (2 is reserved for filled hollow spaces, #3248)
@@ -659,7 +659,7 @@ namespace gs
             EnclosedSpace = 1024,
             /// <summary>
             /// the input has a closed wall that is that of a hollow space or a body stored inside out, and does not say which: one that lies in several bodies together, eg across the joint of two that
-            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). Or the result has a hollow space that was open to the outside in the input, or that is hollow only because of a shell whose triangles run against each other (with MarkLostSurface, DoubtfulHollowSpaces). The result has one of the two: look at it where that matters
+            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). Or the result has a hollow space that was open to the outside in the input, or that is hollow only because of a shell whose triangles run against each other (with MarkLostSurface, DoubtfulHollowSpaces). Or the result is the wrap of the file in place of a refused repair, and has an inner shell of the file that runs outward like the one around it as solid: a body in a body, or the wall of a hollow space that is turned wrong. The result has one of the two: look at it where that matters
             /// </summary>
             UnclearHollowSpace = 2048
         }
@@ -897,7 +897,8 @@ namespace gs
         /// Repair, check, and solidify if needed (see class comment). On success Mesh is the result.
         /// </summary>
         /// <returns>
-        /// true only when ResultReason is "" and NotCleanReason(Mesh, CheckSelfIntersections) is "" (a clean repaired mesh in Mesh).
+        /// true only when ResultReason is "" and NotCleanReason(Mesh, CheckSelfIntersections) is "" (a clean repaired mesh in Mesh). Clean, but not always the solid of the file: where InputWrapReason is not "", Mesh is a
+        /// rough shell around its surfaces and no repair (by default where the repair would be refused), and InputWrapWarning says so. A caller that needs the repair itself sets WrapInput = None and gets false there.
         /// false if cancelled, if the input is empty, if its diagonal is not finite (ResultReason ScaleNotFinite) or coordinates are out of range (OutsideRange), if no triangle has an area (NoArea), if
         /// both the solidify fallback (eg the grid would be too large) and the alpha wrap failed (Mesh is then not replaced), or if the fallback result stays unclean
         /// (an unclean solidify result when the alpha wrap is off, failed, or rejected, or an unclean alpha wrap: ResultReason names the defect, mesh kept in Mesh). Also false with
