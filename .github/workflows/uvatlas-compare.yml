@@ -31,6 +31,7 @@ jobs:
             cp -r tools/benchmarks/UVProfile $v/benchmarks/
             dotnet build $v/benchmarks/UVProfile -c Release -v q -p:RunAnalyzers=false -o /tmp/b/$v
           done
+          pip install -q numpy
           (cd /tmp && G3=$GITHUB_WORKSPACE/tools python3 -I $GITHUB_WORKSPACE/tools/benchmarks/UVProfile/canary.py)
           cd /tmp && G3=$GITHUB_WORKSPACE/tools python3 $GITHUB_WORKSPACE/tools/benchmarks/UVProfile/fetch.py w1810_b7371d95
       - name: Run
