@@ -151,12 +151,8 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
     introduce self-intersections in a clean input mesh or in a caller-frame output part. Only after the full centered path (including film retry
     and `AllowOverlapFallback`) fails, and only if the centered working mesh is no longer clean or caller-frame cleanliness/convexity failed, a
     single retry runs with `center = 0` (exact power-of-two `ScaleB` only, zero rounding in both directions). If the retry also fails, the first
-    result is kept. Solved models and UTM inputs (where centering stays clean) do not change.
-17. **Grid-clustered search copy above 50,000 triangles (issue #4710).** When a piece has more than 50,000 triangles (fixed triangle count, never
-    a time limit), Tier-1 candidate plane search evaluates a deterministic 40×40×40 grid-clustered `ProbePiece` built in the piece's own PCA
-    frame `(a0, a1, a2)` (keeping concave-edge planes from the original mesh). Exact cutting (`TryCommitExactCut`) and certified concavity checks
-    stay on the original mesh; if none of the copy's planes works, the split falls back to searching on the original piece. Results repeat
-    identically on 1 and 4 threads and under `2^k` scaling. **Models above the 50,000-triangle limit can get other pieces than before.**
+    result is kept; a model that still fails can take two to three times as long as before because of the second run. Solved models and UTM inputs
+    (where centering stays clean) do not change.
 
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
 planes many times; concave-edge plane deduplication buckets candidates by offset (`ConcavePlaneTable`) while returning the exact same
