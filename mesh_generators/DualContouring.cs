@@ -373,7 +373,7 @@ namespace g3
             values = null; sparseValues = null; crossings = null; edgeDecisions = null; faceDecisions = null; imposedCells = null;
             incRefined = incCandidateKeys = null; incAllCells = null; incCrossings = incInsideEdges = incOutsideEdges = null;
             genMass = genPlane = genLast = null; genCell = null; genPatches = null; genPoints = genNormals = null; builtCrossingIndex = null;
-            lastCellList = new Cell[0]; VertexCrossings = null;
+            lastCellList = new Cell[0]; VertexCrossings = null; fastGrid = null;
             faceVertices = new Dictionary<EdgeKey, int>();
             coveredTriangles = new TriangleMarks(); edgeVertexIds = new HashSet<int>(); faceVertexIds = new HashSet<int>();
         }
@@ -382,6 +382,7 @@ namespace g3
         {
             if (searchUsed) incValid = false;       // (the field may have changed since that Generate: no value of the search is kept)
             crossings = null;       // (a search that is cancelled or refused leaves none of another grid)
+            fastGrid = null;
             searchedByCaller = searchUsed = false;
             CertificateRun = null;
             LastFindCrossingsIncremental = false;
@@ -495,6 +496,7 @@ namespace g3
         public void Generate()
         {
             Mesh = null;
+            LastGenerateUsedParallelSurface = false;
             NonManifoldTriangles = TransitionErrors = 0;
             NonManifoldCells = new List<Vector3i>();
             SelfIntersectionFree = false;
@@ -575,6 +577,19 @@ namespace g3
                 Vector3i nb = e.End(F);
                 Vector3d pa = node_pos(e.Start), pb = node_pos(nb);
                 Vector3d hp, hn;
+                if (!DisableParallelSurfaceForTests && HermiteLazyF == null && HermiteValuesF != null && sparse && F == 1 && NodeValuesAreStored && UnpropagatedNodeValueF == null) {
+                    double va = NodeValueF(e.Start), vb = NodeValueF(nb);
+                    double fa = store_value(va), fb = store_value(vb);
+                    bool aIn = is_inside(fa);
+                    double t = values_differ(fa, fb) ? MathUtil.Clamp((IsoValue - fa) / (fb - fa), 0, 1) : 0.5;
+                    Vector3d p = Vector3d.Lerp(pa, pb, t);
+                    if (HermiteValuesF(aIn ? pa : pb, aIn ? pb : pa, aIn ? va : vb, aIn ? vb : va, out hp, out hn)) {
+                        hpoints[ci] = hp; hnormals[ci] = hn.Normalized; edgePoints[ci] = p;
+                    } else {
+                        hpoints[ci] = p; hnormals[ci] = ExactHermite ? unit_normal(gradient(p)) : gradient(p).Normalized; edgePoints[ci] = p;
+                    }
+                    return;
+                }
                 bool aInside = is_inside(node_value(e.Start));
                 if (HermiteLazyF != null) {
                     Vector3d cachedP = Vector3d.Zero;
@@ -642,6 +657,18 @@ namespace g3
                 throw new ArgumentException("DualContouring needs Implicit for the normal of an edge that HermiteF gives none for");
             phase("hermite");
             if (is_cancelled()) return;
+
+            List<Vector3d> vertexMass = null, vertexPlane = null, vertexLast = null;
+            List<Cell> vertexCell = null;
+            List<int> vertexPatches = null;
+            HashSet<int> transitionVertices = new HashSet<int>();
+
+            if (try_generate_parallel_surface(NC, hpoints, hnormals, edgePoints, hasEdgePoint, timer)) {
+                vertexMass = genMass; vertexPlane = genPlane; vertexCell = genCell; vertexLast = genLast; vertexPatches = genPatches;
+                goto AfterMeshBuild;
+            }
+            fastGrid = null;
+            if (is_cancelled()) { Mesh = null; SelfIntersectionFree = false; return; }
 
             // gather crossings per cell, by local cube edge (each crossing edge touches 4 cells). Fine
             // crossings inside a face of a coarse cell are kept in a separate list of that cell.
@@ -858,11 +885,11 @@ namespace g3
                     Mesh.AppendVertex(cellPatches[idx][g].Pos);
                     if (VertexCrossings != null) VertexCrossings.Add(cellGroupCrossings[idx][g]);
                 }
-            var vertexMass = new List<Vector3d>(masses);
-            var vertexPlane = new List<Vector3d>(planes);
-            var vertexCell = new List<Cell>(ofCell);
-            var vertexLast = new List<Vector3d>(lasts);
-            var vertexPatches = new List<int>(patchCounts);
+            vertexMass = new List<Vector3d>(masses);
+            vertexPlane = new List<Vector3d>(planes);
+            vertexCell = new List<Cell>(ofCell);
+            vertexLast = new List<Vector3d>(lasts);
+            vertexPatches = new List<int>(patchCounts);
 
             // one polygon per crossing edge, connecting the vertices of its patches in the cells around it:
             // a quad, or a triangle for a fine edge inside a face of a coarse cell
@@ -870,7 +897,6 @@ namespace g3
             var nonManifoldCells = new Dictionary<long, Vector3i>(EdgeKeyComparer.Instance);
             Cell[] polyCells = new Cell[4];
             int[] poly = new int[4];
-            HashSet<int> transitionVertices = new HashSet<int>();
             genMass = vertexMass; genPlane = vertexPlane; genCell = vertexCell; genLast = vertexLast; genPatches = vertexPatches;
             faceVertices = new Dictionary<EdgeKey, int>();
             builtCrossingIndex = null;
@@ -985,6 +1011,7 @@ namespace g3
                 }
             }
 
+        AfterMeshBuild:
             Vector3d[] qefPositions = null;
             if (Diagnostics != null) {
                 qefPositions = new Vector3d[Mesh.MaxVertexID];
@@ -1307,6 +1334,7 @@ namespace g3
                 if ((bits[k] & bit) != 0) return;
                 bits[k] |= bit; Count++;
             }
+            public void AdoptBits(ulong[] newBits, int count) { bits = newBits.Length > 0 ? newBits : new ulong[1]; Count = count; }
             public bool Contains(int t) { return (t >> 6) < bits.Length && (bits[t >> 6] & (1UL << (t & 63))) != 0; }
             public IEnumerator<int> GetEnumerator()
             {
