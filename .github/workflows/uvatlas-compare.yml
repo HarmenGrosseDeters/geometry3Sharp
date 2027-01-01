@@ -32,6 +32,7 @@ jobs:
             dotnet build $v/benchmarks/UVProfile -c Release -v q -p:RunAnalyzers=false -o /tmp/b/$v
           done
           pip install -q numpy
+          dotnet build tools/benchmarks/UVAtlasBenchmark -c Release -v q -p:RunAnalyzers=false -o /tmp/b/new
           mkdir -p /tmp/m/raw /tmp/m/in
           (cd /tmp && G3=$GITHUB_WORKSPACE/tools python3 -I $GITHUB_WORKSPACE/tools/benchmarks/UVProfile/canary.py)
           cd /tmp && G3=$GITHUB_WORKSPACE/tools python3 $GITHUB_WORKSPACE/tools/benchmarks/UVProfile/fetch.py w1810_b7371d95
