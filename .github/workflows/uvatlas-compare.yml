@@ -11,32 +11,45 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
-  all106:
+  pack4795:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ['master 4817', '4817 master', 'reject']
     steps:
       - uses: actions/checkout@v4
-        with: { path: new_repo, persist-credentials: false }
+        with: { path: tools, persist-credentials: false }
       - uses: actions/checkout@v4
-        with: { ref: 5e8e78c62fb7521ee0077c257fd655afbabe0efb, path: plain_repo, persist-credentials: false }
+        with: { ref: 55d4ffc22c07cd4b4ba269f09d5d5a85de24c39a, fetch-depth: 1, path: master, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { ref: 5e8e78c62fb7521ee0077c257fd655afbabe0efb, path: 4817, persist-credentials: false }
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '10.0.x' }
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - name: Build and run
+      - name: Build
         run: |
-          pip install -q numpy
-          lscpu | grep -E "Model name|^CPU\(s\)"; git -C plain_repo log -1 --format=%H
-          cp -r new_repo/benchmarks/UVProfile plain_repo/benchmarks/
-          dotnet build plain_repo/benchmarks/UVProfile -c Release -v q -p:RunAnalyzers=false -o /tmp/b/plain
-          dotnet build new_repo/benchmarks/UVAtlasBenchmark -c Release -v q -p:RunAnalyzers=false -o /tmp/b/new
-          git clone -q https://github.com/jpcy/xatlas.git x && git -C x checkout -q f700c7790aaa030e794b52ba7791a05c085faf0c
-          S=$(find x -name xatlas.cpp -not -path '*/example*' | head -n 1)
-          g++ -std=c++17 -O2 -pthread -I "$(dirname "$S")" new_repo/benchmarks/UVAtlasBenchmark/xatlas/xatlas_driver.cpp "$S" -o /tmp/b/xatlas_driver
-          export G3=$GITHUB_WORKSPACE/new_repo; H=$G3/benchmarks/UVProfile
-          python3 $H/canary.py
-          (cd /tmp && python3 $H/fetch.py $(cat $H/all.txt))
-          M="/tmp/m/in/cube.obj /tmp/m/in/plate.obj"; for m in $(cat $H/all.txt); do M="$M /tmp/m/in/$m.obj"; done
-          mkdir -p /tmp/out
-          dotnet /tmp/b/plain/UVProfile.dll 1 /tmp/out/rows.jsonl plain $M
-          python3 $H/xatlas.py 4 /tmp/out/rows.jsonl $M
+          lscpu | grep -E "Model name|^CPU\(s\)"
+          for v in master 4817; do
+            git -C $v log -1 --format="$v %H"
+            python3 tools/benchmarks/UV4795/hook.py $v
+            cp -r tools/benchmarks/UV4795 $v/benchmarks/
+            dotnet build $v/benchmarks/UV4795 -c Release -v q -p:RunAnalyzers=false -o /tmp/b/$v
+          done
+          curl -sSfL -o /tmp/0358.glb https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-095/0046a2d109b14c2ca73aa213fc74b625.glb
+          ls -l /tmp/0358.glb
+      - name: Run ${{ matrix.job }}
+        run: |
+          if [ "${{ matrix.job }}" = reject ]; then
+            for v in 4817 master; do echo "== $v reject"; UVK_REJECT=1 timeout 700 dotnet /tmp/b/$v/UV4795.dll atlas /tmp/0358.glb || echo FAILED; done
+          else
+            for v in ${{ matrix.job }}; do echo "== $v"; UVK_DUMP=/tmp/dump_$v timeout 900 dotnet /tmp/b/$v/UV4795.dll atlas /tmp/0358.glb || echo FAILED; done
+            ls -l /tmp/dump_*
+            echo "== replay: the same inputs through both packers, alternated"
+            for round in 1 2; do
+              for d in /tmp/dump_*; do
+                for v in ${{ matrix.job }}; do echo "== replay $v $(basename $d)"; timeout 900 dotnet /tmp/b/$v/UV4795.dll pack $d || echo FAILED; done
+              done
+              [ $SECONDS -gt 600 ] && break
+            done
+          fi
