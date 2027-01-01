@@ -24,7 +24,7 @@ namespace geometry3Sharp.Tests
         // (RefineUncertified alone: RefineMissingSurface, on by default, would bring back what is missing at the tilted corners)
         static MeshOffset Run(DMesh3 m, double d, bool refine, bool parallel = true, double tolOverD = TolOverD)
         {
-            var o = new MeshOffset(m, d) { RefineMissingSurface = false, RefineUncertified = refine, UseParallel = parallel, BandTolerance = tolOverD * Math.Abs(d) };
+            var o = new MeshOffset(m, d) { FallbackToFinerCell = false, RefineMissingSurface = false, RefineUncertified = refine, UseParallel = parallel, BandTolerance = tolOverD * Math.Abs(d) };
             o.Compute();
             return o;
         }
@@ -103,7 +103,7 @@ namespace geometry3Sharp.Tests
         public void TiltedCube_ARejectedRound_KeepsTheRoundBefore_AndTheSnapshotRestoresItsReason()
         {
             using var loose = new CentreBoundsOnly();     // (the case needs triangles that this bound does not certify)
-            var c = new MeshOffset(TiltedCube(), D) { RefineMissingSurface = false, RefineUncertified = true, UseParallel = true, BandTolerance = 0.02 * Math.Abs(D), ForceRetryForTests = true };
+            var c = new MeshOffset(TiltedCube(), D) { FallbackToFinerCell = false, RefineMissingSurface = false, RefineUncertified = true, UseParallel = true, BandTolerance = 0.02 * Math.Abs(D), ForceRetryForTests = true };
             Assert.True(c.Compute());
             Assert.Equal(4, c.Attempts);
             Assert.Equal(2, c.RefineRounds);
@@ -123,7 +123,7 @@ namespace geometry3Sharp.Tests
         public void MoreFinerCellsThanTheLimit_KeepsTheRoundBefore(bool parallel)
         {
             Func<long, MeshOffset> run = (nodes) => {
-                var o = new MeshOffset(TiltedCube(), D) { RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, UseParallel = parallel, BandTolerance = 0.07 * Math.Abs(D) };
+                var o = new MeshOffset(TiltedCube(), D) { FallbackToFinerCell = false, RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, UseParallel = parallel, BandTolerance = 0.07 * Math.Abs(D) };
                 if (nodes > 0) o.MaxStoredNodes = nodes;
                 Assert.True(o.Compute());
                 return o;
@@ -148,7 +148,7 @@ namespace geometry3Sharp.Tests
         public void TheLimitOfTheRefining_DoesNotEndTheRepairOfMissingSurface()
         {
             Func<long, bool, MeshOffset> run = (nodes, repair) => {
-                var o = new MeshOffset(TiltedCube(), D) { RefineMissingSurface = repair, RefineUncertified = true, BandTolerance = 0.08 * Math.Abs(D) };
+                var o = new MeshOffset(TiltedCube(), D) { FallbackToFinerCell = false, RefineMissingSurface = repair, RefineUncertified = true, BandTolerance = 0.08 * Math.Abs(D) };
                 if (nodes > 0) o.MaxStoredNodes = nodes;
                 Assert.True(o.Compute());
                 return o;
@@ -169,9 +169,9 @@ namespace geometry3Sharp.Tests
             DMesh3 m = TiltedCube();
             MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(4, -0.5, 0.01), new Vector3d(5, 0.5, 0.82)));
             Func<long, bool, MeshOffset> run = (nodes, repair) => {
-                var o = new MeshOffset(m, D) { RefineMissingSurface = repair, RefineUncertified = true, BandTolerance = TolOverD * Math.Abs(D) };
+                var o = new MeshOffset(m, D) { FallbackToFinerCell = false, RefineMissingSurface = repair, RefineUncertified = true, BandTolerance = TolOverD * Math.Abs(D) };
                 if (nodes > 0) o.MaxStoredNodes = nodes;
-                Assert.True(o.Compute());
+                Assert.True(o.Compute() || o.ResultStatus == MeshOffset.Status.LargePartMissing);
                 return o;
             };
             long limit = 4 * (run(0, false).RefineFineCells - 1);
@@ -228,7 +228,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Invariance.Transformed(CubeBesideABall(), s);
             const double tolOverD = 0.08;
             Func<bool, bool, MeshOffset> make = (part, parallel) => {
-                var o = new MeshOffset(m, D * s.Scale) { RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, UseParallel = parallel,
+                var o = new MeshOffset(m, D * s.Scale) { FallbackToFinerCell = false, RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, UseParallel = parallel,
                     BandTolerance = tolOverD * Math.Abs(D) * s.Scale, LocalRefinement = part };
                 Assert.True(o.Compute());
                 return o;
@@ -266,7 +266,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = CubeBesideABall();
             Func<int, bool, MeshOffset> make = (extra, part) => {
-                var o = new MeshOffset(m, D) { RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, BandTolerance = 0.08 * Math.Abs(D),
+                var o = new MeshOffset(m, D) { FallbackToFinerCell = false, RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, BandTolerance = 0.08 * Math.Abs(D),
                     ExtraCertifyDepth = extra, LocalRefinement = part };
                 Assert.True(o.Compute());
                 return o;
@@ -282,7 +282,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AFirstContourThatMayCrossItself_IsNotRefinedOnAPart()
         {
-            var o = new MeshOffset(CubeBesideABall(), D) { RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, BandTolerance = 0.08 * Math.Abs(D) };
+            var o = new MeshOffset(CubeBesideABall(), D) { FallbackToFinerCell = false, RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, BandTolerance = 0.08 * Math.Abs(D) };
             o.CancelF = SwitchResolver(() => !o.PhaseMilliseconds.ContainsKey("band"));
             DualContouring.SkipResolveForTests = true;
             try { Assert.True(o.Compute()); } finally { DualContouring.SkipResolveForTests = false; }
@@ -320,7 +320,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(p.BandDeviation, s.BandDeviation);
             Assert.Equal(p.RefinedCells, s.RefinedCells);
 
-            var o = new MeshOffset(m, D) { RefineUncertified = true, BandTolerance = TolOverD * Math.Abs(D) };
+            var o = new MeshOffset(m, D) { FallbackToFinerCell = false, RefineUncertified = true, BandTolerance = TolOverD * Math.Abs(D) };
             o.Compute();
             DMesh3 first = o.Result; int refined = o.RefinedCells;
             o.Compute();

@@ -1023,8 +1023,17 @@ namespace geometry3Sharp.Tests
                 uvA[atlas.TriangleChart[t]] += 0.5 * (atlas.UV[tri.b] - atlas.UV[tri.a]).Cross(atlas.UV[tri.c] - atlas.UV[tri.a]);
                 a3[atlas.TriangleChart[t]] += m.GetTriArea(t);
             }
-            for (int c = 1; c < atlas.ChartCount; ++c)
-                Assert.Equal(1, (uvA[c] / a3[c]) / (uvA[0] / a3[0]), 6);
+            int refChart = -1;
+            for (int c = 0; c < atlas.ChartCount; ++c)
+                if (a3[c] > 0) { refChart = c; break; }
+            Assert.True(refChart >= 0);
+            double refDensity = uvA[refChart] / a3[refChart];
+            for (int c = 0; c < atlas.ChartCount; ++c) {
+                if (a3[c] == 0)
+                    Assert.Equal(0, uvA[c]);
+                else if (c != refChart)
+                    Assert.Equal(1, (uvA[c] / a3[c]) / refDensity, 6);
+            }
         }
 
         // one case per mesh and method (#1035: eight Computes in one Fact took 10.9 s; each case is the same check, alone)

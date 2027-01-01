@@ -60,6 +60,7 @@ static partial class Program
                 case "slice2d": Slice2d(mesh, diag, seed); break;
                 case "repair": RepairModule(mesh, diag, seed); break;
                 case "alphawrap_frame": AlphaFrame(mesh, diag, seed); break;
+                case "wraphollow": WrapHollow(mesh, diag, seed); break;
                 case "sweep": case "sweep_planes": Sweep(mesh, diag, seed, id); break;
                 case "convex": Convex(mesh); break;
                 case "reduce_parts": ReduceParts(mesh, diag); break;

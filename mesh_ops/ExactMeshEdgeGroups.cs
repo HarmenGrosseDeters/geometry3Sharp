@@ -33,7 +33,7 @@ namespace g3
             if (blocks == 1)
                 body(0);
             else if (blocks > 1)
-                gParallel.ForRange(blocks, body);
+                gParallel.ForRangeCapped(blocks, body, 0);
         }
 
         /// <summary> the number of blocks of count entries when the work runs in parallel, 1 when it runs serially (fewer than ParallelFrom entries) </summary>

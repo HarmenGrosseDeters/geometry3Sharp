@@ -87,7 +87,8 @@ namespace geometry3Sharp.Tests
                 return Outcome(m, s);
             },
             ["alpha wrap"] = (m, s) => {
-                var w = new MeshAlphaWrap(m);
+                // (coarser than the defaults, which take 26 s for the 64 cases)
+                var w = new MeshAlphaWrap(m) { RelativeAlpha = 20, RelativeOffset = 600 };
                 w.Compute();
                 return w.Status == MeshAlphaWrap.WrapStatus.Success ? Outcome(w.Result, s) : w.Status.ToString();
             },
@@ -197,6 +198,8 @@ namespace geometry3Sharp.Tests
         // - ExactMeshBoolean keeps open input open (not closed); see DefectInputTests for "random edits 6".
         // - Remesher and Reducer run on the defect input as it is, so most outcomes are the input's own defects; the
         //   table guards the closed cases, and the defects they must not add.
+        // - reduce, "touching boxes" (volume 2): half of the triangles are only reached by losing two thirds of the volume ("clean 0.6667"
+        //   until 2026-12). Reducer.KeepShape keeps both boxes, and with them the shared face of the input.
         static readonly Dictionary<string, Dictionary<string, string>> Expected = new Dictionary<string, Dictionary<string, string>>() {
             ["auto repair"] = new Dictionary<string, string>() {
                 ["clean sphere"] = "clean 4.012",
@@ -537,7 +540,7 @@ namespace geometry3Sharp.Tests
                 ["T-junction"] = "not closed",
                 ["triangle soup"] = "not closed",
                 ["interior bowtie"] = "bowties",
-                ["touching boxes"] = "clean 0.6667",
+                ["touching boxes"] = "self-intersections",
                 ["overlapping spheres"] = "self-intersections",
                 ["nested and tiny"] = "clean 4.24",
                 ["unused far vertex"] = "clean 3.953",
@@ -569,7 +572,7 @@ namespace geometry3Sharp.Tests
                 ["T-junction @ utm"] = "not closed",
                 ["triangle soup @ utm"] = "not closed",
                 ["interior bowtie @ utm"] = "bowties",
-                ["touching boxes @ utm"] = "clean 0.6667",
+                ["touching boxes @ utm"] = "self-intersections",
                 ["overlapping spheres @ utm"] = "self-intersections",
                 ["nested and tiny @ utm"] = "clean 4.237",
                 ["unused far vertex @ utm"] = "clean 3.949",
@@ -597,7 +600,7 @@ namespace geometry3Sharp.Tests
             ["alpha wrap"] = new Dictionary<string, string>() {
                 ["clean sphere"] = "clean 4.08",
                 ["empty"] = "EmptyInput",
-                ["single triangle"] = "clean 0.002367",
+                ["single triangle"] = "clean 0.002201",
                 ["zero-area ears"] = "clean 4.08",
                 ["sliver cap"] = "clean 4.08",
                 ["T-junction"] = "clean 4.08",
@@ -607,14 +610,14 @@ namespace geometry3Sharp.Tests
                 ["overlapping spheres"] = "clean 5.856",
                 ["nested and tiny"] = "clean 4.111",
                 ["unused far vertex"] = "clean 5.642E+10",
-                ["open"] = "clean 0.1664",
+                ["open"] = "clean 0.1724",
                 ["inside-out"] = "clean 4.08",
                 ["partly flipped"] = "clean 4.08",
                 ["duplicated triangles"] = "clean 4.08",
                 ["non-manifold fin"] = "clean 4.177",
                 ["flat"] = "clean 0.02812",
-                ["thin slab"] = "clean 0.02813",
-                ["open sheet"] = "clean 2.56",
+                ["thin slab"] = "clean 0.02784",
+                ["open sheet"] = "clean 2.816",
                 ["random edits 1"] = "clean 4.077",
                 ["random edits 2"] = "clean 4.078",
                 ["random edits 3"] = "clean 4.078",
@@ -629,7 +632,7 @@ namespace geometry3Sharp.Tests
                 ["random edits 12"] = "clean 4.07",
                 ["clean sphere @ utm"] = "clean 4.079",
                 ["empty @ utm"] = "EmptyInput",
-                ["single triangle @ utm"] = "clean 0.002367",
+                ["single triangle @ utm"] = "clean 0.002201",
                 ["zero-area ears @ utm"] = "clean 4.079",
                 ["sliver cap @ utm"] = "clean 4.079",
                 ["T-junction @ utm"] = "clean 4.079",
@@ -639,14 +642,14 @@ namespace geometry3Sharp.Tests
                 ["overlapping spheres @ utm"] = "clean 5.856",
                 ["nested and tiny @ utm"] = "clean 4.112",
                 ["unused far vertex @ utm"] = "clean 5.642E+10",
-                ["open @ utm"] = "clean 0.1654",
+                ["open @ utm"] = "clean 0.1723",
                 ["inside-out @ utm"] = "clean 4.079",
                 ["partly flipped @ utm"] = "clean 4.079",
                 ["duplicated triangles @ utm"] = "clean 4.079",
                 ["non-manifold fin @ utm"] = "clean 4.176",
-                ["flat @ utm"] = "clean 0.02812",
+                ["flat @ utm"] = "clean 0.02779",
                 ["thin slab @ utm"] = "clean 0.02812",
-                ["open sheet @ utm"] = "clean 2.561",
+                ["open sheet @ utm"] = "clean 2.816",
                 ["random edits 1 @ utm"] = "clean 4.076",
                 ["random edits 2 @ utm"] = "clean 4.078",
                 ["random edits 3 @ utm"] = "clean 4.077",

@@ -79,5 +79,25 @@ namespace g3.Examples
                 CutError = cutError,
             };
         }
+
+        /// <summary>
+        /// A tool that turns (experimental): a unit box beside the z axis makes a full turn. Two poses fix the short way, so a full turn needs at least three
+        /// steps below 180 degrees. The result covers the ring and is larger by at most MaxExcess.
+        /// </summary>
+        public static ExactMeshSweptVolume RunFullTurn()
+        {
+            var tool = new GridBox3Generator() {
+                Box = new Box3d(new Vector3d(1.5, 0.0, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                EdgeVertices = 1
+            }.Generate().MakeDMesh();
+
+            var poses = new List<Frame3d>();
+            for (int i = 0; i <= 3; ++i)
+                poses.Add(new Frame3d(Vector3d.Zero, new Quaterniond(Vector3d.AxisZ, 120.0 * i)));
+
+            var sweep = new ExactMeshSweptVolume(tool, poses) { Tolerance = 0.02 };
+            sweep.Compute();
+            return sweep;
+        }
     }
 }

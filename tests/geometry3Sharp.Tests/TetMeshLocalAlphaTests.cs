@@ -329,9 +329,9 @@ namespace geometry3Sharp.Tests
 
         // ------------------------------------------------------------------------------------------------ the wrap with a field
 
-        static MeshAlphaWrap Wrap(DMesh3 input, Func<Vector3d, double> field, double ra = 12)
+        static MeshAlphaWrap Wrap(DMesh3 input, Func<Vector3d, double> field, double ra = 12, bool near = true)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = ra, RelativeOffset = 300, AlphaField = field };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = near, RelativeAlpha = ra, RelativeOffset = 300, AlphaField = field };
             Assert.True(w.Compute(), w.Status + " " + w.Error);
             Assert.Equal(MeshAlphaWrap.WrapStatus.Success, w.Status);
             return w;
@@ -371,7 +371,7 @@ namespace geometry3Sharp.Tests
                 double diag = input.CachedBounds.DiagonalLength, alpha = diag / 12;
                 // a field that is fine in one half of the space and coarse in the other, with a slope of 0.25
                 Func<Vector3d, double> field = p => Math.Max(alpha / 4, alpha / 4 + 0.25 * (p.x - input.CachedBounds.Center.x + 0.02 * diag) * 2);
-                MeshAlphaWrap w = Wrap(input, field);
+                MeshAlphaWrap w = Wrap(input, field, near: false);
                 WrapPromises(w, input);
                 Assert.True(w.Result.TriangleCount > Wrap(input, null).Result.TriangleCount, "a finer alpha somewhere gives more triangles");
             }

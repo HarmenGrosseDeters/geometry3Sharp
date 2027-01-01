@@ -505,7 +505,7 @@ namespace gs
                 if (filledCopy != null)
                     wrapFrom = filledCopy;
             }
-            AlphaWrap = new MeshAlphaWrap(wrapFrom) { RelativeAlpha = relativeAlpha, RelativeOffset = relativeOffset, Alpha = smallAlpha, Offset = smallOffset, CancelF = CancelF,
+            AlphaWrap = new MeshAlphaWrap(wrapFrom) { SkipNearFacets = false, RelativeAlpha = relativeAlpha, RelativeOffset = relativeOffset, Alpha = smallAlpha, Offset = smallOffset, CancelF = CancelF,
                 MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget, GuardNarrowPassages = WrapGuardNarrowPassages,
                 MaxThreads = WrapMaxThreads };
             int pointCap = wrap_point_cap();

@@ -301,7 +301,7 @@ namespace geometry3Sharp.Tests
             DMesh3 bar = new TrivialBox3Generator { Box = new Box3d(new Vector3d(1.0, 0, 0), new Vector3d(1.0, 0.4, 0.4)) }.Generate().MakeDMesh();
             MeshEditor.Append(sB, sA);
             MeshEditor.Append(bar, sA);
-            var wrap1 = new MeshAlphaWrap(sA) { RelativeAlpha = 35, RelativeOffset = 350 };
+            var wrap1 = new MeshAlphaWrap(sA) { SkipNearFacets = false, RelativeAlpha = 35, RelativeOffset = 350 };
             Assert.True(wrap1.Compute());
             var p1 = new Dictionary<string, long>();
             DMesh3 simp1 = MeshRobustRepair.SimplifyWithin(wrap1.Result, 0.5 * wrap1.UsedOffset, 0.5 * wrap1.UsedOffset, true, () => false, out _, p1);
@@ -313,7 +313,7 @@ namespace geometry3Sharp.Tests
             DMesh3 b1 = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(1.5, 0.4, 0.4)) }.Generate().MakeDMesh();
             DMesh3 b2 = new TrivialBox3Generator { Box = new Box3d(new Vector3d(1.1, 0.9, 0), new Vector3d(0.4, 1.3, 0.4)) }.Generate().MakeDMesh();
             MeshEditor.Append(b2, b1);
-            var wrap2 = new MeshAlphaWrap(b1) { RelativeAlpha = 35, RelativeOffset = 350 };
+            var wrap2 = new MeshAlphaWrap(b1) { SkipNearFacets = false, RelativeAlpha = 35, RelativeOffset = 350 };
             Assert.True(wrap2.Compute());
             var p2 = new Dictionary<string, long>();
             DMesh3 simp2 = MeshRobustRepair.SimplifyWithin(wrap2.Result, 0.5 * wrap2.UsedOffset, 0.5 * wrap2.UsedOffset, true, () => false, out _, p2);

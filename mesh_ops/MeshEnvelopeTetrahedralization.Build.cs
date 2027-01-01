@@ -179,7 +179,7 @@ namespace gs
             var s = new DMesh3(input, true); double rest = 0.8;
             // a large input in two stages: first by quadrics, which cost little, then the rest with the certificate
             if (input.TriangleCount > 20000) { DMesh3 first = FirstStage(noNewCrossings); if (first != null) { s = first; rest = 0.6; } }
-            new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = rest * eps, MaxDeviationTwoSided = true, PreventSelfIntersections = noNewCrossings, CheckSelfIntersections = false, Progress = new ProgressCancel(CancelF) }.ReduceToTriangleCount(4); work.Ask();
+            new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = rest * eps, MaxDeviationTwoSided = true, KeepShape = false, PreventSelfIntersections = noNewCrossings, CheckSelfIntersections = false, Progress = new ProgressCancel(CancelF) }.ReduceToTriangleCount(4); work.Ask();
             return new DMesh3(s, true);
         }
         // s has the parts, through holes and hollow spaces of a, the input's solid
@@ -196,7 +196,7 @@ namespace gs
         {
             var fixedAt = new HashSet<int>(); var ofInput = new DMeshAABBTree3(input, true);
             for (int run = 0; run < 4; ++run) {
-                var s = new DMesh3(input, true); var r = new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, PreventSelfIntersections = noNewCrossings, CheckSelfIntersections = false, PatchMode = ReducerPatchMode.Off, Progress = new ProgressCancel(CancelF) };
+                var s = new DMesh3(input, true); var r = new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, KeepShape = false, PreventSelfIntersections = noNewCrossings, CheckSelfIntersections = false, PatchMode = ReducerPatchMode.Off, Progress = new ProgressCancel(CancelF) };
                 if (fixedAt.Count > 0) { var c = new MeshConstraints(); foreach (int v in fixedAt) c.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned); r.SetExternalConstraints(c); }
                 r.ReduceToMaxQuadricError(0.04 * eps * eps); work.Ask(); s = new DMesh3(s, true); QuadricsForTest?.Invoke(s, eps);
                 var far = new HashSet<int>(); FarTriangles(input, new DMeshAABBTree3(s, true), far, false); FarTriangles(s, ofInput, far, true); if (far.Count == 0) return s;

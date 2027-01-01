@@ -235,14 +235,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(702, r0.SoupSolidifyTriangles);
             Assert.InRange(r0.SoupSolidifyLostOutsideShare, 0.0, 0.00005);
             Assert.Equal("", r0.SoupSolidifyNotClean);
-            Assert.Equal(1088, r0.SoupWrapRawTriangles);
+            Assert.Equal(614, r0.SoupWrapRawTriangles);
             Assert.InRange(r0.SoupWrapUsedAlpha, 0.65785, 0.65795);
             Assert.InRange(r0.SoupWrapUsedOffset, 0.06575, 0.06585);
             Assert.Equal("", r0.SoupWrapRawNotClean);
-            Assert.Equal(1364, r0.SoupWrapFittedTriangles);
+            Assert.Equal(870, r0.SoupWrapFittedTriangles);
             Assert.False(r0.SoupWrapKeptPlain);
-            Assert.InRange(r0.SoupWrapMeanDistance, 0.1135, 0.1145);
-            Assert.InRange(r0.SoupWrapFittedMeanDistance, 0.0205, 0.0210);
+            Assert.InRange(r0.SoupWrapMeanDistance, 0.1086, 0.1096);
+            Assert.InRange(r0.SoupWrapFittedMeanDistance, 0.0073, 0.0076);
             Assert.Equal("", r0.SoupWrapFittedNotClean);
 
             Assert.Equal("", Invariance.Difference(r0.CrackedRobustMesh, r1.CrackedRobustMesh));

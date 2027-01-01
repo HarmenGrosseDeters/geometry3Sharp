@@ -1013,7 +1013,7 @@ namespace g3
         // Exact coplanar convex patch partitioning of ∂G.
         // Triangles sharing an exact outward ExactPlaneKey are sorted canonically and greedily merged
         // across single shared directed boundary edges whenever exact 2D convexity is preserved.
-        List<CoplanarPatch> PartitionCoplanarConvexPatches(OperandData op)
+        static List<CoplanarPatch> PartitionCoplanarConvexPatches(OperandData op)
         {
             ExactInt3[] verts = op.LocalVertices;
             var planeGroups = new Dictionary<ExactPlaneKey, List<Index3i>>();

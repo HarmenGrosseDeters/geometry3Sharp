@@ -253,10 +253,16 @@ namespace g3
         // the box of the mesh before the reduction, larger by a tenth of its diagonal on each side
         private protected void set_reach_box()
         {
+            if (ReachNothing) {
+                reachBox = new AxisAlignedBox3d(mesh.CachedBounds.Center);
+                return;
+            }
             reachBox = mesh.CachedBounds;
             reachBox.Expand(0.1 * (reachBox.Diagonal * quadricScale).Length / quadricScale);
         }
         AxisAlignedBox3d reachBox = AxisAlignedBox3d.Infinite;
+        /// <summary> (tests) the box that an optimal point must lie in holds only the two ends of its edge, so that many are too far outside </summary>
+        internal bool ReachNothing;
 
         Vector3d project(Vector3d pos) {
             if (EnableInlineProjection && target != null) {

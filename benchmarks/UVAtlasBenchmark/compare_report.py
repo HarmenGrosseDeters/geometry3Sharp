@@ -5,8 +5,8 @@
 # distortion, coverage) for the meshes both tools make valid, and the meshes where one tool overlaps or fails.
 #
 # valid: an atlas (status ok) with no overlapping or flipped UV triangle, no degenerate UV triangle and every chart a disc.
-# Failed: no atlas written or the atlas does not match the input (status other than ok). DistortionLimitExceeded of
-# UVAtlasGenerator is an atlas, so it is valid here (the limits are its own options, xatlas has none).
+# Failed: no atlas written or the atlas does not match the input (status other than ok). DistortionLimitExceeded and
+# ChartLimitExceeded of UVAtlasGenerator are valid atlases here (the limits are its own options, xatlas has none).
 # Medians are over the atlases of each tool (ok status); time over every mesh a tool ran on.
 import argparse, csv, json, os, statistics
 
@@ -34,7 +34,7 @@ def is_valid(r):
 
 
 def is_failed(r):
-    return r.get("status") != "ok" or r.get("producer_status") not in (None, "Success", "DistortionLimitExceeded", "ok")
+    return r.get("status") != "ok" or r.get("producer_status") not in (None, "Success", "DistortionLimitExceeded", "ChartLimitExceeded", "ok")
 
 
 def med(xs):
