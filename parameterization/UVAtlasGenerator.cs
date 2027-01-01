@@ -943,6 +943,19 @@ namespace g3
             c.Info.WithinLimits = c.Injective && r.Distortion.Triangles > 0
                 ? r.Distortion.MeanAreaDistortion <= MaxAreaDistortion && r.Distortion.MeanConformal <= MaxConformalDistortion
                 : c.Injective;
+            if (Method == Methods.Auto && c.Info.WithinLimits && r.Distortion.Triangles > 0 && !AutoDisableEdgeStretchLimit) {
+                double sc = r.Distortion.AreaScale;
+                if (sc > 0 && MathUtil.IsFinite(sc)) {
+                    double surfSum = 0, uvSum = 0;
+                    foreach (int eid in c.Disc.EdgeIndices()) {
+                        Index2i ev = c.Disc.GetEdgeV(eid);
+                        surfSum += c.Disc.GetVertex(ev.a).Distance(c.Disc.GetVertex(ev.b));
+                        uvSum += r.UV[ev.a].Distance(r.UV[ev.b]);
+                    }
+                    if (uvSum > AutoMaxEdgeLengthRatio * Math.Sqrt(sc) * surfSum)
+                        c.Info.WithinLimits = false;
+                }
+            }
         }
 
         /// <summary>

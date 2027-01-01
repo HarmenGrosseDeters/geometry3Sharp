@@ -1739,5 +1739,342 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(BitConverter.DoubleToInt64Bits(xFresh[i]), BitConverter.DoubleToInt64Bits(x2[i]));
             }
         }
+
+        // ---- Rules 1, 2, and 3 (PR #4817): drawn-out slivers, glue work limits, stop losing start 2 ----
+
+        static DMesh3 MakeSliverRingWithSquare()
+        {
+            // A 50x50 flat square beside a 18-triangle positive-curvature corner (1 interior vertex) with two 20-unit
+            // thin slivers attached across a 0.02 corner neck. Without Rule 1, BFF keeps area-weighted mean distortion
+            // well within limits while drawing the slivers out > 2.6 * sqrt(AreaScale) * surface edge length and
+            // shrinking atlas coverage to ~27%. Rule 1 rejects the drawn-out piece so coverage rises to ~86% (ratio 1.00).
+            var m = new DMesh3();
+            int s0 = m.AppendVertex(new Vector3d(50, 0, 0));
+            int s1 = m.AppendVertex(new Vector3d(100, 0, 0));
+            int s2 = m.AppendVertex(new Vector3d(100, 50, 0));
+            int s3 = m.AppendVertex(new Vector3d(50, 50, 0));
+            m.AppendTriangle(s0, s1, s2);
+            m.AppendTriangle(s0, s2, s3);
+
+            const double fanTilt = 0.25, zt = 0.8, neck = 0.02, sliverLen = 20.0, sh = 1e-6;
+            int o = m.AppendVertex(new Vector3d(0, 0, 0));
+            const int fan = 10;
+            var rim = new int[fan + 1];
+            for (int i = 0; i <= fan; ++i) {
+                double th = 0.5 * Math.PI * i / fan;
+                double x = 4.0 * Math.Cos(th), y = 4.0 * Math.Sin(th);
+                double z = -fanTilt * (x + y) + 0.15 * Math.Sin(Math.PI * i / fan);
+                rim[i] = m.AppendVertex(new Vector3d(x, y, z));
+            }
+            for (int i = 0; i < fan; ++i)
+                m.AppendTriangle(o, rim[i], rim[i + 1]);
+
+            int nx = m.AppendVertex(new Vector3d(4.0, -neck, -fanTilt * 4.0 - zt * neck));
+            int n0 = m.AppendVertex(new Vector3d(0.0, -neck, -zt * neck));
+            int n1 = m.AppendVertex(new Vector3d(-neck, -neck, -zt * neck));
+            int ny = m.AppendVertex(new Vector3d(-neck, 0.0, -zt * neck));
+            int ny4 = m.AppendVertex(new Vector3d(-neck, 4.0, -fanTilt * 4.0 - zt * neck));
+            m.AppendTriangle(o, nx, rim[0]);
+            m.AppendTriangle(o, n0, nx);
+            m.AppendTriangle(o, n1, n0);
+            m.AppendTriangle(o, ny, n1);
+            m.AppendTriangle(o, ny4, ny);
+            m.AppendTriangle(o, rim[fan], ny4);
+
+            int f0 = m.AppendVertex(new Vector3d(-sliverLen, -neck, -zt * neck));
+            int f1 = m.AppendVertex(new Vector3d(-sliverLen, -neck - sh, -zt * neck));
+            m.AppendTriangle(n0, n1, f0);
+            m.AppendTriangle(f0, n1, f1);
+            return m;
+        }
+
+        static double MaxChartEdgeStretchRatio(UVAtlasGenerator gen)
+        {
+            double maxRatio = 0;
+            var triByChart = new Dictionary<int, List<int>>();
+            foreach (int t in gen.AtlasMesh.TriangleIndices()) {
+                int ci = gen.TriangleChart[t];
+                List<int> list;
+                if (!triByChart.TryGetValue(ci, out list))
+                    triByChart[ci] = list = new List<int>();
+                list.Add(t);
+            }
+            foreach (var kv in triByChart) {
+                double uvArea = 0, surfArea = 0, uvEdges = 0, surfEdges = 0;
+                var seenE = new HashSet<(int, int)>();
+                foreach (int t in kv.Value) {
+                    Index3i tv = gen.AtlasMesh.GetTriangle(t);
+                    Vector3d a = gen.AtlasMesh.GetVertex(tv.a), b = gen.AtlasMesh.GetVertex(tv.b), c = gen.AtlasMesh.GetVertex(tv.c);
+                    surfArea += 0.5 * (b - a).Cross(c - a).Length;
+                    Vector2d ua = gen.UV[tv.a], ub = gen.UV[tv.b], uc = gen.UV[tv.c];
+                    uvArea += 0.5 * Math.Abs((ub - ua).Cross(uc - ua));
+                    int[] vs = { tv.a, tv.b, tv.c };
+                    for (int k = 0; k < 3; ++k) {
+                        int u = vs[k], v = vs[(k + 1) % 3];
+                        var ek = u < v ? (u, v) : (v, u);
+                        if (!seenE.Add(ek)) continue;
+                        surfEdges += gen.AtlasMesh.GetVertex(u).Distance(gen.AtlasMesh.GetVertex(v));
+                        uvEdges += gen.UV[u].Distance(gen.UV[v]);
+                    }
+                }
+                if (surfArea > 0 && uvArea > 0 && surfEdges > 0) {
+                    double ratio = uvEdges / (Math.Sqrt(uvArea / surfArea) * surfEdges);
+                    if (ratio > maxRatio) maxRatio = ratio;
+                }
+            }
+            return maxRatio;
+        }
+
+        [Fact]
+        public void Rule1_DrawnOutSliverStrip_IsRejectedInAutoAndKillsMutant()
+        {
+            DMesh3 m = MakeSliverRingWithSquare();
+
+            var withRule = new UVAtlasGenerator(m);
+            Assert.True(withRule.Compute(), withRule.Error);
+            Assert.Equal(UVAtlasStatus.Success, withRule.Status);
+            AssertValidAtlas(m, withRule, allowStoredRounding: true);
+
+            var mutant = new UVAtlasGenerator(m) { AutoDisableEdgeStretchLimit = true };
+            Assert.True(mutant.Compute(), mutant.Error);
+            Assert.Equal(UVAtlasStatus.Success, mutant.Status);
+
+            double ratioWith = MaxChartEdgeStretchRatio(withRule);
+            double ratioMutant = MaxChartEdgeStretchRatio(mutant);
+            Assert.True(ratioMutant > UVAtlasGenerator.AutoMaxEdgeLengthRatio,
+                $"expected mutant to produce a drawn-out sliver piece (> {UVAtlasGenerator.AutoMaxEdgeLengthRatio}), got {ratioMutant:F3} (cov {mutant.Coverage:F3})");
+            Assert.True(ratioWith <= UVAtlasGenerator.AutoMaxEdgeLengthRatio + 1e-6,
+                $"expected Rule 1 to keep max edge stretch ratio <= {UVAtlasGenerator.AutoMaxEdgeLengthRatio}, got {ratioWith:F3}");
+            Assert.True(withRule.Coverage > mutant.Coverage + 0.30,
+                $"expected Rule 1 coverage ({withRule.Coverage:F3}) >> mutant ({mutant.Coverage:F3})");
+
+            // Methods.Charts must stay unchanged by Rule 1 (Auto only).
+            var chartsOn = new UVAtlasGenerator(m) { Method = UVAtlasGenerator.Methods.Charts };
+            var chartsOff = new UVAtlasGenerator(m) { Method = UVAtlasGenerator.Methods.Charts, AutoDisableEdgeStretchLimit = true };
+            Assert.True(chartsOn.Compute(), chartsOn.Error);
+            Assert.True(chartsOff.Compute(), chartsOff.Error);
+            Assert.Equal(AtlasHash(chartsOff), AtlasHash(chartsOn));
+        }
+
+        [Fact]
+        public void Rule2_GlueWorkLimits_StopJoiningDeterministicallyAndKillMutant()
+        {
+            DMesh3 torus = UVAtlasTests.Torus(2, 0.7, 24, 10);
+
+            // Baseline unlimited work on this torus.
+            var unlimited = new UVAtlasGenerator(torus) { AutoDisableGlueWorkLimit = true, AutoSerialStarts = true, AutoSerialGlue = true };
+            Assert.True(unlimited.Compute(), unlimited.Error);
+            Assert.True(unlimited.AutoGlueWork > 1000, $"expected torus glue work > 1000, got {unlimited.AutoGlueWork}");
+
+            // Lower both limits well below natural work so both refit cutoff and max cutoff fire.
+            long refitLim = Math.Max(100, (long)(unlimited.AutoGlueWork * 0.15));
+            long maxLim = Math.Max(refitLim + 100, (long)(unlimited.AutoGlueWork * 0.30));
+
+            var ser = new UVAtlasGenerator(torus) {
+                AutoGlueRefitWorkLimit = refitLim,
+                AutoGlueMaxWorkLimit = maxLim,
+                AutoSerialStarts = true,
+                AutoSerialGlue = true,
+                AutoSerialCut = true
+            };
+            var par = new UVAtlasGenerator(torus) {
+                AutoGlueRefitWorkLimit = refitLim,
+                AutoGlueMaxWorkLimit = maxLim,
+                AutoSerialStarts = false,
+                AutoSerialGlue = false,
+                AutoSerialCut = false
+            };
+            Assert.True(ser.Compute(), ser.Error);
+            Assert.True(par.Compute(), par.Error);
+            Assert.Equal(UVAtlasStatus.Success, ser.Status);
+            Assert.Equal(UVAtlasStatus.Success, par.Status);
+            Assert.True(ser.AutoGlueRefitLimitHit, "expected refit work limit to fire");
+            Assert.True(ser.AutoGlueMaxLimitHit || ser.AutoGlueWork <= maxLim + 1000,
+                $"expected max work limit or early finish near {maxLim}, got {ser.AutoGlueWork}");
+            Assert.True(ser.ChartCount > unlimited.ChartCount,
+                $"expected lowered work limits to leave more charts ({ser.ChartCount}) than unlimited ({unlimited.ChartCount})");
+            Assert.Equal(ser.ChartCount, par.ChartCount);
+            Assert.Equal(ser.AutoRefitAttempts, par.AutoRefitAttempts);
+            Assert.Equal(ser.AutoGlueWork, par.AutoGlueWork);
+            Assert.Equal(ser.AutoStart1GlueWork, par.AutoStart1GlueWork);
+            Assert.Equal(ser.AutoStart2GlueWork, par.AutoStart2GlueWork);
+            Assert.Equal(AtlasHash(ser), AtlasHash(par));
+            AssertValidAtlas(torus, par, allowStoredRounding: true);
+
+            // Mutant: disabling the glue work limit under the same lowered thresholds must revert to unlimited.
+            var mutant = new UVAtlasGenerator(torus) {
+                AutoGlueRefitWorkLimit = refitLim,
+                AutoGlueMaxWorkLimit = maxLim,
+                AutoDisableGlueWorkLimit = true
+            };
+            Assert.True(mutant.Compute(), mutant.Error);
+            Assert.Equal(unlimited.ChartCount, mutant.ChartCount);
+            Assert.Equal(AtlasHash(unlimited), AtlasHash(mutant));
+        }
+
+        [Fact]
+        public void Rule3_StopLosingStart2_StopsBehind_KeepsAhead_AndNeverDeadlocksOnFailure()
+        {
+            // 1. Behind case: Sphere(10) where Start 1 wins and Start 2 (20-deg cones) is behind Start 1's finished
+            // score when Start 2 crosses the lowered work threshold.
+            DMesh3 sphere = UVAtlasTests.Sphere(10);
+            var probe = new UVAtlasGenerator(sphere) { AutoDisableStopLosingStart = true };
+            Assert.True(probe.Compute(), probe.Error);
+            Assert.False(probe.AutoSecondStartKept);
+            Assert.True(probe.AutoStart2GlueWork > 1000,
+                $"expected Start 2 glue work > 1000 on Sphere(10), got {probe.AutoStart2GlueWork}");
+
+            var behindSer = new UVAtlasGenerator(sphere) {
+                AutoStopStart2MinWork = 100,
+                AutoStopStart2WorkRatio = 0.25,
+                AutoSerialStarts = true,
+                AutoSerialGlue = true
+            };
+            var behindPar = new UVAtlasGenerator(sphere) {
+                AutoStopStart2MinWork = 100,
+                AutoStopStart2WorkRatio = 0.25,
+                AutoSerialStarts = false,
+                AutoSerialGlue = false
+            };
+            Assert.True(behindSer.Compute(), behindSer.Error);
+            Assert.True(behindPar.Compute(), behindPar.Error);
+            Assert.True(behindSer.AutoStart2StoppedEarly,
+                $"expected Start 2 to stop early when behind (w1={behindSer.AutoStart1GlueWork}, w2={behindSer.AutoStart2GlueWork})");
+            Assert.True(behindPar.AutoStart2StoppedEarly, "expected Start 2 to stop early in parallel when behind");
+            Assert.False(behindPar.AutoSecondStartKept);
+            Assert.True(behindPar.AutoStart2GlueWork < probe.AutoStart2GlueWork,
+                $"expected stopped Start 2 work ({behindPar.AutoStart2GlueWork}) < full ({probe.AutoStart2GlueWork})");
+            Assert.Equal(behindSer.AutoStart2GlueWork, behindPar.AutoStart2GlueWork);
+            Assert.Equal(AtlasHash(behindSer), AtlasHash(behindPar));
+            Assert.Equal(AtlasHash(probe), AtlasHash(behindPar));
+
+            // Mutant: disabling Rule 3 under the same lowered thresholds must let Start 2 run to completion.
+            var mutant = new UVAtlasGenerator(sphere) {
+                AutoStopStart2MinWork = 100,
+                AutoStopStart2WorkRatio = 0.25,
+                AutoDisableStopLosingStart = true
+            };
+            Assert.True(mutant.Compute(), mutant.Error);
+            Assert.False(mutant.AutoStart2StoppedEarly);
+            Assert.Equal(probe.AutoStart2GlueWork, mutant.AutoStart2GlueWork);
+
+            // 2. Ahead case: Bump(1.5, 0.5, 24) where Start 2 beats Start 1 -> must NOT stop early when ahead.
+            var bump = new DMesh3();
+            const int bn = 24;
+            var bids = new int[bn + 1, bn + 1];
+            for (int i = 0; i <= bn; ++i)
+                for (int j = 0; j <= bn; ++j) {
+                    double x = (i / (double)bn - 0.5) * 4.0, y = (j / (double)bn - 0.5) * 4.0;
+                    double z = 1.5 * Math.Exp(-(x * x + y * y) / (2.0 * 0.5 * 0.5));
+                    bids[i, j] = bump.AppendVertex(new Vector3d(x, y, z));
+                }
+            for (int i = 0; i < bn; ++i)
+                for (int j = 0; j < bn; ++j) {
+                    bump.AppendTriangle(bids[i, j], bids[i + 1, j], bids[i + 1, j + 1]);
+                    bump.AppendTriangle(bids[i, j], bids[i + 1, j + 1], bids[i, j + 1]);
+                }
+            var aheadFull = new UVAtlasGenerator(bump) { AutoDisableStopLosingStart = true };
+            Assert.True(aheadFull.Compute(), aheadFull.Error);
+            Assert.True(aheadFull.AutoSecondStartKept);
+            // Set threshold at 92% of Start 2's work (by which point Start 2 is already ahead of Start 1's score,
+            // while remaining pairs still trigger the Rule 3 check).
+            long aheadMinWork = Math.Max(1, (long)(aheadFull.AutoStart2GlueWork * 0.92));
+            var ahead = new UVAtlasGenerator(bump) {
+                AutoStopStart2MinWork = aheadMinWork,
+                AutoStopStart2WorkRatio = 0.0
+            };
+            Assert.True(ahead.Compute(), ahead.Error);
+            Assert.True(ahead.AutoStart2Rule3Checked, "expected Rule 3 comparison to execute in the ahead case");
+            Assert.False(ahead.AutoStart2StoppedEarly, "Start 2 must NOT be stopped when its score is already lower than Start 1");
+            Assert.True(ahead.AutoSecondStartKept);
+            Assert.Equal(AtlasHash(aheadFull), AtlasHash(ahead));
+
+            // 3. Failing Start 1 must never deadlock Start 2 (even when Start 2 is already waiting on Start 1).
+            bool sawStart2Waiting = false;
+            var failingPar = new UVAtlasGenerator(sphere) {
+                AutoStopStart2MinWork = 0,
+                AutoStopStart2WorkRatio = 0.0,
+                AutoSerialStarts = false,
+                AutoStart1Hook = isWaiting => {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    while (sw.ElapsedMilliseconds < 2000 && !isWaiting())
+                        System.Threading.Thread.Sleep(5);
+                    sawStart2Waiting = isWaiting();
+                    throw new InvalidOperationException("simulated start1 failure");
+                }
+            };
+            var task = System.Threading.Tasks.Task.Run(() => failingPar.Compute());
+            Assert.True(System.Threading.Tasks.Task.WhenAny(task, System.Threading.Tasks.Task.Delay(5000)).GetAwaiter().GetResult() == task,
+                "Compute() deadlocked when Start 1 failed while Start 2 waited");
+            Assert.True(task.IsFaulted);
+            Assert.IsType<InvalidOperationException>(task.Exception.InnerException);
+            if (Environment.ProcessorCount > 1)
+                Assert.True(sawStart2Waiting, "expected Start 2 to reach WaitForStart1() before Start 1 failed");
+
+            // Serial mode with failing Start 1 also propagates cleanly without hanging.
+            var failingSer = new UVAtlasGenerator(sphere) {
+                AutoStopStart2MinWork = 0,
+                AutoStopStart2WorkRatio = 0.0,
+                AutoSerialStarts = true,
+                AutoStart1Hook = _ => throw new InvalidOperationException("simulated serial start1 failure")
+            };
+            Assert.Throws<InvalidOperationException>(() => failingSer.Compute());
+        }
+
+        [Fact]
+        public void Rules1To3_ReuseAndSimilarityInvariance()
+        {
+            // Reuse: two Compute() calls on the same instance give bit-identical results and reset diagnostics.
+            DMesh3 torus = UVAtlasTests.Torus(2, 0.7, 24, 10);
+            var reused = new UVAtlasGenerator(torus) {
+                AutoGlueRefitWorkLimit = 1000,
+                AutoGlueMaxWorkLimit = 2000,
+                AutoStopStart2MinWork = 100,
+                AutoStopStart2WorkRatio = 0.05
+            };
+            Assert.True(reused.Compute(), reused.Error);
+            ulong h1 = AtlasHash(reused);
+            double w1 = reused.AutoGlueWork, s1w1 = reused.AutoStart1GlueWork, s2w1 = reused.AutoStart2GlueWork;
+            bool stopped1 = reused.AutoStart2StoppedEarly, rHit1 = reused.AutoGlueRefitLimitHit, mHit1 = reused.AutoGlueMaxLimitHit;
+
+            Assert.True(reused.Compute(), reused.Error);
+            Assert.Equal(h1, AtlasHash(reused));
+            Assert.Equal(w1, reused.AutoGlueWork);
+            Assert.Equal(s1w1, reused.AutoStart1GlueWork);
+            Assert.Equal(s2w1, reused.AutoStart2GlueWork);
+            Assert.Equal(stopped1, reused.AutoStart2StoppedEarly);
+            Assert.Equal(rHit1, reused.AutoGlueRefitLimitHit);
+            Assert.Equal(mHit1, reused.AutoGlueMaxLimitHit);
+
+            // Similarity.All() invariance for Rule 1 (sliver ring) and Rule 2 (work-limited torus).
+            DMesh3 sliver = MakeSliverRingWithSquare();
+            var baseSliver = new UVAtlasGenerator(sliver);
+            Assert.True(baseSliver.Compute(), baseSliver.Error);
+            ulong sliverHash = AtlasHash(baseSliver);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 tm = Invariance.Transformed(sliver, s);
+                var g = new UVAtlasGenerator(tm);
+                Assert.True(g.Compute(), $"{s.Name}: {g.Error}");
+                Assert.Equal(UVAtlasStatus.Success, g.Status);
+                Assert.True(MaxChartEdgeStretchRatio(g) <= UVAtlasGenerator.AutoMaxEdgeLengthRatio + 1e-6,
+                    $"{s.Name}: edge stretch ratio {MaxChartEdgeStretchRatio(g):F3}");
+                AssertValidAtlas(tm, g, allowStoredRounding: true);
+                if (s.IsExact)
+                    Assert.Equal(sliverHash, AtlasHash(g));
+            }
+
+            var baseTorus = new UVAtlasGenerator(torus) { AutoGlueRefitWorkLimit = 1000, AutoGlueMaxWorkLimit = 2000 };
+            Assert.True(baseTorus.Compute(), baseTorus.Error);
+            ulong torusHash = AtlasHash(baseTorus);
+            foreach (Similarity s in Similarity.All()) {
+                if (!s.IsExact) continue;
+                DMesh3 tm = Invariance.Transformed(torus, s);
+                var g = new UVAtlasGenerator(tm) { AutoGlueRefitWorkLimit = 1000, AutoGlueMaxWorkLimit = 2000 };
+                Assert.True(g.Compute(), $"{s.Name}: {g.Error}");
+                Assert.Equal(torusHash, AtlasHash(g));
+                Assert.Equal(baseTorus.AutoGlueWork, g.AutoGlueWork);
+                AssertValidAtlas(tm, g, allowStoredRounding: true);
+            }
+        }
     }
 }

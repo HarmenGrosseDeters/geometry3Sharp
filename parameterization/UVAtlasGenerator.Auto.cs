@@ -56,6 +56,17 @@ namespace g3
         internal const double AutoPeelMaxOutlineRatio = 1.25;
         internal int AutoPeelExtraChartBudget = 4096;
 
+        // Rule 1: drawn-out sliver limit in evaluate() (Methods.Auto only).
+        internal const double AutoMaxEdgeLengthRatio = 2.0;
+
+        // Rule 2: joining work limits per start across both rounds (in triangle-units; tracked in exact tenths).
+        internal long AutoGlueRefitWorkLimit = 3_000_000;
+        internal long AutoGlueMaxWorkLimit = 6_000_000;
+
+        // Rule 3: stop losing second start once its work exceeds both thresholds and its seam score is not lower.
+        internal long AutoStopStart2MinWork = 1_500_000;
+        internal double AutoStopStart2WorkRatio = 1.5;
+
         // Diagnostic counters and internal test switches (counters reset on every Compute() call).
         internal int AutoRefitAttempts;
         internal int AutoCutsApplied;
@@ -71,9 +82,21 @@ namespace g3
         internal int AutoEarlyOutlineRefused;
         internal bool AutoSecondStartKept;
         internal bool AutoFallbackEarlyAborted;
+        internal double AutoGlueWork;
+        internal double AutoStart1GlueWork;
+        internal double AutoStart2GlueWork;
+        internal bool AutoStart2Rule3Checked;
+        internal bool AutoStart2StoppedEarly;
+        internal bool AutoGlueRefitLimitHit;
+        internal bool AutoGlueMaxLimitHit;
+        long autoGlueWorkTenths;
 
         internal bool AutoDisableEarlyOutlineRefusal;
         internal bool AutoDisableFallbackEarlyAbort;
+        internal bool AutoDisableEdgeStretchLimit;
+        internal bool AutoDisableGlueWorkLimit;
+        internal bool AutoDisableStopLosingStart;
+        internal Action<Func<bool>> AutoStart1Hook;
         internal bool AutoSerialStarts;
         internal bool AutoSerialGlue;
         internal bool AutoSerialCut;
@@ -91,6 +114,62 @@ namespace g3
         {
             public List<int> Tris;
             public double Area;
+        }
+
+        // Shared progress/completion barrier between start 1 and start 2 for Rule 3.
+        // Start 1 always runs on the caller thread and signals Done in both success and catch paths so start 2 can never deadlock.
+        sealed class AutoStart1Sync : IDisposable
+        {
+            public readonly System.Threading.ManualResetEventSlim Done = new System.Threading.ManualResetEventSlim(false);
+            long liveWorkTenths;
+            int waitingStart2;
+            public bool Succeeded { get; private set; }
+            public long FinalWorkTenths { get; private set; }
+            public double FinalScore { get; private set; }
+
+            public bool IsDone { get { return Done.IsSet; } }
+            public bool IsStart2Waiting { get { return System.Threading.Volatile.Read(ref waitingStart2) != 0; } }
+
+            public void UpdateLiveWorkTenths(long workTenths)
+            {
+                System.Threading.Volatile.Write(ref liveWorkTenths, workTenths);
+            }
+
+            public long ReadLiveWorkTenths()
+            {
+                return System.Threading.Volatile.Read(ref liveWorkTenths);
+            }
+
+            public void CompleteSuccess(long workTenths, double score)
+            {
+                System.Threading.Volatile.Write(ref liveWorkTenths, workTenths);
+                FinalWorkTenths = workTenths;
+                FinalScore = score;
+                Succeeded = true;
+                Done.Set();
+            }
+
+            public void CompleteFailed()
+            {
+                Succeeded = false;
+                Done.Set();
+            }
+
+            public void WaitForStart1()
+            {
+                if (Done.IsSet) return;
+                System.Threading.Volatile.Write(ref waitingStart2, 1);
+                try {
+                    Done.Wait();
+                } finally {
+                    System.Threading.Volatile.Write(ref waitingStart2, 0);
+                }
+            }
+
+            public void Dispose()
+            {
+                Done.Dispose();
+            }
         }
 
         // Exact-position key normalizing -0.0 to +0.0.
@@ -132,6 +211,14 @@ namespace g3
             AutoEarlyOutlineRefused = 0;
             AutoSecondStartKept = false;
             AutoFallbackEarlyAborted = false;
+            AutoGlueWork = 0;
+            AutoStart1GlueWork = 0;
+            AutoStart2GlueWork = 0;
+            AutoStart2Rule3Checked = false;
+            AutoStart2StoppedEarly = false;
+            AutoGlueRefitLimitHit = false;
+            AutoGlueMaxLimitHit = false;
+            autoGlueWorkTenths = 0;
             workTriInputV = null;
             workHasSplitInputVertices = false;
             autoArea = null;
@@ -228,27 +315,60 @@ namespace g3
             bool autoSplitsExceeded = false;
             if (restParts.Count == 0) {
                 charts = glueAutoCharts(flatCharts, totalArea);
+                AutoGlueWork = autoGlueWorkTenths / 10.0;
+                AutoStart1GlueWork = AutoGlueWork;
             } else {
                 UVAtlasGenerator start1 = cloneForAutoStart(flatCharts);
                 UVAtlasGenerator start2 = cloneForAutoStart(flatCharts);
                 bool ex1 = false, ex2 = false;
-                if (!gParallel.SerialOnThisThread && !AutoSerialStarts) {
-                    System.Threading.Tasks.Parallel.For(0, 2, k => {
-                        if (k == 0) ex1 = start1.runAutoStart(restParts, false, splitLimit, totalArea);
-                        else ex2 = start2.runAutoStart(restParts, true, splitLimit, totalArea);
-                    });
-                } else {
-                    ex1 = start1.runAutoStart(restParts, false, splitLimit, totalArea);
-                    ex2 = start2.runAutoStart(restParts, true, splitLimit, totalArea);
+                using (var sync = new AutoStart1Sync()) {
+                    if (!gParallel.SerialOnThisThread && !AutoSerialStarts && Environment.ProcessorCount > 1) {
+                        System.Threading.Tasks.Task<bool> t2 = System.Threading.Tasks.Task.Run(() =>
+                            start2.runAutoStart(restParts, true, splitLimit, totalArea, sync, isStart1: false));
+                        Exception start1Ex = null;
+                        try {
+                            if (AutoStart1Hook != null)
+                                AutoStart1Hook(() => sync.IsStart2Waiting);
+                            ex1 = start1.runAutoStart(restParts, false, splitLimit, totalArea, sync, isStart1: true);
+                            sync.CompleteSuccess(start1.autoGlueWorkTenths, autoSeamScore(start1.charts));
+                        } catch (Exception ex) {
+                            start1Ex = ex;
+                            sync.CompleteFailed();
+                        } finally {
+                            if (start1Ex != null) {
+                                try { t2.GetAwaiter().GetResult(); } catch { }
+                            } else {
+                                ex2 = t2.GetAwaiter().GetResult();
+                            }
+                        }
+                        if (start1Ex != null)
+                            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(start1Ex).Throw();
+                    } else {
+                        try {
+                            if (AutoStart1Hook != null)
+                                AutoStart1Hook(() => sync.IsStart2Waiting);
+                            ex1 = start1.runAutoStart(restParts, false, splitLimit, totalArea, sync, isStart1: true);
+                            sync.CompleteSuccess(start1.autoGlueWorkTenths, autoSeamScore(start1.charts));
+                        } catch {
+                            sync.CompleteFailed();
+                            throw;
+                        }
+                        ex2 = start2.runAutoStart(restParts, true, splitLimit, totalArea, sync, isStart1: false);
+                    }
                 }
 
-                bool keep2 = start2.charts.Count > 0
+                bool keep2 = !start2.AutoStart2StoppedEarly
+                    && start2.charts.Count > 0
                     && !(ex2 && !ex1)
                     && autoSeamScore(start2.charts) < autoSeamScore(start1.charts) * (1.0 - AutoSecondStartMinGain)
                     && autoOverArea(start2.charts) <= autoOverArea(start1.charts);
                 UVAtlasGenerator winner = keep2 ? start2 : start1;
                 autoSplitsExceeded = keep2 ? ex2 : ex1;
                 AutoSecondStartKept = keep2;
+                AutoStart1GlueWork = start1.autoGlueWorkTenths / 10.0;
+                AutoStart2GlueWork = start2.autoGlueWorkTenths / 10.0;
+                AutoStart2Rule3Checked = start2.AutoStart2Rule3Checked;
+                AutoStart2StoppedEarly = start2.AutoStart2StoppedEarly;
                 copyAutoStartWinner(winner);
             }
 
@@ -314,6 +434,14 @@ namespace g3
             c.AutoGlueRefusedCache = 0;
             c.AutoEarlyOutlineRefused = 0;
             c.AutoSecondStartKept = false;
+            c.AutoGlueWork = 0;
+            c.AutoStart1GlueWork = 0;
+            c.AutoStart2GlueWork = 0;
+            c.AutoStart2Rule3Checked = false;
+            c.AutoStart2StoppedEarly = false;
+            c.AutoGlueRefitLimitHit = false;
+            c.AutoGlueMaxLimitHit = false;
+            c.autoGlueWorkTenths = 0;
             return c;
         }
 
@@ -336,9 +464,14 @@ namespace g3
             AutoGlueRefusedBoxArea = w.AutoGlueRefusedBoxArea;
             AutoGlueRefusedCache = w.AutoGlueRefusedCache;
             AutoEarlyOutlineRefused = w.AutoEarlyOutlineRefused;
+            autoGlueWorkTenths = w.autoGlueWorkTenths;
+            AutoGlueWork = w.autoGlueWorkTenths / 10.0;
+            AutoGlueRefitLimitHit = w.AutoGlueRefitLimitHit;
+            AutoGlueMaxLimitHit = w.AutoGlueMaxLimitHit;
         }
 
-        bool runAutoStart(List<List<int>> restParts, bool useConeStart, int splitLimit, double totalArea)
+        bool runAutoStart(List<List<int>> restParts, bool useConeStart, int splitLimit, double totalArea,
+            AutoStart1Sync start1Sync = null, bool isStart1 = false)
         {
             int splits = 0;
             bool exceeded = false;
@@ -378,7 +511,7 @@ namespace g3
                 if (splits > splitLimit)
                     exceeded = true;
             }
-            charts = glueAutoCharts(charts, totalArea);
+            charts = glueAutoCharts(charts, totalArea, start1Sync, isStart1);
             return exceeded;
         }
 
@@ -515,11 +648,10 @@ namespace g3
             return charts.Count - n0 - 1;
         }
 
-        double autoSeamScore(List<Chart> list)
+        double autoSeamScore(IEnumerable<Chart> list)
         {
             double s = 0;
-            for (int ci = 0; ci < list.Count; ++ci) {
-                Chart c = list[ci];
+            foreach (Chart c in list) {
                 foreach (int e in c.Disc.BoundaryEdgeIndices()) {
                     Index2i ev = c.Disc.GetEdgeV(e);
                     int w = work.FindEdge(c.ToWorkV[ev.a], c.ToWorkV[ev.b]);
@@ -973,6 +1105,7 @@ namespace g3
         {
             public Chart M;
             public bool Rigid;
+            public int RigidJoinCalls;
             public bool RefitAttempted;
             public AutoRefitRefusal Refusal;
         }
@@ -988,12 +1121,24 @@ namespace g3
             }
         }
 
-        List<Chart> glueAutoCharts(List<Chart> input, double totalArea)
+        List<Chart> glueAutoCharts(List<Chart> input, double totalArea, AutoStart1Sync start1Sync = null, bool isStart1 = false)
         {
+            autoGlueWorkTenths = 0;
+            AutoGlueRefitLimitHit = false;
+            AutoGlueMaxLimitHit = false;
+            AutoStart2Rule3Checked = false;
+            AutoStart2StoppedEarly = false;
             if (input.Count <= 1) return input;
             double s = Math.Sqrt(totalArea);
             double tol = AutoRigidWeldTolScale * s;
             double minBorder = AutoMinSharedBorderRel * s;
+
+            long refitWorkTenths = AutoGlueRefitWorkLimit <= 0 ? 0L : 10L * AutoGlueRefitWorkLimit;
+            long maxWorkTenths = AutoGlueMaxWorkLimit <= 0 ? 0L : 10L * AutoGlueMaxWorkLimit;
+            long stopStart2MinTenths = AutoStopStart2MinWork <= 0 ? 0L : 10L * AutoStopStart2MinWork;
+            long workTenths = 0;
+            bool stopJoining = false;
+            bool start2Checked = false;
 
             var active = new SortedDictionary<int, Chart>();
             var triChart = new int[work.MaxTriangleID];
@@ -1044,7 +1189,11 @@ namespace g3
 
             // Round 0: visible borders up to 30 deg, box growth 0.2.
             // Round 1: remaining pairs up to 75 deg, box growth 0.05; edges > 75 deg stay borders.
-            for (int phase = 0; phase < 2; ++phase) {
+            for (int phase = 0; phase < 2 && !stopJoining; ++phase) {
+                if (!AutoDisableGlueWorkLimit && workTenths > maxWorkTenths) {
+                    AutoGlueMaxLimitHit = true;
+                    break;
+                }
                 double visCos = phase == 0 ? AutoHiddenSeamCos : AutoRound2VisibleCos;
                 double boxFactor = phase == 0 ? AutoGlueBoxAreaGrowthFactor : AutoRound2BoxAreaGrowthFactor;
                 bool useAhead = phase == 0 && !gParallel.SerialOnThisThread && !AutoSerialGlue && Environment.ProcessorCount > 1;
@@ -1066,6 +1215,34 @@ namespace g3
                 Func<int, int> li = id => { int r; return lin.TryGetValue(id, out r) ? r : id; };
 
                 while (queue.Count > 0) {
+                    if (!AutoDisableGlueWorkLimit && workTenths > maxWorkTenths) {
+                        AutoGlueMaxLimitHit = true;
+                        stopJoining = true;
+                        break;
+                    }
+                    if (start1Sync != null && !isStart1 && !AutoDisableStopLosingStart && !start2Checked
+                        && workTenths > stopStart2MinTenths) {
+                        bool ready = start1Sync.IsDone;
+                        if (!ready && workTenths > start1Sync.ReadLiveWorkTenths() * AutoStopStart2WorkRatio) {
+                            start1Sync.WaitForStart1();
+                            ready = true;
+                        }
+                        if (ready) {
+                            if (!start1Sync.Succeeded) {
+                                start2Checked = true;
+                            } else if (workTenths > start1Sync.FinalWorkTenths * AutoStopStart2WorkRatio) {
+                                start2Checked = true;
+                                AutoStart2Rule3Checked = true;
+                                double curScore = autoSeamScore(active.Values);
+                                if (!(curScore < start1Sync.FinalScore)) {
+                                    AutoStart2StoppedEarly = true;
+                                    stopJoining = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
                     var top = queue.Min;
                     queue.Remove(top);
                     int a = top.Item2, b = top.Item3;
@@ -1080,6 +1257,7 @@ namespace g3
                         continue;
 
                     double visLen = sharedEdgeLength(bord, visCos);
+                    bool allowRefitPrefetch = AutoDisableGlueWorkLimit || (workTenths <= refitWorkTenths && workTenths <= maxWorkTenths);
                     AheadEntry got = null;
                     if (useAhead) {
                         if (!ahead.TryGetValue(pk, out got)) {
@@ -1108,9 +1286,9 @@ namespace g3
                                 Chart P = active[pq.Item1], Q = active[pq.Item2];
                                 List<int> bd = pairEdges[pq];
                                 var entry = new AheadEntry();
-                                entry.M = tryRigidGlue(P, Q, bd, tol, visCos);
+                                entry.M = tryRigidGlue(P, Q, bd, tol, visCos, out entry.RigidJoinCalls);
                                 entry.Rigid = entry.M != null;
-                                if (!entry.Rigid && !rejBig.Contains(autoPairKey(li(pq.Item1), li(pq.Item2)))) {
+                                if (!entry.Rigid && allowRefitPrefetch && !rejBig.Contains(autoPairKey(li(pq.Item1), li(pq.Item2)))) {
                                     entry.RefitAttempted = true;
                                     entry.M = tryRefitGlue(P, Q, bd, out entry.Refusal);
                                 }
@@ -1125,14 +1303,26 @@ namespace g3
                         ahead.Remove(pk);
                     }
 
+                    long pairTris = (long)A.ToWorkT.Length + B.ToWorkT.Length;
+                    int rigidJoinCalls;
                     Chart M = null;
                     if (got != null) {
+                        rigidJoinCalls = got.RigidJoinCalls;
                         if (got.Rigid) M = got.M;
                     } else {
-                        M = tryRigidGlue(A, B, bord, tol, visCos);
+                        M = tryRigidGlue(A, B, bord, tol, visCos, out rigidJoinCalls);
+                    }
+                    if (rigidJoinCalls > 0) {
+                        workTenths += (long)rigidJoinCalls * pairTris;
+                        if (isStart1 && start1Sync != null)
+                            start1Sync.UpdateLiveWorkTenths(workTenths);
                     }
 
                     if (M == null) {
+                        if (!AutoDisableGlueWorkLimit && (workTenths > refitWorkTenths || workTenths > maxWorkTenths)) {
+                            AutoGlueRefitLimitHit = true;
+                            continue;
+                        }
                         var lkey = autoPairKey(li(a), li(b));
                         if (rejBig.Contains(lkey)) {
                             AutoGlueRefusedCache++;
@@ -1147,6 +1337,9 @@ namespace g3
                             AutoRefitAttempts++;
                             M = tryRefitGlue(A, B, bord, out refusal);
                         }
+                        workTenths += 10L * pairTris;
+                        if (isStart1 && start1Sync != null)
+                            start1Sync.UpdateLiveWorkTenths(workTenths);
                         if (M == null) {
                             recordRefitRefusal(refusal);
                             rejBig.Add(lkey);
@@ -1213,6 +1406,7 @@ namespace g3
                 }
             }
 
+            autoGlueWorkTenths = workTenths;
             var result = new List<Chart>(active.Count);
             foreach (var kv in active)
                 result.Add(kv.Value);
@@ -1252,8 +1446,9 @@ namespace g3
             return r;
         }
 
-        Chart tryRigidGlue(Chart A, Chart B, List<int> bord, double tol, double visCos)
+        Chart tryRigidGlue(Chart A, Chart B, List<int> bord, double tol, double visCos, out int rigidJoinCalls)
         {
+            rigidJoinCalls = 0;
             if (A.ToWorkT.Length < B.ToWorkT.Length) { Chart tmp = A; A = B; B = tmp; }
             var ia = workTriIndex(A);
             var ib = workTriIndex(B);
@@ -1350,6 +1545,7 @@ namespace g3
                     weldedEdges++;
                 }
                 if (weldedEdges == 0) continue;
+                rigidJoinCalls++;
                 Chart M = joinRigidCharts(A, B, bu, weld);
                 if (M != null) return M;
             }
