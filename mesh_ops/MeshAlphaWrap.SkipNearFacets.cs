@@ -1,5 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using g3;
 
@@ -40,15 +41,36 @@ namespace gs
             Vector3d v0 = dt.GetVertex(f.a), v1 = dt.GetVertex(f.b), v2 = dt.GetVertex(f.c);
             if (fullRule.Count > 0 && fullRule.Contains(full_rule_key(v0, v1, v2)))
                 return false;
+            if (nearAnswers.TryGetValue((v0, v1, v2), out bool known))
+                return known;
             // (threads can find the nearest primitive of one vertex at the same time: each writes only its final value, and that is the same)
-            return !oracle.FacetReachesBeyond(v0, v1, v2, d, out _, ref nearestPrimitive[f.a], ref nearestPrimitive[f.b], ref nearestPrimitive[f.c]);
+            bool near = !oracle.FacetReachesBeyond(v0, v1, v2, d, out _, out int splits, ref nearestPrimitive[f.a], ref nearestPrimitive[f.b], ref nearestPrimitive[f.c]);
+            remember_near(v0, v1, v2, near, splits);
+            return near;
+        }
+
+        // The answers of the oracle for the triangles it had to split: the carving asks about a facet again after a deferred round
+        // and in each quality round, and ResultDistanceBound asks about the result. An answer belongs to the three points in their
+        // order and to the distance, so a changed facet has another key; threads that answer the same one write the same value
+        readonly ConcurrentDictionary<(Vector3d, Vector3d, Vector3d), bool> nearAnswers = new ConcurrentDictionary<(Vector3d, Vector3d, Vector3d), bool>();
+        /// <summary> (tests) false: every question goes to the oracle (the same results) </summary>
+        internal bool RememberNearFacets = true;
+        /// <summary> (tests) the answers remembered by the last Compute() </summary>
+        internal int RememberedFacets { get { return nearAnswers.Count; } }
+
+        void remember_near(Vector3d a, Vector3d b, Vector3d c, bool near, int splits)
+        {
+            // (an answer without a split costs about as much as looking it up)
+            if (splits > 0 && RememberNearFacets) nearAnswers.TryAdd((a, b, c), near);
         }
 
         // (for ResultDistanceBound) is the whole triangle within the near distance? Then its size does not matter
         bool within_near_distance(Vector3d a, Vector3d b, Vector3d c)
         {
+            if (nearAnswers.TryGetValue((a, b, c), out bool known))
+                return known;
             int na = -1, nb = -1, nc = -1;
-            return !oracle.FacetReachesBeyond(a, b, c, NearFacetOffsets * offset, out _, ref na, ref nb, ref nc);
+            return !oracle.FacetReachesBeyond(a, b, c, NearFacetOffsets * offset, out _, out _, ref na, ref nb, ref nc);
         }
 
         // per vertex: the input primitive nearest to it, -1: not known yet
@@ -66,6 +88,7 @@ namespace gs
         void reset_near_facets()
         {
             nearestPrimitive = new int[0];
+            nearAnswers.Clear();
             fullRule.Clear();
         }
 
