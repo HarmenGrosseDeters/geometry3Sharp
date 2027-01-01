@@ -2905,6 +2905,69 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MeshAttributeBaker_Pbr_SecondSearch_LimitFollowsAreaScale_NotBoxDiagonal()
+        {
+            // Unit plate (untouched) with a lid 0.08 and one 0.27 above it. Area 3, so matchScale = sqrt(1.5) and the limit is 0.245;
+            // 0.2 of the box diagonal would be 0.288 and reach the far lid too.
+            var hi = new DMesh3(MeshComponents.VertexNormals | MeshComponents.VertexUVs);
+            var lo = new DMesh3(MeshComponents.VertexNormals | MeshComponents.VertexUVs);
+            for (int iy = 0; iy < 10; ++iy) {
+                for (int ix = 0; ix < 10; ++ix) {
+                    double x0 = ix / 10.0, y0 = iy / 10.0, x1 = (ix + 1) / 10.0, y1 = (iy + 1) / 10.0;
+                    AppendSecondSearchQuad(hi, null, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, x0, y0, x1, y1);
+                    AppendSecondSearchQuad(lo, null, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, 0.45 * x0, 0.55 + 0.45 * y0, 0.45 * x1, 0.55 + 0.45 * y1);
+                }
+            }
+            AppendSecondSearchQuad(lo, null, 0, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.08, 0.0, 0.0, 0.45, 0.45);
+            AppendSecondSearchQuad(lo, null, 0, Vector3f.AxisZ, 0.0, 0.0, 1.0, 1.0, 0.27, 0.55, 0.0, 1.0, 0.45);
+
+            var baker = new MeshAttributeBaker(hi, lo) {
+                Width = 64, Height = 64, DilationPixels = 0, Channels = BakeChannels.BaseColor,
+                SourceMaterials = new[] { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            int near = 14 * 64 + 14, far = 14 * 64 + 50;
+            Assert.True(baker.FilledMask[near]);
+            Assert.True(baker.RasterizedMask[far]);
+            Assert.False(baker.FilledMask[far]);
+            Assert.True(baker.UnmatchedMask[far]);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_SecondSearch_PrefersFacingSideAmongNearlyEquallyNear()
+        {
+            // The part x > 0.8 lies at z = 0.015, between a blue sheet that faces away (0.065 below) and a green one that faces it (0.066 above, within 5 %).
+            var hi = new DMesh3(MeshComponents.VertexNormals | MeshComponents.VertexUVs);
+            var lo = new DMesh3(MeshComponents.VertexNormals | MeshComponents.VertexUVs);
+            var triMats = new List<int>();
+            for (int iy = 0; iy < 10; ++iy) {
+                for (int ix = 0; ix < 10; ++ix) {
+                    double x0 = ix / 10.0, y0 = iy / 10.0, x1 = (ix + 1) / 10.0, y1 = (iy + 1) / 10.0;
+                    if (ix < 8)
+                        AppendSecondSearchQuad(hi, triMats, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, x0, y0, x1, y1);
+                    AppendSecondSearchQuad(lo, null, 0, Vector3f.AxisZ, x0, y0, x1, y1, ix < 8 ? 0.0 : 0.015, x0, y0, x1, y1);
+                }
+            }
+            AppendSecondSearchQuad(hi, triMats, 1, -Vector3f.AxisZ, 0.8, 0.0, 1.0, 1.0, -0.050, 0, 0, 1, 1);
+            AppendSecondSearchQuad(hi, triMats, 2, Vector3f.AxisZ, 0.8, 0.0, 1.0, 1.0, 0.081, 0, 0, 1, 1);
+
+            var baker = new MeshAttributeBaker(hi, lo) {
+                Width = 64, Height = 64, DilationPixels = 0, Channels = BakeChannels.BaseColor,
+                HighPolyTriangleMaterialIds = triMats.ToArray(),
+                SourceMaterials = new[] {
+                    new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0, 1, 0, 1) }
+                }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            int idx = 32 * 64 + 60;     // x = 0.945: the plate is 0.145 away
+            Assert.True(baker.FilledMask[idx]);
+            Assert.Equal(0.0f, baker.BaseColor[4 * idx + 2]);
+            Assert.Equal(1.0f, baker.BaseColor[4 * idx + 1]);
+        }
+
+        [Fact]
         public void MeshAttributeBaker_Pbr_SecondSearch_DisabledByMaxRayDistance_Cage_AndPartialSampleHit()
         {
             var (hi, lo, matIds, mats) = BuildFlatPlateWithMovedPart(0.01);
