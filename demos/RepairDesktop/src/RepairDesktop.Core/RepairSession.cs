@@ -267,7 +267,7 @@ public static class RepairSession
                 after, repair.ResultLosses, repair.HollowSpacesFilled, repair.ThinHollowSpacesFilled,
                 filledSpaces, volume, refusal, printable,
                 repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath, repair.LooseTrianglesLeftOut, repair.ThinComponentsRemoved,
-                lostOpenPieces, flatTriangles);
+                lostOpenPieces, flatTriangles, repair.InputWrapWarning);
 
             sw.Stop();
             progress?.Report(new ProgressUpdate($"Done: {verdict}", sw.Elapsed.TotalSeconds, headline));
@@ -351,7 +351,8 @@ public static class RepairSession
         int looseTrianglesLeftOut = 0,
         int thinPiecesLeftOut = 0,
         int openPiecesMissing = 0,
-        int flatTrianglesInResult = 0)
+        int flatTrianglesInResult = 0,
+        string inputWrapWarning = "")
     {
         var marks = new List<string>();
 
@@ -401,7 +402,9 @@ public static class RepairSession
         if (options.MeasureVolumeIoU && !double.IsFinite(volume.VolumeIoU) && !double.IsFinite(volume.ResultVolumeIoU))
             marks.Add("The input encloses no solid (for example, an open sheet); the result may be a thin plate or shell invented by the repair. Compare the two views before saving.");
 
-        if (resultPath == MeshRobustRepair.ResultPaths.AlphaWrap)
+        if (inputWrapWarning != "")
+            marks.Add("No repair of this file works: " + inputWrapWarning + ". Compare the two views before saving.");
+        else if (resultPath == MeshRobustRepair.ResultPaths.AlphaWrap)
             marks.Add("The surface was rebuilt around the file (AlphaWrap); compare the two views before saving.");
         else if (resultPath == MeshRobustRepair.ResultPaths.Solidify)
             marks.Add("The surface was rebuilt on a grid (Solidify); compare the two views before saving.");

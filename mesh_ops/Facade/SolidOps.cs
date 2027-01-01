@@ -1403,6 +1403,8 @@ namespace g3
         internal static List<string> CollectRepairWarnings(MeshRobustRepair repair)
         {
             var warnings = new List<string>();
+            if (repair.InputWrapWarning != "")
+                warnings.Add("Repair: " + repair.InputWrapWarning + ".");
             if (repair.ResultLosses != MeshRobustRepair.Losses.None)
             {
                 string detail = "Repair reported losses (" + repair.ResultLosses + ")";

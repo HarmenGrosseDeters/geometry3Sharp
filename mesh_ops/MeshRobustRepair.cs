@@ -609,7 +609,12 @@ namespace gs
         {
             /// <summary> nothing known: also where nothing was measured (LostSurfaceShare is NaN then) </summary>
             None = 0,
-            // (1 and 2 are reserved for filled hollow spaces, #3248)
+            /// <summary>
+            /// hollow space of the file is solid in the result: more than a thousandth of the solid of a wrap of the file as given, which cannot get into it, eg a room, a bore behind a narrow opening, the inside of a vase
+            /// (only where the wrap took the place of a refused repair, see WrapInput and InputWrapWarning; HollowSpacesFilled counts the walls inside, 0 for a space between several bodies). A smaller one sets UnclearHollowSpace
+            /// </summary>
+            HollowSpaceFilled = 1,
+            // (2 is reserved for filled hollow spaces, #3248)
             /// <summary>
             /// surface of a solid is gone on the outside of the result, eg a thin wall or many small parts (only with MarkLostSurface, from SmallLossMarkShare on; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
             /// eg the flap of a pocket (LostPieceLength)
@@ -648,7 +653,7 @@ namespace gs
             /// <summary>
             /// space that the input's surface encloses is empty in the result: more than 5 % of the space that reads as solid lies outside the alpha wrap that made the result (with MarkLostSurface, WrapMissingVolumeShare). Either the wrap went
             /// in through openings wider than alpha and the solid is gone, or the space was air, eg in a lampshade or under a roof on walls, and the result is right: the file does not say which. RefuseWrapMissingVolume refuses such a wrap.
-            /// On real files it was air each time (5 marks on 16 wraps), so read it as a question. Not set for a wrap of the file as given (InputWrapReason): that is a skin around the surfaces in any case.
+            /// On real files it was air each time (5 marks on 16 wraps), so read it as a question. For a wrap of the file as given it is set where that took the place of a refused repair, there already from 1 % on of what is closed in on nearly all sides; not for the other such wraps (InputWrapReason): that is a skin around the surfaces in any case.
             /// Where more than half of the input is surface without a solid (ThickenedSurfaceShare), eg a scanned terrain, its large sheets don't count: only what the other connected parts enclose is asked
             /// </summary>
             EnclosedSpace = 1024,

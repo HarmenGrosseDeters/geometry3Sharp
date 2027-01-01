@@ -118,7 +118,7 @@ namespace geometry3Sharp.Tests
         [InlineData("boxes", 20, 16, "LostFarPart")]
         public void SmallPartFarAway_IsKept_OrApplyIsFalseWithALostPartReason(string kind, int r, int f, string reason)
         {
-            var rr = new MeshRobustRepair(Scene(kind, r, f));
+            var rr = new MeshRobustRepair(Scene(kind, r, f)) { WrapInput = MeshRobustRepair.InputWraps.None };
             bool ok = rr.Apply();
             bool kept = small_part_kept(rr.Mesh, f);
             string expected = Reason(reason);
@@ -149,12 +149,12 @@ namespace geometry3Sharp.Tests
         public void LostPartCheck_UnderSimilarity_SameDecision(string name)
         {
             Similarity sim = Similarity.ByName(name);
-            var reference = new MeshRobustRepair(Scene("box", 20, 2));
+            var reference = new MeshRobustRepair(Scene("box", 20, 2)) { WrapInput = MeshRobustRepair.InputWraps.None };
             bool refOk = reference.Apply();
             // (the part is lost on this scene: the decision compared is the check's)
             Assert.False(refOk);
             Assert.Equal(MeshRobustRepair.LostFarPart, reference.ResultReason);
-            var rr = new MeshRobustRepair(Scene("box", 20, 2, sim.Apply));
+            var rr = new MeshRobustRepair(Scene("box", 20, 2, sim.Apply)) { WrapInput = MeshRobustRepair.InputWraps.None };
             bool ok = rr.Apply();
             Assert.Equal(refOk, ok);
             Assert.Equal(reference.ResultReason, rr.ResultReason);
@@ -169,7 +169,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Reuse_TwoApplies_SameResult()
         {
-            var rr = new MeshRobustRepair(Scene("open", 4, 16));
+            var rr = new MeshRobustRepair(Scene("open", 4, 16)) { WrapInput = MeshRobustRepair.InputWraps.None };
             bool a = rr.Apply();
             string ra = rr.ResultReason;
             int ta = rr.Mesh.TriangleCount;

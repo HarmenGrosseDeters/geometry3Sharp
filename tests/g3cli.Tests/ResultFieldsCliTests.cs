@@ -786,7 +786,7 @@ namespace g3cli.Tests
             Commands.AddLosses(o, repair);
             Assert.Equal(MeshRobustRepair.InputWrapSurfaceFile, S(o["input_wrap_reason"]));
             Assert.Contains("thickened_surface", o["result_losses"].AsArray().Select(S));
-            Assert.EndsWith(MeshRobustRepair.InputWrapSurfaceFile, Commands.WrapWarning(repair));
+            Assert.EndsWith(MeshRobustRepair.InputWrapSurfaceFile, repair.InputWrapWarning);
 
             var none = new System.Text.Json.Nodes.JsonObject();
             Commands.AddLosses(none, new MeshRobustRepair(new DMesh3()));

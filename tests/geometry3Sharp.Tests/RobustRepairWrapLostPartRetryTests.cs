@@ -46,7 +46,7 @@ namespace geometry3Sharp.Tests
             return sphere;
         }
 
-        internal static MeshRobustRepair Rr(DMesh3 m, bool retry, Func<double, bool> force = null) => new MeshRobustRepair(m) {
+        internal static MeshRobustRepair Rr(DMesh3 m, bool retry, Func<double, bool> force = null) => new MeshRobustRepair(m) { WrapInput = MeshRobustRepair.InputWraps.None,
             RepairF = x => new DMesh3(x), ExactResolve = false, SolidifyResolution = 1, NoClusterRepair = true, WrapLostPartRetry = retry, ForceLostPartForTests = force };
 
         static readonly Lazy<(double alpha, double offset)> defaultWrap = new Lazy<(double, double)>(() => {
@@ -342,7 +342,7 @@ namespace geometry3Sharp.Tests
         {
             string off = null;
             foreach (bool retry in new[] { false, true }) {
-                var rr = new MeshRobustRepair(ClosedScene()) { SolidifyResolution = 1, NoClusterRepair = true, WrapLostPartRetry = retry, ForceLostPartForTests = a => true };
+                var rr = new MeshRobustRepair(ClosedScene()) { WrapInput = MeshRobustRepair.InputWraps.None, SolidifyResolution = 1, NoClusterRepair = true, WrapLostPartRetry = retry, ForceLostPartForTests = a => true };
                 int started = 0;
                 rr.RetryInstanceTestHook = c => ++started;
                 Assert.False(rr.Apply());

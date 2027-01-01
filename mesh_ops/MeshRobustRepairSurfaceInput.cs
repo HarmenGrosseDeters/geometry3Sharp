@@ -11,23 +11,23 @@ namespace gs
         {
             /// <summary> none </summary>
             None,
-            /// <summary> files that are mostly surfaces without thickness (a stage set, a room, a scanned terrain; see SurfaceInputSolidShare), before any repair, and the results of GridFilledSpaces </summary>
+            /// <summary> files that are mostly surfaces without thickness (a stage set, a room, a scanned terrain; see SurfaceInputSolidShare), before any repair, and those of GridFilledSpaces </summary>
             SurfaceFiles,
-            /// <summary> these, and every file that the repair refuses, or whose result has lost surface or a body (OuterSurface, OpenSurface or Body in ResultLosses, measured for this also without MarkLostSurface), after the repair </summary>
+            /// <summary> these, and every result that has lost surface or a body (OuterSurface, OpenSurface or Body in ResultLosses, measured for this also without MarkLostSurface), after the repair. Such a wrap can empty a solid that the repair had right, eg a scan with an open base </summary>
             SurfaceFilesAndFailures,
-            /// <summary> (default, #3759) only a file whose large open space the grid step (Solidify) has filled, eg the attic under a roof of single sheets: FilledSpaceShare above FilledSpaceLimit, measured for this
-            /// also without MeasureFilledSpace. Taken only if the wrap fills none, fills no room that the repair kept, and leaves out at most 1 % of the solid (a smaller body with a crack can become hollow). Not with AlphaWrapFallback = false, which asks for no wrap </summary>
+            /// <summary> (default) a file whose repair is refused, for any reason but NestingAmbiguous (#3248), so that a result of the repair is never replaced for it; and (#3759) one whose large open space the grid step (Solidify) has filled, eg the attic under a roof of single sheets: FilledSpaceShare above FilledSpaceLimit, measured for this
+            /// also without MeasureFilledSpace. The second is taken only if the wrap fills none, fills no room that the repair kept, and leaves out at most 1 % of the solid (a smaller body with a crack can become hollow). Not with AlphaWrapFallback = false, which asks for no wrap </summary>
             GridFilledSpaces
         }
         /// <summary>
-        /// Take the alpha wrap of the file as it is where a repair cannot work or did not (#3248). By default only where the grid step filled a large open space (GridFilledSpaces); None: never. A file of surfaces has no solid that a repair could restore: Solidify keeps the
+        /// Take the alpha wrap of the file as it is where a repair cannot work or did not (#3248). By default only where the repair is refused, or its grid step filled a large open space (GridFilledSpaces); None: never. InputWrapWarning is the text for the user. A file of surfaces has no solid that a repair could restore: Solidify keeps the
         /// places where two sheets happen to lie close, and loses the rest. The result is a closed solid around every surface of the file, NOT ITS REPAIR: every sheet becomes a plate of about twice
         /// UsedSurfaceThickness (0.033 % of the diagonal, too thin to print on most models), edges get rounded, OPENINGS AND GAPS UP TO ABOUT 0.7 % OF THE DIAGONAL CLOSE (twice alpha, which is a
         /// radius), a room or hollow without a wider opening becomes solid, and a body with a wider gap in its skin can become hollow. ResultLosses then has ThickenedSurface, and InputWrapReason says
         /// why the wrap was taken: do not take the result for the solid of the file, eg for its volume or in an exact boolean.
         /// A repair that ends clean and unmarked and filled no large space stays, bit for bit, as does the outcome where the wrap is not clean, or where the parts lie so far apart that alpha, a share of the whole scene, is
-        /// large against them. A cancelled repair is not wrapped.
-        /// AlphaWrapFallback = false turns off GridFilledSpaces, also as part of the other two. Of the other settings of the alpha wrap fallback only SimplifyAlphaWrap, WrapMaxThreads and the budget (WrapMaxEstimatedTriangles) apply (a budget can make the wrap coarser than the check of small parts far apart assumes). Filled hollow spaces are not counted (HollowSpacesFilled 0), and
+        /// large against them. A cancelled repair is not wrapped. A file whose inner shell can be a second body or the wall of a hollow space (NestingAmbiguous) stays refused by default: the wrap would fill it.
+        /// AlphaWrapFallback = false turns off GridFilledSpaces, also as part of the other two; NewSurfaceFallback = false and RefuseOpenSurfaces do so for the wrap of a refused file. Of the other settings of the alpha wrap fallback only SimplifyAlphaWrap, WrapMaxThreads and the budget (WrapMaxEstimatedTriangles) apply (a budget can make the wrap coarser than the check of small parts far apart assumes). What the wrap fills or empties is asked where a failed repair led to it: HollowSpaceFilled, UnclearHollowSpace and EnclosedSpace in ResultLosses, HollowSpacesFilled; and
         /// ResultVolumeIoU is NaN. Time of the wrap (4 cores): 4 to 15 s on web files of 455,000 to 870,000
         /// triangles, up to 23 s on a busy machine; the simplification takes 3 to 9 s more.
         /// </summary>
@@ -139,7 +139,14 @@ namespace gs
             MeshRobustRepair wrap = wrap_as_given(given);
             if (wrap == null)
                 return false;
+            WrapFaults faults = faults_of_wrap(given, welded_reading(given, CancelF, false, out _) ?? given, wrap.Mesh);
+            if (CancelF())
+                return false;
+            bool unclear = ResultReason.Contains(NestingAmbiguous);
             take_input_wrap(wrap, given, repaired ? InputWrapLostSurface : ResultReason);
+            name_faults(faults);
+            if (unclear)
+                ResultLosses |= Losses.UnclearHollowSpace;
             return true;
         }
 

@@ -170,7 +170,7 @@ namespace geometry3Sharp.Tests
         {
             // SkipSolidifyForTests reaches AlphaWrap deliberately (Solidify succeeds on Bowl(8, -0.2) and IssueRepro since #2135, even at resolution 4)
             return new MeshRobustRepair(mesh) { SolidifyResolution = 80, SkipSolidifyForTests = true, SimplifyAlphaWrap = false, WrapRelativeAlpha = relativeAlpha, WrapRelativeOffset = 10 * relativeAlpha,
-                WrapFillLoopAlphas = fillAlphas, NoThinShellCheck = guard == false };
+                WrapFillLoopAlphas = fillAlphas, NoThinShellCheck = guard == false, WrapInput = MeshRobustRepair.InputWraps.None };
         }
 
         [Fact]

@@ -287,7 +287,7 @@ namespace geometry3Sharp.Tests
                 ["non-manifold fin"] = "clean 4.012",
                 ["flat"] = "clean 0.005606",
                 ["thin slab"] = "clean 4.012E-06",
-                ["open sheet"] = "failed",
+                ["open sheet"] = "clean 0.486",     // (a plate: the wrap of the file, #3248)
                 ["random edits 1"] = "clean 4.008",
                 ["random edits 2"] = "clean 4.009",
                 ["random edits 3"] = "clean 4.009",
@@ -319,7 +319,7 @@ namespace geometry3Sharp.Tests
                 ["non-manifold fin @ utm"] = "clean 4.012",
                 ["flat @ utm"] = "clean 0.005604",
                 ["thin slab @ utm"] = "clean 4.012E-06",
-                ["open sheet @ utm"] = "failed",
+                ["open sheet @ utm"] = "clean 0.486",
                 ["random edits 1 @ utm"] = "clean 4.008",
                 ["random edits 2 @ utm"] = "clean 4.009",
                 ["random edits 3 @ utm"] = "clean 4.009",

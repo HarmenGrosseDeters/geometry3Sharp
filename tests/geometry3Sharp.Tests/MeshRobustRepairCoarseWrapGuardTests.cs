@@ -197,7 +197,7 @@ namespace geometry3Sharp.Tests
         }
 
         static MeshRobustRepair CoarseRr(DMesh3 m) => new MeshRobustRepair(m) {
-            RepairF = x => new DMesh3(x), ExactResolve = false, SolidifyResolution = 16, WrapRelativeAlpha = 10, WrapRelativeOffset = 100, NoClusterRepair = true };
+            RepairF = x => new DMesh3(x), ExactResolve = false, SolidifyResolution = 16, WrapRelativeAlpha = 10, WrapRelativeOffset = 100, NoClusterRepair = true, WrapInput = MeshRobustRepair.InputWraps.None };
 
         static double Ratio(DMesh3 m) => MeshRepairMetrics.TriangleBounds(m).DiagonalLength / MeshRepairMetrics.LargestComponentDiagonal(m);
 
