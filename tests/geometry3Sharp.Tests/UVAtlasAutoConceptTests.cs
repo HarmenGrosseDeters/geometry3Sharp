@@ -799,11 +799,12 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(a2, b1, a3);
             m.AppendTriangle(a3, b1, b2);
             m.AppendTriangle(a3, b2, b3);
-            // Separate 3x3 flat square so long-side rule (< 1.0) cannot fire and s scales box limits to isolate 0.05 vs 0.2.
+            // Separate 4x4 flat square so long-side rule (< 1.0) cannot fire and s (~4.243) scales box limits cleanly:
+            // deltaBox (~0.5) > 0.05 * 0.75 * 4.243 (~0.159) and < 0.2 * 0.75 * 4.243 (~0.636).
             int c0 = m.AppendVertex(new Vector3d(10, 0, 0));
-            int c1 = m.AppendVertex(new Vector3d(13, 0, 0));
-            int c2 = m.AppendVertex(new Vector3d(13, 3, 0));
-            int c3 = m.AppendVertex(new Vector3d(10, 3, 0));
+            int c1 = m.AppendVertex(new Vector3d(14, 0, 0));
+            int c2 = m.AppendVertex(new Vector3d(14, 4, 0));
+            int c3 = m.AppendVertex(new Vector3d(10, 4, 0));
             m.AppendTriangle(c0, c1, c2);
             m.AppendTriangle(c0, c2, c3);
 
@@ -996,21 +997,24 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Part2_PR4789_MeshDiscCut_AlreadyDisc_PreservesSplitAlongEdgesNumbering()
         {
-            // A non-compact already-disc mesh (deleted dummy triangle leaves ID gaps) must take the SplitAlongEdges
-            // fast path and produce compact IDs/edge numbering matching SplitAlongEdges(m, null, ...), NOT raw new DMesh3(m).
+            // Compact already-disc mesh with vertices in exact triangle-scan order (enters MeshDiscCut fast path A).
+            // Removing t1, t2 and re-adding them reuses edge slots in LIFO order while keeping m.IsCompact == true and
+            // exact scan order 0..4, so m's edge IDs differ from SplitAlongEdges(m, null, ...).
             var m = new DMesh3();
-            int d0 = m.AppendVertex(new Vector3d(10, 10, 0));
-            int d1 = m.AppendVertex(new Vector3d(11, 10, 0));
-            int d2 = m.AppendVertex(new Vector3d(10, 11, 0));
-            int dt = m.AppendTriangle(d0, d1, d2);
             int v0 = m.AppendVertex(new Vector3d(0, 0, 0));
             int v1 = m.AppendVertex(new Vector3d(1, 0, 0));
             int v2 = m.AppendVertex(new Vector3d(1, 1, 0));
             int v3 = m.AppendVertex(new Vector3d(0, 1, 0));
-            m.AppendTriangle(v0, v1, v2);
+            int v4 = m.AppendVertex(new Vector3d(-1, 0, 0));
+            int t0 = m.AppendTriangle(v0, v1, v2);
+            int t1 = m.AppendTriangle(v0, v2, v3);
+            int t2 = m.AppendTriangle(v0, v3, v4);
+            m.RemoveTriangle(t1, false);
+            m.RemoveTriangle(t2, false);
             m.AppendTriangle(v0, v2, v3);
-            m.RemoveTriangle(dt, true);
-            Assert.False(m.IsCompact);
+            m.AppendTriangle(v0, v3, v4);
+            Assert.True(m.IsCompact);
+            Assert.Equal(0, t0);
 
             var cut = new MeshDiscCut(m);
             Assert.True(cut.Compute(), cut.Error);
