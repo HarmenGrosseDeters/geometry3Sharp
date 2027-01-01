@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace g3
 {
@@ -22,18 +23,329 @@ namespace g3
 
         Vector3d origin;
         double cellSize;
-        // per level: cell key -> triangles
-        List<Dictionary<long, List<int>>> levels = new List<Dictionary<long, List<int>>>();
-        struct Entry
+
+        // Per-level flat storage: open-addressed cell hash table (16-byte cache-aligned buckets, 62.5% max load,
+        // backward-shift deletion) with single-triangle cells stored inline in Bucket.Head and 2+ triangle cells
+        // stored in non-LOH 16 KB blocks of 64-byte chunks (14 triangle IDs per chunk). Cell creation/removal
+        // order is tracked in CellOrderKeys with a LIFO free list matching Dictionary<long, List<int>>, and chunk
+        // append / swap-with-last removal preserves exact List<int> element order.
+        struct Bucket
         {
-            public bool Present;
-            public int Level;       // -1: not on a level (non-finite box, or out of the range of all levels), in `unplaced`
-            public long[] Keys;
-            public AxisAlignedBox3d Box;
-            public int Stamp;       // the last query that saw it
-            public int Version;     // counts the Inserts and Updates of this triangle id (kept over a Remove): a cache of a property of the triangle's geometry is valid while it is unchanged
+            public long Key;    // 0 = empty slot; valid cell keys are strictly positive
+            public int Count;   // number of triangle IDs in this cell (>= 1 while occupied)
+            public int Head;    // Count == 1: inline tid0; Count >= 2: head chunk index
         }
-        Entry[] entries = new Entry[0];
+
+        sealed class LevelTable
+        {
+            // Each chunk is 16 ints (64 bytes): [nextChunk, prevOrTailChunk, tid0..tid13].
+            // For the head chunk, slot 1 stores tailChunk; for every subsequent chunk, slot 1 stores prevChunk.
+            // Chunks are stored in 16 KB blocks (256 chunks = 4,096 ints), staying well below the 85 KB LOH threshold.
+            public const int ChunkShift = 4;
+            public const int ChunkCap = 14;
+            public const int ChunksPerBlockShift = 8;
+            public const int ChunksPerBlock = 1 << ChunksPerBlockShift;
+            public const int ChunksPerBlockMask = ChunksPerBlock - 1;
+            const int BlockInts = ChunksPerBlock << ChunkShift;
+
+            public Bucket[] Buckets;
+            int[] bucketCellIdx;    // parallel to Buckets; touched only when creating/deleting/rehashing cells
+            public int Mask;
+            public int Shift;
+            public int CellCount;
+            int maxLoad;
+
+            // Parallel LIFO-indexed cell key list matching Dictionary<long, List<int>> entry slots:
+            // > 0: active cell key; <= 0: free slot encoding ~nextFree
+            public long[] CellOrderKeys;
+            public int CellHighWater;
+            int freeCellHead;
+            int freeCellCount;
+
+            public int[][] ChunkBlocks;
+            int chunkBlockCount;
+            int chunkCount;
+            int freeChunkHead;
+
+            public LevelTable()
+            {
+                Buckets = new Bucket[16];
+                bucketCellIdx = new int[16];
+                Mask = 15;
+                Shift = 60;     // 64 - log2(16)
+                CellCount = 0;
+                maxLoad = 10;   // 62.5% of 16
+                CellOrderKeys = Array.Empty<long>();
+                CellHighWater = 0;
+                freeCellHead = -1;
+                freeCellCount = 0;
+                ChunkBlocks = Array.Empty<int[]>();
+                chunkBlockCount = 0;
+                chunkCount = 0;
+                freeChunkHead = -1;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static int HashSlot(long key, int shift)
+            {
+                ulong h = (ulong)key;
+                h = (h ^ (h >> 32)) * 0x9E3779B97F4A7C15UL;
+                return (int)(h >> shift);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            int AllocCellOrderSlot(long cellKey)
+            {
+                int ci;
+                if (freeCellCount > 0) {
+                    ci = freeCellHead;
+                    freeCellHead = (int)(~CellOrderKeys[ci]);
+                    freeCellCount--;
+                } else {
+                    ci = CellHighWater++;
+                    if (ci >= CellOrderKeys.Length)
+                        Array.Resize(ref CellOrderKeys, CellOrderKeys.Length == 0 ? 16 : CellOrderKeys.Length * 2);
+                }
+                CellOrderKeys[ci] = cellKey;
+                return ci;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            void FreeCellOrderSlot(int ci)
+            {
+                CellOrderKeys[ci] = ~((long)freeCellHead);
+                freeCellHead = ci;
+                freeCellCount++;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            int AllocChunk()
+            {
+                int idx = freeChunkHead;
+                if (idx >= 0) {
+                    int[] blk = ChunkBlocks[idx >> ChunksPerBlockShift];
+                    freeChunkHead = blk[(idx & ChunksPerBlockMask) << ChunkShift];
+                    return idx;
+                }
+                if (chunkCount >= (1 << 26))
+                    throw new InvalidOperationException("TriangleHashGrid: chunk pool capacity exceeded");
+                idx = chunkCount++;
+                int bi = idx >> ChunksPerBlockShift;
+                if (bi >= chunkBlockCount) {
+                    if (bi >= ChunkBlocks.Length)
+                        Array.Resize(ref ChunkBlocks, ChunkBlocks.Length == 0 ? 8 : ChunkBlocks.Length * 2);
+                    ChunkBlocks[bi] = new int[BlockInts];
+                    chunkBlockCount = bi + 1;
+                }
+                return idx;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            void FreeChunk(int idx)
+            {
+                int[] blk = ChunkBlocks[idx >> ChunksPerBlockShift];
+                blk[(idx & ChunksPerBlockMask) << ChunkShift] = freeChunkHead;
+                freeChunkHead = idx;
+            }
+
+            void GrowBuckets()
+            {
+                Bucket[] old = Buckets;
+                int[] oldIdx = bucketCellIdx;
+                if (old.Length >= (1 << 30))
+                    throw new InvalidOperationException("TriangleHashGrid: bucket table capacity exceeded");
+                int newCap = old.Length * 2;
+                int newShift = Shift - 1;
+                int newMask = newCap - 1;
+                Bucket[] next = new Bucket[newCap];
+                int[] nextIdx = new int[newCap];
+                for (int i = 0; i < old.Length; ++i) {
+                    long k = old[i].Key;
+                    if (k == 0) continue;
+                    int slot = HashSlot(k, newShift);
+                    while (next[slot].Key != 0)
+                        slot = (slot + 1) & newMask;
+                    next[slot] = old[i];
+                    nextIdx[slot] = oldIdx[i];
+                }
+                Buckets = next;
+                bucketCellIdx = nextIdx;
+                Mask = newMask;
+                Shift = newShift;
+                maxLoad = (newCap >> 3) * 5;
+            }
+
+            void DeleteBucket(int hole)
+            {
+                Bucket[] b = Buckets;
+                int[] bci = bucketCellIdx;
+                int m = Mask;
+                int sh = Shift;
+                int cur = (hole + 1) & m;
+                while (b[cur].Key != 0) {
+                    int ideal = HashSlot(b[cur].Key, sh);
+                    if (((hole - ideal) & m) < ((cur - ideal) & m)) {
+                        b[hole] = b[cur];
+                        bci[hole] = bci[cur];
+                        hole = cur;
+                    }
+                    cur = (cur + 1) & m;
+                }
+                b[hole] = default(Bucket);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int FindSlot(long cellKey)
+            {
+                Bucket[] b = Buckets;
+                int m = Mask;
+                int slot = HashSlot(cellKey, Shift);
+                while (true) {
+                    long k = b[slot].Key;
+                    if (k == cellKey) return slot;
+                    if (k == 0) return -1;
+                    slot = (slot + 1) & m;
+                }
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            public void Add(long cellKey, int tid)
+            {
+                Bucket[] b = Buckets;
+                int m = Mask;
+                int slot = HashSlot(cellKey, Shift);
+                while (true) {
+                    long k = b[slot].Key;
+                    if (k == 0) {
+                        int ci = AllocCellOrderSlot(cellKey);
+                        b[slot].Key = cellKey;
+                        b[slot].Count = 1;
+                        b[slot].Head = tid;
+                        bucketCellIdx[slot] = ci;
+                        if (++CellCount > maxLoad)
+                            GrowBuckets();
+                        return;
+                    }
+                    if (k == cellKey) {
+                        int cnt = b[slot].Count;
+                        if (cnt == 1) {
+                            int ch = AllocChunk();
+                            int[] blk = ChunkBlocks[ch >> ChunksPerBlockShift];
+                            int off = (ch & ChunksPerBlockMask) << ChunkShift;
+                            blk[off] = -1;
+                            blk[off + 1] = ch;          // head's slot 1 stores tailChunk (here tail == head)
+                            blk[off + 2] = b[slot].Head;
+                            blk[off + 3] = tid;
+                            b[slot].Head = ch;
+                            b[slot].Count = 2;
+                            return;
+                        }
+                        int head = b[slot].Head;
+                        int[] hBlk = ChunkBlocks[head >> ChunksPerBlockShift];
+                        int hOff = (head & ChunksPerBlockMask) << ChunkShift;
+                        int tail = hBlk[hOff + 1];
+                        int slotInTail = cnt % ChunkCap;
+                        if (slotInTail == 0) {
+                            int nc = AllocChunk();
+                            int[] nBlk = ChunkBlocks[nc >> ChunksPerBlockShift];
+                            int nOff = (nc & ChunksPerBlockMask) << ChunkShift;
+                            int[] tBlk = ChunkBlocks[tail >> ChunksPerBlockShift];
+                            int tOff = (tail & ChunksPerBlockMask) << ChunkShift;
+                            tBlk[tOff] = nc;
+                            nBlk[nOff] = -1;
+                            nBlk[nOff + 1] = tail;      // non-head chunk's slot 1 stores prevChunk
+                            nBlk[nOff + 2] = tid;
+                            hBlk[hOff + 1] = nc;        // head's slot 1 tracks new tailChunk
+                        } else {
+                            int[] tBlk = ChunkBlocks[tail >> ChunksPerBlockShift];
+                            int tOff = (tail & ChunksPerBlockMask) << ChunkShift;
+                            tBlk[tOff + 2 + slotInTail] = tid;
+                        }
+                        b[slot].Count = cnt + 1;
+                        return;
+                    }
+                    slot = (slot + 1) & m;
+                }
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            public void Remove(long cellKey, int tid)
+            {
+                Bucket[] b = Buckets;
+                int m = Mask;
+                int slot = HashSlot(cellKey, Shift);
+                while (true) {
+                    long k = b[slot].Key;
+                    if (k == 0)
+                        return;
+                    if (k == cellKey) {
+                        int cnt = b[slot].Count;
+                        if (cnt == 1) {
+                            if (b[slot].Head == tid) {
+                                FreeCellOrderSlot(bucketCellIdx[slot]);
+                                DeleteBucket(slot);
+                                CellCount--;
+                            }
+                            return;
+                        }
+                        int[][] blocks = ChunkBlocks;
+                        int head = b[slot].Head;
+                        int cur = head;
+                        int remaining = cnt;
+                        while (cur >= 0) {
+                            int[] blk = blocks[cur >> ChunksPerBlockShift];
+                            int off = (cur & ChunksPerBlockMask) << ChunkShift;
+                            int n = remaining < ChunkCap ? remaining : ChunkCap;
+                            int dataBase = off + 2;
+                            for (int i = 0; i < n; ++i) {
+                                if (blk[dataBase + i] == tid) {
+                                    // Swap-remove with the last element in the cell (matches List<int> order exactly).
+                                    int[] hBlk = blocks[head >> ChunksPerBlockShift];
+                                    int hOff = (head & ChunksPerBlockMask) << ChunkShift;
+                                    int tail = hBlk[hOff + 1];
+                                    int[] tBlk = blocks[tail >> ChunksPerBlockShift];
+                                    int tOff = (tail & ChunksPerBlockMask) << ChunkShift;
+                                    int lastIdx = cnt - 1;
+                                    int lastSlot = lastIdx % ChunkCap;
+                                    blk[dataBase + i] = tBlk[tOff + 2 + lastSlot];
+                                    b[slot].Count = lastIdx;
+                                    if (lastIdx == 1) {
+                                        int e0 = tBlk[tOff + 2];
+                                        FreeChunk(tail);
+                                        b[slot].Head = e0;
+                                    } else if (lastSlot == 0) {
+                                        // Tail chunk just became empty (lastIdx >= ChunkCap, so tail != head).
+                                        int prev = tBlk[tOff + 1];
+                                        FreeChunk(tail);
+                                        int[] pBlk = blocks[prev >> ChunksPerBlockShift];
+                                        pBlk[(prev & ChunksPerBlockMask) << ChunkShift] = -1;
+                                        hBlk[hOff + 1] = prev;
+                                    }
+                                    return;
+                                }
+                            }
+                            remaining -= n;
+                            cur = blk[off];
+                        }
+                        return;
+                    }
+                    slot = (slot + 1) & m;
+                }
+            }
+        }
+
+        // Per-level flat tables
+        List<LevelTable> levels = new List<LevelTable>();
+        readonly double[] levelSizes;
+
+        // Per-triangle arrays (one look-up per box: a query reads many; Reserve avoids the copies while a mesh is put in)
+        // states[tid]: 0 = absent, 1 = unplaced (Level == -1), level + 2 = placed on level
+
+        byte[] states = Array.Empty<byte>();
+        int[] stamps = Array.Empty<int>();
+        int[] versions = Array.Empty<int>();
+        AxisAlignedBox3d[] boxes = Array.Empty<AxisAlignedBox3d>();
+
         int count_present;
         int stamp;
         HashSet<int> unplaced = new HashSet<int>();
@@ -45,6 +357,10 @@ namespace g3
         {
             this.origin = origin;
             this.cellSize = cellSize;
+            levelSizes = new double[MaxLevels];
+            levelSizes[0] = cellSize;
+            for (int l = 1; l < MaxLevels; ++l)
+                levelSizes[l] = cellSize * Math.Pow(LevelFactor, l);
         }
 
         /// <summary> number of levels in use (diagnostics) </summary>
@@ -52,15 +368,11 @@ namespace g3
         /// <summary> number of triangles in the grid </summary>
         public int Count { get { return count_present; } }
 
-        double level_size(int level)
-        {
-            return level == 0 ? cellSize : cellSize * Math.Pow(LevelFactor, level);
-        }
-
         // cell range of the box on the level; false if out of the key range (or not finite)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool cell_range(ref AxisAlignedBox3d box, int level, out Vector3i lo, out Vector3i hi)
         {
-            double s = level_size(level);
+            double s = levelSizes[level];
             double ax = Math.Floor((box.Min.x - origin.x) / s), bx = Math.Floor((box.Max.x - origin.x) / s);
             if (!(ax >= -Bias + 1 && bx < Bias - 1 && ax <= bx)) { lo = hi = Vector3i.Zero; return false; }
             double ay = Math.Floor((box.Min.y - origin.y) / s), by = Math.Floor((box.Max.y - origin.y) / s);
@@ -72,134 +384,163 @@ namespace g3
             return true;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static long count(Vector3i lo, Vector3i hi)
         {
             return (long)(hi.x - lo.x + 1) * (hi.y - lo.y + 1) * (hi.z - lo.z + 1);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static long key(int i, int j, int k)
         {
             return (i + Bias) | ((j + Bias) << 21) | ((k + Bias) << 42);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static Vector3i unkey(long kk)
         {
             const long mask = (1 << 21) - 1;
             return new Vector3i((int)((kk & mask) - Bias), (int)(((kk >> 21) & mask) - Bias), (int)(((kk >> 42) & mask) - Bias));
         }
 
+        /// <summary>
+        /// (internal) room for the triangle ids 0 .. n-1 before they are inserted, so that the arrays do not grow (and are not
+        /// copied) while a mesh of known size is put in
+        /// </summary>
+        internal void Reserve(int n)
+        {
+            if (n > states.Length)
+                resize(n);
+        }
+
+        void ensure_capacity(int tid)
+        {
+            if (tid >= states.Length)
+                resize((int)Math.Min(int.MaxValue, Math.Max((long)tid + 1, Math.Max(64L, states.Length + (long)(states.Length >> 1)))));
+        }
+
+        void resize(int n)
+        {
+            Array.Resize(ref states, n);
+            Array.Resize(ref stamps, n);
+            Array.Resize(ref versions, n);
+            Array.Resize(ref boxes, n);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
         public void Insert(int tid, AxisAlignedBox3d box)
         {
             if (tid < 0)
                 throw new ArgumentOutOfRangeException("tid");
-            Remove(tid);
-            if (tid >= entries.Length)
-                Array.Resize(ref entries, Math.Max(tid + 1, 2 * entries.Length));
-            Entry e = new Entry() { Present = true, Level = -1, Box = box, Stamp = entries[tid].Stamp, Version = entries[tid].Version + 1 };
+            if (tid < states.Length && states[tid] != 0)
+                Remove(tid);
+            if (tid >= states.Length)
+                ensure_capacity(tid);
+            boxes[tid] = box;
+            ++versions[tid];
+            byte placedState = 1;
             for (int level = 0; level < MaxLevels; ++level) {
-                Vector3i lo, hi;
                 // out of the key range far from the origin: coarser levels have a larger range
-                if (cell_range(ref box, level, out lo, out hi) == false)
+                if (cell_range(ref box, level, out Vector3i lo, out Vector3i hi) == false)
                     continue;
                 if (count(lo, hi) > MaxCellsPerTriangle)
                     continue;
                 while (levels.Count <= level)
-                    levels.Add(new Dictionary<long, List<int>>(EdgeKeyComparer.Instance));
-                var cells = levels[level];
-                long[] keys = new long[count(lo, hi)];
-                int idx = 0;
+                    levels.Add(new LevelTable());
+                LevelTable table = levels[level];
                 for (int k = lo.z; k <= hi.z; ++k)
-                    for (int j = lo.y; j <= hi.y; ++j)
-                        for (int i = lo.x; i <= hi.x; ++i) {
-                            long kk = key(i, j, k);
-                            List<int> list;
-                            if (cells.TryGetValue(kk, out list) == false) {
-                                list = new List<int>();
-                                cells[kk] = list;
-                            }
-                            list.Add(tid);
-                            keys[idx++] = kk;
-                        }
-                e.Level = level;
-                e.Keys = keys;
+                    for (int j = lo.y; j <= hi.y; ++j) {
+                        long kk = key(lo.x, j, k);
+                        for (int i = lo.x; i <= hi.x; ++i, ++kk)
+                            table.Add(kk, tid);
+                    }
+                placedState = (byte)(level + 2);
                 break;
             }
-            if (e.Level < 0)
+            states[tid] = placedState;
+            if (placedState == 1)
                 unplaced.Add(tid);
-            entries[tid] = e;
             count_present++;
         }
 
         /// <summary>
         /// (internal) updates the box of an existing triangle tid in place. When tid remains on level 0 with the exact
-        /// same cell set (the common case for small vertex moves), only entries[tid].Box is updated with zero dictionary
+        /// same cell set (the common case for small vertex moves), only the stored box is updated with zero hash table
         /// mutations or array allocations; otherwise falls back to Insert(tid, box).
         /// </summary>
+        [MethodImpl(JitHints.Optimize)]
         internal void Update(int tid, AxisAlignedBox3d box)
         {
-            if (tid >= 0 && tid < entries.Length) {
-                ref Entry e = ref entries[tid];
-                if (e.Present && e.Level == 0 && e.Keys != null
-                    && cell_range(ref box, 0, out Vector3i lo, out Vector3i hi)
-                    && count(lo, hi) == e.Keys.Length) {
-                    long[] keys = e.Keys;
-                    int idx = 0;
-                    bool same = true;
-                    for (int k = lo.z; k <= hi.z && same; ++k)
-                        for (int j = lo.y; j <= hi.y && same; ++j)
-                            for (int i = lo.x; i <= hi.x; ++i) {
-                                if (keys[idx++] != key(i, j, k)) { same = false; break; }
-                            }
-                    if (same) {
-                        e.Box = box;
-                        ++e.Version;
-                        return;
+            if ((uint)tid < (uint)states.Length && states[tid] == 2) {
+                double s = levelSizes[0];
+                ref AxisAlignedBox3d oldBox = ref boxes[tid];
+                double ax = Math.Floor((box.Min.x - origin.x) / s);
+                double bx = Math.Floor((box.Max.x - origin.x) / s);
+                if (ax >= -Bias + 1 && bx < Bias - 1 && ax <= bx
+                    && ax == Math.Floor((oldBox.Min.x - origin.x) / s)
+                    && bx == Math.Floor((oldBox.Max.x - origin.x) / s)) {
+                    double ay = Math.Floor((box.Min.y - origin.y) / s);
+                    double by = Math.Floor((box.Max.y - origin.y) / s);
+                    if (ay >= -Bias + 1 && by < Bias - 1 && ay <= by
+                        && ay == Math.Floor((oldBox.Min.y - origin.y) / s)
+                        && by == Math.Floor((oldBox.Max.y - origin.y) / s)) {
+                        double az = Math.Floor((box.Min.z - origin.z) / s);
+                        double bz = Math.Floor((box.Max.z - origin.z) / s);
+                        if (az >= -Bias + 1 && bz < Bias - 1 && az <= bz
+                            && az == Math.Floor((oldBox.Min.z - origin.z) / s)
+                            && bz == Math.Floor((oldBox.Max.z - origin.z) / s)) {
+                            oldBox = box;
+                            ++versions[tid];
+                            return;
+                        }
                     }
                 }
             }
             Insert(tid, box);
         }
 
+        [MethodImpl(JitHints.Optimize)]
         public void Remove(int tid)
         {
-            if (tid < 0 || tid >= entries.Length || entries[tid].Present == false)
+            if ((uint)tid >= (uint)states.Length)
                 return;
-            Entry e = entries[tid];
-            entries[tid] = new Entry() { Stamp = e.Stamp, Version = e.Version };
+            byte st = states[tid];
+            if (st == 0)
+                return;
+            states[tid] = 0;
             count_present--;
-            if (e.Level < 0) {
+            if (st == 1) {
                 unplaced.Remove(tid);
                 return;
             }
-            var cells = levels[e.Level];
-            foreach (long kk in e.Keys) {
-                List<int> list;
-                if (cells.TryGetValue(kk, out list)) {
-                    // swap-remove: the order within a cell does not matter
-                    int i = list.IndexOf(tid);
-                    if (i >= 0) {
-                        list[i] = list[list.Count - 1];
-                        list.RemoveAt(list.Count - 1);
+            int level = st - 2;
+            LevelTable table = levels[level];
+            if (cell_range(ref boxes[tid], level, out Vector3i lo, out Vector3i hi)) {
+                for (int k = lo.z; k <= hi.z; ++k)
+                    for (int j = lo.y; j <= hi.y; ++j) {
+                        long kk = key(lo.x, j, k);
+                        for (int i = lo.x; i <= hi.x; ++i, ++kk)
+                            table.Remove(kk, tid);
                     }
-                    if (list.Count == 0) cells.Remove(kk);
-                }
             }
         }
 
         /// <summary> (internal) how often the triangle id was inserted or updated (0: never); changes whenever its stored box is set again </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal int VersionOf(int tid)
         {
-            return (tid < 0 || tid >= entries.Length) ? 0 : entries[tid].Version;
+            return ((uint)tid >= (uint)versions.Length) ? 0 : versions[tid];
         }
 
         /// <summary> the box stored for the triangle </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool TryGetBox(int tid, out AxisAlignedBox3d box)
         {
-            if (tid < 0 || tid >= entries.Length || entries[tid].Present == false) {
+            if ((uint)tid >= (uint)states.Length || states[tid] == 0) {
                 box = AxisAlignedBox3d.Empty;
                 return false;
             }
-            box = entries[tid].Box;
+            box = boxes[tid];
             return true;
         }
 
@@ -207,50 +548,110 @@ namespace g3
         /// calls f once for every triangle whose (closed) box intersects the given box, and for every triangle with a
         /// non-finite box; f must not insert or remove triangles
         /// </summary>
+        [MethodImpl(JitHints.Optimize)]
         public void Query(AxisAlignedBox3d box, Action<int> f)
         {
-            if (++stamp == int.MaxValue) {
-                for (int i = 0; i < entries.Length; ++i) entries[i].Stamp = 0;
-                stamp = 1;
+            int curStamp = ++stamp;
+            if (curStamp == int.MaxValue) {
+                Array.Clear(stamps, 0, stamps.Length);
+                curStamp = stamp = 1;
             }
-            for (int level = 0; level < levels.Count; ++level) {
-                var cells = levels[level];
-                if (cells.Count == 0)
+            int[] st = stamps;
+            AxisAlignedBox3d[] bx = boxes;
+            double qMinX = box.Min.x, qMinY = box.Min.y, qMinZ = box.Min.z;
+            double qMaxX = box.Max.x, qMaxY = box.Max.y, qMaxZ = box.Max.z;
+
+            int nLevels = levels.Count;
+            for (int level = 0; level < nLevels; ++level) {
+                LevelTable table = levels[level];
+                if (table.CellCount == 0)
                     continue;
-                Vector3i lo, hi;
-                bool inRange = cell_range(ref box, level, out lo, out hi);
-                if (inRange == false || count(lo, hi) > cells.Count) {
-                    // the box overlaps more cells than are occupied (or leaves the key range): go through
-                    // the occupied ones
-                    foreach (var kv in cells) {
-                        Vector3i c = unkey(kv.Key);
-                        if (inRange == false || (c.x >= lo.x && c.x <= hi.x && c.y >= lo.y && c.y <= hi.y && c.z >= lo.z && c.z <= hi.z))
-                            visit(kv.Value, ref box, f);
+                bool inRange = cell_range(ref box, level, out Vector3i lo, out Vector3i hi);
+                Bucket[] buckets = table.Buckets;
+                int[][] blocks = table.ChunkBlocks;
+                if (inRange == false || count(lo, hi) > table.CellCount) {
+                    // the box overlaps more cells than are occupied (or leaves the key range): visit occupied cells in exact slot order
+                    long[] orderKeys = table.CellOrderKeys;
+                    int high = table.CellHighWater;
+                    for (int ci = 0; ci < high; ++ci) {
+                        long kk = orderKeys[ci];
+                        if (kk <= 0) continue;
+                        if (inRange) {
+                            Vector3i c = unkey(kk);
+                            if (c.x < lo.x || c.x > hi.x || c.y < lo.y || c.y > hi.y || c.z < lo.z || c.z > hi.z)
+                                continue;
+                        }
+                        int slot = table.FindSlot(kk);
+                        if (slot >= 0)
+                            visit_bucket(ref buckets[slot], blocks, st, bx, curStamp, qMinX, qMinY, qMinZ, qMaxX, qMaxY, qMaxZ, f);
                     }
                     continue;
                 }
+                int mask = table.Mask;
+                int shift = table.Shift;
                 for (int k = lo.z; k <= hi.z; ++k)
-                    for (int j = lo.y; j <= hi.y; ++j)
-                        for (int i = lo.x; i <= hi.x; ++i) {
-                            List<int> list;
-                            if (cells.TryGetValue(key(i, j, k), out list))
-                                visit(list, ref box, f);
+                    for (int j = lo.y; j <= hi.y; ++j) {
+                        long kk = key(lo.x, j, k);
+                        for (int i = lo.x; i <= hi.x; ++i, ++kk) {
+                            int slot = LevelTable.HashSlot(kk, shift);
+                            while (true) {
+                                long bk = buckets[slot].Key;
+                                if (bk == kk) {
+                                    visit_bucket(ref buckets[slot], blocks, st, bx, curStamp, qMinX, qMinY, qMinZ, qMaxX, qMaxY, qMaxZ, f);
+                                    break;
+                                }
+                                if (bk == 0) break;
+                                slot = (slot + 1) & mask;
+                            }
                         }
+                    }
             }
-            foreach (int tid in unplaced)
-                if (is_finite(ref entries[tid].Box) == false || overlap(ref entries[tid].Box, ref box))
-                    f(tid);
+            if (unplaced.Count > 0) {
+                foreach (int tid in unplaced) {
+                    ref AxisAlignedBox3d b = ref bx[tid];
+                    if (is_finite(ref b) == false || overlap(ref b, ref box))
+                        f(tid);
+                }
+            }
         }
 
-        void visit(List<int> list, ref AxisAlignedBox3d box, Action<int> f)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static void visit_bucket(
+            ref Bucket bucket, int[][] blocks, int[] st, AxisAlignedBox3d[] bx, int curStamp,
+            double qMinX, double qMinY, double qMinZ, double qMaxX, double qMaxY, double qMaxZ,
+            Action<int> f)
         {
-            for (int q = 0; q < list.Count; ++q) {
-                int tid = list[q];
-                if (entries[tid].Stamp == stamp)
-                    continue;
-                entries[tid].Stamp = stamp;
-                if (overlap(ref entries[tid].Box, ref box))
-                    f(tid);
+            int cnt = bucket.Count;
+            if (cnt == 1) {
+                int tid = bucket.Head;
+                if (st[tid] != curStamp) {
+                    st[tid] = curStamp;
+                    ref AxisAlignedBox3d b = ref bx[tid];
+                    if (b.Min.x <= qMaxX && qMinX <= b.Max.x && b.Min.y <= qMaxY && qMinY <= b.Max.y && b.Min.z <= qMaxZ && qMinZ <= b.Max.z)
+                        f(tid);
+                }
+                return;
+            }
+            int ch = bucket.Head;
+            int remaining = cnt;
+            while (ch >= 0) {
+                int[] blk = blocks[ch >> LevelTable.ChunksPerBlockShift];
+                int off = (ch & LevelTable.ChunksPerBlockMask) << LevelTable.ChunkShift;
+                int n = remaining < LevelTable.ChunkCap ? remaining : LevelTable.ChunkCap;
+                int end = off + 2 + n;
+                ch = blk[off];
+                remaining -= n;
+                if ((uint)end <= (uint)blk.Length) {
+                    for (int p = off + 2; p < end; ++p) {
+                        int tid = blk[p];
+                        if (st[tid] == curStamp)
+                            continue;
+                        st[tid] = curStamp;
+                        ref AxisAlignedBox3d b = ref bx[tid];
+                        if (b.Min.x <= qMaxX && qMinX <= b.Max.x && b.Min.y <= qMaxY && qMinY <= b.Max.y && b.Min.z <= qMaxZ && qMinZ <= b.Max.z)
+                            f(tid);
+                    }
+                }
             }
         }
 
@@ -318,42 +719,98 @@ namespace g3
         /// (internal) thread-safe read-only query while no thread mutates the grid: collects every triangle id whose
         /// (closed) box intersects the given box (or whose box is non-finite) into buf.Results, each id at most once.
         /// </summary>
+        [MethodImpl(JitHints.Optimize)]
         internal void QueryReadOnly(AxisAlignedBox3d box, QueryBuffer buf)
         {
             buf.Clear();
-            for (int level = 0; level < levels.Count; ++level) {
-                var cells = levels[level];
-                if (cells.Count == 0)
+            AxisAlignedBox3d[] bx = boxes;
+            double qMinX = box.Min.x, qMinY = box.Min.y, qMinZ = box.Min.z;
+            double qMaxX = box.Max.x, qMaxY = box.Max.y, qMaxZ = box.Max.z;
+
+            int nLevels = levels.Count;
+            for (int level = 0; level < nLevels; ++level) {
+                LevelTable table = levels[level];
+                if (table.CellCount == 0)
                     continue;
-                Vector3i lo, hi;
-                bool inRange = cell_range(ref box, level, out lo, out hi);
-                if (inRange == false || count(lo, hi) > cells.Count) {
-                    foreach (var kv in cells) {
-                        Vector3i c = unkey(kv.Key);
-                        if (inRange == false || (c.x >= lo.x && c.x <= hi.x && c.y >= lo.y && c.y <= hi.y && c.z >= lo.z && c.z <= hi.z))
-                            visit_readonly(kv.Value, ref box, buf);
+                bool inRange = cell_range(ref box, level, out Vector3i lo, out Vector3i hi);
+                Bucket[] buckets = table.Buckets;
+                int[][] blocks = table.ChunkBlocks;
+                if (inRange == false || count(lo, hi) > table.CellCount) {
+                    long[] orderKeys = table.CellOrderKeys;
+                    int high = table.CellHighWater;
+                    for (int ci = 0; ci < high; ++ci) {
+                        long kk = orderKeys[ci];
+                        if (kk <= 0) continue;
+                        if (inRange) {
+                            Vector3i c = unkey(kk);
+                            if (c.x < lo.x || c.x > hi.x || c.y < lo.y || c.y > hi.y || c.z < lo.z || c.z > hi.z)
+                                continue;
+                        }
+                        int slot = table.FindSlot(kk);
+                        if (slot >= 0)
+                            visit_bucket_readonly(ref buckets[slot], blocks, bx, qMinX, qMinY, qMinZ, qMaxX, qMaxY, qMaxZ, buf);
                     }
                     continue;
                 }
+                int mask = table.Mask;
+                int shift = table.Shift;
                 for (int k = lo.z; k <= hi.z; ++k)
-                    for (int j = lo.y; j <= hi.y; ++j)
-                        for (int i = lo.x; i <= hi.x; ++i) {
-                            List<int> list;
-                            if (cells.TryGetValue(key(i, j, k), out list))
-                                visit_readonly(list, ref box, buf);
+                    for (int j = lo.y; j <= hi.y; ++j) {
+                        long kk = key(lo.x, j, k);
+                        for (int i = lo.x; i <= hi.x; ++i, ++kk) {
+                            int slot = LevelTable.HashSlot(kk, shift);
+                            while (true) {
+                                long bk = buckets[slot].Key;
+                                if (bk == kk) {
+                                    visit_bucket_readonly(ref buckets[slot], blocks, bx, qMinX, qMinY, qMinZ, qMaxX, qMaxY, qMaxZ, buf);
+                                    break;
+                                }
+                                if (bk == 0) break;
+                                slot = (slot + 1) & mask;
+                            }
                         }
+                    }
             }
-            foreach (int tid in unplaced)
-                if (is_finite(ref entries[tid].Box) == false || overlap(ref entries[tid].Box, ref box))
-                    buf.Add(tid);
+            if (unplaced.Count > 0) {
+                foreach (int tid in unplaced) {
+                    ref AxisAlignedBox3d b = ref bx[tid];
+                    if (is_finite(ref b) == false || overlap(ref b, ref box))
+                        buf.Add(tid);
+                }
+            }
         }
 
-        void visit_readonly(List<int> list, ref AxisAlignedBox3d box, QueryBuffer buf)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static void visit_bucket_readonly(
+            ref Bucket bucket, int[][] blocks, AxisAlignedBox3d[] bx,
+            double qMinX, double qMinY, double qMinZ, double qMaxX, double qMaxY, double qMaxZ,
+            QueryBuffer buf)
         {
-            for (int q = 0; q < list.Count; ++q) {
-                int tid = list[q];
-                if (overlap(ref entries[tid].Box, ref box))
+            int cnt = bucket.Count;
+            if (cnt == 1) {
+                int tid = bucket.Head;
+                ref AxisAlignedBox3d b = ref bx[tid];
+                if (b.Min.x <= qMaxX && qMinX <= b.Max.x && b.Min.y <= qMaxY && qMinY <= b.Max.y && b.Min.z <= qMaxZ && qMinZ <= b.Max.z)
                     buf.Add(tid);
+                return;
+            }
+            int ch = bucket.Head;
+            int remaining = cnt;
+            while (ch >= 0) {
+                int[] blk = blocks[ch >> LevelTable.ChunksPerBlockShift];
+                int off = (ch & LevelTable.ChunksPerBlockMask) << LevelTable.ChunkShift;
+                int n = remaining < LevelTable.ChunkCap ? remaining : LevelTable.ChunkCap;
+                int end = off + 2 + n;
+                ch = blk[off];
+                remaining -= n;
+                if ((uint)end <= (uint)blk.Length) {
+                    for (int p = off + 2; p < end; ++p) {
+                        int tid = blk[p];
+                        ref AxisAlignedBox3d b = ref bx[tid];
+                        if (b.Min.x <= qMaxX && qMinX <= b.Max.x && b.Min.y <= qMaxY && qMinY <= b.Max.y && b.Min.z <= qMaxZ && qMinZ <= b.Max.z)
+                            buf.Add(tid);
+                    }
+                }
             }
         }
 
@@ -361,15 +818,21 @@ namespace g3
         /// (internal) would Query(box) call f for the present triangle tid? Exactly its test: the closed boxes overlap,
         /// or the triangle is not on a level and its box is not finite
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal bool QueryMatches(int tid, ref AxisAlignedBox3d box)
         {
-            if (tid < 0 || tid >= entries.Length || entries[tid].Present == false)
+            if ((uint)tid >= (uint)states.Length)
                 return false;
-            if (entries[tid].Level < 0 && is_finite(ref entries[tid].Box) == false)
+            byte st = states[tid];
+            if (st == 0)
+                return false;
+            ref AxisAlignedBox3d b = ref boxes[tid];
+            if (st == 1 && is_finite(ref b) == false)
                 return true;
-            return overlap(ref entries[tid].Box, ref box);
+            return overlap(ref b, ref box);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static bool is_finite(ref AxisAlignedBox3d b)
         {
             double s = b.Min.x + b.Min.y + b.Min.z + b.Max.x + b.Max.y + b.Max.z;
@@ -377,6 +840,7 @@ namespace g3
         }
 
         // closed boxes (touching counts, also flat boxes of axis-aligned triangles)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static bool overlap(ref AxisAlignedBox3d a, ref AxisAlignedBox3d b)
         {
             return a.Min.x <= b.Max.x && b.Min.x <= a.Max.x && a.Min.y <= b.Max.y && b.Min.y <= a.Max.y

@@ -679,6 +679,7 @@ namespace gs
                 sum += Mesh.GetVertex(ev.a).Distance(Mesh.GetVertex(ev.b)); n++;
             }
             var g = new TriangleHashGrid(Mesh.CachedBounds.Min, Math.Max(1.5 * sum / Math.Max(1, n), MathUtil.ZeroTolerance));
+            g.Reserve(Mesh.MaxTriangleID);
             foreach (int tid in Mesh.TriangleIndices()) {
                 Index3i tv = Mesh.GetTriangle(tid);
                 g.Insert(tid, AlphaWrapQualityPass.box(Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c)));

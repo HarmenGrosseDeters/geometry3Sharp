@@ -58,6 +58,7 @@ namespace g3 {
             if (!(cell > 0) || double.IsInfinity(cell))
                 cell = Math.Max(mesh.CachedBounds.MaxDim, double.Epsilon);
             triangleGrid = new TriangleHashGrid(mesh.CachedBounds.Min, cell);
+            triangleGrid.Reserve(mesh.MaxTriangleID);
             foreach (int tid in mesh.TriangleIndices())
                 add_to_grid(tid);
             // (a checked pass compares at its end which parts lie inside which)

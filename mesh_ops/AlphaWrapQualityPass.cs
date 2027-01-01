@@ -350,6 +350,7 @@ namespace gs
                 cell = Math.Min(double.MaxValue * 0.25, ExactPoint3.ScaleB(1.5 * meanQ, 2));
             }
             var g = new TriangleHashGrid(Mesh.CachedBounds.Min, Math.Max(cell, MinNormal));
+            g.Reserve(Mesh.MaxTriangleID);
             foreach (int tid in Mesh.TriangleIndices())
                 g.Insert(tid, box(Mesh.GetVertex(Mesh.GetTriangle(tid).a), Mesh.GetVertex(Mesh.GetTriangle(tid).b), Mesh.GetVertex(Mesh.GetTriangle(tid).c)));
             return g;
