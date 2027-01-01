@@ -321,6 +321,7 @@ namespace geometry3Sharp.Tests
             double serial = MeshRobustRepairWrapVolume.FilledByWrap(input, bodies, Cube(-0.01), false);
             Assert.InRange(serial, 0.15, 0.21);      // (at most 0.6^3 of 1.02^3: near the sheet a place is not sure)
             Assert.Equal(serial, MeshRobustRepairWrapVolume.FilledByWrap(input, bodies, Cube(-0.01), true));
+            Assert.True(MeshRobustRepairWrapVolume.FilledByWrap(input, null, Cube(-0.01)) < serial);       // (the sheet hides places that the bodies alone show)
             Assert.Equal(0, MeshRobustRepairWrapVolume.FilledByWrap(input, bodies, bodies));
         }
 
