@@ -78,7 +78,7 @@ def run(m,t):
         v,_,F,_=load(i); T=v[F]; ar=np.linalg.norm(np.cross(T[:,1]-T[:,0],T[:,2]-T[:,0]),axis=1).sum()/2; k=2.0**round(math.log2(1000/ar)/2); si=o+'.in'
         with open(si,'w') as h:
             for l in open(i): q=l.split(); h.write('v '+' '.join(repr(float(x)*k) for x in q[1:4])+'\n' if q and q[0]=='v' else l)
-        pr=lj(sh(['/tmp/b/xatlas_driver',si,o,'--res','1024','--pad','4'])); L=open(o).read().splitlines()
+        pr=lj(sh(['/tmp/b/xatlas_driver',si,o,*(('--res','1000','--pad','5') if os.environ.get('UVB_DEFAULT') else ('--res','1024','--pad','4'))])); L=open(o).read().splitlines()
         with open(o,'w') as h:
             for l in L: q=l.split(); h.write(('v '+' '.join(repr(float(x)/k) for x in q[1:4]) if q and q[0]=='v' else l)+'\n')
         os.remove(si)
@@ -92,9 +92,9 @@ def run(m,t):
                 else: env['UVC_SIDE']=z
             if 'xl' in q[0].split('+'): env['UVC_ARG']=f'/tmp/m/lab/{m}_xatlas.txt'
             if 'uv' in q[0].split('+'): env['UVC_ARG']=f'{O}{m}_xatlas.obj'
-        pr=lj(sh(['dotnet',f'/tmp/b/{b}/UVAtlasBenchmark.dll','atlas',i,o,'--padding','0.00390625'],env))
+        pr=lj(sh(['dotnet',f'/tmp/b/{b}/UVAtlasBenchmark.dll','atlas',i,o,*([] if os.environ.get('UVB_DEFAULT') else ['--padding','0.00390625'])],env))
     pr=pr or {'status':'timeout'}; r={'m':m,'t':t,'st':pr.get('status'),'ms':pr.get('ms'),'ct':pr.get('ct'),'err':pr.get('error'),'frd':pr.get('float_defects')}
-    r.update(ms_warm=pr.get('ms_warm'),cpu_warm=pr.get('cpu_warm'),out=o)
+    r.update(gap=pr.get('padding'),rule=pr.get('rule'),ms_warm=pr.get('ms_warm'),cpu_warm=pr.get('cpu_warm'),out=o)
     if not os.path.exists(o): return r
     e=lj(sh(['dotnet','/tmp/b/new/UVAtlasBenchmark.dll','measures',i,o,'--samples','50000'])) or {}
     r.update({k:e.get(k) for k in('coverage','tex_rms','seam_visible','overlap_pairs','inverted','degenerate_uv','dist_conf_p95','dist_area_p95','geom_class','faces')}); r.update(atlas(geom(i),o)); return r

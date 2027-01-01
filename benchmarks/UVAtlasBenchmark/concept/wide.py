@@ -2,6 +2,7 @@
 import sys,os,json,csv,time,collections; H=os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0,H)
 import get,ev,numpy as np
 stage,k,n,out=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),sys.argv[4]; ARMS=['master','pr','xatlass']; CAP={'1':20000,'2':100000,'3':100000,'pilot':100000}[stage]
+os.environ['UVB_DEFAULT']='1'   # plain defaults (gap 0.005) for all three; the runs before 2027-01-01 22:00 used 1/256
 os.makedirs(ev.O,exist_ok=True); IN='/tmp/m/in/'; os.makedirs(IN,exist_ok=True)
 get.CAPB=40e6   # web files carry their pictures: a limit of 8 MB would drop many small meshes
 def topo(F):   # of the joined triangles, before the library splits anything

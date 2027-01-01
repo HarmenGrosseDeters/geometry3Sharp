@@ -206,6 +206,12 @@ static class Program
             r["ct"] = UVAtlasGenerator.CT; r["maperr"] = gen.Error;
             r["float_defects"] = gen.FloatRoundingDefects;
             r["padding"] = gen.Padding;
+            var rule = new Dictionary<string, object>();   // what the joining limits did, where the library has them
+            foreach (string n in new[] { "AutoStart2Rule3Checked", "AutoStart2StoppedEarly", "AutoGlueRefitLimitHit", "AutoGlueMaxLimitHit", "AutoGlueWork", "AutoStart1GlueWork", "AutoStart2GlueWork" }) {
+                var f = typeof(UVAtlasGenerator).GetField(n, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                if (f != null) rule[n.Substring(4)] = f.GetValue(gen);
+            }
+            r["rule"] = rule;
             r["charts"] = gen.ChartCount;
             r["components"] = gen.ComponentCount;
             r["padding_lowered"] = gen.PaddingLowered;
