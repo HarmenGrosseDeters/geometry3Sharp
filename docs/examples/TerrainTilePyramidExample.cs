@@ -47,6 +47,16 @@ namespace g3.Examples
                     grid[i, j] -= 2.5;
             return pyramid.UpdateRegion(20, 20, 24, 24);
         }
+
+        /// <summary>
+        /// Exports a built pyramid as an OGC 3D Tiles 1.1 tileset (<c>tileset.json</c> + Y-up <c>.glb</c> tiles)
+        /// with cross-edge matching vertex normals in local coordinates (no map projections).
+        /// </summary>
+        public static TerrainTile3DTilesResult Export3DTiles(TerrainTilePyramid pyramid, string outputDirectory)
+        {
+            var writer = new TerrainTile3DTilesWriter { IncludeWalls = true };
+            return writer.Write(pyramid, outputDirectory);
+        }
 #pragma warning restore G3EXP006
     }
 }

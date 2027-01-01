@@ -195,7 +195,7 @@ namespace geometry3Sharp.Tests
         [InlineData(false)]
         public void DamagedShape_WhoseGridResultLacksAPart(bool completed)
         {
-            var r = new MeshRobustRepair(DamagedShapes(291, out _)) { KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20, NoCompletion = completed == false };
+            var r = new MeshRobustRepair(DamagedShapes(291, out _)) { WrapInput = MeshRobustRepair.InputWraps.None, KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20, NoCompletion = completed == false };
             Assert.Equal(completed, r.Apply());
             Assert.Equal(completed, r.LostPartsPutBack > 0);
             Assert.False(r.ExactKeptOnLoss);
@@ -206,7 +206,7 @@ namespace geometry3Sharp.Tests
         public void DamagedShape_ThatStaysRefused(int seed)
         {
             DMesh3 input = DamagedShapes(seed, out _);
-            var r = new MeshRobustRepair(new DMesh3(input)) { KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            var r = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20 };
             Assert.False(r.Apply());
             Assert.NotEqual("", r.ResultReason);
             Assert.False(r.ExactKeptOnLoss);
@@ -406,7 +406,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BoxesWithSmallHollows_AsManyFilled_RefusedByDefault()
         {
-            var r = new MeshRobustRepair(BoxesWithSmallHollows(1080)) { KeepExactOnLoss = true, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            var r = new MeshRobustRepair(BoxesWithSmallHollows(1080)) { WrapInput = MeshRobustRepair.InputWraps.None, KeepExactOnLoss = true, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.HollowFilled, r.ResultReason);
             Assert.False(r.ExactKeptOnLoss);

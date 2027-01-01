@@ -85,6 +85,15 @@ namespace gs
         /// </summary>
         public double[] RotationAngles;
 
+        /// <summary> internal: skip matching opposite-normal neighbors during coarsening (default false: bit-identical) </summary>
+        internal bool GuardOppositeNormals = false;
+        /// <summary> internal: minimum normal dot product to allow coarsening a pair (-inf: disabled) </summary>
+        internal double CoarsenNormalDot = double.NegativeInfinity;
+        /// <summary> internal: parallel-transport q0 from n0 to n1 before matching {+-q1, +-t1} </summary>
+        internal bool ParallelTransportOrient = false;
+        /// <summary> internal: fall back to edge midpoint when n0.Dot(n1) &lt; -0.5 </summary>
+        internal bool SafeMiddlePoint = false;
+
         /// <summary> vertices per parallel work item (the result does not depend on it; tests make it small) </summary>
         internal int ChunkSize = 512;
 
@@ -312,6 +321,7 @@ namespace gs
         Level Coarsen(Level f)
         {
             int n = f.N;
+            double coarsenDot = GuardOppositeNormals ? Math.Max(0.0, CoarsenNormalDot) : CoarsenNormalDot;
             var cand = new List<EdgeKey>();
             for (int i = 0; i < n; ++i) {
                 if (f.Kind[i] == 2) continue;
@@ -320,6 +330,7 @@ namespace gs
                     if (j <= i || f.Kind[j] == 2) continue;
                     if (f.Kind[i] != f.Kind[j]) continue;
                     if (f.Kind[i] == 1 && !f.AB[k]) continue;
+                    if (coarsenDot > -1.5 && f.Nrm[i].Dot(f.Nrm[j]) < coarsenDot) continue;
                     cand.Add(new EdgeKey { Len = (f.V[i] - f.V[j]).LengthSquared, I = i, J = j });
                 }
             }
@@ -347,7 +358,7 @@ namespace gs
                 double nl = nn.Length;
                 c2.Nrm[k] = nl > 0 ? nn / nl : f.Nrm[i];
                 Vector3d qa, qb;
-                CompatOrient(f.Q[i], f.Nrm[i], f.Q[j], f.Nrm[j], out qa, out qb);
+                CompatOrientFor(f.Q[i], f.Nrm[i], f.Q[j], f.Nrm[j], ParallelTransportOrient, out qa, out qb);
                 Vector3d q = qa * wi + qb * wj; q -= c2.Nrm[k].Dot(q) * c2.Nrm[k];
                 double ql = q.Length;
                 c2.Q[k] = ql > 0 ? q / ql : f.Q[i];
@@ -407,9 +418,9 @@ namespace gs
                 for (int k = L.AS[i]; k < L.AS[i + 1]; ++k) {
                     int j = L.AJ[k];
                     Vector3d qa, qb;
-                    CompatOrient(L.Q[i], L.Nrm[i], L.Q[j], L.Nrm[j], out qa, out qb);
+                    CompatOrientFor(L.Q[i], L.Nrm[i], L.Q[j], L.Nrm[j], ParallelTransportOrient, out qa, out qb);
                     L.Bq[k] = qb;
-                    L.X[k] = MiddlePoint(L.V[i], L.Nrm[i], L.V[j], L.Nrm[j], eps);
+                    L.X[k] = SafeMiddlePoint && L.Nrm[i].Dot(L.Nrm[j]) < -0.5 ? 0.5 * (L.V[i] + L.V[j]) : MiddlePoint(L.V[i], L.Nrm[i], L.V[j], L.Nrm[j], eps);
                 }
             };
             if (Parallel && n > 2 * ChunkSize) System.Threading.Tasks.Parallel.For(0, (n + ChunkSize - 1) / ChunkSize, c => { int hi = Math.Min(n, (c + 1) * ChunkSize); for (int i = c * ChunkSize; i < hi; ++i) pre(i); });
@@ -441,6 +452,18 @@ namespace gs
         {
             Vector3d t1 = n1.Cross(q1);
             double dq = q0.Dot(q1), dt = q0.Dot(t1);
+            a = q0;
+            if (Math.Abs(dq) >= Math.Abs(dt)) b = dq >= 0 ? q1 : -q1;
+            else b = dt >= 0 ? t1 : -t1;
+        }
+
+        internal static void CompatOrientFor(Vector3d q0, Vector3d n0, Vector3d q1, Vector3d n1, bool parallelTransport, out Vector3d a, out Vector3d b)
+        {
+            if (!parallelTransport) { CompatOrient(q0, n0, q1, n1, out a, out b); return; }
+            double c = n0.Dot(n1);
+            Vector3d q0t = 1.0 + c > 1e-6 ? q0 - (q0.Dot(n1) / (1.0 + c)) * (n0 + n1) : q0;
+            Vector3d t1 = n1.Cross(q1);
+            double dq = q0t.Dot(q1), dt = q0t.Dot(t1);
             a = q0;
             if (Math.Abs(dq) >= Math.Abs(dt)) b = dq >= 0 ? q1 : -q1;
             else b = dt >= 0 ? t1 : -t1;

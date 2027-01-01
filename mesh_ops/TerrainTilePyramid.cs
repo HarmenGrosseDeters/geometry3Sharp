@@ -151,8 +151,11 @@ namespace gs
         public IReadOnlyList<double> LevelErrors { get; private set; } = new double[0];
 
         // Internal state retained for diagnostics and Stage 3 incremental digging.
+        internal const int MaxPendingBoxes = 256;
         internal bool UseWallLockedPrepass = true;
         internal int MaxRescuePassesOverride;
+        internal int MaxPendingBoxesOverride;
+        internal int PendingBoxCount => _pendingBoxes.Count;
         internal int TotalRescuePasses { get; private set; }
         internal int TotalRescuedSeams { get; private set; }
         internal int TotalRescuedNodes { get; private set; }
@@ -175,10 +178,36 @@ namespace gs
         HeightGrid _computedGrid;
         double[] _computedZ;
         bool _computedWallLocked;
-        int _computedNX, _computedNY, _computedTileSize, _computedLevelCount;
-        double _computedX0, _computedY0, _computedCellSize, _computedHeightError;
-        bool _hasPendingBox;
-        int _pendingMinI, _pendingMinJ, _pendingMaxI, _pendingMaxJ;
+        internal int _computedNX, _computedNY;
+        int _computedTileSize, _computedLevelCount;
+        internal double _computedX0, _computedY0, _computedCellSize;
+        double _computedHeightError;
+        readonly List<GridBox> _pendingBoxes = new List<GridBox>();
+
+        struct GridBox
+        {
+            public int MinI, MinJ, MaxI, MaxJ;
+            public GridBox(int minI, int minJ, int maxI, int maxJ)
+            {
+                MinI = minI; MinJ = minJ; MaxI = maxI; MaxJ = maxJ;
+            }
+            public long NodeArea => (long)(MaxI - MinI + 1) * (MaxJ - MinJ + 1);
+        }
+
+        // Z range of the computed data from the per-tile ranges (kept current by UpdateRegion): O(tiles), not O(vertices).
+        internal void GetDataZRange(bool includeWalls, out double minZ, out double maxZ)
+        {
+            minZ = double.PositiveInfinity;
+            maxZ = double.NegativeInfinity;
+            for (int ty = 0; ty < _tileMinZ.GetLength(1); ++ty) {
+                for (int tx = 0; tx < _tileMinZ.GetLength(0); ++tx) {
+                    if (_tileMinZ[tx, ty] < minZ) minZ = _tileMinZ[tx, ty];
+                    if (_tileMaxZ[tx, ty] > maxZ) maxZ = _tileMaxZ[tx, ty];
+                }
+            }
+            if (includeWalls)
+                minZ -= _wallDrop;
+        }
 
         /// <summary>
         /// Returns the built tile at <paramref name="tileX"/>, <paramref name="tileY"/>, <paramref name="level"/>,
@@ -655,8 +684,7 @@ namespace gs
             _computedTileSize = 0;
             _computedLevelCount = 0;
             _computedHeightError = 0.0;
-            _hasPendingBox = false;
-            _pendingMinI = _pendingMinJ = _pendingMaxI = _pendingMaxJ = 0;
+            _pendingBoxes.Clear();
             BaseSeamsV = null;
             BaseSeamsH = null;
             ActiveSeamsV = null;

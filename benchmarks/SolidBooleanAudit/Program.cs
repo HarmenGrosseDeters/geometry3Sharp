@@ -101,7 +101,7 @@ static class Program
         var inputs = prep.Given.ToList();
         var clock = Stopwatch.StartNew();
         if (cfg.RepairFirst)
-            inputs = inputs.Select(m => { var r = new MeshRobustRepair(new DMesh3(m)); r.Apply(); return r.Mesh; }).ToList();
+            inputs = inputs.Select(m => { var r = new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.None }; r.Apply(); return r.Mesh; }).ToList();
         var pipe = new SolidBooleanPipeline(inputs, c.Op);
         cfg.Set(pipe);
         ExactMeshBoolean last = null;
@@ -500,7 +500,7 @@ static class Program
                 DMesh3 r;
                 try {
                     if (method == "MeshAutoRepair") { var a = new MeshAutoRepair(new DMesh3(g)); a.Apply(); r = a.Mesh; }
-                    else if (method == "MeshRobustRepair") { var a = new MeshRobustRepair(new DMesh3(g)); a.Apply(); r = a.Mesh; }
+                    else if (method == "MeshRobustRepair") { var a = new MeshRobustRepair(new DMesh3(g)) { WrapInput = MeshRobustRepair.InputWraps.None }; a.Apply(); r = a.Mesh; }
                     else { r = new DMesh3(g); new MergeCoincidentEdges(r).Apply(); }
                 } catch (Exception e) {
                     Console.WriteLine("| " + name + " | " + method + " | EXCEPTION " + e.GetType().Name + " | | | |");

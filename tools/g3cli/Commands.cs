@@ -222,7 +222,7 @@ namespace g3cli
             c.Params.Add(new Param("reject_topology_change", ParamType.Boolean, "robust: reject an exact resolve whose genus differs from the mesh it resolved (the fallbacks run instead)") { Default = false });
             c.Params.Add(new Param("refuse_filled_hollows", ParamType.Boolean, "robust: refuse a result that fills a hollow space of the input whose wall could not be put back (false: only count it in hollow_spaces_filled, " +
                 "eg for a print where only the outside counts)") { Default = true });
-            c.Params.Add(new Param("wrap_input", ParamType.String, "robust: which files get the alpha wrap of the file as it is in place of a repair (MeshRobustRepair.WrapInput): none, filled_spaces (the grid step filled a large open space, eg an attic), surface_files (these, and files that are mostly surfaces without thickness), surface_files_and_failures (these, and files whose repair is refused or loses surface). The wrap is an outer shape around the surfaces, not a repair") { Default = "filled_spaces", Enum = WrapInputs });
+            c.Params.Add(new Param("wrap_input", ParamType.String, "robust: which files get the alpha wrap of the file as it is in place of a repair (MeshRobustRepair.WrapInput): none, filled_spaces (files whose repair is refused, and those where the grid step filled a large open space, eg an attic), surface_files (these, and files that are mostly surfaces without thickness), surface_files_and_failures (these, and files whose repair loses surface). The wrap is an outer shape around the surfaces, not a repair") { Default = "filled_spaces", Enum = WrapInputs });
             c.Params.Add(new Param("max_lost_surface_share", ParamType.Number, "robust: refuse a result that lost more than this share of the input's surface (MeshRobustRepair.MaxLostSurfaceShare; 1: never)") { Default = 0.1 });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
@@ -338,7 +338,7 @@ namespace g3cli
                         AddLosses(refused, repair);
                         throw new CommandException(ResultCodes.OperationFailed,
                             "MeshRobustRepair failed" + (repair.ResultReason != "" && repair.ResultReason != "not repaired" ? ": " + repair.ResultReason
-                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : "") + LostPartsText(repair) + LostSurfaceText(repair) + (repair.NextStep == "" ? "" : ". " + NextStepText(repair)), refused);
+                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : "") + LostPartsText(repair) + LostSurfaceText(repair), refused);
                     }
                     result = repair.Mesh;
                     o["used_exact_resolve"] = repair.UsedExactResolve;
@@ -361,7 +361,7 @@ namespace g3cli
                     AddLosses(o, repair);
                     string lost = LossWarning(repair);
                     if (lost != "") warnings.Add(lost);
-                    if (repair.InputWrapReason != "") warnings.Add(WrapWarning(repair));
+                    if (repair.InputWrapReason != "") warnings.Add(repair.InputWrapWarning);
                     if (repair.NextStep != "") warnings.Add(NextStepText(repair));
                     o["solidify_reason"] = repair.SolidifyReason == "" ? null : repair.SolidifyReason;
                     o["used_alpha_wrap"] = repair.UsedAlphaWrap;
@@ -497,6 +497,7 @@ namespace g3cli
         internal static void AddLosses(JsonObject o, MeshRobustRepair repair)
         {
             AddLosses(o, LossesOf(repair));
+            o["thin_new_wall_share"] = MeshReport.Num(repair.ThinNewWallShare);
             o["lost_piece_length"] = MeshReport.Num(repair.LostPieceLength);
             o["filled_piece_length"] = MeshReport.Num(repair.FilledPieceLength);
             o["gone_surface_share"] = MeshReport.Num(repair.GoneSurfaceShare);
@@ -505,9 +506,9 @@ namespace g3cli
         }
 
         /// <summary> what a repair lost, from MeshRobustRepair or from a repaired input of SolidBooleanPipeline (Bodies: -1 if the number is not known) </summary>
-        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole, int Doubtful, int Changed = 0);
+        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole, int Doubtful, int Changed = 0, double ThinNew = double.NaN);
 
-        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole, r.DoubtfulHollowSpaces, r.PartsChanged);
+        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole, r.DoubtfulHollowSpaces, r.PartsChanged, r.ThinNewWallShare);
 
         internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, double.NaN, double.NaN,
             r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0, r.WallsAcrossBodies, r.WallsUnderAHole, r.DoubtfulHollowSpaces);
@@ -546,12 +547,6 @@ namespace g3cli
             return repair.NextStep.Replace("MeshRobustRepair.WrapInput = InputWraps.SurfaceFilesAndFailures", "--wrap-input surface_files_and_failures");
         }
 
-        /// <summary> the warning for a result that is a wrap of the file as given (MeshRobustRepair.WrapInput) </summary>
-        internal static string WrapWarning(MeshRobustRepair repair)
-        {
-            return "the result is a solid with some thickness around the surfaces of the file, not its repair: " + repair.InputWrapReason;
-        }
-
         /// <summary> the warning for a result that lost surface of the input, made plates of it or filled a part of a closed space, or that has an unclear hollow space, "" if none is known </summary>
         internal static string LossWarning(MeshRobustRepair repair) => LossWarning(LossesOf(repair));
 
@@ -579,6 +574,9 @@ namespace g3cli
                 lost += (lost == "" ? "" : "; ") + "space that the input's surface encloses is empty in the result: " +
                     (100 * repair.MissingVolume).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) +
                     " % of what reads as its solid. Mostly this space was air (eg in a lampshade, in a room under a roof) and the result is right; else the alpha wrap went in through openings and the solid is gone: look at it";
+            if (repair.Flags.HasFlag(MeshRobustRepair.Losses.ThinNewWall))
+                lost += (lost == "" ? "" : "; ") + "the repair made a thin wall that the input does not have, eg a sheet across a bore or a window" +
+                    (double.IsNaN(repair.ThinNew) ? "" : ": " + (100 * repair.ThinNew).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the result's area") + ". It may be wrong: look at it";
             if (repair.Flags.HasFlag(MeshRobustRepair.Losses.ThickenedSurface) == false || double.IsNaN(repair.Thickened))
                 return lost;
             return (lost == "" ? "" : lost + "; ") + "the repair made thin plates of surface without thickness (eg a flat sheet): " +

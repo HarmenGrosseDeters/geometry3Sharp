@@ -42,7 +42,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ALargeLoss_IsRefused_WithTheResultInMesh()
         {
-            var r = new MeshRobustRepair(BoxWithFin(2));
+            var r = new MeshRobustRepair(BoxWithFin(2)) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.SurfaceLost, r.ResultReason);
             Assert.Equal(0.1, r.MaxLostSurfaceShare);
@@ -54,7 +54,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1.0, Invariance.Volume(r.Mesh), 9);
             Assert.False(r.LostPartsSearched);
 
-            var any = new MeshRobustRepair(BoxWithFin(2)) { MaxLostSurfaceShare = 1 };
+            var any = new MeshRobustRepair(BoxWithFin(2)) { WrapInput = MeshRobustRepair.InputWraps.None, MaxLostSurfaceShare = 1 };
             Assert.True(any.Apply(), any.ResultReason);
             Assert.Equal("", any.ResultReason);
             Assert.Equal(r.ResultPath, any.ResultPath);
@@ -68,21 +68,21 @@ namespace geometry3Sharp.Tests
         public void TheLimitIsOnTheShareOfTheWholeSurface()
         {
             // 0.6 of 6.6 is below a tenth, 0.8 of 6.8 above. (what lies in the box is no part of it)
-            var small = new MeshRobustRepair(BoxWithFin(0.6));
+            var small = new MeshRobustRepair(BoxWithFin(0.6)) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.True(small.Apply(), small.ResultReason);
             Assert.InRange(small.LostSurfaceShare, 0.08, 0.1);
             Assert.InRange(small.GoneSurfaceShare, 0.075, 0.6 / 6.6);
-            var large = new MeshRobustRepair(BoxWithFin(0.8));
+            var large = new MeshRobustRepair(BoxWithFin(0.8)) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(large.Apply());
             Assert.Equal(MeshRobustRepair.SurfaceLost, large.ResultReason);
             // the option moves it, both ways
-            var allowed = new MeshRobustRepair(BoxWithFin(0.8)) { MaxLostSurfaceShare = 0.12 };
+            var allowed = new MeshRobustRepair(BoxWithFin(0.8)) { WrapInput = MeshRobustRepair.InputWraps.None, MaxLostSurfaceShare = 0.12 };
             Assert.True(allowed.Apply(), allowed.ResultReason);
-            var strict = new MeshRobustRepair(BoxWithFin(0.6)) { MaxLostSurfaceShare = 0.05 };
+            var strict = new MeshRobustRepair(BoxWithFin(0.6)) { WrapInput = MeshRobustRepair.InputWraps.None, MaxLostSurfaceShare = 0.05 };
             Assert.False(strict.Apply());
             Assert.Equal(small.GoneSurfaceShare, strict.GoneSurfaceShare);
             // with 0 no surface may be gone. A clean box lacks none
-            var none = new MeshRobustRepair(Box(Vector3d.Zero, Vector3d.One)) { MaxLostSurfaceShare = 0 };
+            var none = new MeshRobustRepair(Box(Vector3d.Zero, Vector3d.One)) { WrapInput = MeshRobustRepair.InputWraps.None, MaxLostSurfaceShare = 0 };
             Assert.True(none.Apply(), none.ResultReason);
         }
 
@@ -183,12 +183,9 @@ namespace geometry3Sharp.Tests
         public void ACancelDuringTheQuestion_EndsItOnly()
         {
             int all = 0;
-            var counted = new MeshRobustRepair(BoxWithFin(2)) { CancelF = () => { all++; return false; } };
+            var counted = new MeshRobustRepair(BoxWithFin(2)) { WrapInput = MeshRobustRepair.InputWraps.None, CancelF = () => { all++; return false; } };
             Assert.False(counted.Apply());
-            // (the very last question is that of the next step, which comes when the result stands)
-            Assert.NotEqual("", counted.NextStep);
-            --all;
-            var r = new MeshRobustRepair(BoxWithFin(2));
+            var r = new MeshRobustRepair(BoxWithFin(2)) { WrapInput = MeshRobustRepair.InputWraps.None };
             int n = 0;
             r.CancelF = () => ++n >= all;
             Assert.True(r.Apply(), r.ResultReason);
@@ -201,7 +198,7 @@ namespace geometry3Sharp.Tests
         {
             // a sheet over a box is lost by the repair stage, and the wrap of the file as given brings it back as a plate
             DMesh3 m = BoxWithFin(2);
-            var none = new MeshRobustRepair(new DMesh3(m));
+            var none = new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(none.Apply());
             var wrap = new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFilesAndFailures, SurfaceWrapAlpha = 1.0 / 40, SurfaceWrapOffset = 1.0 / 400 };
             Assert.True(wrap.Apply(), wrap.ResultReason);
@@ -226,7 +223,7 @@ namespace geometry3Sharp.Tests
         public void TheWallOfAHollowSpace_IsNotRefused()
         {
             DMesh3 wall = BoxWithFin(1);
-            var r = new MeshRobustRepair(new DMesh3(wall));
+            var r = new MeshRobustRepair(new DMesh3(wall)) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.SurfaceLost, r.ResultReason);
             DMesh3 closed = MeshRobustRepairHollows.repaired(new DMesh3(wall), () => false, true);
@@ -238,7 +235,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Reuse_AndARunWithoutLoss_LeaveNothingOfTheFirst()
         {
-            var r = new MeshRobustRepair(BoxWithFin(2));
+            var r = new MeshRobustRepair(BoxWithFin(2)) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(r.Apply());
             double first = r.GoneSurfaceShare;
             DMesh3 result = r.Mesh;
@@ -260,8 +257,8 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             foreach (double length in new[] { 0.6, 0.8, 2 }) {
-                var b = new MeshRobustRepair(BoxWithFin(length)) { MaxLostSurfaceShare = 0.1 };
-                var r = new MeshRobustRepair(Invariance.Transformed(BoxWithFin(length), s));
+                var b = new MeshRobustRepair(BoxWithFin(length)) { WrapInput = MeshRobustRepair.InputWraps.None, MaxLostSurfaceShare = 0.1 };
+                var r = new MeshRobustRepair(Invariance.Transformed(BoxWithFin(length), s)) { WrapInput = MeshRobustRepair.InputWraps.None };
                 Assert.Equal(b.Apply(), r.Apply());
                 Assert.Equal(b.ResultReason, r.ResultReason);
                 Assert.Equal(length > 0.7, r.ResultReason == MeshRobustRepair.SurfaceLost);

@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
 
         static MeshRobustRepair ReproRepair(DMesh3 input, int wrapThreads = 0)
         {
-            return new MeshRobustRepair(input) {
+            return new MeshRobustRepair(input) { WrapInput = MeshRobustRepair.InputWraps.None,
                 PassThroughCleanParts = false,
                 ExactResolve = false,
                 SolidifyResolution = 32,
@@ -98,7 +98,7 @@ namespace geometry3Sharp.Tests
             DMesh3 scene = MeshRobustRepairTests.ThinPlates(6);
             for (int i = 0; i < 30; ++i)
                 MeshEditor.Append(scene, Box(new Vector3d(1.3 + i * 0.68, 0.5, 0.5), 0.35));
-            var r = new MeshRobustRepair(scene) {
+            var r = new MeshRobustRepair(scene) { WrapInput = MeshRobustRepair.InputWraps.None,
                 RepairF = m => new DMesh3(m),
                 PassThroughCleanParts = false,
                 ExactResolve = false,

@@ -2791,6 +2791,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SolidOpsFacadeExample_RepairToSolidTellsARoughShell()
+        {
+            DMesh3 open = new GridBox3Generator { EdgeVertices = 4 }.Generate().MakeDMesh();
+            open.RemoveTriangle(0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(SolidOpsFacadeExample.RepairToSolid(open), checkSelfIntersections: true));
+            // (a beam, and a large sheet that goes through it)
+            DMesh3 beam = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.05, 0.05)), EdgeVertices = 2 }.Generate().MakeDMesh();
+            int a = beam.AppendVertex(new Vector3d(-0.2, -0.25, 0)), b = beam.AppendVertex(new Vector3d(0.2, -0.25, 0)), c = beam.AppendVertex(new Vector3d(0.2, 0.25, 0)), d = beam.AppendVertex(new Vector3d(-0.2, 0.25, 0));
+            beam.AppendTriangle(a, b, c);
+            beam.AppendTriangle(a, c, d);
+            Assert.Contains("rough shell", Assert.Throws<InvalidOperationException>(() => SolidOpsFacadeExample.RepairToSolid(beam)).Message);
+        }
+
+        [Fact]
         public void TerrainTilePyramidExample_BuildsValidPyramidAndWalls()
         {
 #pragma warning disable G3EXP006
@@ -2808,6 +2822,15 @@ namespace geometry3Sharp.Tests
             TerrainTileUpdateResult update = TerrainTilePyramidExample.DigAndUpdate(pyramid);
             Assert.Equal(TerrainTilePyramidStatus.Ok, update.Status);
             Assert.Equal(3, update.RebuiltTiles);
+            string dir = Path.Combine(Path.GetTempPath(), "g3_tiles_doc_" + Guid.NewGuid().ToString("N"));
+            try {
+                TerrainTile3DTilesResult export = TerrainTilePyramidExample.Export3DTiles(pyramid, dir);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, export.Status);
+                Assert.True(File.Exists(export.TilesetPath));
+                Assert.Equal(48, export.TileFileCount);
+            } finally {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
 #pragma warning restore G3EXP006
         }
 

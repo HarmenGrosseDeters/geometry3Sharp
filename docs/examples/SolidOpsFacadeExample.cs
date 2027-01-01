@@ -50,5 +50,19 @@ namespace g3.Examples
 
             return (withNormals.Value, measured.Value);
         }
+
+        /// <summary>
+        /// The solid of a defective file, for a volume or a boolean. A file that cannot be repaired comes back as a rough shell around its surfaces, which is a success too: ask for it.
+        /// </summary>
+        public static DMesh3 RepairToSolid(DMesh3 file)
+        {
+            GeometryResult<DMesh3> repaired = SolidOps.Repair(file);
+            if (!repaired.IsSuccess || repaired.Value == null)
+                throw new InvalidOperationException(repaired.Status + ": " + repaired.Error);
+            // Good enough for a picture, a preview or a rough print, but not the solid of the file.
+            if (repaired.IsRoughShell)
+                throw new InvalidOperationException("no repair, only a rough shell: " + string.Join(" ", repaired.Warnings));
+            return repaired.Value;
+        }
     }
 }

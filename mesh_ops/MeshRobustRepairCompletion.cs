@@ -114,6 +114,20 @@ namespace gs
             }
             if (wrapped == false && wrapInput == InputWraps.SurfaceFilesAndFailures && wrap_failed_input(given, ok))
                 ok = true;
+            ok = judged(given, ok, wrapped, wrapsFilled, measureFilled);
+            // (a refusal, whatever the step that gave it. The wrap gets the same marks and measures)
+            if (ok == false && wrap_refused_input(given))
+                ok = judged(given, true, true, wrapsFilled, measureFilled);
+            NextStep = next_step(given, ok, lossesOfAll);
+            resultTree = null;
+            check_read_copy();
+            return ok;
+        }
+
+        // the marks, measures and last questions of the result that stands
+        bool judged(DMesh3 given, bool ok, bool wrapped, bool wrapsFilled, bool measureFilled)
+        {
+            bool markLostSurface = MarkLostSurface;
             double filledShare = double.NaN;
             if (ok && wrapped == false && wrapsFilled)
                 wrap_filled_space(given, out filledShare);
@@ -160,14 +174,14 @@ namespace gs
             // (a wrap of the file as given is asked for where closed gaps are wanted)
             if (ok && markLostSurface && UsedAlphaWrap && AlphaWrap != null && InputWrapReason == "" && (ResultLosses & Losses.NarrowSpace) == 0 && CancelF() == false)
                 mark_covered_surface(given);
+            // (the wrap of a file as given is a thin skin around its sheets in any case. The edges of the grid step's surface are new, and its cells about as large as the thickness asked for)
+            if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && ResultPath != ResultPaths.Solidify && Mesh.TriangleCount > 0 && CancelF() == false)
+                mark_thin_new_walls(given);
             // (last: a mark for the reader, no step asks for it)
             if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
                 WallsAcrossBodies = 0;
             if (WallsAcrossBodies > 0 || WallsUnderAHole > 0)
                 ResultLosses |= Losses.UnclearHollowSpace;
-            NextStep = next_step(given, ok, lossesOfAll);
-            resultTree = null;
-            check_read_copy();
             return ok;
         }
 

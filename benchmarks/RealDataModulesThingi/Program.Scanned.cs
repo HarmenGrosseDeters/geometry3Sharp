@@ -27,7 +27,7 @@ static partial class Program
             Vector3d v = mesh.GetVertex(vid);
             if (double.IsNaN(v.x + v.y + v.z) || double.IsInfinity(v.x + v.y + v.z)) { refused = "input has non-finite coordinates"; skipped = true; return; }   // (a status of the input, not a repair defect)
         }
-        var repair = new MeshRobustRepair(new DMesh3(mesh));
+        var repair = new MeshRobustRepair(new DMesh3(mesh)) { WrapInput = MeshRobustRepair.InputWraps.None };
         var sw = Stopwatch.StartNew();
         bool ok = repair.Apply();
         double s = sw.Elapsed.TotalSeconds;

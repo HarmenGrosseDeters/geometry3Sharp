@@ -81,12 +81,14 @@ namespace gs
         /// method returns. For interactive digging (multiple digs per second), use a small <see cref="TileSize"/> (e.g. <c>32</c>–<c>64</c>).
         /// </para>
         /// <para>
-        /// On non-<see cref="TerrainTilePyramidStatus.Ok"/> status or if <see cref="CancelF"/> throws, the previously computed
-        /// pyramid stays unchanged and the clamped edit box is retained and unioned into subsequent <c>UpdateRegion</c> calls
-        /// until one commits (or <see cref="Compute"/> resets the pyramid). Re-upload <see cref="TerrainTile.SurfaceMesh"/> for
-        /// <see cref="TerrainTileUpdateResult.RebuiltTileCoords"/>, <see cref="TerrainTile.MeshWithWalls"/> for
-        /// <see cref="TerrainTileUpdateResult.RebuiltWallTileCoords"/>, and update <see cref="TerrainTile.TileOrigin"/> Z for
-        /// all tiles when <see cref="TerrainTileUpdateResult.SharedDatumChanged"/> is <c>true</c>.
+        /// Calls rejected upfront for invalid arguments or changed grid/pyramid settings return <see cref="TerrainTilePyramidStatus.InvalidInput"/>
+        /// and record no box (preserving any existing pending boxes). Once an in-bounds edit is accepted, a non-<see cref="TerrainTilePyramidStatus.Ok"/>
+        /// status or a thrown <see cref="CancelF"/> exception leaves the previously computed pyramid unchanged and keeps the clamped edit box
+        /// in a bounded pending list (up to <c>256</c> boxes; overlapping or low-added-area boxes merge, and when full the pair adding the least
+        /// area merges) processed on later <c>UpdateRegion</c> calls until one commits or <see cref="Compute"/> resets the pyramid.
+        /// Re-upload <see cref="TerrainTile.SurfaceMesh"/> for <see cref="TerrainTileUpdateResult.RebuiltTileCoords"/>,
+        /// <see cref="TerrainTile.MeshWithWalls"/> for <see cref="TerrainTileUpdateResult.RebuiltWallTileCoords"/>, and update
+        /// <see cref="TerrainTile.TileOrigin"/> Z for all tiles when <see cref="TerrainTileUpdateResult.SharedDatumChanged"/> is <c>true</c>.
         /// </para>
         /// </summary>
         public TerrainTileUpdateResult UpdateRegion(AxisAlignedBox2d region)
@@ -107,11 +109,11 @@ namespace gs
             if (!IsFinite(gx1) || !IsFinite(gy1))
                 return FailUpdate(TerrainTilePyramidStatus.InvalidInput, "Grid world bounds overflow finite double range.");
 
-            // Strictly disjoint from the grid: clean no-op unless an earlier failed/cancelled edit box is still pending.
+            // Strictly disjoint from the grid: clean no-op unless earlier failed/cancelled edit boxes are still pending.
             if (region.Max.x < g.X0 || region.Min.x > gx1 || region.Max.y < g.Y0 || region.Min.y > gy1) {
-                if (!_hasPendingBox)
+                if (_pendingBoxes.Count == 0)
                     return new TerrainTileUpdateResult(TerrainTilePyramidStatus.Ok, "", 0, 0, 0, 0, 0, new Index3i[0], new Index3i[0], false);
-                return UpdateRegion(_pendingMinI, _pendingMinJ, _pendingMaxI, _pendingMaxJ);
+                return UpdateRegion(-1, -1, -1, -1);
             }
 
             int minI = region.Min.x <= g.X0 ? 0 : MathUtil.FloorToIntSaturating((region.Min.x - g.X0) / g.CellSize);
@@ -133,12 +135,14 @@ namespace gs
         /// method returns. For interactive digging (multiple digs per second), use a small <see cref="TileSize"/> (e.g. <c>32</c>–<c>64</c>).
         /// </para>
         /// <para>
-        /// On non-<see cref="TerrainTilePyramidStatus.Ok"/> status or if <see cref="CancelF"/> throws, the previously computed
-        /// pyramid stays unchanged and the clamped edit box is retained and unioned into subsequent <c>UpdateRegion</c> calls
-        /// until one commits (or <see cref="Compute"/> resets the pyramid). Re-upload <see cref="TerrainTile.SurfaceMesh"/> for
-        /// <see cref="TerrainTileUpdateResult.RebuiltTileCoords"/>, <see cref="TerrainTile.MeshWithWalls"/> for
-        /// <see cref="TerrainTileUpdateResult.RebuiltWallTileCoords"/>, and update <see cref="TerrainTile.TileOrigin"/> Z for
-        /// all tiles when <see cref="TerrainTileUpdateResult.SharedDatumChanged"/> is <c>true</c>.
+        /// Calls rejected upfront for invalid arguments or changed grid/pyramid settings return <see cref="TerrainTilePyramidStatus.InvalidInput"/>
+        /// and record no box (preserving any existing pending boxes). Once an in-bounds edit is accepted, a non-<see cref="TerrainTilePyramidStatus.Ok"/>
+        /// status or a thrown <see cref="CancelF"/> exception leaves the previously computed pyramid unchanged and keeps the clamped edit box
+        /// in a bounded pending list (up to <c>256</c> boxes; overlapping or low-added-area boxes merge, and when full the pair adding the least
+        /// area merges) processed on later <c>UpdateRegion</c> calls until one commits or <see cref="Compute"/> resets the pyramid.
+        /// Re-upload <see cref="TerrainTile.SurfaceMesh"/> for <see cref="TerrainTileUpdateResult.RebuiltTileCoords"/>,
+        /// <see cref="TerrainTile.MeshWithWalls"/> for <see cref="TerrainTileUpdateResult.RebuiltWallTileCoords"/>, and update
+        /// <see cref="TerrainTile.TileOrigin"/> Z for all tiles when <see cref="TerrainTileUpdateResult.SharedDatumChanged"/> is <c>true</c>.
         /// </para>
         /// </summary>
         public TerrainTileUpdateResult UpdateRegion(int minI, int minJ, int maxI, int maxJ)
@@ -151,35 +155,19 @@ namespace gs
             if (minI > maxI || minJ > maxJ)
                 return FailUpdate(TerrainTilePyramidStatus.InvalidInput, "Update index bounds must satisfy minI <= maxI and minJ <= maxJ.");
 
-            // Outside the grid: clean no-op unless an earlier failed/cancelled edit box is still pending.
+            // Outside the grid: clean no-op unless earlier failed/cancelled edit boxes are still pending.
             bool outsideGrid = maxI < 0 || maxJ < 0 || minI >= g.NX || minJ >= g.NY;
             if (outsideGrid) {
-                if (!_hasPendingBox)
+                if (_pendingBoxes.Count == 0)
                     return new TerrainTileUpdateResult(TerrainTilePyramidStatus.Ok, "", 0, 0, 0, 0, 0, new Index3i[0], new Index3i[0], false);
             } else {
                 int cMinI = Math.Max(0, minI);
                 int cMinJ = Math.Max(0, minJ);
                 int cMaxI = Math.Min(g.NX - 1, maxI);
                 int cMaxJ = Math.Min(g.NY - 1, maxJ);
-                // Union into pending box BEFORE IsCancelled() or any work so failures/cancels/exceptions never drop dirty nodes.
-                if (!_hasPendingBox) {
-                    _hasPendingBox = true;
-                    _pendingMinI = cMinI;
-                    _pendingMinJ = cMinJ;
-                    _pendingMaxI = cMaxI;
-                    _pendingMaxJ = cMaxJ;
-                } else {
-                    if (cMinI < _pendingMinI) _pendingMinI = cMinI;
-                    if (cMinJ < _pendingMinJ) _pendingMinJ = cMinJ;
-                    if (cMaxI > _pendingMaxI) _pendingMaxI = cMaxI;
-                    if (cMaxJ > _pendingMaxJ) _pendingMaxJ = cMaxJ;
-                }
+                // Record into pending list BEFORE IsCancelled() or any work so failures/cancels/exceptions never drop dirty nodes.
+                AddPendingBox(new GridBox(cMinI, cMinJ, cMaxI, cMaxJ), _computedTileSize);
             }
-
-            minI = _pendingMinI;
-            minJ = _pendingMinJ;
-            maxI = _pendingMaxI;
-            maxJ = _pendingMaxJ;
 
             if (IsCancelled())
                 return FailUpdate(TerrainTilePyramidStatus.Cancelled, "cancelled");
@@ -194,7 +182,7 @@ namespace gs
             for (int ty = 0; ty < tilesY; ++ty) {
                 for (int tx = 0; tx < tilesX; ++tx) {
                     TileExtent(g, tileSize, tx, ty, out int ci0, out int cj0, out int ci1, out int cj1);
-                    if (OverlapsBox(ci0, cj0, ci1, cj1, minI, minJ, maxI, maxJ))
+                    if (OverlapsAnyPendingBox(ci0, cj0, ci1, cj1))
                         ComputeTileMinMaxZ(g, tileSize, tx, ty, out newTileMinZ[tx, ty], out newTileMaxZ[tx, ty]);
                     if (newTileMinZ[tx, ty] < globalMinZ) globalMinZ = newTileMinZ[tx, ty];
                     if (newTileMaxZ[tx, ty] > globalMaxZ) globalMaxZ = newTileMaxZ[tx, ty];
@@ -219,7 +207,7 @@ namespace gs
                 int gj0 = ty * tileSize, gj1 = Math.Min(gj0 + tileSize, g.NY - 1);
                 for (int sx = 1; sx < tilesX; ++sx) {
                     int gx = sx * tileSize;
-                    if (!OverlapsBox(gx - 1, gj0, gx + 1, gj1, minI, minJ, maxI, maxJ)) continue;
+                    if (!OverlapsAnyPendingBox(gx - 1, gj0, gx + 1, gj1)) continue;
                     if (!TryComputeSeamBottomZ(g, true, gx, gj0, gj1, wallDrop, out double zBot))
                         return FailUpdate(TerrainTilePyramidStatus.InvalidInput, $"Wall bottom elevation overflows finite double range on vertical seam ({sx},{ty}).");
                     bool[] bothMask = ComputeSeamBothSidesMask(g, true, gx, gj0, gj1);
@@ -237,7 +225,7 @@ namespace gs
                 int gy = sy * tileSize;
                 for (int tx = 0; tx < tilesX; ++tx) {
                     int gi0 = tx * tileSize, gi1 = Math.Min(gi0 + tileSize, g.NX - 1);
-                    if (!OverlapsBox(gi0, gy - 1, gi1, gy + 1, minI, minJ, maxI, maxJ)) continue;
+                    if (!OverlapsAnyPendingBox(gi0, gy - 1, gi1, gy + 1)) continue;
                     if (!TryComputeSeamBottomZ(g, false, gy, gi0, gi1, wallDrop, out double zBot))
                         return FailUpdate(TerrainTilePyramidStatus.InvalidInput, $"Wall bottom elevation overflows finite double range on horizontal seam ({tx},{sy}).");
                     bool[] bothMask = ComputeSeamBothSidesMask(g, false, gy, gi0, gi1);
@@ -305,7 +293,7 @@ namespace gs
                 for (int ty = 0; ty < tilesY; ++ty)
                     for (int tx = 0; tx < tilesX; ++tx) {
                         TileExtent(g, tileSize, tx, ty, out int ci0, out int cj0, out int ci1, out int cj1);
-                        if (OverlapsBox(ci0, cj0, ci1, cj1, minI, minJ, maxI, maxJ))
+                        if (OverlapsAnyPendingBox(ci0, cj0, ci1, cj1))
                             seedTiles[l].Add((ty, tx));
                     }
             }
@@ -656,8 +644,7 @@ namespace gs
             TotalRescuedSeams = liveRescuedSeams;
             TotalRescuedNodes = liveRescuedNodes;
             _tiles = newTiles;
-            _hasPendingBox = false;
-            _pendingMinI = _pendingMinJ = _pendingMaxI = _pendingMaxJ = 0;
+            _pendingBoxes.Clear();
             Status = TerrainTilePyramidStatus.Ok;
             Message = "";
             return new TerrainTileUpdateResult(
@@ -723,6 +710,95 @@ namespace gs
                 else added++;
             }
             return added;
+        }
+
+        bool OverlapsAnyPendingBox(int ax0, int ay0, int ax1, int ay1)
+        {
+            for (int k = 0; k < _pendingBoxes.Count; ++k) {
+                GridBox b = _pendingBoxes[k];
+                if (OverlapsBox(ax0, ay0, ax1, ay1, b.MinI, b.MinJ, b.MaxI, b.MaxJ))
+                    return true;
+            }
+            return false;
+        }
+
+        void AddPendingBox(GridBox box, int tileSize)
+        {
+            long tileSlack = ((long)tileSize * tileSize) / 4;
+            while (true) {
+                int bestIdx = -1;
+                long bestAdded = long.MaxValue;
+                for (int i = 0; i < _pendingBoxes.Count; ++i) {
+                    GridBox e = _pendingBoxes[i];
+                    bool overlaps = OverlapsBox(box.MinI, box.MinJ, box.MaxI, box.MaxJ, e.MinI, e.MinJ, e.MaxI, e.MaxJ);
+                    long added = AddedArea(box, e);
+                    long slackLimit = Math.Min(box.NodeArea + e.NodeArea, tileSlack);
+                    if (!overlaps && added > slackLimit) continue;
+                    if (added < bestAdded) {
+                        bestAdded = added;
+                        bestIdx = i;
+                    }
+                }
+                if (bestIdx < 0) break;
+                box = UnionBox(box, _pendingBoxes[bestIdx]);
+                _pendingBoxes.RemoveAt(bestIdx);
+            }
+            _pendingBoxes.Add(box);
+
+            int maxBoxes = MaxPendingBoxesOverride > 0 ? MaxPendingBoxesOverride : MaxPendingBoxes;
+            while (_pendingBoxes.Count > maxBoxes) {
+                int bestI = -1, bestJ = -1;
+                long bestAdded = long.MaxValue;
+                for (int i = 0; i < _pendingBoxes.Count; ++i) {
+                    for (int j = i + 1; j < _pendingBoxes.Count; ++j) {
+                        long added = AddedArea(_pendingBoxes[i], _pendingBoxes[j]);
+                        if (added < bestAdded) {
+                            bestAdded = added;
+                            bestI = i;
+                            bestJ = j;
+                        }
+                    }
+                }
+                GridBox combined = UnionBox(_pendingBoxes[bestI], _pendingBoxes[bestJ]);
+                _pendingBoxes.RemoveAt(bestJ);
+                _pendingBoxes.RemoveAt(bestI);
+                bool absorbed = true;
+                while (absorbed) {
+                    absorbed = false;
+                    for (int k = _pendingBoxes.Count - 1; k >= 0; --k) {
+                        GridBox e = _pendingBoxes[k];
+                        if (OverlapsBox(combined.MinI, combined.MinJ, combined.MaxI, combined.MaxJ, e.MinI, e.MinJ, e.MaxI, e.MaxJ)) {
+                            combined = UnionBox(combined, e);
+                            _pendingBoxes.RemoveAt(k);
+                            absorbed = true;
+                        }
+                    }
+                }
+                _pendingBoxes.Add(combined);
+            }
+        }
+
+        static GridBox UnionBox(GridBox a, GridBox b)
+        {
+            return new GridBox(
+                Math.Min(a.MinI, b.MinI),
+                Math.Min(a.MinJ, b.MinJ),
+                Math.Max(a.MaxI, b.MaxI),
+                Math.Max(a.MaxJ, b.MaxJ));
+        }
+
+        static long OverlapArea(GridBox a, GridBox b)
+        {
+            if (!OverlapsBox(a.MinI, a.MinJ, a.MaxI, a.MaxJ, b.MinI, b.MinJ, b.MaxI, b.MaxJ))
+                return 0L;
+            return (long)(Math.Min(a.MaxI, b.MaxI) - Math.Max(a.MinI, b.MinI) + 1)
+                * (long)(Math.Min(a.MaxJ, b.MaxJ) - Math.Max(a.MinJ, b.MinJ) + 1);
+        }
+
+        static long AddedArea(GridBox a, GridBox b)
+        {
+            GridBox u = UnionBox(a, b);
+            return u.NodeArea - (a.NodeArea + b.NodeArea - OverlapArea(a, b));
         }
 
         static bool OverlapsBox(int ax0, int ay0, int ax1, int ay1, int bx0, int by0, int bx1, int by1)

@@ -13,14 +13,14 @@ namespace QuadJudging
     /// <summary> Runs QuadRemesher (default options or with its retries) or reads the output of another quad tool, and prints one JSON row with the verdict of QuadJudge. </summary>
     static class Program
     {
-        const string Usage = "usage: quad_judge <default|retries> <input_mesh> <edge_rel>\n       quad_judge external <input_mesh> <edge_rel> <quad_output.obj>\n       quad_judge canary";
+        const string Usage = "usage: quad_judge <default|retries|plain> <input_mesh> <edge_rel>\n       quad_judge external <input_mesh> <edge_rel> <quad_output.obj>\n       quad_judge canary";
 
         static int Main(string[] args)
         {
             string mode = args.Length > 0 ? args[0] : "";
             if (mode == "canary") return Canary();
             bool external = mode == "external";
-            if ((!external && mode != "default" && mode != "retries") || args.Length != (external ? 4 : 3)
+            if ((!external && mode != "default" && mode != "retries" && mode != "plain") || args.Length != (external ? 4 : 3)
                 || !double.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double rel) || !(rel > 0 && rel < 1)) {
                 Console.Error.WriteLine(Usage);
                 return 2;
@@ -66,7 +66,9 @@ namespace QuadJudging
                 success = read.code == IOCode.Ok && result != null;
                 row["q_status"] = success ? "Success" : "ReadFailed";
             } else {
-                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false };   // (the check is this tool's; the arms stay those of run 50935841871)
+                QuadRemesher qr = mode == "plain"
+                    ? new QuadRemesher(mesh) { TargetEdgeLength = edge }   // all defaults on
+                    : new QuadRemesher(mesh) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false };   // (the check is this tool's; the arms stay those of run 50935841871)
                 if (mode == "retries") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;   // the ladder of run 49402455027
                 var sw = Stopwatch.StartNew();
                 success = qr.Compute() == QuadRemeshStatus.Success;
@@ -74,6 +76,10 @@ namespace QuadJudging
                 row["q_status"] = qr.Status.ToString();
                 row["q_error"] = qr.Error == null ? "" : qr.Error.Substring(0, Math.Min(160, qr.Error.Length));
                 row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
+                if (mode == "plain") {
+                    row["q_self_int"] = qr.SelfIntersections;
+                    row["q_volume_ratio"] = double.IsNaN(qr.VolumeRatio) ? (object)"" : qr.VolumeRatio;
+                }
                 result = qr.Result;
             }
             if (!success) return;   // a refusal is not judged

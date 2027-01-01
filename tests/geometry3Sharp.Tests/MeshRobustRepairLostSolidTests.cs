@@ -223,8 +223,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(double.IsNaN(r.LostSolidLength) ? None : whole.ResultLosses, r.ResultLosses);
                 marked += double.IsNaN(r.LostSolidLength) ? 0 : 1;
             }
-            // (the search for changed parts comes after it: whether to look, and its own questions)
-            int after = 1;
+            // (the search for changed parts and that for thin new walls come after it: whether to look, and their own questions)
+            int after = 1 + MeshRobustRepairThinNewWallTests.Questions(given, whole.Mesh);
             Func<bool> count = () => { ++after; return false; };
             MeshRobustRepair.thin_parts_not_kept(given, whole.Mesh, count, out _, out _);
             MeshRobustRepair.shrunk_parts(given, whole.Mesh, count);

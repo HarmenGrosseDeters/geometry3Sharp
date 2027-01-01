@@ -609,7 +609,12 @@ namespace gs
         {
             /// <summary> nothing known: also where nothing was measured (LostSurfaceShare is NaN then) </summary>
             None = 0,
-            // (1 and 2 are reserved for filled hollow spaces, #3248)
+            /// <summary>
+            /// hollow space of the file is solid in the result: more than a thousandth of the solid of a wrap of the file as given, which cannot get into it, eg a room, a bore behind a narrow opening, the inside of a vase
+            /// (only where the wrap took the place of a refused repair, see WrapInput and InputWrapWarning; HollowSpacesFilled counts the walls inside, 0 for a space between several bodies). A smaller one sets UnclearHollowSpace instead
+            /// </summary>
+            HollowSpaceFilled = 1,
+            // (2 is reserved for filled hollow spaces, #3248)
             /// <summary>
             /// surface of a solid is gone on the outside of the result, eg a thin wall or many small parts (only with MarkLostSurface, from SmallLossMarkShare on; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
             /// eg the flap of a pocket (LostPieceLength)
@@ -648,15 +653,21 @@ namespace gs
             /// <summary>
             /// space that the input's surface encloses is empty in the result: more than 5 % of the space that reads as solid lies outside the alpha wrap that made the result (with MarkLostSurface, WrapMissingVolumeShare). Either the wrap went
             /// in through openings wider than alpha and the solid is gone, or the space was air, eg in a lampshade or under a roof on walls, and the result is right: the file does not say which. RefuseWrapMissingVolume refuses such a wrap.
-            /// On real files it was air each time (5 marks on 16 wraps), so read it as a question. Not set for a wrap of the file as given (InputWrapReason): that is a skin around the surfaces in any case.
+            /// On real files it was air each time (5 marks on 16 wraps), so read it as a question. For a wrap of the file as given it is set where that took the place of a refused repair, there already from 1 % on of what is closed in on nearly all sides; not for the other such wraps (InputWrapReason): that is a skin around the surfaces in any case.
             /// Where more than half of the input is surface without a solid (ThickenedSurfaceShare), eg a scanned terrain, its large sheets don't count: only what the other connected parts enclose is asked
             /// </summary>
             EnclosedSpace = 1024,
             /// <summary>
             /// the input has a closed wall that is that of a hollow space or a body stored inside out, and does not say which: one that lies in several bodies together, eg across the joint of two that
-            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). Or the result has a hollow space that was open to the outside in the input, or that is hollow only because of a shell whose triangles run against each other (with MarkLostSurface, DoubtfulHollowSpaces). The result has one of the two: look at it where that matters
+            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). Or the result has a hollow space that was open to the outside in the input, or that is hollow only because of a shell whose triangles run against each other (with MarkLostSurface, DoubtfulHollowSpaces). Or the result is the wrap of the file in place of a refused repair, and has an inner shell of the file that runs outward like the one around it as solid: a body in a body, or the wall of a hollow space that is turned wrong. The result has one of the two: look at it where that matters
             /// </summary>
-            UnclearHollowSpace = 2048
+            UnclearHollowSpace = 2048,
+            /// <summary>
+            /// the repair made a thin wall that the input does not have, and it may be wrong: more than 0.15 % of the result's area is new surface with the other side of the result close behind it, eg a sheet across a bore
+            /// or a window, where the rim of a long crack was closed straight across (with MarkLostSurface, ThinNewWallShare). Not seen: a smaller sheet, a bore that is filled as a whole, and any sheet of the grid step (ResultPaths.Solidify).
+            /// It can also be right: where a thin wall of the input has a large hole through both sides, its patch is new and thin. Turning the model can change the answer (see ThinNewWallShare)
+            /// </summary>
+            ThinNewWall = 4096
         }
         /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
         public const double OpenSpaceMarkShare = 0.1;
@@ -892,7 +903,8 @@ namespace gs
         /// Repair, check, and solidify if needed (see class comment). On success Mesh is the result.
         /// </summary>
         /// <returns>
-        /// true only when ResultReason is "" and NotCleanReason(Mesh, CheckSelfIntersections) is "" (a clean repaired mesh in Mesh).
+        /// true only when ResultReason is "" and NotCleanReason(Mesh, CheckSelfIntersections) is "" (a clean repaired mesh in Mesh). Clean, but not always the solid of the file: where InputWrapReason is not "", Mesh is a
+        /// rough shell around its surfaces and no repair (by default where the repair would be refused), and InputWrapWarning says so. A caller that needs the repair itself sets WrapInput = None and gets false there.
         /// false if cancelled, if the input is empty, if its diagonal is not finite (ResultReason ScaleNotFinite) or coordinates are out of range (OutsideRange), if no triangle has an area (NoArea), if
         /// both the solidify fallback (eg the grid would be too large) and the alpha wrap failed (Mesh is then not replaced), or if the fallback result stays unclean
         /// (an unclean solidify result when the alpha wrap is off, failed, or rejected, or an unclean alpha wrap: ResultReason names the defect, mesh kept in Mesh). Also false with
@@ -1977,7 +1989,7 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
+            ThickenedSurfaceShare = DividedSpaceShare = ThinNewWallShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = CoveredSurfaceShare = double.NaN;
             LostPieceLength = FilledPieceLength = double.NaN;
             LostSolidLength = LostSolidDepth = double.NaN;
@@ -1986,6 +1998,7 @@ namespace gs
             SurfaceInputSolidShare = double.NaN;
             UsedSurfaceThickness = 0;
             InputWrapReason = "";
+            InputWrapFilledShare = double.NaN;
             NextStep = "";
             ResultLosses = Losses.None;
             BodiesPutBack = BodiesLost = 0;
