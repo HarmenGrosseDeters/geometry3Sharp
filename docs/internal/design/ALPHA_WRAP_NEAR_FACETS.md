@@ -98,4 +98,5 @@ pieces of about 2 offsets before it is near. Two caches keep results bit for bit
   The answer is a function of the points, the distance (fixed in one Compute()) and the input, so nothing is ever invalid.
 - Within one test the midpoints are remembered. Which primitive is returned among equally near ones decides later splits, so a
   remembered midpoint gives the caller's hint where the hint is as near, else the primitive the search took in place of its
-  hint (the first of the nearest in the search order, whatever the hint), else it searches again.
+  hint (the first of the nearest in the search order, whatever the hint), else it searches again. This equals a fresh search up
+  to the rounding of the box distances; either way the answer of a test is a function of the facet.

@@ -232,10 +232,18 @@ namespace geometry3Sharp.Tests
         [InlineData(4)]
         public void RememberedAnswers_SameWrapAndBound(int threads)
         {
-            foreach (DMesh3 m in new[] { Slotted(new double[] { 1, 3, 6 }), AlphaWrapTests.RandomSoup(17), AlphaWrapTests.RandomSoup(28) }) {
+            var box = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 0.8, 0.5)), EdgeVertices = 4 }.Generate().MakeDMesh();
+            var cases = new[] {
+                (Slotted(new double[] { 1, 3, 6 }), 30.0, 900.0), (AlphaWrapTests.RandomSoup(17), 30.0, 900.0), (AlphaWrapTests.RandomSoup(28), 30.0, 900.0),
+                // (a remembered answer must not pass by the full rule around a cell that the manifold step would fill)
+                (AlphaWrapTests.RandomSoup(23), 8.0, 40.0),
+                // (an answer that ran out of splits is "beyond")
+                (box, 20.0, 1200.0)
+            };
+            foreach (var (m, alphaShare, offsetShare) in cases) {
                 double diagonal = m.CachedBounds.DiagonalLength;
-                MeshAlphaWrap with = Wrap(m, diagonal / 30, diagonal / 900, true, threads);
-                var without = new MeshAlphaWrap(m) { Alpha = diagonal / 30, Offset = diagonal / 900, MaxThreads = threads, RememberNearFacets = false };
+                MeshAlphaWrap with = Wrap(m, diagonal / alphaShare, diagonal / offsetShare, true, threads);
+                var without = new MeshAlphaWrap(m) { Alpha = diagonal / alphaShare, Offset = diagonal / offsetShare, MaxThreads = threads, RememberNearFacets = false };
                 Assert.True(without.Compute(), without.Error);
                 Assert.True(Count(with, "gates_near") > 0);
                 Assert.Equal("", Invariance.Difference(without.Result, with.Result));

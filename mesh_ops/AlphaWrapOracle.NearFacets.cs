@@ -55,7 +55,9 @@ namespace gs
             public bool First;
         }
 
-        // nearest_primitive(p, ref hint) with the answers of this test remembered: the same distance and primitive
+        // nearest_primitive(p, ref hint) with the answers of this test remembered: the same distance and primitive, up to the rounding
+        // of the box distances (a box can round to slightly farther than a primitive in it, which a search with a nearer hint then
+        // skips). The answer of a test stays a function of its triangle
         internal double nearest_midpoint(Vector3d p, ref int hint, Dictionary<Vector3d, Midpoint> seen)
         {
             if (seen.TryGetValue(p, out Midpoint m)) {
