@@ -91,9 +91,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
-        group: [big-red, big-dev, big-remesh, small-reduce, small-other]
+        group: ${{ fromJSON(inputs.args) }}
         threads: ['4', '1']
     steps:
       - uses: actions/checkout@v4

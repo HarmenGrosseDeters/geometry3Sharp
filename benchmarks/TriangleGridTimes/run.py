@@ -8,7 +8,8 @@ HF = "https://huggingface.co/datasets/allenai/objaverse/resolve/556637099bf4fa79
 BIG = "df190a8d50424803add11f30156835c4"
 SMALL = ["dad165d903634ef49a5a3a2fdcae4d73", "2954682bf87c46678834a4f30cad058d", "3f3ff54b367b4b8e8cdafc4f58be6ad2", "3f5b6b21f22f4850bc524d8d78066f5d", "36f359ae121e47109ec78b76b4914757"]
 GROUPS = {"big-red": [(BIG, "red", 1)], "big-dev": [(BIG, "reddev", 1)], "big-remesh": [(BIG, "remesh3", 1)],
-          "small-reduce": [(m, o, 3) for o in ("red", "reddev") for m in SMALL], "try": [(SMALL[3], "red", 2)], "small-other": [(m, o, 3) for o in ("remesh", "wrapfit") for m in SMALL]}
+          "small-reduce": [(m, o, 3) for o in ("red", "reddev") for m in SMALL], "steady-red": [(m, "red", 15) for m in SMALL], "steady-dev": [(m, "reddev", 15) for m in SMALL], "steady-remesh": [(m, "remesh", 13) for m in SMALL], "steady-wrap": [(m, "wrapfit", 13) for m in SMALL],
+          "try": [(SMALL[3], "red", 2)], "small-other": [(m, o, 3) for o in ("remesh", "wrapfit") for m in SMALL]}
 KNOWN = {("canary", "red"): "644560bb778c8913", ("canary", "remesh"): "267c0ebdc672396d", (BIG, "red"): "85cd50fff25faa10", (BIG, "remesh3"): "2cfeb69cb88800b6"}
 cases = GROUPS[group]
 t0 = time.time()
@@ -60,7 +61,8 @@ while rounds < 30:
         for arm in ORDERS[rounds % 6]:
             rows = one(arm, m, op, reps)
             d = data[(m, op)]
-            d[arm + ".cold"].append(float(rows[0]["ms"])); d[arm + ".warm"].append(min(float(x["ms"]) for x in rows[1:]) if reps > 1 else float(rows[0]["ms"]))
+            d[arm + ".cold"].append(float(rows[0]["ms"])); # (steady groups: .NET has finished compiling: the median of the second half)
+            d[arm + ".warm"].append(st.median(float(x["ms"]) for x in rows[reps // 2:]) if reps > 3 else min(float(x["ms"]) for x in rows[1:]) if reps > 1 else float(rows[0]["ms"]))
             d[arm + ".peak"].append(float(rows[-1]["peak"])); d[arm + ".alloc"].append(float(rows[-1]["alloc"]))
             for x in rows: hashes[(m, op)].add(x["hash"])
             print("ROW", rounds, m[:8], op, arm, "cores=" + rows[0]["cores"], "ms=" + "/".join(x["ms"] for x in rows), "peak=" + rows[-1]["peak"], "alloc=" + rows[-1]["alloc"], rows[0]["hash"], flush=True)
