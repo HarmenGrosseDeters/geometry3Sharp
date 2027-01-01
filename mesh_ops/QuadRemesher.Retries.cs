@@ -682,6 +682,7 @@ namespace gs
                 }
                 ownResProbe?.Invoke(tag, second.SelfIntersections);
                 if (second.SelfIntersections != 0) return false;
+                if (Status == QuadRemeshStatus.Success && !folded && ownCheck != QuadResultCheckMode.Refuse && !(second.ResultDistance < ResultDistance)) return false;
 
                 SharedRuns own = shared;
                 int[] ownTaken = wallRunsTaken;

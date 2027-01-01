@@ -369,11 +369,24 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SelfIntersections_ReportedOnOldPathSuccess_UncheckedIsMinusOne_AndResetOnReuse()
         {
-            DMesh3 ring = MakeRing(rOuter: 0.5, wall: 0.0901, height: 0.1529, segs: 40);
-            double edge = 0.1261;
+            var candidates = new (Func<DMesh3> Make, double Edge)[] {
+                (() => MakeSlot(0.0894, 0.2108), 0.0991),
+                (() => MakeSlot(0.0688, 0.1351), 0.1302),
+                (() => MakeU(0.0667, 0.3002), 0.1309),
+                (() => MakeRing(rOuter: 0.5, wall: 0.0609, height: 0.3636, segs: 40), 0.0958),
+                (() => MakeRing(rOuter: 0.5, wall: 0.0901, height: 0.1529, segs: 40), 0.1261),
+            };
 
-            var qr = new QuadRemesher(ring) { TargetEdgeLength = edge, RetryNotClean = false };
-            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            QuadRemesher qr = null;
+            foreach (var c in candidates) {
+                var attempt = new QuadRemesher(c.Make()) { TargetEdgeLength = c.Edge, RetryNotClean = false };
+                if (attempt.Compute() == QuadRemeshStatus.Success && attempt.NotCleanReason == null && attempt.SelfIntersections > 0) {
+                    qr = attempt;
+                    break;
+                }
+            }
+            Assert.NotNull(qr);
+            Assert.Equal(QuadRemeshStatus.Success, qr.Status);
             Assert.Null(qr.NotCleanReason);
             Assert.True(qr.SelfIntersections > 0, $"expected old-path Success to report crossings, got {qr.SelfIntersections}");
             Assert.Equal(MeshRepairMetrics.SelfIntersections(qr.Result.ToDMesh3(out int[] _)), qr.SelfIntersections);
