@@ -53,7 +53,8 @@ namespace geometry3Sharp.Tests
         internal static MeshRobustRepair Repair(DMesh3 m, bool refuse, double relativeAlpha)
         {
             return new MeshRobustRepair(new DMesh3(m)) { RepairF = x => new DMesh3(x), ExactResolve = false, SolidifyResolution = 1, NoClusterRepair = true,
-                WrapRelativeAlpha = relativeAlpha, WrapRelativeOffset = 10 * relativeAlpha, RefuseWrapMissingVolume = refuse };
+                WrapRelativeAlpha = relativeAlpha, WrapRelativeOffset = 10 * relativeAlpha, RefuseWrapMissingVolume = refuse,
+                WrapInput = refuse ? MeshRobustRepair.InputWraps.None : MeshRobustRepair.InputWraps.GridFilledSpaces };      // (a refusal stays one)
         }
 
         static double[] Coordinates(DMesh3 m)

@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> MeshRobustRepair.NextStep: names WrapInput where wide openings are the reason of a refusal or of lost surface, and only where the wrap can help. Text only </summary>
+    /// <summary> MeshRobustRepair.NextStep: names WrapInput where wide openings are the reason of lost surface, and only where the wrap can help. Text only </summary>
     public class MeshRobustRepairNextStepTests
     {
         const MeshRobustRepair.InputWraps All = MeshRobustRepair.InputWraps.SurfaceFilesAndFailures;
@@ -42,20 +42,17 @@ namespace geometry3Sharp.Tests
             });
         }
 
-        // 2: more than 10 % of the surface is gone, refused; 0.4: marked. The step it names then gives a result that lacks nothing
-        [Theory]
-        [InlineData(2, false)]
-        [InlineData(0.4, true)]
-        public void AnOpenSheet_NamesTheWrap_WhichThenWorks(double length, bool ok)
+        // 0.4 of 6.4: marked. The step it names then gives a result that lacks nothing
+        [Fact]
+        public void AnOpenSheet_NamesTheWrap_WhichThenWorks()
         {
-            MeshRobustRepair r = Repair(BoxWithFin(length));
-            Assert.Equal(ok, r.Apply());
-            Assert.Equal(ok ? "" : MeshRobustRepair.SurfaceLost, r.ResultReason);
+            MeshRobustRepair r = Repair(BoxWithFin(0.4));
+            Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal(MeshRobustRepair.Losses.OpenSurface, r.ResultLosses & MeshRobustRepair.Losses.OpenSurface);
             Assert.Equal(MeshRobustRepair.NextStepWrapInput, r.NextStep);
             Assert.Contains("WrapInput = InputWraps.SurfaceFilesAndFailures", r.NextStep);
 
-            MeshRobustRepair wrap = Repair(BoxWithFin(length), c => c.WrapInput = All);
+            MeshRobustRepair wrap = Repair(BoxWithFin(0.4), c => c.WrapInput = All);
             Assert.True(wrap.Apply(), wrap.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(wrap.Mesh));
             Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, wrap.ResultLosses);
@@ -63,17 +60,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", wrap.NextStep);
         }
 
+        // more than 10 % of the surface is gone: the wrap is made without being named, and a refusal that the caller asks for names nothing
+        [Fact]
+        public void AfterARefusal_NothingIsLeftToName()
+        {
+            MeshRobustRepair r = Repair(BoxWithFin(2));
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal((MeshRobustRepair.SurfaceLost, ""), (r.InputWrapReason, r.NextStep));
+            // (a wrap too coarse for the parts: tried, and no use to try again)
+            r = Repair(BoxWithFin(2), c => c.SurfaceWrapAlpha = 1);
+            Assert.False(r.Apply());
+            Assert.Equal((MeshRobustRepair.SurfaceLost, ""), (r.ResultReason, r.NextStep));
+        }
+
         [Fact]
         public void Reuse_LeavesNothingOfTheFirst()
         {
-            MeshRobustRepair r = Repair(BoxWithFin(2));
-            Assert.False(r.Apply());
+            MeshRobustRepair r = Repair(BoxWithFin(0.4));
+            Assert.True(r.Apply(), r.ResultReason);
             Assert.NotEqual("", r.NextStep);
             r.Mesh = Box(Vector3d.Zero, Vector3d.One);
             Assert.True(r.Apply());
             Assert.Equal("", r.NextStep);
-            r.Mesh = BoxWithFin(2);
-            Assert.False(r.Apply());
+            r.Mesh = BoxWithFin(0.4);
+            Assert.True(r.Apply());
             Assert.NotEqual("", r.NextStep);
             // a refusal before the first stage
             r.Mesh = Box(Vector3d.Zero, 1e150 * Vector3d.One);
@@ -123,8 +133,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", works.NextStep);
             // (a wrap of a sheet does not fail by itself: the answer is asked with the note that it did)
             const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
-            MeshRobustRepair r = Applied(Gives(input, box));
-            object[] asked = { input, false, MeshRobustRepair.Losses.None };
+            MeshRobustRepair r = Applied(Gives(input, box, c => c.MaxLostSurfaceShare = 1));
+            object[] asked = { input, true, MeshRobustRepair.Losses.OpenSurface };
             Assert.Equal(MeshRobustRepair.NextStepWrapInput, typeof(MeshRobustRepair).GetMethod("next_step", flags).Invoke(r, asked));
             typeof(MeshRobustRepair).GetField("wrapOfFileFailed", flags).SetValue(r, true);
             Assert.Equal("", typeof(MeshRobustRepair).GetMethod("next_step", flags).Invoke(r, asked));
@@ -187,9 +197,9 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Invariance.Volume(wrap.Mesh), 1.125, 1.2);
         }
 
-        // two small loose discs beside a box and a small open one: none is wide, but the refusal itself says that an open part is lost
+        // two small loose discs beside a box and a small open one: none is wide, but an open part is lost, and the wrap has it
         [Fact]
-        public void SmallLostSheets_NameTheWrap_WhichThenWorks()
+        public void SmallLostSheets_GetTheWrap()
         {
             DMesh3 input = Box(Vector3d.Zero, 2 * Vector3d.One), open = Box(new Vector3d(0, 0, 3), new Vector3d(.05, .05, 3.05));
             open.RemoveTriangle(0);
@@ -201,41 +211,24 @@ namespace geometry3Sharp.Tests
                     input.AppendTriangle(c, rim[k], rim[(k + 1) % 12]);
             }
             Assert.False(MeshRobustRepair.has_opening_wider_than(input, MeshRobustRepair.WideOpeningShare * input.GetBounds().DiagonalLength));
-            MeshRobustRepair r = Repair(input);
-            Assert.False(r.Apply());
-            Assert.Equal(MeshRobustRepair.LostFarOpenPart, r.ResultReason);
-            Assert.Equal(MeshRobustRepair.NextStepWrapInput, r.NextStep);
-            MeshRobustRepair wrap = Repair(input, x => x.WrapInput = All);
+            MeshRobustRepair wrap = Repair(input);
             Assert.True(wrap.Apply(), wrap.ResultReason);
+            Assert.Equal(MeshRobustRepair.LostFarOpenPart, wrap.InputWrapReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(wrap.Mesh));
             Assert.Equal("", wrap.NextStep);
-        }
-
-        // the reasons that have nothing to do with openings, also where the file has one
-        [Fact]
-        public void ARefusalWithAnotherCause_NamesNothing()
-        {
-            // the grid fills the hollow space of a box, beside an open sheet
-            DMesh3 input = Box(Vector3d.Zero, 3 * Vector3d.One), hollow = Box(Vector3d.One, 1.03 * Vector3d.One);
-            hollow.ReverseOrientation();
-            MeshEditor.Append(input, hollow);
-            MeshEditor.Append(input, Sheet(new Vector3d(1, 4, 0), 1));
-            MeshRobustRepair r = Applied(Repair(input, c => { c.RepairF = m => new DMesh3(); c.ExactResolve = false; c.SolidifyResolution = 48; c.NoHollowsPutBack = true; c.MaxLostSurfaceShare = 1; c.PassThroughCleanParts = false; }));
-            Assert.Contains(MeshRobustRepair.HollowFilled, r.ResultReason);
-            Assert.Equal("", r.NextStep);
         }
 
         [Fact]
         public void ACancel_NamesNothing()
         {
             int calls = 0;
-            MeshRobustRepair r = Repair(BoxWithFin(2), c => c.CancelF = () => { ++calls; return false; });
-            Assert.False(r.Apply());
+            MeshRobustRepair r = Repair(BoxWithFin(0.4), c => c.CancelF = () => { ++calls; return false; });
+            Assert.True(r.Apply(), r.ResultReason);
             Assert.NotEqual("", r.NextStep);
             int all = calls;
             foreach (int at in new[] { 1, all / 4, all / 2, all - 1 }) {
                 calls = 0;
-                r = Repair(BoxWithFin(2), c => c.CancelF = () => ++calls >= at);
+                r = Repair(BoxWithFin(0.4), c => c.CancelF = () => ++calls >= at);
                 r.Apply();
                 Assert.Equal("", r.NextStep);
             }
@@ -296,7 +289,7 @@ namespace geometry3Sharp.Tests
         public void Invariance_TheSameText(string name)
         {
             Similarity f = Similarity.ByName(name);
-            foreach (double length in new[] { 0.4, 2 }) {
+            foreach (double length in new[] { 0.4, 0.6 }) {
                 DMesh3 m = BoxWithFin(length);
                 foreach (int v in m.VertexIndices())
                     m.SetVertex(v, f.Apply(m.GetVertex(v)));

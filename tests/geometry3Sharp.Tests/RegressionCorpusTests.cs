@@ -63,7 +63,7 @@ namespace geometry3Sharp.Tests
                 return r.Apply() ? Outcome(r.Mesh, s) : "failed";
             },
             ["robust repair"] = (m, s) => {
-                var r = new MeshRobustRepair(m) { SolidifyResolution = 64 };
+                var r = new MeshRobustRepair(m) { SolidifyResolution = 64, SurfaceWrapAlpha = 0.03, SurfaceWrapOffset = 0.009 };      // (a coarse wrap of a refused file, for time)
                 if (r.Apply() == false) return "failed";
                 // the reported reason and the independent check must agree on "clean"
                 string o = Outcome(r.Mesh, s);
@@ -287,7 +287,7 @@ namespace geometry3Sharp.Tests
                 ["non-manifold fin"] = "clean 4.012",
                 ["flat"] = "clean 0.005606",
                 ["thin slab"] = "clean 4.012E-06",
-                ["open sheet"] = "failed",
+                ["open sheet"] = "clean 13.26",     // (a plate, thick because the wrap is coarse: the wrap of the file, #3248)
                 ["random edits 1"] = "clean 4.008",
                 ["random edits 2"] = "clean 4.009",
                 ["random edits 3"] = "clean 4.009",
@@ -319,7 +319,7 @@ namespace geometry3Sharp.Tests
                 ["non-manifold fin @ utm"] = "clean 4.012",
                 ["flat @ utm"] = "clean 0.005604",
                 ["thin slab @ utm"] = "clean 4.012E-06",
-                ["open sheet @ utm"] = "failed",
+                ["open sheet @ utm"] = "clean 13.26",
                 ["random edits 1 @ utm"] = "clean 4.008",
                 ["random edits 2 @ utm"] = "clean 4.009",
                 ["random edits 3 @ utm"] = "clean 4.009",

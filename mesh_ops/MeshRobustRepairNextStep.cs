@@ -7,8 +7,8 @@ namespace gs
     public partial class MeshRobustRepair
     {
         /// <summary>
-        /// A sentence for the user on what to try next, "" if nothing is known to help. Text only: no result depends on it. So far NextStepWrapInput: the repair was refused, or its result has lost surface or a body
-        /// (OuterSurface, OpenSurface or Body in ResultLosses), and the input has a wide opening, an open sheet or a long seam whose two sides do not join exactly. Not after a refusal with another cause (eg coordinates out of range, a filled hollow space, parts far apart),
+        /// A sentence for the user on what to try next, "" if nothing is known to help. Text only: no result depends on it. So far NextStepWrapInput: the result of the repair has lost surface or a body
+        /// (OuterSurface, OpenSurface or Body in ResultLosses), and the input has a wide opening, an open sheet or a long seam whose two sides do not join exactly. Not after a refusal (the wrap was tried already),
         /// after a cancel, where a wrap of the file is on, has failed or cannot fit (WrapInput = SurfaceFilesAndFailures; parts far apart), or where the caller allows none (WrapInput = None, AlphaWrapFallback, NewSurfaceFallback, RefuseOpenSurfaces)
         /// </summary>
         public string NextStep { get; private set; } = "";
@@ -18,25 +18,18 @@ namespace gs
 
         // NextStep: a wide opening, in diagonals of the input. (the repair closes smaller ones well, and the wrap makes a hollow body of a solid with one)
         internal const double WideOpeningShare = 0.05;
-        // the reasons of a refusal that have nothing to do with openings: the next step would hide them. (not LostFarOpenPart: the wrap keeps an open part wherever it fits)
-        static readonly string[] OtherCauses = { ScaleNotFinite, OutsideRange, NoArea, HollowFilled, InsideOutPartLost, NestingAmbiguous, ScaleDisparity, LostFarPart, OpenSurfaceInput, OpenSurfaceLost };
 
         // the last question, in the working frame, about the result that stands. losses: those that WrapInput = SurfaceFilesAndFailures asks for (without the single lost pieces found after it)
         string next_step(DMesh3 given, bool ok, Losses losses)
         {
-            if ((ok && (losses & (Losses.OuterSurface | Losses.OpenSurface | Losses.Body)) == 0) || given == null || given.TriangleCount == 0 || InputWrapReason != "" || wrapOfFileFailed)
+            if (ok == false || (losses & (Losses.OuterSurface | Losses.OpenSurface | Losses.Body)) == 0 || given == null || given.TriangleCount == 0 || InputWrapReason != "" || wrapOfFileFailed)
                 return "";
             if (WrapInput == InputWraps.SurfaceFilesAndFailures || WrapInput == InputWraps.None || AlphaWrapFallback == false || NewSurfaceFallback == false || RefuseOpenSurfaces)
                 return "";
-            foreach (string cause in OtherCauses)
-                if (ok == false && ResultReason.Contains(cause))
-                    return "";
             double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
             if (wrap_fits(given, diagonal) == false)
                 return "";
-            // (the reason LostFarOpenPart names an open part itself, however small: eg loose leaves)
-            bool open = (ok == false && ResultReason.Contains(LostFarOpenPart)) || has_opening_wider_than(given, WideOpeningShare * diagonal);
-            return open && CancelF() == false ? NextStepWrapInput : "";
+            return has_opening_wider_than(given, WideOpeningShare * diagonal) && CancelF() == false ? NextStepWrapInput : "";
         }
 
         // is there a closed walk of open edges with an opening wider than this? The width is four times the area (of the vector area, so a bent rim reads a little small) by the length: the diameter of a round hole,

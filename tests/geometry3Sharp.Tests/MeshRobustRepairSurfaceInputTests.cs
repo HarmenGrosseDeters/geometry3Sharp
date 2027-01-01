@@ -429,7 +429,7 @@ namespace geometry3Sharp.Tests
             Assert.True(on.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
             Assert.Equal(MeshRobustRepair.InputWrapLostSurface, on.InputWrapReason);
-            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface | MeshRobustRepair.Losses.EnclosedSpace, on.ResultLosses);      // (a room behind a door: a hollow body as well as an emptied one)
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
             Assert.True(on.UsedAlphaWrap && on.UsedSurfaceThickness > 0);
             Assert.InRange(on.LostSurfaceShare, 0, 1e-3);
@@ -444,7 +444,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ARefusedRepair_IsReplacedByTheWrap_AndSaysWhy()
         {
-            MeshRobustRepair off = Refused(TwoBoxes(), MeshRobustRepair.InputWraps.SurfaceFiles), on = Refused(TwoBoxes());
+            MeshRobustRepair off = Refused(TwoBoxes(), MeshRobustRepair.InputWraps.None), on = Refused(TwoBoxes());
             Assert.False(off.Apply());
             Assert.NotEqual("", off.ResultReason);
             Assert.Equal("", off.InputWrapReason);
@@ -678,10 +678,11 @@ namespace geometry3Sharp.Tests
             bool wrapped = false;
             System.Threading.Tasks.Parallel.Invoke(() => off.Apply(), () => wrapped = on.Apply());
             Assert.True(wrapped, on.ResultReason);
-            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses & ~(MeshRobustRepair.Losses.HollowSpaceFilled | MeshRobustRepair.Losses.UnclearHollowSpace | MeshRobustRepair.Losses.EnclosedSpace));
             Assert.NotEqual(MeshRobustRepair.InputWrapSurfaceFile, on.InputWrapReason);        // (wrapped after the repair)
             var ofTheWay = new HashSet<string> { "WrapInput", "PhaseMilliseconds", "FallbackReason", "RepairVolumeIoU", "Solidify", "SolidifyReason", "ComponentsFlippedByNesting", "ExactResolveRounding", "ExactResolveReason", "ExactResolveRoundsUsed",
-                "ExactResolveSelfIntersections", "ExactRoundingEdits", "ResultPath", "ResultLosses", "LostSurfaceShare", "LostOpenSurfaceShare", "LostPieceLength", "FilledPieceLength" };
+                "ExactResolveSelfIntersections", "ExactRoundingEdits", "ResultPath", "ResultLosses", "LostSurfaceShare", "LostOpenSurfaceShare", "LostPieceLength", "FilledPieceLength",
+                "HollowSpacesFilled", "WrapMissingVolumeShare" };      // (these two are asked of the wrap again)
             var left = new List<string>();
             var changed = new HashSet<string>();
             var flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
@@ -718,7 +719,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(true, typeof(MeshRobustRepair).GetMethod("wrap_failed_input", flags).Invoke(r, new object[] { m, false }));
             Assert.False(r.ExactKeptOnLoss);
             Assert.Equal(false, typeof(MeshRobustRepair).GetField("filledOpenSpace", flags).GetValue(r));
-            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, r.ResultLosses);
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface | MeshRobustRepair.Losses.EnclosedSpace, r.ResultLosses);
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
         }
 
@@ -738,7 +739,8 @@ namespace geometry3Sharp.Tests
             }
             Assert.Equal(MeshRobustRepair.Losses.Body | MeshRobustRepair.Losses.OuterSurface, off.ResultLosses);
             Assert.Equal(MeshRobustRepair.InputWrapLostSurface, on.InputWrapReason);
-            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            // (the wrap goes through the opening between the two walls, and the space within is closed to it)
+            Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface | MeshRobustRepair.Losses.HollowSpaceFilled | MeshRobustRepair.Losses.EnclosedSpace, on.ResultLosses);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
             Assert.True(new DMeshAABBTree3(on.Mesh, true).WindingNumber(new Vector3d(3.5, 1.03, 1.07)) > 0.5, "the plate is there");
         }

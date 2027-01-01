@@ -109,9 +109,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FuzzerStep_JudgesANotCleanResult()
         {
-            // (4 of 240 plates of 0.02 to 0.08 stay folded; the rounding of a platform may close one of them)
+            // (plates that stay folded after the default retries; the rounding of a platform may close one of them)
             int judged = 0;
-            foreach ((double height, int seed) in new[] { (0.03, 31), (0.02, 10), (0.02, 31), (0.02, 33) }) {
+            foreach ((double height, int seed) in new[] { (0.01, 73), (0.008, 35), (0.02, 31), (0.02, 33) }) {
                 DMesh3 m = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, height))), EdgeVertices = 10, NoSharedVertices = false }.Generate().MakeDMesh();
                 var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = m.GetBounds().MaxDim * (0.06 + 0.08 * new Random(seed).NextDouble()) };
                 if (q.Compute() != QuadRemeshStatus.NotClean) continue;

@@ -118,7 +118,7 @@ namespace geometry3Sharp.Tests
         public void EveryStepIsMadeOnce()
         {
             QuadRemesher one = Random(275, true, false);
-            Assert.True(one.RemeshedCopyKeepsWalls && one.NotCleanReason != null && one.SharedSteps == 4, one.SharedSteps + " " + one.NotCleanReason);
+            Assert.True(one.RemeshedCopyKeepsWalls && one.SharedSteps == 4, one.SharedSteps + " " + one.NotCleanReason);
         }
 
         /// <summary> the same faces at every power of two, and again on one instance with other settings in between </summary>

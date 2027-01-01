@@ -115,7 +115,7 @@ namespace geometry3Sharp.Tests
         [MemberData(nameof(Cases))]
         public void MeshRobustRepair_DefectInput_CleanWhenReportedClean(string name) => Check(name, input => {
             bool empty = input.TriangleCount == 0;
-            var r = new MeshRobustRepair(input) { SolidifyResolution = 64, WrapRelativeAlpha = 40, WrapRelativeOffset = 400 };
+            var r = new MeshRobustRepair(input) { SolidifyResolution = 64, WrapRelativeAlpha = 40, WrapRelativeOffset = 400, SurfaceWrapAlpha = 0.02, SurfaceWrapOffset = 0.005 };
             bool ok = r.Apply();
             if (empty) {
                 Assert.False(ok, name + ": an empty input is documented to fail");
@@ -125,12 +125,10 @@ namespace geometry3Sharp.Tests
             // reason that says so: "nested and tiny" is such an input)
             // (#2609: the nonzero rule reads the sphere inside another as part of the union; "nested and tiny" is counted and not refused, its inner
             // sphere is a small part of the volume)
-            // (no closed result can keep a sheet)
+            // (no repair can keep a sheet: it is refused, and the file comes back as a plate, #3248)
             if (name == "open sheet") {
-                Assert.False(ok);
-                Assert.Equal(MeshRobustRepair.SurfaceLost, r.ResultReason);
-                AssertValid(r.Mesh, name);
-                return;
+                Assert.Equal(MeshRobustRepair.SurfaceLost, r.InputWrapReason);
+                Assert.NotEqual("", r.InputWrapWarning);
             }
             bool nesting = ok == false && r.ResultReason.StartsWith("nesting ambiguous");
             Assert.True(ok, $"{name}: Apply failed ({r.ResultReason})");
