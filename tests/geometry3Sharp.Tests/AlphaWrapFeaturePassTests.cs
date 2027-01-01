@@ -69,9 +69,9 @@ namespace geometry3Sharp.Tests
         // an L-shaped block 10 x 10 x 4 without the quadrant x, y >= 5: a re-entrant (concave) edge along x = y = 5
         internal static DMesh3 LShape() { return PolyCube(10, 10, 4, (x, y, z) => !(x >= 5 && y >= 5)); }
 
-        static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha = RelAlpha)
+        static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha = RelAlpha, bool near = true)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = relAlpha, RelativeOffset = 10 * relAlpha };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = near, RelativeAlpha = relAlpha, RelativeOffset = 10 * relAlpha };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -305,7 +305,7 @@ namespace geometry3Sharp.Tests
         public void TryMove_RefusesToCutADegenerateInputTriangle()
         {
             DMesh3 box = PolyCube(10, 6, 4, (x, y, z) => true);
-            MeshAlphaWrap w = Wrap(box);
+            MeshAlphaWrap w = Wrap(box, near: false);
             DMesh3 raw = w.Result;
             double delta = w.UsedOffset, al = w.UsedAlpha;
             int v = raw.VertexIndices().Where(i => { Vector3d p = raw.GetVertex(i); return p.z > 4 && p.x > 3 && p.x < 7 && p.y > 2 && p.y < 4; }).First();
@@ -375,7 +375,7 @@ namespace geometry3Sharp.Tests
         public void TryMove_NormalTurnLimit()
         {
             DMesh3 box = PolyCube(10, 6, 4, (x, y, z) => true);
-            MeshAlphaWrap w = Wrap(box);
+            MeshAlphaWrap w = Wrap(box, near: false);
             DMesh3 raw = w.Result;
             int v = raw.VertexIndices().Where(i => { Vector3d p = raw.GetVertex(i); return p.z > 4 && p.x > 3 && p.x < 7 && p.y > 2 && p.y < 4; }).First();
             Vector3d x = raw.GetVertex(v) + w.UsedAlpha * Vector3d.AxisZ;
@@ -1111,7 +1111,7 @@ namespace geometry3Sharp.Tests
                 ("pyramid", SquarePyramid(), 1.0),
             };
             foreach (var (name, input, minShare) in cases) {
-                MeshAlphaWrap w = Wrap(input, 50);
+                MeshAlphaWrap w = Wrap(input, 50, near: false);
                 List<Vector3d> corners = MiteredCorners(input, w.UsedOffset);
                 Assert.True(corners.Count >= 5, $"{name}: expected corners");
 
@@ -1167,7 +1167,7 @@ namespace geometry3Sharp.Tests
         public void Corners_SmoothAndFillet_NoFalseCorners()
         {
             DMesh3 fillet = FilletedBlock();
-            MeshAlphaWrap wf = Wrap(fillet, 45);
+            MeshAlphaWrap wf = Wrap(fillet, 45, near: false);
             foreach (bool vf in new[] { false, true }) {
                 var pf = new AlphaWrapFeaturePass(new DMesh3(wf.Result, true), fillet, wf.UsedAlpha, wf.UsedOffset) { VarifoldCreases = vf };
                 Assert.True(pf.Compute());
@@ -1182,7 +1182,7 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(cyl, new Vector3d(14, 0, 3));
             DMesh3 scene = new DMesh3(box, true);
             MeshEditor.Append(scene, cyl);
-            MeshAlphaWrap ws = Wrap(scene, 50);
+            MeshAlphaWrap ws = Wrap(scene, 50, near: false);
             var ps = new AlphaWrapFeaturePass(new DMesh3(ws.Result, true), scene, ws.UsedAlpha, ws.UsedOffset);
             Assert.True(ps.Compute());
             // Exactly the 8 corners of the box are snapped; zero false corners on the cylinder rims
@@ -1196,7 +1196,7 @@ namespace geometry3Sharp.Tests
         public void RetryRefused_RecoversBlockedOperation_AndFailsWhenDisabled()
         {
             DMesh3 input = PolyCube(8, 8, 8, (x, y, z) => !(x >= 4 && y >= 4 && z >= 4));
-            MeshAlphaWrap w = Wrap(input, 50);
+            MeshAlphaWrap w = Wrap(input, 50, near: false);
 
             var off = new AlphaWrapFeaturePass(new DMesh3(w.Result, true), input, w.UsedAlpha, w.UsedOffset) { RetryRefused = false };
             Assert.True(off.Compute());
@@ -1240,7 +1240,7 @@ namespace geometry3Sharp.Tests
         {
             // Base diagonal ~12.8; at RelativeAlpha = 50, offset ~0.0256, so ridge length 0.01 is ~0.39 offset (< 0.5 offset).
             DMesh3 input = HippedPyramid(0.005);
-            MeshAlphaWrap w = Wrap(input, 50);
+            MeshAlphaWrap w = Wrap(input, 50, near: false);
             var pass = new AlphaWrapFeaturePass(new DMesh3(w.Result, true), input, w.UsedAlpha, w.UsedOffset);
             Assert.True(pass.Compute());
             Assert.Equal(5, pass.CornerSnaps + pass.RetryCorners);
@@ -1253,7 +1253,7 @@ namespace geometry3Sharp.Tests
         public void Corners_Invariance_Determinism_AndReuse()
         {
             DMesh3 input = PolyCube(10, 6, 4, (x, y, z) => true);
-            MeshAlphaWrap w0 = Wrap(input, 30);
+            MeshAlphaWrap w0 = Wrap(input, 30, near: false);
             var p0 = new AlphaWrapFeaturePass(new DMesh3(w0.Result, true), input, w0.UsedAlpha, w0.UsedOffset);
             Assert.True(p0.Compute());
             Assert.Equal(8, p0.CornerSnaps);
@@ -1272,7 +1272,7 @@ namespace geometry3Sharp.Tests
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 m = new DMesh3(input);
                 MeshTransforms.PerVertexTransform(m, s.Apply);
-                MeshAlphaWrap w = Wrap(m, 30);
+                MeshAlphaWrap w = Wrap(m, 30, near: false);
                 var p = new AlphaWrapFeaturePass(new DMesh3(w.Result, true), m, w.UsedAlpha, w.UsedOffset);
                 Assert.True(p.Compute(), s.Name);
                 AssertGuarantees(p.Mesh, m, w.UsedOffset, s.Name);

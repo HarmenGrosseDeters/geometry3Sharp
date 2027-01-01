@@ -195,5 +195,25 @@ class Summary(unittest.TestCase):
         cancelled_only = self.run_summary([row(1, "ok", status="Success", cell_over_lfs_wall_min=1.0, lfs_wall_cancelled=True)])
         self.assertNotIn("Local feature size (LFS)", cancelled_only)
 
+    # a version that threw (out of memory) leaves no time: the offset is named and left out, the summary does not crash
+    def test_versions_names_an_offset_whose_version_threw(self):
+        def full(i, status="Success"):
+            r = row(i, "ok", A_reason="")
+            for n in ("A", "D", "K", "DK"):
+                r.update({f"{n}_{k}": v for k, v in dict(ms=1000, mb=100, status=status, cert=True, complete=True, unc=0, tris=9, bound=0.1, far=0.0, reason="", factor=1, finer=False,
+                    finer_tried=False, free=True, closed=True, clean="", missing_pct=0.0, missing_thick_pct=0.0, missing_far=0.0, false_complete=False).items()})
+            return r
+        bad = {k: v for k, v in full(7).items() if not k.startswith("DK_")}
+        bad.update(verdict="error", error="OutOfMemoryException")
+        with tempfile.TemporaryDirectory() as d:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                t.versions([write(d, "v.jsonl", [full(1), full(2, "LargePartMissing"), bad])])
+        s = out.getvalue()
+        self.assertIn("(3 offsets of 3 models, 2 with a result)", s)
+        self.assertIn("1 offsets ended with an error", s)
+        self.assertIn("- 7 Outward 0.02: no result of DK (error OutOfMemoryException)", s)
+        self.assertRegex(s, r"\| DK \| 2 \| 2 \| 2 \|.* 0 \| 2 \| 1\.00 \|")      # (LargePartMissing has a result, and is not WRONG)
+
 if __name__ == "__main__":
     unittest.main()

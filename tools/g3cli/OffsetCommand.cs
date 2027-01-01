@@ -46,9 +46,9 @@ namespace g3cli
             c.Params.Add(new Param("max_cells", ParamType.Integer, "refuse a grid with more cells than this, counted for the marching cubes grid and the signed distance grid, which is wider by 4 times the band of the distance (default 16 million cells, 64 MB of float samples), at most 400 million; with method mesh_offset: refuse more grid nodes than this " +
                 "(about 17 bytes each: 16 million nodes are about 270 MB; MeshOffset's own limit of 2^28 nodes applies above)"));
             c.Params.Add(new Param("refine_uncertified", ParamType.Boolean, "method mesh_offset: contour the cells around uncertified triangles again at finer cells (MeshOffset.RefineUncertified); changes only results that are not certified") { Default = false });
-            c.Params.Add(new Param("fallback_to_finer_cell", ParamType.Boolean, "method mesh_offset: compute a result that is still not certified once more at half the cell (MeshOffset.FallbackToFinerCell, up to 8 times the grid nodes, within max_cells)") { Default = false });
+            c.Params.Add(new Param("fallback_to_finer_cell", ParamType.Boolean, "method mesh_offset: compute a result that is still not certified once more at half the cell (MeshOffset.FallbackToFinerCell, up to 8 times the grid nodes, within max_cells); on unless false is given; kept only where it is better"));
             c.Params.Add(new Param("refine_missing_surface", ParamType.Boolean, "method mesh_offset: where a part of the offset surface is missing (thinner than about a cell), contour the cells around it again at finer cells (MeshOffset.RefineMissingSurface); on unless false is given; changes only results that lack surface; max_missing_refine_cells limits its work"));
-            c.Params.Add(new Param("max_missing_refine_cells", ParamType.Integer, "method mesh_offset: limit on the work of refine_missing_surface in contoured cells (MeshOffset.MaxMissingRefineCells; default 300000, about 10 s on 4 cores, up to about five times that at a tight tolerance; 0: no limit, single results take minutes); what is still missing at the limit is reported"));
+            c.Params.Add(new Param("max_missing_refine_cells", ParamType.Integer, "method mesh_offset: limit on the work of refine_missing_surface in contoured cells (MeshOffset.MaxMissingRefineCells; default 1000000, mostly 10 to 40 s on 4 cores, up to about five times that at a tight tolerance; 0: no limit, single results take minutes); what is still missing at the limit is reported"));
             c.Params.Add(new Param("parallel", ParamType.Boolean, "use all cores (the result does not depend on it)") { Default = true });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
@@ -67,7 +67,7 @@ namespace g3cli
                 bool meshOffset = args.String("method") == "mesh_offset";
                 if (meshOffset && (rootMode != "single_lerp" || args.Has("root_steps")))
                     throw new CommandException(ResultCodes.InvalidArguments, "root_mode and root_steps are options of method sdf_mc (mesh_offset places its vertices by dual contouring)");
-                if (!meshOffset && (args.Bool("refine_uncertified") || args.Bool("fallback_to_finer_cell") || args.Has("refine_missing_surface") || args.Has("max_missing_refine_cells")))
+                if (!meshOffset && (args.Bool("refine_uncertified") || args.Has("fallback_to_finer_cell") || args.Has("refine_missing_surface") || args.Has("max_missing_refine_cells")))
                     throw new CommandException(ResultCodes.InvalidArguments, "refine_uncertified, fallback_to_finer_cell, refine_missing_surface and max_missing_refine_cells are options of method mesh_offset");
                 if (args.Has("root_steps")) {
                     if (rootMode != "lerp_steps" && rootMode != "bisection")
@@ -173,7 +173,7 @@ namespace g3cli
                     $"method mesh_offset needs a cell of at most half of |distance| (cell {cell:G4}, distance {distance:G4}): use a smaller cell_size or relative_cell_size");
             long maxNodes = Math.Min(maxCells, 1L << 28);   // MeshOffset refuses grids above 2^28 nodes whatever MaxGridNodes says
             var o = new gs.MeshOffset(input, distance) { CellSize = cell, MaxGridNodes = maxNodes, UseParallel = args.Bool("parallel"),
-                RefineUncertified = args.Bool("refine_uncertified"), FallbackToFinerCell = args.Bool("fallback_to_finer_cell"),
+                RefineUncertified = args.Bool("refine_uncertified"), FallbackToFinerCell = !args.Has("fallback_to_finer_cell") || args.Bool("fallback_to_finer_cell"),
                 RefineMissingSurface = !args.Has("refine_missing_surface") || args.Bool("refine_missing_surface") };
             if (args.Has("max_missing_refine_cells")) o.MaxMissingRefineCells = args.Integer("max_missing_refine_cells");
             o.MaxStoredNodes = Math.Min(o.MaxStoredNodes, maxNodes);   // the sparse grid (where the dense one exceeds the limit) is bounded by the same --max-cells
@@ -192,6 +192,10 @@ namespace g3cli
                 case gs.MeshOffset.Status.Empty:
                     throw new CommandException(ResultCodes.OperationFailed, "nothing is left: a negative distance beyond the inner half thickness of every part removes it",
                         new JsonObject() { ["offset_status"] = "empty", ["enclosure_claim"] = "none" });
+                case gs.MeshOffset.Status.LargePartMissing:
+                    throw new CommandException(ResultCodes.OperationFailed, $"a large part of the offset surface is missing, up to {o.MissingDistance.ToString("G6", System.Globalization.CultureInfo.InvariantCulture)} away from the result (more than the distance): use a smaller cell_size than {o.UsedCellSize.ToString("G6", System.Globalization.CultureInfo.InvariantCulture)}"
+                        + (o.RefineRejectReason == "work limit" ? ", or a larger max_missing_refine_cells" : o.RefineMissingSurface ? "" : ", or refine_missing_surface"),
+                        new JsonObject() { ["offset_status"] = "large_part_missing", ["enclosure_claim"] = "none", ["missing_distance"] = MeshReport.Num(o.MissingDistance) });
                 case gs.MeshOffset.Status.NotResolved:
                     throw new CommandException(ResultCodes.OperationFailed, (o.RefinementLimited
                         ? $"not resolved at this grid: a part thinner than about a cell may be left, and the refinement was stopped by the grid limits (max_cells or the refinement budget of {o.MaxRefinementNodes} nodes), not by the count of refinements: raise max_cells, or try cell_size {o.SuggestedCellSize.ToString("R", System.Globalization.CultureInfo.InvariantCulture)} (it may need a larger max_cells)"
@@ -219,12 +223,12 @@ namespace g3cli
                 // name the options that bring most of these results within the band, as long as one is off
                 var options = new List<string>();
                 if (!args.Bool("refine_uncertified")) options.Add("refine_uncertified");
-                if (!args.Bool("fallback_to_finer_cell")) options.Add("fallback_to_finer_cell");
+                if (!o.FallbackToFinerCell) options.Add("fallback_to_finer_cell");
                 warnings.Add($"the result is not proven to be within half a cell of the offset distance: {o.UncertifiedTriangles} triangles exceed it, the proven bound is band_deviation"
                     + (options.Count == 2 ? $"; {options[0]} and {options[1]} bring most such results within it (slower)"
                         : options.Count == 1 ? $"; {options[0]} brings most such results within it (slower)" : "")
                     + (o.FinerCellTried && o.FinerCellStatus == gs.MeshOffset.Status.GridTooLarge
-                        ? "; the finer grid of fallback_to_finer_cell did not fit the node limits (max_cells; at most 10 million stored nodes)" : ""));
+                        ? "; the finer grid of fallback_to_finer_cell did not fit the node limits (max_cells; at most 10 million stored nodes) or the memory" : ""));
             }
             if (!o.SelfIntersectionFree)
                 warnings.Add("the result has self-intersections that the repair could not remove");

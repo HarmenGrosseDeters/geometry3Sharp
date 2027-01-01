@@ -35,8 +35,10 @@ before you upgrade. Remove a reference to upstream's
 ### Not measured yet
 
 How often repair gives a wrong result on large real files has not been measured for this release. A random sample runs
-after the release, and its fixes go into beta 2. Searches on small, difficult web files found wrong results without a
-mark; the ones found are marked now. That says nothing about how often it happens.
+after the release, and its fixes go into beta 2.
+
+**`MeshRobustRepair` can lose or change parts of a damaged model without a warning, on small files too. Compare the
+result with the input.** Some small models take minutes, so give a repair a time limit of your own.
 
 ### Where this beta falls short of its goals
 
@@ -58,7 +60,7 @@ nothing fails. "Clean" means closed, manifold, no self-intersection, no degenera
 | Reading and writing OBJ, STL, OFF, PLY, 3MF, glTF/GLB | Reading drops a repeated triangle; STL also drops triangles whose corners weld. glTF is not axis- or unit-converted |
 | `ExactMeshBoolean` | Input must be closed and outward |
 | `SolidBooleanPipeline` | Often refuses damaged inputs, above all those with large openings |
-| `MeshRobustRepair` | Can give a wrong result without a mark. Can lose thin walls; some files take minutes, small ones too |
+| `MeshRobustRepair` | Can lose or change parts of a damaged model without a warning, on small files too. Some files take minutes, small ones too |
 | `MeshAlphaWrap` | Coarse at default sizes. Goes inside through wide openings. A space behind a narrow gap that is itself thinner than `2 * Alpha` is not guarded, and `GuardNarrowPassages` does nothing where `Alpha` is at most `2 * Offset` |
 | 2D triangulation and polygons | `QualityMesh2` on outlines given as plain points and segments can stop at its point limit (status `PointLimit`), with triangles below the asked angle. Pass closed outlines as `Mesh2Ring` |
 | Winding numbers | Near the surface of self-intersecting models a few points differ between the fast and the exact way |
@@ -164,7 +166,8 @@ Less used classes are less checked; more wrong results are likely there.
 
 #### Time, memory and formats
 
-- `MeshRobustRepair` can take minutes, and one of its steps does not react to `Cancel` ([#4731](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4731)).
+- `MeshRobustRepair` can take minutes, also on small models. One of its steps does not react to `Cancel`
+  ([#4731](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4731)), so where a time limit must hold, run the repair in a process that you can stop.
 - `ExactMeshSweptVolume` can run out of memory on large models ([#4570](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4570)).
 - `MeshOffset` is slow at small distances ([#3201](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3201)); `MeshConvexDecomposition` is slow on some models ([#3130](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3130)).
 - glTF and GLB: coordinates stay Y-up in metres; materials, Draco and meshopt are not supported.

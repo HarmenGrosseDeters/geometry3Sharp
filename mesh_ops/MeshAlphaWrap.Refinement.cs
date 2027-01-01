@@ -27,7 +27,8 @@ namespace gs
         //   - otherwise the first crossing of the offset surface on the dual edge of a facet towards an inside cell, if that
         //     facet's circumradius is at least that much: the point is the center of an empty ball through the facet's
         //     vertices, at least as large as the facet's circumcircle.
-        // Terminates: at most MaxNonManifoldRounds rounds, each inserts at least one point or ends the loop.
+        // Terminates: at most MaxNonManifoldRounds rounds (SkipNearFacets: MaxNonManifoldRoundsNear), each inserts at least one point (or, with
+        // SkipNearFacets, marks a new grid cell for the full rule) or ends the loop.
         /// <summary>
         /// (tests) the pinch refinement before the quality refinement ends without the full trial that confirms a local trial
         /// which found nothing (Alpha Wrap 3.0 lever 4): the pinch refinement after the quality refinement runs then (also
@@ -47,7 +48,7 @@ namespace gs
             var pinch = new List<int>();
             var stamps = new List<int>();
             WrapStatus status = WrapStatus.Success;
-            for (int round = 0; round < MaxNonManifoldRounds && status == WrapStatus.Success; ++round) {
+            for (int round = 0; round < (SkipNearFacets ? MaxNonManifoldRoundsNear : MaxNonManifoldRounds) && status == WrapStatus.Success; ++round) {
                 if (cancelled())
                     return WrapStatus.Cancelled;
                 long tt = Stopwatch.GetTimestamp();
@@ -82,6 +83,7 @@ namespace gs
                 foreach (int c in pinch)
                     stamps.Add(dt.CellStamp(c));
                 int inserted = 0;
+                bool marked = false;
                 for (int k = 0; k < pinch.Count; ++k) {
                     int c = pinch[k];
                     // (an earlier point of this round can have replaced the cell, or carving relabelled it)
@@ -95,12 +97,16 @@ namespace gs
                         inserted++;
                         if (lastPinchPulled) pulled++;
                     }
-                    else
+                    else {
                         skipped++;
+                        // (SkipNearFacets: the cell can be large, and the manifold step would fill it with a flat bridge)
+                        if (SkipNearFacets && dt.IsCell(c)) marked |= mark_full_rule(c);
+                    }
                 }
                 points += inserted;
-                if (inserted == 0)
+                if (inserted == 0 && !marked)
                     break;
+                if (marked) push_full_rule_gates();
                 rounds++;
                 WrapStatus refined = refine_and_carve();
                 if (refined != WrapStatus.Success)
@@ -148,7 +154,7 @@ namespace gs
             // once, in the order first reached)
             var seen = new HashSet<long>(EdgeKeyComparer.Instance);
             Action<int, int> add = (m, i) => {
-                if (seen.Add(4L * m + i) && poor_facet(m, i, sinMin)) { outCells.Add(m); outFacets.Add(i); }
+                if (seen.Add(4L * m + i) && poor_facet(m, i, sinMin) && !stays_near(m, i)) { outCells.Add(m); outFacets.Add(i); }
             };
             Action<int> visit = (c) => {
                 if (!dt.IsCell(c)) return;

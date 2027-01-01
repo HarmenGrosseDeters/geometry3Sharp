@@ -36,6 +36,19 @@ namespace g3.Examples
         }
 
         /// <summary>
+        /// Lowers a small pit inside the built pyramid's <see cref="TerrainTilePyramid.Grid"/> and updates only
+        /// the affected tiles and seams via <see cref="TerrainTilePyramid.UpdateRegion(int, int, int, int)"/>.
+        /// </summary>
+        public static TerrainTileUpdateResult DigAndUpdate(TerrainTilePyramid pyramid)
+        {
+            HeightGrid grid = pyramid.Grid;
+            for (int j = 20; j <= 24; ++j)
+                for (int i = 20; i <= 24; ++i)
+                    grid[i, j] -= 2.5;
+            return pyramid.UpdateRegion(20, 20, 24, 24);
+        }
+
+        /// <summary>
         /// Exports a built pyramid as an OGC 3D Tiles 1.1 tileset (<c>tileset.json</c> + Y-up <c>.glb</c> tiles)
         /// with cross-edge matching vertex normals in local coordinates (no map projections).
         /// </summary>

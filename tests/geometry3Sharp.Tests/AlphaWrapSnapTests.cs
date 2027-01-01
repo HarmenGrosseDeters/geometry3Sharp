@@ -19,9 +19,9 @@ namespace geometry3Sharp.Tests
         static DMesh3 Box() { return AlphaWrapFeaturePassTests.PolyCube(5, 3, 2, (x, y, z) => true); }
         static DMesh3 LShape() { return AlphaWrapFeaturePassTests.LShape(); }
 
-        static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha = RelAlpha, double relOffset = RelOffset)
+        static MeshAlphaWrap Wrap(DMesh3 input, double relAlpha = RelAlpha, double relOffset = RelOffset, bool near = true)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = relAlpha, RelativeOffset = relOffset };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = near, RelativeAlpha = relAlpha, RelativeOffset = relOffset };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -80,7 +80,7 @@ namespace geometry3Sharp.Tests
         {
             // the L-shape at alpha d/20, offset d/1000: some vertices reach their target only in a later round (after a neighbour moved), others only
             // part of the way
-            var wrap = Wrap(LShape());
+            var wrap = Wrap(LShape(), near: false);
             var all = Snap(wrap);
             Assert.True(all.RoundsRun >= 2, "rounds " + all.RoundsRun);
             Assert.True(all.MovedPartly > 0);
@@ -259,7 +259,7 @@ namespace geometry3Sharp.Tests
             // a thin plate (1e-3 of its diagonal) at alpha d/4, offset d/300: without the exact intersection check the snap leaves self-intersections
             DMesh3 input = AlphaWrapFeaturePassTests.PolyCube(10, 10, 1, (x, y, z) => true);
             MeshTransforms.Scale(input, 1, 1, 1e-3 * Math.Sqrt(200));
-            var wrap = Wrap(input, 4, 300);
+            var wrap = Wrap(input, 4, 300, near: false);
             AssertClean(Snap(wrap).Mesh, "with the check");
             Assert.True(MeshRepairMetrics.SelfIntersectionsAtMost(Snap(wrap, p => p.CheckIntersections = false).Mesh, 10) > 0);
         }
@@ -436,7 +436,7 @@ namespace geometry3Sharp.Tests
             // Thin plate exercises intersection refusals and partial moves across multiple rounds
             DMesh3 input = AlphaWrapFeaturePassTests.PolyCube(10, 10, 1, (x, y, z) => true);
             MeshTransforms.Scale(input, 1, 1, 1e-3 * Math.Sqrt(200));
-            var wrap = new MeshAlphaWrap(input) { RelativeAlpha = 4, RelativeOffset = 300 };
+            var wrap = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 4, RelativeOffset = 300 };
             Assert.True(wrap.Compute(), wrap.Error);
 
             AlphaWrapSnapPass run(int maxThreads, int window)

@@ -5,7 +5,8 @@ reruns it on a one-change copy of the source and must be sat):
   - pulled_pinch_point's accept test (`dx >= offset && dx <= PullMaxOffsets * offset`): an accepted pulled point is at most
     2 offsets from the input (the cap), and the test rejects the ray where cc lies inside the offset (it is the lower guard that does);
   - the Steiner limit guard `steiner >= MaxSteinerPoints` before the insertions of refine_non_manifold and of the refine_and_carve
-    loop (steiner stays <= MaxSteinerPoints) and the `inserted == 0` break (a continuing round adds Steiner points);
+    loop (steiner stays <= MaxSteinerPoints) and the `inserted == 0 && !marked` break: a continuing round adds Steiner points or, only
+    with SkipNearFacets, a grid cell of the full rule (mark_full_rule returns true only if its set grew);
   - sphere_entry's `disc < 0` rejection (no hit); a `disc <= 0` copy is sat (a tangent is a hit).
 Lemmas (`lemma_*`, premise-level geometry, no C# text behind them): the pulled point's parameter, separation and clearance from the
 offset ball, the law-of-sines angle bound, and the 1-Lipschitz bisection analysis (the C# does not prune; its exit bisection runs
@@ -28,7 +29,7 @@ WRAP_SOURCE = 'mesh_ops/MeshAlphaWrap.cs'
 ORACLE_SOURCE = 'mesh_ops/AlphaWrapOracle.cs'
 
 # Modelled: PullMaxOffsets and the accept test of pulled_pinch_point, the insertion guard of refine_and_carve_loop, the limit guard and
-# the `inserted == 0` break of refine_non_manifold (obligations read from these spans; mutated source copies make them sat).
+# the `inserted == 0 && !marked` break of refine_non_manifold with mark_full_rule's result (obligations read from these spans; mutated source copies make them sat).
 # Pinned for drift detection only, NOT modelled: project_to_offset (the ray premises of the lemmas) and pinch_point. Not pinned
 # (nothing models them): FirstEntry, rule_intersection, cells_moved_by_manifold_step, the RefineNonManifold / PullPinchPoints options.
 WRAP_ANCHORS = [
@@ -39,7 +40,9 @@ WRAP_ANCHORS = [
     ('if (insert) {', 'if (which == 1) rule1++;',
      'e6a30922ed3e355dc520b5a7fc957cdab9a17d830f92cb397346b97b9de141dc'),
     ('WrapStatus refine_non_manifold(bool confirm = true)', '// (totals: the pinch refinement runs again after the quality refinement)',
-     '07baa4065b2552b23f453327ed4e30d0d972600bf8865695513a1d9fa847b734'),
+     '531f8f6d3715b8fef71224a470d42377de97256afbaf3075c3d46d7c0a257117'),
+    ('bool mark_full_rule(int c)', 'void push_full_rule_gates()',
+     '357d51b3671f30692404dc7090a59e7928799c2d3ecf98526bc65829a65f2f8e'),
     ('bool pinch_point(int c, out Vector3d p)', 'bool pulled_pinch_point(int c, Vector3d cc, double depth, out Vector3d p)',
      '445cba7c7cd51c802296922b53ec35c86f6014d55543037d8b6e5a20ff73ed2d'),
     ('bool pulled_pinch_point(int c, Vector3d cc, double depth, out Vector3d p)', 'int[] pocketStamp = new int[0];',
@@ -208,20 +211,32 @@ def _steiner_step_rows(prefix, wrap, guard_text):
 
 
 def refine_non_manifold_loop_obligations(wrap=None):
-    """Steiner-count and round-progress obligations whose structure (limit guards, `inserted == 0` break) is read from the C# text."""
+    """Steiner-count and round-progress obligations whose structure (limit guards, the break of a round without progress) is read from the C# text."""
     wrap = _read(WRAP_SOURCE) if wrap is None else wrap
     rows = []
     # 1. The count: every insertion of the pinch round and of refine_and_carve (which runs after each round) sits behind
     #    `if (steiner >= MaxSteinerPoints)` and adds one to steiner (insert_steiner, :1266): steiner <= MaxSteinerPoints.
     rows += _steiner_step_rows('refine_non_manifold_pinch', wrap, _pinch_round_text(wrap))
     rows += _steiner_step_rows('refine_and_carve', wrap, _insert_site_text(wrap))
-    # 2. Round progress: a round continues only when `inserted > 0`; each insertion adds one steiner point.
+    # 2. Round progress: a round continues only when `inserted > 0` or `marked`. Each insertion adds one steiner point; marked is
+    #    set only behind SkipNearFacets and only when mark_full_rule added a grid cell to fullRule (the set only grows).
     pr = _pinch_round_text(wrap)
-    has_zero_break = bool(re.search(r'if \(inserted == 0\)\s*break;', pr))
-    st0, st1, ins, cont = z3.Ints('p_st0 p_st1 p_ins p_cont')
+    has_break = bool(re.search(r'if \(inserted == 0 && !marked\)\s*break;', pr))
+    if re.findall(r'\bmarked (?:\|?=)[^;]*;', pr) != ['marked = false;', 'marked |= mark_full_rule(c);']:
+        raise ValueError('refine_non_manifold: assignments of marked not recognised')
+    guarded = 'if (SkipNearFacets && dt.IsCell(c)) marked |= mark_full_rule(c);' in pr
+    mark = _section(wrap, 'bool mark_full_rule(int c)', 'void push_full_rule_gates()')
+    counts_new = 'bool added = false;' in mark and 'added |= fullRule.Add(' in mark and mark.count('return') == 1 and 'return added;' in mark
+    st0, st1, ins, cont, full0, full1 = z3.Ints('p_st0 p_st1 p_ins p_cont p_full0 p_full1')
+    near, marked = z3.Bools('p_near p_marked')
     prog = [0 <= st0, 0 <= ins, st1 == st0 + ins,   # inserted counts the successful insert_steiner calls (steiner++ each)
-            cont == (z3.If(ins > 0, 1, 0) if has_zero_break else 1)]
-    rows.append(('refine_non_manifold_continuing_round_adds_steiner_points', prog + [cont == 1], st1 <= st0, 'unsat', 'QF_LIA'))
+            0 <= full0, full0 <= full1,             # grid cells in fullRule
+            z3.Implies(marked, full1 > full0) if counts_new else z3.BoolVal(True),
+            z3.Implies(marked, near) if guarded else z3.BoolVal(True),
+            cont == (z3.If(z3.Or(ins > 0, marked), 1, 0) if has_break else 1)]
+    rows.append(('refine_non_manifold_continuing_round_adds_steiner_points', prog + [z3.Not(near), cont == 1], st1 <= st0, 'unsat', 'QF_LIA'))
+    rows.append(('refine_non_manifold_continuing_round_adds_a_point_or_a_grid_cell', prog + [cont == 1], z3.And(st1 <= st0, full1 <= full0), 'unsat', 'QF_LIA'))
+    rows.append(('refine_non_manifold_round_can_continue_without_a_point', prog + [near, cont == 1], st1 == st0, 'sat', 'QF_LIA'))
     rows.append(('refine_non_manifold_round_can_continue', prog + [cont == 1], st1 == st0 + 1, 'sat', 'QF_LIA'))
     return rows
 
@@ -244,11 +259,19 @@ def loop_mutation_rows():
         ('refine_and_carve_insertion_keeps_the_point_limit_control_guard_is_gt',) + r[1:3] + ('sat', 'QF_LIA')
         for r in _steiner_step_rows('refine_and_carve', mutated, _insert_site_text(mutated))
         if r[0].endswith('keeps_the_point_limit')))
-    mutated = wrap.replace('if (inserted == 0)\n                    break;', '// removed')
-    assert mutated != wrap
-    rows.append(('refine_non_manifold_continuing_round_adds_steiner_points_control_no_zero_insert_break',)
-                + next(r for r in refine_non_manifold_loop_obligations(mutated)
-                       if r[0] == 'refine_non_manifold_continuing_round_adds_steiner_points')[1:3] + ('sat', 'QF_LIA'))
+    points = 'refine_non_manifold_continuing_round_adds_steiner_points'
+    either = 'refine_non_manifold_continuing_round_adds_a_point_or_a_grid_cell'
+    no_progress_break = 'if (inserted == 0 && !marked)\n                    break;'
+    for target, name, old, new in (
+            (points, 'no_zero_insert_break', no_progress_break, '// removed'),
+            (either, 'no_zero_insert_break', no_progress_break, '// removed'),
+            (points, 'mark_without_the_option', 'if (SkipNearFacets && dt.IsCell(c)) marked |=', 'if (dt.IsCell(c)) marked |='),
+            (either, 'mark_always_true', 'return added;', 'return true;')):
+        if wrap.count(old) != 1:
+            raise ValueError(f'loop mutation {name}: expected one match')
+        rows.append((f'{target}_control_{name}',)
+                    + next(r for r in refine_non_manifold_loop_obligations(wrap.replace(old, new)) if r[0] == target)[1:3]
+                    + ('sat', 'QF_LIA'))
     return rows
 
 

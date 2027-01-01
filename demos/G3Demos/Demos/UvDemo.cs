@@ -64,9 +64,11 @@ namespace G3Demos.Demos
             bool overlapFree = atlas.Overlap != null && atlas.Overlap.OverlappingPairs == 0 && atlas.Overlap.InvertedTriangles == 0;
             var g = new StatusGroup($"UVAtlasGenerator ({p.Method})")
                 .Check("Status", atlas.Status == UVAtlasStatus.Success, "Success", exception ?? atlas.Status.ToString());
-            if (!string.IsNullOrEmpty(atlas.Error)) g.Add("Error", atlas.Error, RowState.Bad);
+            if (!string.IsNullOrEmpty(atlas.Error)) g.Add("Error", atlas.Error, atlas.Status == UVAtlasStatus.Success ? RowState.Warn : RowState.Bad);
             if (atlas.Status == UVAtlasStatus.DistortionLimitExceeded)
                 g.Add("Limits", "the atlas is usable, but some charts are stretched beyond the area or conformal distortion limit (the two sliders): raise them to accept it", RowState.Warn);
+            if (atlas.Status == UVAtlasStatus.ChartLimitExceeded)
+                g.Add("Limits", "the atlas is usable, but fallback unfolding needed more charts than MaxCharts", RowState.Warn);
             g.Add("charts / cones / components", $"{atlas.ChartCount} / {atlas.ConeCount} / {atlas.ComponentCount}");
             g.Add("packing coverage", $"{atlas.Coverage:P1}");
             g.Add("seam length", MeshCheck.F(atlas.SeamLength));
@@ -120,11 +122,11 @@ namespace G3Demos.Demos
                 res.OutputHash = "none";
             }
 
-            bool bad = exception != null || (atlas.Status != UVAtlasStatus.Success && atlas.Status != UVAtlasStatus.DistortionLimitExceeded) || !overlapFree;
+            bool bad = exception != null || (atlas.Status != UVAtlasStatus.Success && atlas.Status != UVAtlasStatus.DistortionLimitExceeded && atlas.Status != UVAtlasStatus.ChartLimitExceeded) || !overlapFree;
             res.Headline = bad
                 ? $"Problem: {exception ?? atlas.Error ?? atlas.Status.ToString()}"
                 : $"{atlas.Status}: {atlas.ChartCount} chart(s), {atlas.Coverage:P1} coverage, 0 overlaps, {ms} ms";
-            res.HeadlineState = bad ? RowState.Bad : atlas.Status == UVAtlasStatus.DistortionLimitExceeded ? RowState.Warn : RowState.Good;
+            res.HeadlineState = bad ? RowState.Bad : (atlas.Status == UVAtlasStatus.DistortionLimitExceeded || atlas.Status == UVAtlasStatus.ChartLimitExceeded || atlas.FloatRoundingDefects > 0) ? RowState.Warn : RowState.Good;
             return res;
         }
     }

@@ -52,6 +52,15 @@ namespace g3
         /// <see cref="OriginOffset"/>, exported positions, normals, UVs, or colors. Defaults to <c>true</c>.
         /// </summary>
         public bool RejectNonFinite { get; set; } = true;
+
+        /// <summary>
+        /// Treat the source g3 mesh as Z-up and rotate positions and normals to Godot Y-up
+        /// (<c>(x, y, z)</c> to <c>(x, z, -y)</c>) via <see cref="GodotMathInterop.ToGodotFromZUp"/> after subtracting
+        /// <see cref="OriginOffset"/> in g3 axes. UVs, colors, and <see cref="FlipWinding"/> are unchanged.
+        /// Experimental (#4778, review 2027-01-28): stays off by default — callers whose data has z as up turn it on,
+        /// and all others must not change.
+        /// </summary>
+        public bool ZUpMesh { get; set; } = false;
     }
 
     /// <summary>
@@ -97,6 +106,15 @@ namespace g3
         /// <see cref="GodotSurfaceData.FaceGroupId"/>. Defaults to <c>true</c>.
         /// </summary>
         public bool PreserveFaceGroups { get; set; } = true;
+
+        /// <summary>
+        /// Rotate imported Godot Y-up positions and normals back to a Z-up g3 mesh
+        /// (<c>(x, y, z)</c> to <c>(x, -z, y)</c>) via <see cref="GodotMathInterop.ToG3dZUp"/> before adding
+        /// <see cref="OriginOffset"/> in g3 axes. UVs, colors, and <see cref="FlipWinding"/> are unchanged.
+        /// Experimental (#4778, review 2027-01-28): stays off by default — callers whose data has z as up turn it on,
+        /// and all others must not change.
+        /// </summary>
+        public bool ZUpMesh { get; set; } = false;
     }
 
     /// <summary>
@@ -247,17 +265,18 @@ namespace g3
 
             bool splitGroups = opt.SplitByFaceGroups && mesh.HasTriangleGroups;
             bool flipV = opt.FlipV;
+            bool zUpMesh = opt.ZUpMesh;
 
             if (!splitGroups)
             {
                 CompactMeshBuffersFloat compact = DMesh3Buffers.ToCompactBuffersFloat(mesh, bufOpts);
-                return new GodotMeshData(new[] { BuildSurfaceFromBuffers(0, compact, computedNormals, flipV, reject, nameof(mesh)) });
+                return new GodotMeshData(new[] { BuildSurfaceFromBuffers(0, compact, computedNormals, flipV, zUpMesh, reject, nameof(mesh)) });
             }
 
             IReadOnlyList<SurfaceMeshBuffersFloat> rawSurfaces = DMesh3Buffers.ToSurfaceBuffersByGroupFloat(mesh, bufOpts);
             var surfaces = new GodotSurfaceData[rawSurfaces.Count];
             for (int i = 0; i < rawSurfaces.Count; ++i)
-                surfaces[i] = BuildSurfaceFromBuffers(rawSurfaces[i].GroupId, rawSurfaces[i].Buffers, computedNormals, flipV, reject, nameof(mesh));
+                surfaces[i] = BuildSurfaceFromBuffers(rawSurfaces[i].GroupId, rawSurfaces[i].Buffers, computedNormals, flipV, zUpMesh, reject, nameof(mesh));
 
             return new GodotMeshData(surfaces);
         }
@@ -409,7 +428,8 @@ namespace g3
                 IncludeUVs = false,
                 IncludeColors = false,
                 ComputeNormalsIfMissing = false,
-                RejectNonFinite = reject
+                RejectNonFinite = reject,
+                ZUpMesh = opt.ZUpMesh
             });
         }
 
@@ -448,6 +468,7 @@ namespace g3
             bool flipWinding = opt.FlipWinding;
             bool flipV = opt.FlipV;
             bool weld = opt.WeldVertices;
+            bool zUpMesh = opt.ZUpMesh;
 
             float[] positions;
             float[]? normals;
@@ -478,26 +499,14 @@ namespace g3
                     {
                         int vOut = vBase + vi;
                         int p3 = 3 * vOut;
-                        Vector3 vLocal = s.Vertices[vi];
-                        positions[p3] = vLocal.X;
-                        positions[p3 + 1] = vLocal.Y;
-                        positions[p3 + 2] = vLocal.Z;
+                        WriteImportedVector3(positions, p3, s.Vertices[vi], zUpMesh);
 
                         if (normals != null)
                         {
                             if (s.Normals != null)
-                            {
-                                Vector3 n = s.Normals[vi];
-                                normals[p3] = n.X;
-                                normals[p3 + 1] = n.Y;
-                                normals[p3 + 2] = n.Z;
-                            }
+                                WriteImportedVector3(normals, p3, s.Normals[vi], zUpMesh);
                             else
-                            {
-                                normals[p3] = 0.0f;
-                                normals[p3 + 1] = 1.0f;
-                                normals[p3 + 2] = 0.0f;
-                            }
+                                WriteImportedVector3(normals, p3, new Vector3(0.0f, 1.0f, 0.0f), zUpMesh);
                         }
 
                         if (colors != null)
@@ -585,10 +594,7 @@ namespace g3
                                 int p3 = 3 * existingVid;
                                 if (normals != null && s.Normals != null && (flags & 1) == 0)
                                 {
-                                    Vector3 n = s.Normals[vi];
-                                    normals[p3] = n.X;
-                                    normals[p3 + 1] = n.Y;
-                                    normals[p3 + 2] = n.Z;
+                                    WriteImportedVector3(normals, p3, s.Normals[vi], zUpMesh);
                                     flags |= 1;
                                 }
                                 if (colors != null && s.Colors != null && (flags & 2) == 0)
@@ -617,27 +623,19 @@ namespace g3
                         welder.RegisterMeshId(flatIdx, vid);
 
                         int out3 = 3 * vid;
-                        Vector3 vLocal = s.Vertices[vi];
-                        positions[out3] = vLocal.X;
-                        positions[out3 + 1] = vLocal.Y;
-                        positions[out3 + 2] = vLocal.Z;
+                        WriteImportedVector3(positions, out3, s.Vertices[vi], zUpMesh);
 
                         byte newFlags = 0;
                         if (normals != null)
                         {
                             if (s.Normals != null)
                             {
-                                Vector3 n = s.Normals[vi];
-                                normals[out3] = n.X;
-                                normals[out3 + 1] = n.Y;
-                                normals[out3 + 2] = n.Z;
+                                WriteImportedVector3(normals, out3, s.Normals[vi], zUpMesh);
                                 newFlags |= 1;
                             }
                             else
                             {
-                                normals[out3] = 0.0f;
-                                normals[out3 + 1] = 1.0f;
-                                normals[out3 + 2] = 0.0f;
+                                WriteImportedVector3(normals, out3, new Vector3(0.0f, 1.0f, 0.0f), zUpMesh);
                             }
                         }
                         if (colors != null)
@@ -728,21 +726,39 @@ namespace g3
 
         // --- Helpers ---
 
+        static void WriteImportedVector3(float[] dst, int offset3, Vector3 v, bool zUpMesh)
+        {
+            if (zUpMesh)
+            {
+                Vector3d g = GodotMathInterop.ConvertGodotToZUp(v);
+                dst[offset3] = (float)g.x;
+                dst[offset3 + 1] = (float)g.y;
+                dst[offset3 + 2] = (float)g.z;
+            }
+            else
+            {
+                dst[offset3] = v.X;
+                dst[offset3 + 1] = v.Y;
+                dst[offset3 + 2] = v.Z;
+            }
+        }
+
         static GodotSurfaceData BuildSurfaceFromBuffers(
             int groupId,
             CompactMeshBuffersFloat buf,
             MeshNormals? computedNormals,
             bool flipV,
+            bool zUpMesh,
             bool reject,
             string paramName)
         {
             int nv = buf.VertexCount;
-            Vector3[] vertices = UnpackVector3(buf.Positions, nv, reject, "vertex position", paramName);
+            Vector3[] vertices = UnpackVector3(buf.Positions, nv, reject, "vertex position", paramName, zUpMesh);
 
             Vector3[]? normals = null;
             if (buf.Normals != null)
             {
-                normals = UnpackVector3(buf.Normals, nv, reject, "vertex normal", paramName);
+                normals = UnpackVector3(buf.Normals, nv, reject, "vertex normal", paramName, zUpMesh);
             }
             else if (computedNormals != null)
             {
@@ -751,7 +767,9 @@ namespace g3
                 for (int i = 0; i < nv; ++i)
                 {
                     Vector3d nd = computedNormals[vMap[i]];
-                    var nf = new Vector3((float)nd.x, (float)nd.y, (float)nd.z);
+                    Vector3 nf = zUpMesh
+                        ? GodotMathInterop.ConvertZUpToGodot(nd.x, nd.y, nd.z)
+                        : new Vector3((float)nd.x, (float)nd.y, (float)nd.z);
                     if (reject && !IsFinite(nf))
                         throw new ArgumentException($"DMesh3 vertex {vMap[i]} normal is non-finite.", paramName);
                     normals[i] = nf;
@@ -792,7 +810,7 @@ namespace g3
             return new GodotSurfaceData(vertices, buf.Indices, groupId, normals, null, uvs, colors);
         }
 
-        internal static Vector3[] UnpackVector3(float[] flat, int count, bool reject, string label, string paramName)
+        internal static Vector3[] UnpackVector3(float[] flat, int count, bool reject, string label, string paramName, bool zUpMesh = false)
         {
             if (count == 0)
                 return Array.Empty<Vector3>();
@@ -803,7 +821,7 @@ namespace g3
                 float x = flat[si], y = flat[si + 1], z = flat[si + 2];
                 if (reject && (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z)))
                     throw new ArgumentException($"{label} at compact index {i} is non-finite or overflows float.", paramName);
-                dst[i] = new Vector3(x, y, z);
+                dst[i] = zUpMesh ? GodotMathInterop.ConvertZUpToGodot(x, y, z) : new Vector3(x, y, z);
             }
             return dst;
         }

@@ -430,7 +430,7 @@ namespace geometry3Sharp.Tests
         static void BoxWrap(out DMesh3 wrap, out double offset)
         {
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 0.6, 0.3)), NoSharedVertices = false }.Generate().MakeDMesh();
-            var w = new MeshAlphaWrap(box) { RelativeAlpha = 60, RelativeOffset = 600 };
+            var w = new MeshAlphaWrap(box) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600 };
             Assert.True(w.Compute());
             wrap = w.Result; offset = w.UsedOffset;
         }

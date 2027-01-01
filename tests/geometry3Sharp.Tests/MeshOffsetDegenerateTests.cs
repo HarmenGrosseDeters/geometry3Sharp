@@ -127,14 +127,14 @@ namespace geometry3Sharp.Tests
         public void TheAreaFloorAvoidsTheDegenerateTriangle_TheGuardAndTheRetryCoverWhatItMisses(int c, double factor)
         {
             DMesh3 input = fx.Meshes[c]; double d = factor * fx.DistanceOf(c, input);
-            var single = new MeshOffset(new DMesh3(input), d) { RelativeCellSize = 0.5, UseAreaFloor = false, MaxAttempts = 1 };
+            var single = new MeshOffset(new DMesh3(input), d) { FallbackToFinerCell = false, RelativeCellSize = 0.5, UseAreaFloor = false, MaxAttempts = 1 };
             single.Compute();
             Assert.Equal(MeshOffset.Status.Success, single.ResultStatus);
             Assert.Contains("degenerate", MeshRobustRepair.NotCleanReason(single.Result));
             Assert.False(single.SelfIntersectionFree, "the flag promises a clean solid");
             Assert.False(single.BandCertified, "nor is it certified");
 
-            var retried = new MeshOffset(new DMesh3(input), d) { RelativeCellSize = 0.5, UseAreaFloor = false };
+            var retried = new MeshOffset(new DMesh3(input), d) { FallbackToFinerCell = false, RelativeCellSize = 0.5, UseAreaFloor = false };
             retried.Compute();
             Assert.True(retried.Attempts > 1, "another grid shift was needed");
             Assert.Equal(retried.SelfIntersectionFree, MeshRobustRepair.NotCleanReason(retried.Result) == "");

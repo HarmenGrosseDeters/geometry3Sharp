@@ -212,3 +212,12 @@ is correct behaviour), terrain mutation survivors (#908), the `Acos` of `Terrain
 5. Mutation gate: the `terrain-overlay` survivors of master run 44013112256 were fixed in #1077 (merged, with the
    `rounding-4` and `rounding-7` ones; Exact Boolean 3.0 gate).
 6. Uncovered line (2026-11-22): the `SlopeViolation` return of the mixed cut+fill composite check in `TerrainSlopeDesign.cs` (after `bad.Count > 0`). It is reachable in principle, by the same mechanism as its covered single-run twin (`TerrainSlopeEarlyRegionCheckTests`): a clipped part of a realized needle gets new corners whose z are rounded again and can fail the exact check; no mixed input has been found. When terrain resumes, a mixed cut+fill needle test covers it (it is not on `unmeasurable_lines.json`).
+7. Ideas from the siege game, planned and not started (owner 2026-12-31; the other ideas are in
+   [GAME_IDEAS_PLANNED.md](../design/GAME_IDEAS_PLANNED.md)). They start when terrain resumes, in this order:
+   - **Spoil heaps.** Put a given volume on the ground as a cone with a given slope angle and find its height so that the added volume
+     fits. A second step lets slopes that are too steep slide without losing volume. Second user: the lignite demo, which has its own
+     `DumpHeap` and `DumpTerrace` code. Trial: does the lignite code get shorter?
+   - **Visibility.** Which cells of a height grid can be seen from a point. The reference tests every line of sight on the linearly
+     interpolated grid; a faster method must give the same cells.
+   - **Water flow.** Flow directions and collected area per cell. The filled levels must equal the spill levels of `TerrainBasins`.
+   - The owner had left visibility and hydraulics out on 2026-12-24; both need a real use case first. Curved shot ranges are left out.

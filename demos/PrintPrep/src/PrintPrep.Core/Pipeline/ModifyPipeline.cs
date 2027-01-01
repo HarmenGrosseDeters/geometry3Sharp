@@ -200,6 +200,7 @@ public static class ModifyPipeline
             var reducer = new Reducer(copy)
             {
                 PreventSelfIntersections = true,
+                KeepShape = false,
                 MinCollapseTriangleQuality = 0.05
             };
             reducer.ReduceToTriangleCount(targetTris);

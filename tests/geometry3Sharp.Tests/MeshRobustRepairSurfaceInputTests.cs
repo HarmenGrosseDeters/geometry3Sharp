@@ -548,22 +548,34 @@ namespace geometry3Sharp.Tests
             asked -= MeshRobustRepairLostPiecesTests.Questions(m, on);
             Assert.InRange(on.AlphaWrapMinAngleDegrees, 0, 60);
             Assert.True(small.AlphaWrapCoarsening > 1 && small.AlphaWrapTriangles < on.AlphaWrapTriangles);
-            bool replaced = false, refused = false;
-            foreach (int back in new[] { 0, 1, 2, 3, 30 }) {
-                int calls = 0;
+            bool replaced = false, refused = false, lostNaN = false;
+            // Cancel before take_input_wrap runs (as soon as surface.wrap finishes): the wrap must not replace the repair.
+            {
                 MeshRobustRepair r = Failures(m);
                 r.MeasureLostArea = true;
-                r.CancelF = () => System.Threading.Interlocked.Increment(ref calls) >= asked - back;
+                r.CancelF = () => r.PhaseMilliseconds.ContainsKey("surface.wrap");
                 r.Apply();
                 Assert.Equal(r.InputWrapReason != "", Thickened(r));
-                if (Thickened(r)) {
-                    replaced = true;
-                    Assert.True(double.IsNaN(r.LostArea) || r.LostArea == on.LostArea);
-                    Assert.Equal(double.IsNaN(r.LostArea), double.IsNaN(r.UsedLostAreaTolerance));
-                } else
-                    refused = true;
+                Assert.False(Thickened(r));
+                Assert.Equal("", r.InputWrapReason);
+                refused = true;
             }
-            Assert.True(replaced && refused);
+            // Cancel inside surface.reports (after InputWrapReason is set): the wrap stays, and LostArea is either NaN (cancelled) or matches the uncancelled wrap.
+            foreach (int extra in new[] { 0, 1, 2, 3 }) {
+                int after = 0;
+                MeshRobustRepair r = Failures(m);
+                r.MeasureLostArea = true;
+                r.CancelF = () => r.InputWrapReason != "" && System.Threading.Interlocked.Increment(ref after) > extra;
+                r.Apply();
+                Assert.Equal(r.InputWrapReason != "", Thickened(r));
+                Assert.True(Thickened(r));
+                replaced = true;
+                Assert.True(double.IsNaN(r.LostArea) || r.LostArea == on.LostArea);
+                Assert.Equal(double.IsNaN(r.LostArea), double.IsNaN(r.UsedLostAreaTolerance));
+                if (double.IsNaN(r.LostArea))
+                    lostNaN = true;
+            }
+            Assert.True(replaced && refused && lostNaN);
         }
 
         [Theory]
