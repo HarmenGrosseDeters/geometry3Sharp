@@ -16,7 +16,7 @@ namespace geometry3Sharp.Tests
         public void PointLimit_ManifoldPhase_IsFastAtLargeBoxCornerStars()
         {
             DMesh3 input = MeshRepairIssueCasesTests.Sphere(Vector3d.Zero, 1, 6);
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = 1e5, RelativeOffset = 1e6, MaxSteinerPoints = 40000 };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 1e5, RelativeOffset = 1e6, MaxSteinerPoints = 40000 };
             w.Compute();
             Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, w.Status);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));

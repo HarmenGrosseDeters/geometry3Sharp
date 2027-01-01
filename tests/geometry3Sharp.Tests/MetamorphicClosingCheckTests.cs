@@ -18,18 +18,25 @@ namespace geometry3Sharp.Tests
     {
         const double Rc = 0.45;     // the coarsest RelativeCellSize the option allows, as the metamorphic suite uses
 
-        // repair false: the plain contour. The check is tested with the loss at the tips, which RefineMissingSurface removes (TheDefaultClosing_KeepsTheTips)
+        // repair false: the plain contour. The check is tested with the loss at the tips, which the default options (RefineMissingSurface, FallbackToFinerCell) remove (TheDefaultClosing_KeepsTheTips)
         internal static MeshOffset Dilate(DMesh3 mesh, double d, double rc = Rc, bool repair = false)
         {
-            var dil = new MeshOffset(new DMesh3(mesh), d) { RelativeCellSize = rc, RefineMissingSurface = repair };
-            Assert.True(dil.Compute() && dil.ResultStatus == MeshOffset.Status.Success);
+            var dil = new MeshOffset(new DMesh3(mesh), d) { RelativeCellSize = rc, RefineMissingSurface = repair, FallbackToFinerCell = repair };
+            Computed(dil, repair);
             return dil;
+        }
+
+        // the plain contour may lose a sharp tip farther than d (LargePartMissing, the result stays); with the default options nothing may be lost
+        static void Computed(MeshOffset o, bool repair)
+        {
+            bool ok = o.Compute();
+            Assert.True(ok ? o.ResultStatus == MeshOffset.Status.Success : !repair && o.ResultStatus == MeshOffset.Status.LargePartMissing, o.ResultStatus.ToString());
         }
 
         internal static MeshOffset Erode(MeshOffset dilate, double d, double rc = Rc, bool repair = false)
         {
-            var cl = new MeshOffset(new DMesh3(dilate.Result), -d) { RelativeCellSize = rc, RefineMissingSurface = repair };
-            Assert.True(cl.Compute() && cl.ResultStatus == MeshOffset.Status.Success);
+            var cl = new MeshOffset(new DMesh3(dilate.Result), -d) { RelativeCellSize = rc, RefineMissingSurface = repair, FallbackToFinerCell = repair };
+            Computed(cl, repair);
             return cl;
         }
 

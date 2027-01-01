@@ -91,10 +91,10 @@ More: [`MeshWindingNumberSolidify`](#meshwindingnumbersolidify).
 
 ## Wrap a mesh or point cloud
 
-A closed surface that encloses the input. A larger `RelativeAlpha` follows narrower gaps.
+A closed surface that encloses the input. The default follows the shape down to about a fiftieth of the diagonal. For a solid block around a body with openings set `RelativeAlpha = 20, RelativeOffset = 600`.
 
 ```csharp
-var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = 50, RelativeOffset = 1000 };
+var wrap = new MeshAlphaWrap(mesh);
 if (wrap.Compute()) {
     DMesh3 shell = wrap.Result;
 }

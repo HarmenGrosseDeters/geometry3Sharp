@@ -88,6 +88,8 @@ namespace g3
         internal double StopDistance = -1;
         /// <summary> checked before the call and once per block of queries (not during the sort); after Cancelled the results and statuses of the skipped blocks are not written </summary>
         public CancellationToken Cancel = default(CancellationToken);
+        /// <summary> internal Func-based cancel checked before the call, after sorting, per block, and every 64 queries </summary>
+        internal Func<bool> CancelF = null;
     }
 
     /// <summary>
@@ -317,22 +319,32 @@ namespace g3
         // result, so the order and the thread count do not change a result.
         static BatchStatus Execute(int n, BatchOptions options, Func<ulong[]> makeKeys, Action<int> one)
         {
-            if (options.Cancel.IsCancellationRequested)
+            Func<bool> cancelF = options.CancelF;
+            CancellationToken cancel = options.Cancel;
+            if (cancel.IsCancellationRequested || (cancelF != null && cancelF()))
                 return BatchStatus.Cancelled;
             int[] order = null;
-            if (options.SortForCoherence && n >= MinSortCount)
+            if (options.SortForCoherence && n >= MinSortCount) {
                 order = SortedOrder(n, makeKeys);
+                if (cancel.IsCancellationRequested || (cancelF != null && cancelF()))
+                    return BatchStatus.Cancelled;
+            }
             int blocks = (int)(((long)n + BlockSize - 1) / BlockSize);
             int cancelled = 0;
-            CancellationToken cancel = options.Cancel;
             Action<int, int> block = (b, unused) => {
-                if (cancel.IsCancellationRequested) {
+                if (Volatile.Read(ref cancelled) != 0 || cancel.IsCancellationRequested || (cancelF != null && cancelF())) {
                     Volatile.Write(ref cancelled, 1);
                     return;
                 }
+                int start = b * BlockSize;
                 int end = (int)Math.Min((long)n, ((long)b + 1) * BlockSize);
-                for (int i = b * BlockSize; i < end; ++i)
+                for (int i = start; i < end; ++i) {
+                    if (i > start && (i & 63) == 0 && cancelF != null && (Volatile.Read(ref cancelled) != 0 || cancelF())) {
+                        Volatile.Write(ref cancelled, 1);
+                        return;
+                    }
                     one(order != null ? order[i] : i);
+                }
             };
             if (options.Parallel && blocks > 1)
                 gParallel.ForRange(blocks, () => 0, (b, local) => block(b, local));

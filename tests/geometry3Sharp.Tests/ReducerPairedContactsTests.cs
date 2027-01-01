@@ -77,8 +77,8 @@ namespace geometry3Sharp.Tests
             yield return ("bumpy sphere, guard + quality", "624D02D48CB8CB8F94761421", () => { var m = Bumpy(14); new Reducer(m) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.02 }.ReduceToTriangleCount(m.TriangleCount / 4); return m; });
             yield return ("bumpy sphere, plain", "F4A5507516184FBC90C26E7F", () => { var m = Bumpy(14); new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(m.TriangleCount / 3); return m; });
             yield return ("bumpy sphere, MaxDeviation", "6B0425A59E5C432DF67299C2", () => { var m = Bumpy(10); new Reducer(m) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true, MaxDeviation = 0.05 }.ReduceToTriangleCount(m.TriangleCount / 3); return m; });
-            yield return ("edge-touching boxes, guard + quality", "35A2F1D15502DBDFBF89A01C", () => { var m = TouchingBoxes(6, new Vector3d(2, 2, 0)); new Reducer(m) { MinCollapseTriangleAreaRelative = 0, StepBackError = 0, PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.02 }.ReduceToTriangleCount(10); return m; });
-            yield return ("vertex-touching boxes, guard + quality", "8D1ABAFB67F58B629699A4D1", () => { var m = TouchingBoxes(6, new Vector3d(2, 2, 2)); new Reducer(m) { MinCollapseTriangleAreaRelative = 0, StepBackError = 0, PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.02 }.ReduceToTriangleCount(10); return m; });
+            yield return ("edge-touching boxes, guard + quality", "35A2F1D15502DBDFBF89A01C", () => { var m = TouchingBoxes(6, new Vector3d(2, 2, 0)); new Reducer(m) { MinCollapseTriangleAreaRelative = 0, StepBackError = 0, KeepShape = false, PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.02 }.ReduceToTriangleCount(10); return m; });
+            yield return ("vertex-touching boxes, guard + quality", "8D1ABAFB67F58B629699A4D1", () => { var m = TouchingBoxes(6, new Vector3d(2, 2, 2)); new Reducer(m) { MinCollapseTriangleAreaRelative = 0, StepBackError = 0, KeepShape = false, PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.02 }.ReduceToTriangleCount(10); return m; });
             yield return ("edge-touching boxes, no guard", "92B812BFD383DCCD81496848", () => { var m = TouchingBoxes(6, new Vector3d(2, 2, 0)); new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(40); return m; });
         }
 
@@ -135,7 +135,7 @@ namespace geometry3Sharp.Tests
 
         static Reducer Pairing(DMesh3 m, bool pair = true, bool guard = true, double quality = 0.02)
         {
-            return new Reducer(m) { PairCoincidentVertices = pair, PreventSelfIntersections = guard, MinCollapseTriangleQuality = quality, MinCollapseTriangleAreaRelative = 0, StepBackError = 0 };
+            return new Reducer(m) { PairCoincidentVertices = pair, PreventSelfIntersections = guard, MinCollapseTriangleQuality = quality, MinCollapseTriangleAreaRelative = 0, StepBackError = 0, KeepShape = false };
         }
 
         static void AssertSolid(DMesh3 m)

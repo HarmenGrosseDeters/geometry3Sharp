@@ -17,6 +17,9 @@ class EndpointBudgetTests(TestCase):
             ('if (is_ghost_segment(s))\n                            continue;', 'if (false)\n                            continue;'),
             ('return kk >= 0 && (flatMask[ui] & (1 << kk)) != 0 && regionClipped[RegionOf[ui]];',
              'return kk > 0 && (flatMask[ui] & (1 << kk)) != 0 && regionClipped[RegionOf[ui]];'),
+            # the sum of the predicted pieces over all triangles (the loop with the capped blocks, #4570)
+            ('gParallel.ForRangeCapped(Triangles.Count, (ti) => {', 'gParallel.ForRangeCapped(Triangles.Count - 1, (ti) => {'),
+            ('sum += per[ti];', 'sum = per[ti];'),
             ('if (oc0 * oc1 < 0 && op0 * oq0 < 0)', 'if (oc0 * oc1 < 0 && op0 * oq0 <= 0)'),
         ):
             with self.subTest(before=before), TemporaryDirectory() as directory:

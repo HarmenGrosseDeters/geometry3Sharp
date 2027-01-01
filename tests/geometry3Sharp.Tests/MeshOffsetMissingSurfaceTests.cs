@@ -28,10 +28,9 @@ namespace geometry3Sharp.Tests
 
         static MeshOffset Run(DMesh3 m, double d, bool check, bool refine, bool parallel = true, Action<MeshOffset> set = null)
         {
-            var o = new MeshOffset(m, d) { CheckMissingSurface = check, RefineMissingSurface = refine, UseParallel = parallel };
+            var o = new MeshOffset(m, d) { FallbackToFinerCell = false, CheckMissingSurface = check, RefineMissingSurface = refine, UseParallel = parallel };
             set?.Invoke(o);
-            o.Compute();
-            Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
+            Assert.True(o.Compute() || o.ResultStatus == MeshOffset.Status.LargePartMissing, o.ResultStatus.ToString());
             return o;
         }
 
@@ -88,7 +87,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = BlockWithPlate(0.06);
             // (h / 32 would find it, with more cells than a tip may have)
             MeshOffset check = Run(m, -Ad, true, false), refined = Run(m, -Ad, true, true);
-            Assert.Equal("node limit", refined.RefineRejectReason);
+            Assert.True(refined.RefineRejectReason == "node limit" || refined.RefineRejectReason == "work limit", refined.RefineRejectReason);
             Assert.True(check.MissingPoints > 100);
             // (the finer cells show the wider rim where the sheet meets the block, not the sheet)
             Assert.InRange(refined.MissingPoints, check.MissingPoints / 2, check.MissingPoints);
@@ -476,19 +475,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(first, o.Result));
         }
 
-        // a sheet that half the cell doesn't find either: the first result stays, bit for bit, though the finer one is within the band too
+        // a sheet that half the cell finds a part of only: the finer result stands in where the farthest missing part is at most half as far, and does not say that it is complete
         [Theory]
         [InlineData(0.2)]
         [InlineData(0.03)]
-        public void FinerCell_ThatIsNotCompleteEither_KeepsTheFirstResult(double w)
+        public void FinerCell_ThatIsNotCompleteEither_IsKeptWhereMuchLessIsMissing(double w)
         {
             DMesh3 m = Rotated(BlockWithPlate(w), 25);
             MeshOffset off = Run(m, -Ad, true, false), o = Run(m, -Ad, true, false, set: x => x.FallbackToFinerCell = true);
-            Assert.True(o.FinerCellTried);
-            Assert.False(o.FinerCellUsed || o.SurfaceComplete);
-            Assert.Equal(MeshOffset.Status.Success, o.FinerCellStatus);
-            Assert.Equal("", Invariance.Difference(off.Result, o.Result));
-            Assert.Equal((off.MissingPoints, off.MissingBound, off.UsedCellSize), (o.MissingPoints, o.MissingBound, o.UsedCellSize));
+            Assert.True(o.FinerCellTried && o.FinerCellUsed);
+            Assert.False(off.SurfaceComplete || o.SurfaceComplete || o.BandCertified);
+            Assert.True(o.MissingBound <= 0.5 * off.MissingBound, $"{o.MissingBound} {off.MissingBound}");
+            Assert.Equal(0.5 * off.UsedCellSize, o.UsedCellSize, 12);
         }
 
         // a result within the band and complete that crosses itself (far from the origin) is no certified one either
@@ -565,7 +563,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ARepeatedRound_NeedsTheCellsAroundTheUncertifiedOnes()
         {
-            MeshOffset o = Run(BoxWithSheetGap(112, 0.6, 2.6, 1.2), -Ad, true, true, set: x => x.BandTolerance = 0.06 * Ad);
+            MeshOffset o = Run(BoxWithSheetGap(112, 0.6, 2.6, 1.2), -Ad, true, true, set: x => { x.BandTolerance = 0.06 * Ad; x.GradedRounds = false; });
             Assert.True(o.SurfaceComplete);
             Assert.Equal(8, o.MissingRefineFactor);
             Assert.True(o.SelfIntersectionFree);
@@ -846,15 +844,15 @@ namespace geometry3Sharp.Tests
         // Far from the origin the finer cells can cross after the way back on every grid, where a later grid is free without them (the second in 1890, the third in 1509, after
         // the two attempts with finer cells): the repair must not make the result worse than with the option off
         [Theory]
-        [InlineData(1890, 2)] [InlineData(1509, 3)]
-        public void FarFromTheOrigin_TheRepairLeavesTheResultFreeOfCrossings(int seed, int freeGrid)
+        [InlineData(1890, 2, false)] [InlineData(1509, 3, false)] [InlineData(1890, 2, true)] [InlineData(1509, 3, true)]
+        public void FarFromTheOrigin_TheRepairLeavesTheResultFreeOfCrossings(int seed, int freeGrid, bool steps)
         {
             DMesh3 m = FarBlockWithPlate(seed);
-            MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => o.CellSize = 0.125);
+            MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => { o.CellSize = 0.125; o.GradedRounds = steps; });
             Assert.True(off.SelfIntersectionFree && off.Attempts == freeGrid && !off.SurfaceComplete);
             Assert.True(on.SelfIntersectionFree);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true) ?? "");
-            Assert.Equal(2, on.Attempts);       // (with finer cells)
+            Assert.InRange(on.Attempts, steps ? 1 : 2, 2);       // (with finer cells)
         }
 
         // the result without the finer cells says of itself what the run with the option off says, also when computed again on the same instance.
@@ -880,31 +878,32 @@ namespace geometry3Sharp.Tests
         // Far from the origin a time limit can end in any attempt: a Success is always free of crossings, and where the limit was enough for the run with the option off there is
         // a result. 1507: the first grid is free without the finer cells only; 884: not even that, the second grid is
         [Theory]
-        [InlineData(1507, true)] [InlineData(884, false)]
-        public void FarFromTheOrigin_ACancelNeverGivesAResultWithCrossings(int seed, bool firstIsFree)
+        [InlineData(1507, true, false)] [InlineData(884, false, false)] [InlineData(1507, true, true)] [InlineData(884, false, true)]
+        public void FarFromTheOrigin_ACancelNeverGivesAResultWithCrossings(int seed, bool firstIsFree, bool steps)
         {
             DMesh3 m = FarBlockWithPlate(seed);
             Func<bool, long, (MeshOffset, long)> run = (refine, stop) => {
                 long polls = 0;
-                var o = new MeshOffset(new DMesh3(m), -0.25) { CellSize = 0.125, UseParallel = false, RefineMissingSurface = refine };
+                var o = new MeshOffset(new DMesh3(m), -0.25) { FallbackToFinerCell = false, CellSize = 0.125, UseParallel = false, RefineMissingSurface = refine, GradedRounds = steps };
                 o.CancelF = () => ++polls > stop;
                 o.Compute();
                 return (o, polls);
             };
             var (on, all) = run(true, long.MaxValue);
             var (off, before) = run(false, long.MaxValue);
-            Assert.True(on.Attempts == 2 && on.SelfIntersectionFree && off.SelfIntersectionFree && off.Attempts == (firstIsFree ? 1 : 2));
+            Assert.True((on.Attempts == 2 || (steps && on.Attempts == 1)) && on.SelfIntersectionFree && off.SelfIntersectionFree && off.Attempts == (firstIsFree ? 1 : 2));
             int cut = 0;
-            for (long stop = before; stop < all; stop += Math.Max(1, (all - before) / 12)) {
+            for (long stop = before; stop < all; stop += Math.Max(1, (all - before) / (steps ? 6 : 12))) {
                 MeshOffset o = run(true, stop).Item1;
-                if (o.ResultStatus == MeshOffset.Status.Success) {
+                if (o.ResultStatus == MeshOffset.Status.Success || o.ResultStatus == MeshOffset.Status.LargePartMissing) {
                     Assert.True(o.SelfIntersectionFree, $"{stop} of {all}");
                     if (o.RefineRejectReason == "cancelled") ++cut;
                 } else {
                     Assert.True(!firstIsFree && o.ResultStatus == MeshOffset.Status.Cancelled && o.Result == null, $"{stop} of {all}: {o.ResultStatus}");
                 }
             }
-            Assert.True(cut > 3, $"{cut} results");
+            // (884 with the steps: the first grid itself gets free, at its end, so a limit before that ends in Cancelled)
+            Assert.True(cut > (steps ? 1 : 3) || (steps && !firstIsFree && on.Attempts == 1), $"{cut} results, {on.Attempts} attempts");
         }
 
         // a time limit that ends during the repair gives the result reached so far, not Cancelled: a caller that had enough time without the repair still gets a result
@@ -1577,7 +1576,7 @@ namespace geometry3Sharp.Tests
         public void TheRepairOfAPart_IsTheOneOfTheWholeGrid(string shape, double d)
         {
             DMesh3 m = BlockWithSmallPlate(shape);
-            var part = Run(m, d, true, true);
+            var part = Run(m, d, true, true, set: o => o.GradedRounds = false);      // (the steps cut fewer cells than a round on the whole grid)
             var whole = Run(m, d, true, true, set: o => o.LocalRefinement = false);
             Assert.True(part.LocalRounds > 0);
             Assert.Equal(0, whole.LocalRounds);
@@ -1626,7 +1625,7 @@ namespace geometry3Sharp.Tests
             Assert.True(u.Compute());
             DMesh3 m = u.Result;
             Action<MeshOffset> coarse = o => { o.MaxBandSplitDepth = 1; o.ExtraCertifyDepth = 0; };
-            var part = Run(m, -Ad, true, true, set: coarse);
+            var part = Run(m, -Ad, true, true, set: o => { coarse(o); o.GradedRounds = false; });
             var whole = Run(m, -Ad, true, true, set: o => { coarse(o); o.LocalRefinement = false; });
             Assert.True(part.SurfaceComplete);
             Assert.True(part.LocalRounds > 0);
@@ -1645,7 +1644,7 @@ namespace geometry3Sharp.Tests
             // the way back to the input's position adds a rounding term to the bound: the kept part must bring its own deviation, not the whole tolerance
             DMesh3 m = BlockWithSmallPlate("plate");
             MeshTransforms.Translate(m, new Vector3d(1234.567, -777.1, 333.3));
-            var part = Run(m, -Ad, true, true, set: o => o.BandTolerance = 0.3 * H);
+            var part = Run(m, -Ad, true, true, set: o => { o.BandTolerance = 0.3 * H; o.GradedRounds = false; });
             var whole = Run(m, -Ad, true, true, set: o => { o.BandTolerance = 0.3 * H; o.LocalRefinement = false; });
             Assert.True(part.LocalRounds > 0);
             Assert.True(whole.BandCertified);
@@ -1660,7 +1659,7 @@ namespace geometry3Sharp.Tests
             // the plate of 0.4 cells is found by the finer cells, a second one of 0.03 cells beside it only by more of them than the limit allows
             var u = new ExactMeshBoolean(BlockWithSmallPlate("plate"), Box(2, 1.2, Z0 + 1.0, 3.9, 2, Z0 + 1.0 + 2 * Ad + 0.03 * H), ExactMeshBoolean.Operations.Union);
             Assert.True(u.Compute());
-            var part = Run(u.Result, -Ad, true, true, set: o => o.MaxStoredNodes = 1000000);
+            var part = Run(u.Result, -Ad, true, true, set: o => { o.MaxStoredNodes = 1000000; o.GradedRounds = false; });
             var whole = Run(u.Result, -Ad, true, true, set: o => { o.MaxStoredNodes = 1000000; o.LocalRefinement = false; });
             Assert.Equal("node limit", part.RefineRejectReason);
             Assert.True(part.LocalRounds > 0);

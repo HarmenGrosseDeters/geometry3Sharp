@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -163,7 +163,21 @@ namespace g3
         public Func<Vector3d, Vector3d, bool> HiddenWallF = null;
 
         public bool ParallelCompute = true;
+        /// <summary>
+        /// Return true to cancel. When <see cref="ParallelCompute"/> is true, this callback may be invoked concurrently from worker threads (it must be thread-safe), and exceptions thrown from it on worker threads may surface wrapped in <see cref="AggregateException"/>.
+        /// </summary>
         public Func<bool> CancelF = () => { return false; };
+        int runCancelled;
+        bool is_cancelled_fast() { return System.Threading.Volatile.Read(ref runCancelled) != 0; }
+        bool is_cancelled()
+        {
+            if (System.Threading.Volatile.Read(ref runCancelled) != 0) return true;
+            if (CancelF != null && CancelF()) {
+                System.Threading.Volatile.Write(ref runCancelled, 1);
+                return true;
+            }
+            return false;
+        }
 
         // outputs
         public DMesh3 Mesh;
@@ -301,6 +315,7 @@ namespace g3
         /// </summary>
         public void FindCrossings()
         {
+            System.Threading.Volatile.Write(ref runCancelled, 0);
             search();
             searchedByCaller = true;
         }
@@ -351,6 +366,18 @@ namespace g3
             incValid = false;
         }
 
+        // Frees what Generate leaves for inspection: several hundred bytes per cell, more than Mesh. Mesh and the counts stay; the next Generate searches again, as it does after any Generate.
+        internal void ReleaseWork()
+        {
+            incValid = searchedByCaller = searchUsed = false;
+            values = null; sparseValues = null; crossings = null; edgeDecisions = null; faceDecisions = null; imposedCells = null;
+            incRefined = incCandidateKeys = null; incAllCells = null; incCrossings = incInsideEdges = incOutsideEdges = null;
+            genMass = genPlane = genLast = null; genCell = null; genPatches = null; genPoints = genNormals = null; builtCrossingIndex = null;
+            lastCellList = new Cell[0]; VertexCrossings = null;
+            faceVertices = new Dictionary<EdgeKey, int>();
+            coveredTriangles = new TriangleMarks(); edgeVertexIds = new HashSet<int>(); faceVertexIds = new HashSet<int>();
+        }
+
         void search()
         {
             if (searchUsed) incValid = false;       // (the field may have changed since that Generate: no value of the search is kept)
@@ -399,10 +426,11 @@ namespace g3
                 sample_grid();
             }
             add_phase("sample", timer.ElapsedMilliseconds); timer.Restart();
-            if (CancelF()) return;
+            if (is_cancelled()) return;
 
             gapMilliseconds = 0;
             crossings = incremental ? find_crossings_incremental(incDelta) : find_crossings();
+            if (is_cancelled()) { crossings = null; incValid = false; return; }
             if (sparse) {
                 ImposedEdges = 0;
                 ImposedFaces = 0;
@@ -518,6 +546,7 @@ namespace g3
 
         void generate_uniform()
         {
+            System.Threading.Volatile.Write(ref runCancelled, 0);
             Diagnostics = CollectDiagnostics ? new DiagnosticCounts() : null;
             coveredTriangles = new TriangleMarks();
             edgeVertexIds = new HashSet<int>();
@@ -529,7 +558,7 @@ namespace g3
                 searchedByCaller = byCaller;
             }
             searchUsed = true;      // (also of a run that is cancelled now: the next one keeps no value of this search)
-            if (CancelF() || crossings == null) return;
+            if (is_cancelled() || crossings == null) return;
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { add_phase(name, timer.ElapsedMilliseconds); timer.Restart(); };
 
@@ -541,6 +570,7 @@ namespace g3
             Vector3d[] edgePoints = new Vector3d[NC];
             bool[] hasEdgePoint = (HermiteLazyF != null) ? new bool[NC] : null;
             Action<int> compute_hermite = (ci) => {
+                if (is_cancelled_fast() || ((ci & 63) == 0 && is_cancelled())) return;
                 GridEdge e = crossings[ci];
                 Vector3i nb = e.End(F);
                 Vector3d pa = node_pos(e.Start), pb = node_pos(nb);
@@ -603,11 +633,15 @@ namespace g3
             if (ParallelCompute)
                 gParallel.ForIndex(NC, compute_hermite);
             else
-                for (int ci = 0; ci < NC; ++ci) compute_hermite(ci);
+                for (int ci = 0; ci < NC; ++ci) {
+                    if (is_cancelled_fast() || ((ci & 63) == 0 && is_cancelled())) break;
+                    compute_hermite(ci);
+                }
+            if (is_cancelled()) return;
             if (gradientWithoutImplicit)        // (not thrown in the loop: it may run in parallel)
                 throw new ArgumentException("DualContouring needs Implicit for the normal of an edge that HermiteF gives none for");
             phase("hermite");
-            if (CancelF()) return;
+            if (is_cancelled()) return;
 
             // gather crossings per cell, by local cube edge (each crossing edge touches 4 cells). Fine
             // crossings inside a face of a coarse cell are kept in a separate list of that cell.
@@ -616,6 +650,7 @@ namespace g3
             TransitionErrors = 0;
             CellCrossings[] quadrants = new CellCrossings[4 * NC];      // the cell of crossing ci in quadrant q, at 4 ci + q
             for (int ci = 0; ci < NC; ++ci) {
+                if ((ci & 1023) == 0 && is_cancelled()) return;
                 GridEdge e = crossings[ci];
                 for (int q = 0; q < 4; ++q) {
                     Cell cell;
@@ -660,6 +695,7 @@ namespace g3
             int[][][] cellGroupCrossings = RecordVertexCrossings ? new int[cellList.Length][][] : null;
             int transitionErrors = 0;
             Action<int, CellScratch> place_vertices = (idx, scratch) => {
+                if (is_cancelled_fast() || ((idx & 63) == 0 && is_cancelled())) return;
                 SymmetricEigenSolver qefSolver = scratch.Solver;
                 CellCrossings cc = cellsInOrder[idx];
                 int[] groups;
@@ -742,11 +778,14 @@ namespace g3
                 gParallel.ForRange(cellList.Length, () => new CellScratch(), place_vertices);
             else {
                 var scratch = new CellScratch();   // (one for all cells: each cell resets what it reads)
-                for (int idx = 0; idx < cellList.Length; ++idx) place_vertices(idx, scratch);
+                for (int idx = 0; idx < cellList.Length; ++idx) {
+                    if (is_cancelled_fast() || ((idx & 63) == 0 && is_cancelled())) break;
+                    place_vertices(idx, scratch);
+                }
             }
             TransitionErrors += transitionErrors;
             phase("vertices");
-            if (CancelF()) return;
+            if (is_cancelled()) return;
 
             Mesh = DMesh3.WithoutNormals();
             // (the ids are those of the patches in this order, so the cells can be filled in on several threads)
@@ -762,6 +801,7 @@ namespace g3
             var lasts = new Vector3d[vertexCount];
             var patchCounts = new int[vertexCount];
             Action<int> fill_cells = (part) => {
+                if (is_cancelled()) return;
                 for (int idx = part * PlanPart; idx < Math.Min(cellCount, (part + 1) * PlanPart); ++idx) {
                     CellCrossings here = cellsInOrder[idx];
                     PatchVertex[] patches = cellPatches[idx];
@@ -811,6 +851,7 @@ namespace g3
             int parts = (cellCount + PlanPart - 1) / PlanPart;
             if (ParallelCompute) gParallel.ForIndex(parts, fill_cells);
             else for (int part = 0; part < parts; ++part) fill_cells(part);
+            if (is_cancelled()) { Mesh = null; SelfIntersectionFree = false; return; }
             VertexCrossings = RecordVertexCrossings ? new List<int[]>() : null;
             for (int idx = 0; idx < cellCount; ++idx)
                 for (int g = 0; g < cellPatches[idx].Length; ++g) {
@@ -838,17 +879,20 @@ namespace g3
             // appended here, in the order of the crossings, so the mesh is the same
             PolygonPlan[] plans = ParallelCompute && NC >= PlanLeast && F == 1 && (sparse == false || NodeValuesAreStored) ? new PolygonPlan[Math.Min(NC, PlanBatch)] : null;
             for (int ci = 0; ci < NC; ++ci) {
+                if ((ci & 1023) == 0 && is_cancelled()) { Mesh = null; SelfIntersectionFree = false; return; }
                 GridEdge e = crossings[ci];
                 if (plans != null && ci % PlanBatch == 0) {
                     int first = ci;
                     int count = Math.Min(NC - first, PlanBatch);
                     gParallel.ForIndex((count + PlanPart - 1) / PlanPart, (part) => {
+                        if (is_cancelled()) return;
                         Cell[] partCells = new Cell[4];
                         int[] partPoly = new int[4];
                         Vector3d[] corners = new Vector3d[4];
                         for (int i = part * PlanPart; i < Math.Min(count, (part + 1) * PlanPart); ++i)
                             plans[i] = plan_polygon(crossings[first + i], quadrants, 4 * (first + i), vertexPatches, partCells, partPoly, corners);
                     });
+                    if (is_cancelled()) { Mesh = null; SelfIntersectionFree = false; return; }
                 }
                 PolygonPlan plan = plans != null ? plans[ci % PlanBatch] : default(PolygonPlan);
                 bool valid = true, anyFine = false, anyCoarse = false;
@@ -959,6 +1003,7 @@ namespace g3
             }
             SelfIntersectionsFound = SelfIntersectionsLeft = 0;
             Func<int, Vector3d> fallback = (v) => vertexMass[v];
+            if (is_cancelled()) { Mesh = null; SelfIntersectionFree = false; return; }
             if (ResolveSelfIntersections && !SkipResolveForTests) {
                 // Polygons where fine and coarse cells meet can fold (the coarse cell spans more than a quadrant
                 // around a fine edge inside its face). Fallback for their vertices: the centroid of their
@@ -985,6 +1030,7 @@ namespace g3
                 long diagnosticMs = resolve_self_intersections(fallback, (v) => vertexLast[v]);
                 ResolveMilliseconds = resolveTimer.ElapsedMilliseconds - diagnosticMs;
             }
+            if (is_cancelled()) { Mesh = null; SelfIntersectionFree = false; return; }
             phase("intersections");
             if (certificate != null) {
                 certificate.Finish(this);

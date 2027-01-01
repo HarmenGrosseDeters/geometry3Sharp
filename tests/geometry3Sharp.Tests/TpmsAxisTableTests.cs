@@ -1,5 +1,4 @@
 using System;
-using System.Security.Cryptography;
 using System.Threading;
 using g3;
 using g3.CoreMathPort;
@@ -33,21 +32,6 @@ namespace geometry3Sharp.Tests
         }
 
         static long Bits(double d) { return BitConverter.DoubleToInt64Bits(d); }
-
-        static string Hash(DMesh3 mesh)
-        {
-            var bytes = new System.Collections.Generic.List<byte>();
-            foreach (int vid in mesh.VertexIndices()) {
-                Vector3d v = mesh.GetVertex(vid);
-                bytes.AddRange(BitConverter.GetBytes(vid));
-                for (int k = 0; k < 3; ++k) bytes.AddRange(BitConverter.GetBytes(v[k]));
-            }
-            foreach (int tid in mesh.TriangleIndices()) {
-                Index3i t = mesh.GetTriangle(tid);
-                bytes.AddRange(BitConverter.GetBytes(t.a)); bytes.AddRange(BitConverter.GetBytes(t.b)); bytes.AddRange(BitConverter.GetBytes(t.c));
-            }
-            using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes.ToArray())).Replace("-", "");
-        }
 
         // Guide claim: contouring-and-offsets#tpms
         [Theory]
@@ -109,7 +93,8 @@ namespace geometry3Sharp.Tests
             try { direct.Compute(); } finally { TpmsLattice.DisableAxisTables = false; }
             Assert.Equal(direct.Status, tabled.Status);
             Assert.True(tabled.Status == TpmsStatus.Ok, name + ": " + tabled.Status + ": " + tabled.Message);
-            Assert.Equal(Hash(direct.Mesh), Hash(tabled.Mesh));
+            Assert.Equal(MeshFingerprint.Sha256(direct.Mesh), MeshFingerprint.Sha256(tabled.Mesh));
+            Assert.Equal(direct.Mesh.VertexIndices(), tabled.Mesh.VertexIndices());
             Assert.Equal(Bits(direct.RealizedVolumeFraction), Bits(tabled.RealizedVolumeFraction));
             Assert.Equal(Bits(direct.Level), Bits(tabled.Level));
             Assert.Equal("", MeshRobustRepair.NotCleanReasons(tabled.Mesh));
@@ -120,9 +105,9 @@ namespace geometry3Sharp.Tests
         {
             var par = Case("sheet")(); par.ParallelCompute = true; par.Compute();
             var ser = Case("sheet")(); ser.ParallelCompute = false; ser.Compute();
-            Assert.Equal(Hash(ser.Mesh), Hash(par.Mesh));
+            Assert.Equal(MeshFingerprint.Sha256(ser.Mesh), MeshFingerprint.Sha256(par.Mesh));
             par.Compute();
-            Assert.Equal(Hash(ser.Mesh), Hash(par.Mesh));
+            Assert.Equal(MeshFingerprint.Sha256(ser.Mesh), MeshFingerprint.Sha256(par.Mesh));
         }
 
         [Theory]
