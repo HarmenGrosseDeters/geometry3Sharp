@@ -317,31 +317,67 @@ namespace gs
         {
             UsedOverlapFallback = false;
             overlapAllowed = false;
+            uncenteredFrame = false;
+            callerFrameFailed = false;
+            lastCenteredWorkMesh = null;
             StageProgressReporter prevProgress = activeProgress;
             activeProgress = StageProgressReporter.Create(Progress);
             progressStageSuffix = string.Empty;
             splitProgressCount = 0;
             try {
-                if (DecomposeWithFilmRetry(string.Empty))
+                if (RunWithOverlapFallback(string.Empty))
                     return true;
-                if (!PreventHullOverlap || !AllowOverlapFallback || !overlapBlamed
-                    || (Status != ConvexDecompositionStatus.CutFailed && Status != ConvexDecompositionStatus.BudgetExceeded))
+                if (Status == ConvexDecompositionStatus.Cancelled
+                    || Status == ConvexDecompositionStatus.InvalidInput
+                    || Status == ConvexDecompositionStatus.NotCleanInput
+                    || lastCenteredWorkMesh == null)
                     return false;
-                var strict = (MeshConvexDecomposition)MemberwiseClone();
-                overlapAllowed = true;
-                bool ok = DecomposeWithFilmRetry("_overlap");
-                var times = SumTimes(strict.PhaseMilliseconds, PhaseMilliseconds);
-                if (ok)
-                    UsedOverlapFallback = true;
-                else if (Status != ConvexDecompositionStatus.Cancelled)
-                    CopyResult(strict);
+                bool centeredUnclean = !string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(lastCenteredWorkMesh, checkSelfIntersections: true));
+                if (!callerFrameFailed && !centeredUnclean)
+                    return false;
+                if (IsCancelled())
+                    return false;
+                // Centering (p - center) or uncentering (+ center) rounded near-origin coordinates and broke cleanliness:
+                // retry once with exact power-of-two scaling only (center = 0, zero rounding in both directions).
+                var first = (MeshConvexDecomposition)MemberwiseClone();
+                uncenteredFrame = true;
+                UsedOverlapFallback = false;
+                bool ok = RunWithOverlapFallback("_uncentered");
+                var times = SumTimes(first.PhaseMilliseconds, PhaseMilliseconds);
+                if (!ok && Status != ConvexDecompositionStatus.Cancelled) {
+                    CopyResult(first);
+                    UsedOverlapFallback = first.UsedOverlapFallback;
+                }
                 PhaseMilliseconds = times;
                 return ok;
             } finally {
                 activeProgress = prevProgress;
                 progressStageSuffix = string.Empty;
                 overlapAllowed = false;
+                uncenteredFrame = false;
+                callerFrameFailed = false;
+                lastCenteredWorkMesh = null;
             }
+        }
+
+        bool RunWithOverlapFallback(string stagePrefix)
+        {
+            overlapAllowed = false;
+            if (DecomposeWithFilmRetry(stagePrefix))
+                return true;
+            if (!PreventHullOverlap || !AllowOverlapFallback || !overlapBlamed
+                || (Status != ConvexDecompositionStatus.CutFailed && Status != ConvexDecompositionStatus.BudgetExceeded))
+                return false;
+            var strict = (MeshConvexDecomposition)MemberwiseClone();
+            overlapAllowed = true;
+            bool ok = DecomposeWithFilmRetry(stagePrefix + "_overlap");
+            var times = SumTimes(strict.PhaseMilliseconds, PhaseMilliseconds);
+            if (ok)
+                UsedOverlapFallback = true;
+            else if (Status != ConvexDecompositionStatus.Cancelled)
+                CopyResult(strict);
+            PhaseMilliseconds = times;
+            return ok;
         }
 
         bool DecomposeWithFilmRetry(string stageSuffix)
@@ -378,6 +414,10 @@ namespace gs
         bool overlapAllowed, overlapBlamed;
         bool KeepHullsApart => PreventHullOverlap && !overlapAllowed;
 
+        // uncenteredFrame: fallback run using exact power-of-two scaling only (center = 0) when centering broke cleanliness or caller-frame verification failed.
+        bool uncenteredFrame, callerFrameFailed;
+        DMesh3 lastCenteredWorkMesh;
+
         // cutPastFilms: this run cuts past films (see TryCommitExactCutAnyCrossing); filmsCut: a cut of this run left a film.
         bool cutPastFilms;
         internal bool filmsCut;
@@ -399,12 +439,14 @@ namespace gs
             Counts = from.Counts;
             PhaseMilliseconds = from.PhaseMilliseconds;
             overlapBlamed = from.overlapBlamed;
+            callerFrameFailed = from.callerFrameFailed;
         }
 
         bool Decompose()
         {
             ResetState();
             overlapBlamed = false;
+            callerFrameFailed = false;
             var swTotal = Stopwatch.StartNew();
 
             if (!ValidateOptions(out string optErr))
@@ -446,10 +488,12 @@ namespace gs
             if (bounds.Max.x < bounds.Min.x || !IsFinite(bounds.Min) || !IsFinite(bounds.Max))
                 return Fail(ConvexDecompositionStatus.InvalidInput, "invalid mesh bounds");
 
-            Vector3d center = new Vector3d(
-                ExactPoint3.ScaleB(bounds.Min.x, -1) + ExactPoint3.ScaleB(bounds.Max.x, -1),
-                ExactPoint3.ScaleB(bounds.Min.y, -1) + ExactPoint3.ScaleB(bounds.Max.y, -1),
-                ExactPoint3.ScaleB(bounds.Min.z, -1) + ExactPoint3.ScaleB(bounds.Max.z, -1));
+            Vector3d center = uncenteredFrame
+                ? Vector3d.Zero
+                : new Vector3d(
+                    ExactPoint3.ScaleB(bounds.Min.x, -1) + ExactPoint3.ScaleB(bounds.Max.x, -1),
+                    ExactPoint3.ScaleB(bounds.Min.y, -1) + ExactPoint3.ScaleB(bounds.Max.y, -1),
+                    ExactPoint3.ScaleB(bounds.Min.z, -1) + ExactPoint3.ScaleB(bounds.Max.z, -1));
             Vector3d ext = new Vector3d(bounds.Max.x - bounds.Min.x, bounds.Max.y - bounds.Min.y, bounds.Max.z - bounds.Min.z);
             double maxDim = Math.Max(ext.x, Math.Max(ext.y, ext.z));
             if (maxDim <= 0.0 || !IsFinite(maxDim))
@@ -461,6 +505,8 @@ namespace gs
                 if (!IsFinite(workMesh.GetVertex(vid)))
                     return Fail(ConvexDecompositionStatus.InvalidInput, "working frame overflowed double range");
             }
+            if (!uncenteredFrame && center != Vector3d.Zero)
+                lastCenteredWorkMesh = workMesh;
 
             InputVolume = SignedVolume(Mesh);
             double inputVolWork = SignedVolume(workMesh);
@@ -782,8 +828,10 @@ namespace gs
             swTotal.Stop();
             PhaseMilliseconds["total"] = swTotal.ElapsedMilliseconds;
 
-            if (!allHullsValid || !allPartsClean)
+            if (!allHullsValid || !allPartsClean) {
+                callerFrameFailed = true;
                 return Fail(ConvexDecompositionStatus.CutFailed, "output failed cleanliness or convexity verification in caller frame");
+            }
 
             overlapBlamed = overlapFinal || overlapBudgetHit;
 
