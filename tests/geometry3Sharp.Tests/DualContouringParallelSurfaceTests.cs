@@ -506,6 +506,115 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // One random scene: a smooth or stepped solid with noise, on a grid that may lie at the limit of the cell keys, with candidate cells that may be
+        // unsorted, doubled, all cells or not closed, and every setting that the copied steps (cell patches, QEF, quad split, envelope, Hermite data) read.
+        static DualContouring RandomScene(int seed, bool parallel)
+        {
+            var r = new Random(7919 * seed + 13);
+            int N = 6 + r.Next(6), shape = r.Next(4), order = r.Next(4), hermite = r.Next(4);
+            Vector3i off = new[] { Vector3i.Zero, new Vector3i(-3, -4, -5), new Vector3i(-(1 << 20) + 2, 5, -7), new Vector3i((1 << 20) - N + 2, 0, 0) }[r.Next(4)];
+            double cell = new[] { 1, 0.1, 1e6, 1e-17 }[r.Next(4)], noise = new[] { 0, 0.15, 0.5, 1.5 }[r.Next(4)];
+            Vector3d c0 = 0.5 * N * Vector3d.One + 0.5 * new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble());
+            double R = N * (0.2 + 0.2 * r.NextDouble());
+            double Rnd(Vector3i n, int k) {
+                unchecked {
+                    uint x = (uint)(n.x * 73856093 ^ n.y * 19349663 ^ n.z * 83492791 ^ (seed * 16 + k) * 1540483477);
+                    x ^= x >> 13; x *= 0x5bd1e995; x ^= x >> 15; x *= 0x27d4eb2d; x ^= x >> 16;
+                    return x / 4294967296.0;
+                }
+            }
+            double Smooth(Vector3d p) {
+                Vector3d q = p - c0;
+                switch (shape) {
+                    case 0: return q.Length - R;
+                    case 1: return Math.Round(Math.Abs(q.x) + Math.Abs(q.y) + Math.Abs(q.z) - R);      // (zeros on nodes)
+                    case 2: return Math.Max(Math.Abs(0.8 * q.x + 0.6 * q.y) - 0.9 * R, Math.Max(Math.Abs(0.8 * q.y - 0.6 * q.x) - 0.7 * R, Math.Abs(q.z) - 0.5 * R));
+                    default: return Math.Min(q.Length - 0.6 * R, (q - new Vector3d(0.9 * R, 0.3 * R, 0)).Length - 0.5 * R);
+                }
+            }
+            double Node(Vector3i n) {
+                Vector3i k = n - off;
+                if (k.x <= 0 || k.y <= 0 || k.z <= 0 || k.x >= N || k.y >= N || k.z >= N) return 1e3;
+                double u = Rnd(k, 0);
+                if (noise == 1.5 && u < 0.02) return u < 0.01 ? double.NaN : double.NegativeInfinity;
+                return Smooth(new Vector3d(k.x, k.y, k.z)) + noise * (Rnd(k, 1) - 0.5);
+            }
+            var cells = new List<Vector3i>();
+            for (int z = 0; z < N; ++z)
+                for (int y = 0; y < N; ++y)
+                    for (int x = 0; x < N; ++x) {
+                        Vector3i c = new Vector3i(x, y, z) + off;
+                        int inside = 0;
+                        for (int k = 0; k < 8; ++k)
+                            if ((float)Node(c + new Vector3i(k & 1, (k >> 1) & 1, k >> 2)) < 0) inside++;
+                        if (order == 0 || (inside > 0 && inside < 8)) cells.Add(c);
+                    }
+            if (order == 1)
+                for (int i = cells.Count - 1; i >= 0; --i) cells.Insert(r.Next(cells.Count + 1), cells[i]);
+            if (order == 2 && cells.Count > 0) cells.RemoveAt(r.Next(cells.Count));
+            Vector3d At(Vector3d p) => p / cell - new Vector3d(off.x, off.y, off.z);
+            bool Hermite(Vector3d p, out Vector3d point, out Vector3d normal) {
+                Vector3d q = At(p);
+                Vector3i k = new Vector3i((int)Math.Floor(3 * q.x), (int)Math.Floor(3 * q.y), (int)Math.Floor(3 * q.z));
+                point = p; normal = q - c0 + 0.4 * R * new Vector3d(Rnd(k, 2) - 0.5, Rnd(k, 3) - 0.5, Rnd(k, 4) - 0.5);
+                if (Rnd(k, 5) > 0.9) point += 2 * cell * new Vector3d(Rnd(k, 6) - 0.5, Rnd(k, 7) - 0.5, Rnd(k, 8) - 0.5);
+                return Rnd(k, 5) > 0.1;
+            }
+            var dc = new DualContouring {
+                Implicit = new FuncImplicit(p => Smooth(At(p))), InsideIsLess = true, Simplify = false, CellSize = cell,
+                Bounds = new AxisAlignedBox3d(Vector3d.Zero, N * cell * Vector3d.One), CandidateCells = cells, NodeValueF = Node, NodeValuesAreStored = true,
+                ParallelCompute = parallel, ExactHermite = r.Next(3) > 0, ResolveSelfIntersections = r.Next(3) > 0,
+                QEFEigenTolerance = r.Next(2) == 0 ? 0.1 : 0.02, QEFCellMargin = r.Next(3) == 0 ? 0 : 0.01, AreaFloor = r.Next(3) == 0 ? 0.05 * cell * cell : 0
+            };
+            if (hermite == 1 || hermite == 2)
+                dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) => Hermite(p, out point, out normal);
+            if (hermite >= 2)       // (3: without HermiteF, so an edge it finds nothing for goes to the bisection)
+                dc.HermiteValuesF = (Vector3d a, Vector3d b, double fa, double fb, out Vector3d point, out Vector3d normal) => {
+                    double t = fa / (fa - fb);
+                    return Hermite(Vector3d.Lerp(a, b, t >= 0 && t <= 1 ? t : 0.5), out point, out normal);
+                };
+            return dc;
+        }
+
+        // the mesh, the counts, and what the repair of crossings reads per vertex
+        static string SceneHash(DualContouring dc)
+        {
+            string s = FullMeshHash(dc.Mesh, dc: dc);
+            foreach (string name in new[] { "genMass", "genPlane", "genLast" }) {
+                var list = (List<Vector3d>)typeof(DualContouring).GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(dc);
+                long h = list.Count;
+                foreach (Vector3d v in list)
+                    for (int k = 0; k < 3; ++k) h = unchecked(h * 1000003 + BitConverter.DoubleToInt64Bits(v[k]));
+                s += " " + h;
+            }
+            return s;
+        }
+
+        [Fact]
+        public void RandomScenes_CopiedSteps_EqualTheOldPath()
+        {
+            // cell_patches_fast, solve_qef_fast, quad_split_pos, envelope_case_pos, face_may_need_vertex_fast and the Hermite data are copies of the old path's code:
+            // a change to one side only must fail here
+            int parallel = 0, old = 0;
+            try {
+                for (int seed = 0; seed < 400; ++seed) {
+                    DualContouring.DisableParallelSurfaceForTests = true;
+                    DualContouring a = RandomScene(seed, false);
+                    a.Generate();
+                    DualContouring.DisableParallelSurfaceForTests = false;
+                    DualContouring.ParallelSurfaceBlockSizeForTests = 1 + seed % 9;
+                    DualContouring b = RandomScene(seed, seed % 2 == 0);
+                    b.Generate();
+                    Assert.True(SceneHash(a) == SceneHash(b), "seed " + seed);
+                    if (b.LastGenerateUsedParallelSurface) { if (b.Mesh.TriangleCount > 0) parallel++; } else old++;
+                }
+            } finally {
+                DualContouring.DisableParallelSurfaceForTests = false;
+                DualContouring.ParallelSurfaceBlockSizeForTests = 0;
+            }
+            Assert.True(parallel >= 100 && old >= 50, parallel + " scenes on the parallel path, " + old + " on the old one");
+        }
+
         [Fact]
         public void DualContouring_ParallelSurface_WorkerExceptionsReachCaller()
         {

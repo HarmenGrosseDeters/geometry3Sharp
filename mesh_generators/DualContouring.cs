@@ -577,7 +577,9 @@ namespace g3
                 Vector3i nb = e.End(F);
                 Vector3d pa = node_pos(e.Start), pb = node_pos(nb);
                 Vector3d hp, hn;
-                if (!DisableParallelSurfaceForTests && HermiteLazyF == null && HermiteValuesF != null && sparse && F == 1 && NodeValuesAreStored && UnpropagatedNodeValueF == null) {
+                // (without HermiteF an edge that HermiteValuesF finds nothing for is bisected below)
+                if (!DisableParallelSurfaceForTests && HermiteLazyF == null && HermiteValuesF != null && sparse && F == 1 && NodeValuesAreStored && UnpropagatedNodeValueF == null
+                    && (HermiteF != null || Implicit == null || !ExactHermite)) {
                     double va = NodeValueF(e.Start), vb = NodeValueF(nb);
                     double fa = store_value(va), fb = store_value(vb);
                     bool aIn = is_inside(fa);
