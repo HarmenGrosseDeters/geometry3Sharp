@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Convex decomposition, two library versions on the same repaired meshes (#4710): -p:LibRoot=<checkout of the library> -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Ab.cs" />
+    <ProjectReference Include="$(LibRoot)/geometry3Sharp_netstandard.csproj" />
+  </ItemGroup>
+</Project>

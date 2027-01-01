@@ -13,3 +13,5 @@ Run on GitHub with the workflow `convex-shape.yml` (manual). Models are download
 
 CoACD runs through `ConvexDecompositionBenchmark/run_coacd.py` with preprocessing off (the inputs are clean). The time limit of
 120 s counts reading and repair for ours, not for CoACD.
+
+`ab/` compares two library versions on the same repaired meshes (#4710): `ab.py` runs both and CoACD, `ab_summary.py` lists misses and lost models first.

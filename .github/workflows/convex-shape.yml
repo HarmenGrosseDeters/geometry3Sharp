@@ -17,14 +17,23 @@ on:
         description: 'Reason to dispatch while other measurement runs are queued or running'
         default: ''
       ref:
-        description: 'Full 40-character commit SHA of the library and the probe'
+        description: 'New library: full 40-character commit SHA'
         required: true
-      first:
-        description: 'Models of ids.txt to leave out at the start'
-        default: '0'
+      old:
+        description: 'Old library: full 40-character commit SHA (also repairs the models)'
+        required: true
+      list:
+        description: 'benchmarks/ConvexShapeProbe/ab/<list>-4710.txt of the dispatched branch: pilot or check'
+        default: 'pilot'
       count:
-        description: 'Models'
+        description: 'Models of the list, from the start'
         default: '5'
+      usable:
+        description: 'Count the first N usable models'
+        default: '5'
+      shards:
+        description: 'Jobs (1 to 11)'
+        default: '1'
 
 permissions:
   contents: read
@@ -42,6 +51,8 @@ jobs:
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.shards.outputs.shards }}
     permissions:
       contents: read
       actions: read          # the queue check of the dispatch guard
@@ -52,55 +63,84 @@ jobs:
           sparse-checkout: tools/dispatch_guard.py
           path: guard
           persist-credentials: false
-      - name: Dispatch guard (question, pilot first, queue; docs/internal/qa/benchmark-rules.md)
+      - id: shards
+        name: Dispatch guard (question, pilot first, queue; docs/internal/qa/benchmark-rules.md)
         env:
           G_WORKFLOW: convex-shape
           G_MODELS: ${{ inputs.count }}
-          G_SHARDS: '1'
-          G_SEC_PER_CASE: '25'
+          G_SHARDS: ${{ inputs.shards }}
+          G_SEC_PER_CASE: '120'
           G_QUESTION: ${{ inputs.question }}
           G_FULL_REASON: ${{ inputs.full_reason }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           GH_TOKEN: ${{ github.token }}
           REF: ${{ inputs.ref }}
-          FIRST: ${{ inputs.first }}
+          OLD: ${{ inputs.old }}
+          LIST: ${{ inputs.list }}
           COUNT: ${{ inputs.count }}
+          USABLE: ${{ inputs.usable }}
+          SHARDS: ${{ inputs.shards }}
         run: |
-          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "ref must be a full commit id"; exit 1; }
-          [[ "$FIRST" =~ ^[0-9]{1,3}$ && "$COUNT" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "first or count is not a number in range"; exit 1; }
+          [[ "$REF" =~ ^[0-9a-f]{40}$ && "$OLD" =~ ^[0-9a-f]{40}$ ]] || { echo "ref and old must be full commit ids"; exit 1; }
+          [[ "$LIST" =~ ^(pilot|check)$ && "$COUNT" =~ ^[1-9][0-9]{0,2}$ && "$USABLE" =~ ^[1-9][0-9]{0,2}$ && "$SHARDS" =~ ^([1-9]|1[01])$ ]] || { echo "list, count, usable or shards out of range"; exit 1; }
+          echo "shards=$(python3 -c "import json,os; print(json.dumps(list(range(int(os.environ['SHARDS'])))))")" >> "$GITHUB_OUTPUT"
           python3 -I guard/tools/dispatch_guard.py
 
   measure:
     needs: plan
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
-      FIRST: ${{ inputs.first }}
+      LIST: ${{ inputs.list }}
       COUNT: ${{ inputs.count }}
+      SHARDS: ${{ inputs.shards }}
+      SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
+        with: { ref: '${{ github.sha }}', path: probe, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.old }}', path: old, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.ref }}', path: new, persist-credentials: false }
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Build
+      - name: Build both libraries with the same probe
         run: |
-          git rev-parse HEAD; nproc; dotnet --version
-          dotnet build benchmarks/ConvexShapeProbe -c Release
+          for k in probe old new; do echo "$k $(git -C $k rev-parse HEAD)"; done; nproc; dotnet --version
+          A=probe/benchmarks/ConvexShapeProbe/ab
+          for k in old new; do
+            dotnet build $A -c Release -p:LibRoot="$PWD/$k" -p:RunAnalyzers=false -o "$RUNNER_TEMP/$k" | tail -3
+            rm -rf $A/obj
+          done
+          sha256sum "$RUNNER_TEMP"/old/geometry3Sharp.dll "$RUNNER_TEMP"/new/geometry3Sharp.dll $A/*.txt
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet numpy==2.6.0 scipy==1.18.1 trimesh==5.2.6 libigl==2.6.3 coacd==1.0.14
-      - name: Run (cube and planted faults first; every row is printed to the log)
-        shell: bash   # (with pipefail: a failed canary or summary fails the run)
+      - name: Run (planted faults and a known model first; every row is printed)
         run: |
-          rc=0
-          planned=$(tail -n +$((FIRST + 1)) benchmarks/ConvexShapeProbe/ids.txt | head -n "$COUNT" | grep -c .)
-          timeout 1500 "$RUNNER_TEMP/venv/bin/python" benchmarks/ConvexShapeProbe/run.py benchmarks/ConvexShapeProbe/ids.txt "$RUNNER_TEMP/work" "$RUNNER_TEMP/rows.jsonl" --first "$FIRST" --count "$COUNT" || { rc=$?; echo "stopped early: exit $rc"; }
-          "$RUNNER_TEMP/venv/bin/python" benchmarks/ConvexShapeProbe/summary.py "$RUNNER_TEMP/rows.jsonl" "$planned" | tee -a "$GITHUB_STEP_SUMMARY"
-          exit "$rc"
+          timeout 1500 "$RUNNER_TEMP/venv/bin/python" probe/benchmarks/ConvexShapeProbe/ab/ab.py "probe/benchmarks/ConvexShapeProbe/ab/$LIST-4710.txt" "$RUNNER_TEMP/work" "$RUNNER_TEMP/rows.jsonl" "$RUNNER_TEMP/old" "$RUNNER_TEMP/new" --shard "$SHARD" --shards "$SHARDS" --first 0 --count "$COUNT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rows
+          name: rows-${{ matrix.shard }}
           path: ${{ runner.temp }}/rows.jsonl
+
+  summary:
+    needs: measure
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    env:
+      COUNT: ${{ inputs.count }}
+      USABLE: ${{ inputs.usable }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.sha }}', persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { path: rows }
+      - run: python3 benchmarks/ConvexShapeProbe/ab/ab_summary.py "$USABLE" "$COUNT" rows/*/rows.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
