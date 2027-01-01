@@ -627,7 +627,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Joined(Box(13.9, 12), RingOfThreeLobes(40, 6), both, Bar(80, 0, 0, 1, 1, 1, false), Bar(82, 2, 2, 1, 1, 1, false));
             MeshRobustRepair Run(bool on)
             {
-                var r = new MeshRobustRepair(new DMesh3(input)) { ResolveOpenInputs = on, PassThroughCleanParts = false };
+                var r = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, ResolveOpenInputs = on, PassThroughCleanParts = false };
                 r.Apply();
                 return r;
             }

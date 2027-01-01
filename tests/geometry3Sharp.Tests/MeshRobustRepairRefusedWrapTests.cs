@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using gs;
@@ -344,20 +345,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Skin, Repair(Joined(Cube(0), crack, Beside())).ResultLosses);
         }
 
-        [Fact]
-        public void ItIsTheSameInEveryFrame()
+        public static IEnumerable<object[]> Frames() { return Enumerable.Range(0, Similarity.All().Count()).Select(i => new object[] { i }); }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void ItIsTheSameInEveryFrame(int frame)
         {
+            Similarity s = Similarity.All().ElementAt(frame);
             DMesh3 input = Joined(Cube(0), Cube(0.2, true), Through());
-            MeshRobustRepair r = Repair(input, alpha: 0.03);
+            MeshRobustRepair r = Repair(input, alpha: 0.03), q = Repair(Invariance.Transformed(input, s), alpha: 0.03);
             Shell(r);
-            foreach (Similarity s in Similarity.All()) {
-                MeshRobustRepair q = Repair(Invariance.Transformed(input, s), alpha: 0.03);
-                Assert.Equal(r.ResultLosses, q.ResultLosses);
-                Assert.Equal(r.InputWrapWarning, q.InputWrapWarning);
-                Assert.Equal(r.HollowSpacesFilled, q.HollowSpacesFilled);
-                if (s.IsExact)
-                    Assert.Equal(Bits(r.Mesh), Bits(Invariance.MappedBack(q.Mesh, s)));
-            }
+            Assert.Equal(r.ResultLosses, q.ResultLosses);
+            Assert.Equal(r.InputWrapWarning, q.InputWrapWarning);
+            Assert.Equal(r.HollowSpacesFilled, q.HollowSpacesFilled);
+            if (s.IsExact)
+                Assert.Equal(Bits(r.Mesh), Bits(Invariance.MappedBack(q.Mesh, s)));
         }
 
         [Fact]
