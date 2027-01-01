@@ -337,6 +337,7 @@ namespace g3
                 sum += mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)); n++;
             }
             triangleGrid = new TriangleHashGrid(mesh.CachedBounds.Min, Math.Max(GridCellEdgeLengths * sum / Math.Max(1, n), MathUtil.ZeroTolerance));
+            triangleGrid.Reserve(mesh.MaxTriangleID);
             foreach (int tid in mesh.TriangleIndices())
                 triangleGrid.Insert(tid, tri_box(tid));
         }
