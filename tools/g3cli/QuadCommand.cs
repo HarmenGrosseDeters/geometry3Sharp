@@ -23,6 +23,9 @@ namespace g3cli
                 $"cannot write '{output}': a quad mesh is written as OBJ or PLY (the polygon writers); the extension must be .obj or .ply, or give --format obj or ply");
         }
 
+        // a change of the volume above this share is a warning of 'quad' (of 162 Thingi10K models that were clean before #2535, 13 lose more at 0.04 of the diagonal)
+        const double MaxVolumeChange = 0.1;
+
         static Command Quad()
         {
             var c = new Command() {
@@ -35,7 +38,8 @@ namespace g3cli
                     "(orientation_folds, flipped_faces, not_manifold, flow_infeasible (also any open mesh), budget_exceeded), with 'pure_quads_fell_back' true and a warning: never silent, and not an error. " +
                     "Result: quad_status, pure_quad_status, size_adaptation / size_adaptation_applied (with curl_before, curl_after, min_spacing, max_spacing), the face mix (quads, non-quads, triangles, pentagons, hexagons, larger), irregular vertices, closed / manifold flags, " +
                     "corner angle and aspect statistics of the quads (median, p95, p99, max), the stage timings and the pure-quad counters; " +
-                    "finer_scale (below 1: a finer run was taken because the first result was not clean), folded_faces, result_distance_edges (to the input, in edge lengths) and not_clean_reason (null if clean, else also a warning). " +
+                    "finer_scale (below 1: a finer run was taken because the first result was not clean), folded_faces, result_distance_edges (to the input, in edge lengths) and not_clean_reason (null if clean, else also a warning); " +
+                    "volume_ratio (volume of the result over that of the input, null if not closed) and result_self_intersections (pairs of crossing triangles): not part of not_clean_reason, a warning names a volume that changes by more than 10 % and any crossing. " +
                     "Failures of the remeshing (field_failed, position_field_failed, no_faces, not_clean: folded faces also in the finer runs) end with operation_failed and quad_status; nothing is written then. " +
                     "The vertices of the quad-dominant mesh lie on the tangent planes of the input, not on its surface (a successful pure_quads result is projected onto the input; 'deviation' reports the Hausdorff distance).",
             };
@@ -115,6 +119,10 @@ namespace g3cli
 
                 if (qr.NotCleanReason != null)
                     warnings.Add("the result is not clean: " + qr.NotCleanReason + " (try a smaller edge_length)");
+                if (Math.Abs(qr.VolumeRatio - 1) > MaxVolumeChange)   // (NaN, no volume to compare: no warning)
+                    warnings.Add("the result has " + qr.VolumeRatio.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + " times the volume of the input (walls about as thin as an edge change their thickness; try a smaller edge_length)");
+                if (qr.SelfIntersections > 0)
+                    warnings.Add("the result crosses itself: " + qr.SelfIntersections + " pairs of triangles (try a smaller edge_length)");
 
                 PolyMeshMetrics pm = PolyMeshMetrics.Compute(result);
                 JsonObject deviation = null;
@@ -172,6 +180,8 @@ namespace g3cli
                 o["folded_faces"] = qr.FoldedFaces;
                 o["result_distance_edges"] = Val(qr.ResultDistance);
                 o["not_clean_reason"] = qr.NotCleanReason;
+                o["volume_ratio"] = Val(qr.VolumeRatio);
+                o["result_self_intersections"] = qr.SelfIntersections;
                 int nonQuads = pm.Faces - pm.Quads;
                 o["faces"] = new JsonObject() {
                     ["total"] = pm.Faces, ["quads"] = pm.Quads, ["non_quads"] = nonQuads, ["quad_fraction"] = Val(pm.QuadFraction),

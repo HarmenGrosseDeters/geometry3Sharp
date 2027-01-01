@@ -295,7 +295,7 @@ namespace gs
         /// (Remesher.SeparateSweeps and KeepNarrowGaps). The plain copy eats such walls away, and quads made on it are a Success that lies too far from the input.
         /// If that run is not taken, the plain copy follows as with false. If it is taken and the end is not clean (NotCleanReason), or not of quads only with
         /// PureQuads, the whole run with false is made too: its result is taken if it is of quads only and the first one is not, or if the first one is neither clean nor a success without a fold that is nearer to the input. So no input
-        /// loses its result and none becomes a success that is too far away. That needs ResultCheck: with Off nothing is measured and the first run stays. An input that needs no remeshed copy is unchanged bit for bit
+        /// loses its result and none becomes a success that is too far away. That needs ResultCheck: with Off nothing is measured and the first run stays. Setting this to false also switches off the crease-aligned and curvature-aligned wall-keeping copy fallbacks after an unclean result (see RetryNotClean). An input that needs no remeshed copy (and is clean) is unchanged bit for bit
         /// </summary>
         public bool RemeshedCopyKeepsWalls = true;
         /// <summary> of the last Compute(): the rung (crease angle) of RetryAlignCreases that made the result; 0 if that tier was not the result </summary>
@@ -382,19 +382,33 @@ namespace gs
         /// <summary>
         /// Checks the result for folded faces and for its distance to the input, by default RefuseFolded: a mesh that closes with the input's topology can still have folded faces or lie far from
         /// the input, eg at thin walls. Report measures both and says in NotCleanReason what is wrong; RefuseFolded turns a folded one, Refuse every one of them, into NotClean, with the mesh in Result. Off gives the
-        /// results from before the check. It adds about 0.5 s for an input of 10^4 triangles and 3 to 4 s for one of 10^5 to 10^6 (PolyRemeshCheck: its limits; self-intersections without a fold are not counted).
+        /// results from before the check. It adds about 0.5 s for an input of 10^4 triangles and 3 to 4 s for one of 10^5 to 10^6 (PolyRemeshCheck: its limits). Self-intersections are counted in <see cref="SelfIntersections"/>
+        /// for every checked result, but are not part of NotCleanReason: a Success from the older paths can still cross itself.
         /// </summary>
         public QuadResultCheckMode ResultCheck = QuadResultCheckMode.RefuseFolded;
         /// <summary> the largest two-sided Hausdorff distance to the input of a clean result, in units of TargetEdgeLength (used with ResultCheck only; with RefuseFolded a larger distance starts the second try and is reported, not refused) </summary>
         public double MaxResultDistance = 1.0;
         /// <summary>
         /// On by default, used unless ResultCheck is Off (not with a given Field or Frames): a closed input whose result is not clean is run again at 0.85 and then 0.75 times the target edge (and SizeFunction); the first clean
-        /// result (against TargetEdgeLength as asked) is taken, with <see cref="FinerScale"/> its factor and about 1.4 or 1.8 times the faces. A pure-quad first result (PureQuads) is replaced by a pure-quad one only, and one with degenerate faces only by a nearer one (except with Refuse). If neither is clean the first result stays, bit for bit; only with RefuseFolded a folded first result is replaced by the nearer one of the runs without folds. A clean
-        /// first result starts no run. On Thingi10K models (edge 0.04 of the diagonal) it makes 53 of 111 unclean results clean (417 models the two scales were not chosen on; #2535, run 50971268092). Costs up to two more runs and checks
+        /// result (against TargetEdgeLength as asked) is taken, with <see cref="FinerScale"/> its factor and about 1.4 or 1.8 times the faces. A pure-quad first result (PureQuads) is replaced by a pure-quad one only, and one with degenerate faces only by a nearer one (except with Refuse). If neither is clean, with RefuseFolded a folded first result is replaced by the nearer one of the runs without folds.
+        /// When the result is still not clean and <see cref="RemeshedCopyKeepsWalls"/> is true (and not a pure-quad Success), a wall-keeping remeshed copy (feature-preserving at 45 degrees when creases exist) is tried at TargetEdgeLength with AlignCreases and CurvatureAlignment = 1.0, including guarded extraction and coarsening/transport variants unless PureQuads is true; a candidate of those new fallbacks is taken only if it is clean, has <see cref="SelfIntersections"/> == 0, and keeps at least 0.75 of the input's volume (a candidate that crosses or has less than 0.75 of the input's volume is refused and the next variant is tried), and an earlier Success gives way to a copy fallback only if the new result is nearer (except with Refuse). If every variant fails, crosses, loses too much volume, or is not nearer, the earlier result stays bit for bit. Results of the older paths are never refused for crossings or volume loss, only counted in <see cref="SelfIntersections"/> and <see cref="VolumeRatio"/>. A clean first result starts no run. On Thingi10K models (edge 0.04 of the diagonal) the finer runs alone make 53 of 111 unclean results clean (417 models the two scales were not chosen on; #2535, run 50971268092). Costs up to two finer runs (plus plain-copy comparisons) and the wall-keeping copy fallback.
         /// </summary>
         public bool RetryNotClean = true;
         /// <summary> of the last Compute() with ResultCheck: the number of folded faces of Result (PolyRemeshCheck.FoldedFaces); -1 if not checked (Off, or no result to check, or the check could not run: NotCleanReason) </summary>
         public int FoldedFaces { get; private set; } = -1;
+        /// <summary>
+        /// of the last Compute() with ResultCheck: pairs of crossing triangles of Result (MeshRepairMetrics.SelfIntersections on Result.ToDMesh3);
+        /// -1 if not checked (ResultCheck is Off, no result to check, or the check could not run).
+        /// Not part of NotCleanReason: a Success from the older paths can still cross itself; read this property to check for crossings.
+        /// </summary>
+        public int SelfIntersections { get; private set; } = -1;
+        /// <summary>
+        /// of the last Compute() with ResultCheck: the volume of Result (as triangles) divided by that of Mesh, eg 0.8 if a fifth of the volume is lost; NaN if not checked
+        /// (ResultCheck is Off, no result to check, the check could not run), or if Mesh or Result is not closed or Mesh has no volume to speak of.
+        /// Walls and rods about as thin as TargetEdgeLength get slimmer, although ResultDistance stays below 1. Not part of NotCleanReason: a Success can have lost volume; read this property.
+        /// Only the sum over the whole mesh: a thin rib that is lost on a large body hardly changes it, and parts that are inside out beside others that are not count as negative.
+        /// </summary>
+        public double VolumeRatio { get; private set; } = double.NaN;
         /// <summary> of the last Compute() with ResultCheck: a certified upper bound of the two-sided Hausdorff distance between Result (as triangles) and Mesh, in units of TargetEdgeLength; NaN if not checked </summary>
         public double ResultDistance { get; private set; } = double.NaN;
 
@@ -410,36 +424,50 @@ namespace gs
             if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             CheckOwnResult();
             if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
-            if (!RemeshedCopyKeepsWalls || ResultCheck == QuadResultCheckMode.Off || wallRunsTaken == null || wallRunsTaken[0] == 0) return Status;
-            bool clean = Status == QuadRemeshStatus.Success && NotCleanReason == null, pure = !PureQuads || PureQuadStatus == PureQuadStatus.Success;
-            if (clean && pure) return Status;
-            // (RemeshedCopyKeepsWalls: a run on the copy that keeps walls was taken, but the end is not clean, or not of quads only as asked for: the whole run without
-            // the option decides. So with the option the result is clean, or nearer to the input than the one without it, or the one without it; and quads only if that one is)
-            progressReporter?.BeginStage("retry_plain", 0);
-            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
-            var plain = (QuadRemesher)MemberwiseClone();
-            plain.Progress = null;
-            plain.progressReporter = null;
-            plain.RemeshedCopyKeepsWalls = false;
-            try {
-                plain.ComputeCore();
-                if (plain.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
-                plain.CheckOwnResult();
-                if (plain.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
-            } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
-                ResetResults();
-                return Fail(QuadRemeshStatus.Cancelled, "cancelled");
-            } catch {
-                ResetResults();   // (no result after a throw, #1786)
-                throw;
+            if (RemeshedCopyKeepsWalls && ResultCheck != QuadResultCheckMode.Off && wallRunsTaken != null && wallRunsTaken[0] != 0) {
+                bool clean = Status == QuadRemeshStatus.Success && NotCleanReason == null, pure = !PureQuads || PureQuadStatus == PureQuadStatus.Success;
+                if (!(clean && pure)) {
+                    // (RemeshedCopyKeepsWalls: a run on the copy that keeps walls was taken, but the end is not clean, or not of quads only as asked for: the whole run without
+                    // the option decides. So with the option the result is clean, or nearer to the input than the one without it, or the one without it; and quads only if that one is)
+                    progressReporter?.BeginStage("retry_plain", 0);
+                    if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                    var plain = (QuadRemesher)MemberwiseClone();
+                    plain.Progress = null;
+                    plain.progressReporter = null;
+                    plain.RemeshedCopyKeepsWalls = false;
+                    try {
+                        plain.ComputeCore();
+                        if (plain.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                        plain.CheckOwnResult();
+                        if (plain.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                    } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
+                        ResetResults();
+                        return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                    } catch {
+                        ResetResults();   // (no result after a throw, #1786)
+                        throw;
+                    }
+                    bool plainSuccess = plain.Status == QuadRemeshStatus.Success;
+                    bool losesQuads = !pure && plainSuccess && plain.PureQuadStatus == PureQuadStatus.Success;   // (a mesh of quads only is not given up)
+                    bool keep = Status == QuadRemeshStatus.Success && !losesQuads && (clean || plainSuccess && !folded && ResultDistance < plain.ResultDistance);
+                    if (!keep) {
+                        Adopt(plain, Mesh, plain.RefinementSeconds);
+                    } else {
+                        FieldSeconds += plain.FieldSeconds; PositionSeconds += plain.PositionSeconds; ExtractSeconds += plain.ExtractSeconds; RefinementSeconds += plain.RefinementSeconds;
+                    }
+                }
             }
-            bool plainSuccess = plain.Status == QuadRemeshStatus.Success;
-            bool losesQuads = !pure && plainSuccess && plain.PureQuadStatus == PureQuadStatus.Success;   // (a mesh of quads only is not given up)
-            bool keep = Status == QuadRemeshStatus.Success && !losesQuads && (clean || plainSuccess && !folded && ResultDistance < plain.ResultDistance);
-            if (!keep) {
-                Adopt(plain, Mesh, plain.RefinementSeconds);
-            } else {
-                FieldSeconds += plain.FieldSeconds; PositionSeconds += plain.PositionSeconds; ExtractSeconds += plain.ExtractSeconds; RefinementSeconds += plain.RefinementSeconds;
+            if (!(Status == QuadRemeshStatus.Success && NotCleanReason == null)) {
+                try {
+                    TryCreaseAlignedCopyClean();
+                    if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
+                    ResetResults();
+                    return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                } catch {
+                    ResetResults();   // (no result after a throw, #1786)
+                    throw;
+                }
             }
             return Status;
         }
@@ -468,10 +496,28 @@ namespace gs
             Status = QuadRemeshStatus.NotComputed; Result = null;   // (left if the check throws)
             var check = new PolyRemeshCheck(Mesh, result, TargetEdgeLength);
             bool ran = check.Compute();
+            DMesh3 tris = ran ? result.ToDMesh3(out int[] _) : null;
+            int crossings = ran ? MeshRepairMetrics.SelfIntersections(tris) : -1;
+            double volumeRatio = ran ? RatioOfVolumes(tris, Mesh) : double.NaN;
             Result = result; Status = QuadRemeshStatus.Success;
-            if (ran) { FoldedFaces = check.FoldedFaces; ResultDistance = check.Hausdorff; }
+            if (ran) { FoldedFaces = check.FoldedFaces; ResultDistance = check.Hausdorff; SelfIntersections = crossings; }
+            else SelfIntersections = -1;
+            VolumeRatio = volumeRatio;
             NotCleanReason = CleanRefusal(ran ? check : null, MaxResultDistance);
             folded = ran && IsFolded(check);
+        }
+
+        // volume of result over that of input, both from the centre of the input's box (so that a mesh far from the origin loses no digits); NaN if one is open or the input has no volume
+        internal static double RatioOfVolumes(DMesh3 result, DMesh3 input)
+        {
+            if (!input.IsClosed() || !result.IsClosed()) return double.NaN;
+            AxisAlignedBox3d box = input.GetBounds();
+            Vector3d o = box.Center;
+            Vector2d a = MeshMeasurements.VolumeArea(input, input.TriangleIndices(), v => input.GetVertex(v) - o);
+            Vector2d b = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), v => result.GetVertex(v) - o);
+            if (!(Math.Abs(a.x) > 1e-9 * a.y * box.DiagonalLength)) return double.NaN;
+            double ratio = b.x / a.x;
+            return double.IsInfinity(ratio) ? double.NaN : ratio;
         }
 
         static readonly double[] CleanRunScales = { 0.85, 0.75 };
@@ -574,7 +620,7 @@ namespace gs
         /// Finally, at the closed-input backstop, a closed result that covers less than MinOpenCoverage of the input's area or does not match
         /// the input's Euler characteristic or connected-component count (owner-decision output change from silent wrong-genus or split/dropped-component
         /// Success to refusal, not retried) is refused as NoFaces with that mesh in Result. A result that closed with the input's topology and coverage before is not
-        /// touched by these steps, bit for bit. It is then checked (ResultCheck, RetryNotClean): a clean result stays, an unclean one can be replaced by a finer run or refused as NotClean. Positions and the pure-quad repair then refer to the remeshed copy when that tier was taken.
+        /// touched by these steps, bit for bit. It is then checked (ResultCheck, RetryNotClean): a clean result stays, an unclean one can be replaced by a finer run, by the wall-keeping crease/curvature copy fallbacks (when RemeshedCopyKeepsWalls is true; candidates that cross themselves are refused and if all fail or cross, the earlier result stays bit for bit), or refused as NotClean. A Success from the older paths can still cross itself; read <see cref="SelfIntersections"/>. Positions and the pure-quad repair then refer to the remeshed copy when that tier was taken.
         /// An open input is guarded by the area its faces cover (Coverage: per connected component of the input, the area of the faces
         /// nearest to it over its area, the least over the components; a ratio, so the same at every scale): a run that gives NoFaces or a
         /// coverage below OpenRetryCoverage (0.9) is run once more on the refined copy, under the same conditions (RefinedCopy makes no copy
@@ -771,7 +817,7 @@ namespace gs
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
             RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; failedAdaptedEdge = 0; SuggestedEdgeLength = 0; cachedWallMesh = null; cachedWallP05 = -1; AlignCreasesRung = 0;
-            FoldedFaces = -1; ResultDistance = double.NaN; NotCleanReason = null; folded = false;
+            FoldedFaces = -1; SelfIntersections = -1; VolumeRatio = double.NaN; ResultDistance = double.NaN; NotCleanReason = null; folded = false;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 

@@ -175,7 +175,10 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Extruded(0.27797563196065633, new[] { 3, 0, 1, 3, 1, 2 }, 0, 0, 1, 0, 1, 0.49635993582027027, 0.6836416677029997, 0.0514312393737171);
             QuadRemesher off = RunChecked(m, 0.08077570064248997, false), on = RunChecked(m, 0.08077570064248997, true);
             Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
-            AssertSameRun(off, on);
+            if (on.Status == QuadRemeshStatus.Success)
+                AssertCleanNoCrossings(on);
+            else
+                AssertSameRun(off, on);
             Assert.False(on.Status == QuadRemeshStatus.Success && !(on.ResultDistance <= 1), "distance " + on.ResultDistance);
         }
 
@@ -186,7 +189,19 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Extruded(0.4798050608391897, new[] { 3, 0, 1, 3, 1, 2 }, 0, 0, 1, 0, 1, 0.26606781779139665, 0.22957572500667336, 0.050468762726741265);
             QuadRemesher off = RunChecked(m, 0.054008713436364514, false), on = RunChecked(m, 0.054008713436364514, true);
             Assert.Equal(QuadRemeshStatus.NotClean, off.Status);
-            AssertSameRun(off, on);
+            if (on.Status == QuadRemeshStatus.Success)
+                AssertCleanNoCrossings(on);
+            else
+                AssertSameRun(off, on);
+        }
+
+        static void AssertCleanNoCrossings(QuadRemesher q)
+        {
+            Assert.Equal(QuadRemeshStatus.Success, q.Status);
+            Assert.Null(q.NotCleanReason);
+            Assert.Equal(0, q.FoldedFaces);
+            Assert.True(q.ResultDistance <= 1, "distance " + q.ResultDistance);
+            Assert.Equal(0, q.SelfIntersections);
         }
 
         /// <summary> both runs succeed and lie too far away: the nearer one is the result </summary>
@@ -247,11 +262,19 @@ namespace geometry3Sharp.Tests
             QuadRemesher off = RunChecked(t, edge, false), on = RunChecked(t, edge, true);
             Assert.True(on.Status != QuadRemeshStatus.Success || on.NotCleanReason == null || on.ResultDistance <= off.ResultDistance, on.Status + " " + on.ResultDistance);
             if (s != Similarity.Pow2Small && s != Similarity.Pow2Large) return;
-            AssertSameRun(off, on);
             QuadRemesher one = RunChecked(m, 0.08077570064248997, true);
+            if (on.Status == QuadRemeshStatus.Success) {
+                AssertCleanNoCrossings(on);
+                AssertCleanNoCrossings(one);
+            } else {
+                AssertSameRun(off, on);
+            }
             Assert.Equal((one.Status, one.Result == null ? 0 : QuadBooleanScenarioShapes.Hash(one.Result)), (on.Status, on.Result == null ? 0 : QuadBooleanScenarioShapes.Hash(on.Result, s.Scale)));
             on.Compute();
-            AssertSameRun(off, on);
+            if (on.Status == QuadRemeshStatus.Success)
+                AssertCleanNoCrossings(on);
+            else
+                AssertSameRun(off, on);
         }
 
         [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
