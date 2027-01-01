@@ -52,11 +52,11 @@
                            6. TryAlignCreasesLadder ({60, 45} deg, opt-in RetryAlignCreases)
                            7. Final backstop: open closed-result or coverage < MinOpenCoverage (0.5) -> NoFaces
                            8. CheckResult (ResultCheck = RefuseFolded, default): measures FoldedFaces, ResultDistance,
-                              and SelfIntersections (not in NotCleanReason); unclean -> TryCleanRun ({0.85, 0.75} * s,
-                              RetryNotClean, default on), then TryCreaseAlignedCopyClean (when RemeshedCopyKeepsWalls
-                              is on: wall-keeping copy, AlignCreases/CurvatureAlignment=1.0, guarded extract and 4
-                              coarsen/transport variants unless PureQuads; accepts only SelfIntersections == 0);
-                              still folded or inside out -> NotClean
+                              SelfIntersections, and VolumeRatio (neither in NotCleanReason); unclean -> TryCleanRun
+                              ({0.85, 0.75} * s, RetryNotClean, default on), then TryCreaseAlignedCopyClean (when
+                              RemeshedCopyKeepsWalls is on: wall-keeping copy, AlignCreases/CurvatureAlignment=1.0,
+                              guarded extract and 4 coarsen/transport variants unless PureQuads; accepts only
+                              SelfIntersections == 0 and VolumeRatio >= 0.75); still folded or inside out -> NotClean
 ```
 
 ### 0.2 The central idea: local field-aligned extraction plus verified fallbacks
@@ -71,7 +71,7 @@
 
 [code (read)] When `ClosedOutputGuard` is true (default, `mesh_ops/QuadRemesher.cs`), `Success` on a closed input guarantees two properties checked before return (`mesh_ops/QuadRemesher.cs`): `OpenReason(Result) == null` (zero polygon boundary vertices AND zero skipped faces and zero boundary edges after `DPolyMesh.ToDMesh3`), and area coverage `>= MinOpenCoverage` (`0.5`, `mesh_ops/QuadRemesher.cs`). On an open input, `Success` guarantees total area coverage `>= MinOpenCoverage` (`mesh_ops/QuadRemesher.cs`).
 
-[code (read)] The result is then checked (`CheckResult`, `mesh_ops/QuadRemesher.cs`; `PolyRemeshCheck`): by default (`ResultCheck = RefuseFolded`, `RetryNotClean`) a closed input whose result is not clean (folded, degenerate faces, inside out or farther than `MaxResultDistance`) is run again at 0.85 and 0.75 of the edge (`TryCleanRun`), and `Success` on a closed input also means no folded face found. Degenerate faces and the distance are reported, not refused. Every checked result also records `SelfIntersections` (`MeshRepairMetrics.SelfIntersections` on `Result.ToDMesh3`; `-1` when unchecked); it is not part of `NotCleanReason`, so a `Success` from the older paths can still cross itself. When the result is still not clean and `RemeshedCopyKeepsWalls` is true (and not a pure-quad `Success`), `TryCreaseAlignedCopyClean` (`mesh_ops/QuadRemesher.Retries.cs`) builds one wall-keeping copy (feature-preserving at 45° when creases exist) and tries `AlignCreases = true` then `CurvatureAlignment = 1.0` at the requested `TargetEdgeLength` (with guarded extraction and four coarsening/transport position-field variants unless `PureQuads` is true), accepting a candidate only when clean and `SelfIntersections == 0`; if all fail or cross, the earlier result stays bit for bit. The runs of one `Compute()` take common steps from each other (`SharedRuns`: the input's cross field, the state before the remeshed copies, the run on the plain copy), and with `Parallel` the runs that an unclean first result needs start side by side (`StartAhead`); the order in which they are judged stays, so the result is that of separate serial runs bit for bit (#3308).
+[code (read)] The result is then checked (`CheckResult`, `mesh_ops/QuadRemesher.cs`; `PolyRemeshCheck`): by default (`ResultCheck = RefuseFolded`, `RetryNotClean`) a closed input whose result is not clean (folded, degenerate faces, inside out or farther than `MaxResultDistance`) is run again at 0.85 and 0.75 of the edge (`TryCleanRun`), and `Success` on a closed input also means no folded face found. Degenerate faces and the distance are reported, not refused. Every checked result also records `SelfIntersections` (`MeshRepairMetrics.SelfIntersections` on `Result.ToDMesh3`; `-1` when unchecked) and `VolumeRatio` (volume of `Result` over `Mesh`; `NaN` when unchecked or open); neither is part of `NotCleanReason`, so a `Success` from the older paths can still cross itself or lose volume. When the result is still not clean and `RemeshedCopyKeepsWalls` is true (and not a pure-quad `Success`), `TryCreaseAlignedCopyClean` (`mesh_ops/QuadRemesher.Retries.cs`) builds one wall-keeping copy (feature-preserving at 45° when creases exist) and tries `AlignCreases = true` then `CurvatureAlignment = 1.0` at the requested `TargetEdgeLength` (with guarded extraction and four coarsening/transport position-field variants unless `PureQuads` is true), accepting a candidate only when clean, `SelfIntersections == 0`, and `VolumeRatio >= 0.75` (one with less than 0.75 of the input's volume is refused too); if all fail, cross, or lose too much volume, the earlier result stays bit for bit. The runs of one `Compute()` take common steps from each other (`SharedRuns`: the input's cross field, the state before the remeshed copies, the run on the plain copy), and with `Parallel` the runs that an unclean first result needs start side by side (`StartAhead`); the order in which they are judged stays, so the result is that of separate serial runs bit for bit (#3308).
 
 [code (read)] When `PureQuads` is true (`mesh_ops/QuadRemesher.cs`), `PureQuadStatus` reports `Success` only if every face is a quad, the polygon mesh is closed and manifold (`PolyMeshMetrics.IsManifold && QuadFraction == 1 && BoundaryVertices == 0`), all vertices are finite, `InvertedTriangles == 0`, and `FlippedQuads == 0` (`mesh_ops/QuadFlowRepair.cs`). Otherwise `Result` stays the Q4 quad-dominant mesh and `PureQuadStatus` names the first failed check of the first attempt (`mesh_ops/QuadRemesher.cs`).
 
@@ -474,7 +474,7 @@ Q6 guard & retry ladder (ComputeCore, after first ComputeStages): # mesh_ops/Qua
        if closed and Coverage < MinOpenCoverage (0.5) -> Fail(NoFaces)
        if !closed and totalCoverage < MinOpenCoverage (0.5) -> Fail(NoFaces)
   8. CheckResult & MeasureResult (ResultCheck != Off):
-       MeasureResult records FoldedFaces, ResultDistance, NotCleanReason, and SelfIntersections (-1 if unchecked; not in NotCleanReason)
+       MeasureResult records FoldedFaces, ResultDistance, NotCleanReason, SelfIntersections (-1 if unchecked), and VolumeRatio (NaN if unchecked or open)
        TryCleanRun ({0.85, 0.75} * s) if RetryNotClean && closed && NotCleanReason != null
        if still not clean && RemeshedCopyKeepsWalls && RetryNotClean && !(PureQuads && PureQuadStatus == Success):
          TryCreaseAlignedCopyClean: one wall-keeping copy (45 deg features if creases exist)
@@ -482,8 +482,8 @@ Q6 guard & retry ladder (ComputeCore, after first ComputeStages): # mesh_ops/Qua
            attempt 2 (if CurvatureAlignment == 0): CurvatureAlignment = 1.0
            each tries plain extract, and if !PureQuads: guarded extract (dot >= 0.0) and
            4 PositionField variants (coarsenDot 0.0 plain; 0.5, 0.0, 0.7 with parallel transport & safe midpoint)
-           AcceptIfClean accepts only RemeshedRefusal == null && NotCleanReason == null && SelfIntersections == 0
-           if all fail or cross, earlier result stays bit for bit
+           AcceptIfClean accepts only RemeshedRefusal == null && NotCleanReason == null && SelfIntersections == 0 && !(VolumeRatio < 0.75)
+           if all fail, cross, or lose too much volume, earlier result stays bit for bit
 ```
 
 [code (read)] Underneath `OpenReason`, `DPolyMesh.ToDMesh3` (`mesh/SimpleQuadMesh.cs`) ear-clips faces of `4..MaxEarClipVertices` (`256`) in the Newell-normal plane and passes over any ear cut that already exists as a mesh edge or earlier cut (`avoid`) so a closed manifold polygon mesh does not lose triangles to non-manifold cuts in `DMesh3`. Larger faces get a fan or, with an inward corner, `ConstrainedDelaunayMesh2`, without that rule.

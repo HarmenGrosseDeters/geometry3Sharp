@@ -76,7 +76,10 @@ namespace QuadJudging
                 row["q_status"] = qr.Status.ToString();
                 row["q_error"] = qr.Error == null ? "" : qr.Error.Substring(0, Math.Min(160, qr.Error.Length));
                 row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
-                if (mode == "plain") row["q_self_int"] = qr.SelfIntersections;
+                if (mode == "plain") {
+                    row["q_self_int"] = qr.SelfIntersections;
+                    row["q_volume_ratio"] = double.IsNaN(qr.VolumeRatio) ? (object)"" : qr.VolumeRatio;
+                }
                 result = qr.Result;
             }
             if (!success) return;   // a refusal is not judged

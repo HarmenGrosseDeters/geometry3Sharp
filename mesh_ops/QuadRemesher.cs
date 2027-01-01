@@ -391,7 +391,7 @@ namespace gs
         /// <summary>
         /// On by default, used unless ResultCheck is Off (not with a given Field or Frames): a closed input whose result is not clean is run again at 0.85 and then 0.75 times the target edge (and SizeFunction); the first clean
         /// result (against TargetEdgeLength as asked) is taken, with <see cref="FinerScale"/> its factor and about 1.4 or 1.8 times the faces. A pure-quad first result (PureQuads) is replaced by a pure-quad one only, and one with degenerate faces only by a nearer one (except with Refuse). If neither is clean, with RefuseFolded a folded first result is replaced by the nearer one of the runs without folds.
-        /// When the result is still not clean and <see cref="RemeshedCopyKeepsWalls"/> is true (and not a pure-quad Success), a wall-keeping remeshed copy (feature-preserving at 45 degrees when creases exist) is tried at TargetEdgeLength with AlignCreases and CurvatureAlignment = 1.0, including guarded extraction and coarsening/transport variants unless PureQuads is true; a candidate of those new fallbacks is taken only if it is clean and has <see cref="SelfIntersections"/> == 0 (a crossing candidate is refused and the next variant is tried), and an earlier Success gives way to a copy fallback only if the new result is nearer (except with Refuse). If every variant fails, crosses, or is not nearer, the earlier result stays bit for bit. Results of the older paths are never refused for crossings, only counted in <see cref="SelfIntersections"/>. A clean first result starts no run. On Thingi10K models (edge 0.04 of the diagonal) the finer runs alone make 53 of 111 unclean results clean (417 models the two scales were not chosen on; #2535, run 50971268092). Costs up to two finer runs (plus plain-copy comparisons) and the wall-keeping copy fallback.
+        /// When the result is still not clean and <see cref="RemeshedCopyKeepsWalls"/> is true (and not a pure-quad Success), a wall-keeping remeshed copy (feature-preserving at 45 degrees when creases exist) is tried at TargetEdgeLength with AlignCreases and CurvatureAlignment = 1.0, including guarded extraction and coarsening/transport variants unless PureQuads is true; a candidate of those new fallbacks is taken only if it is clean, has <see cref="SelfIntersections"/> == 0, and keeps at least 0.75 of the input's volume (a candidate that crosses or has less than 0.75 of the input's volume is refused and the next variant is tried), and an earlier Success gives way to a copy fallback only if the new result is nearer (except with Refuse). If every variant fails, crosses, loses too much volume, or is not nearer, the earlier result stays bit for bit. Results of the older paths are never refused for crossings or volume loss, only counted in <see cref="SelfIntersections"/> and <see cref="VolumeRatio"/>. A clean first result starts no run. On Thingi10K models (edge 0.04 of the diagonal) the finer runs alone make 53 of 111 unclean results clean (417 models the two scales were not chosen on; #2535, run 50971268092). Costs up to two finer runs (plus plain-copy comparisons) and the wall-keeping copy fallback.
         /// </summary>
         public bool RetryNotClean = true;
         /// <summary> of the last Compute() with ResultCheck: the number of folded faces of Result (PolyRemeshCheck.FoldedFaces); -1 if not checked (Off, or no result to check, or the check could not run: NotCleanReason) </summary>
@@ -402,6 +402,13 @@ namespace gs
         /// Not part of NotCleanReason: a Success from the older paths can still cross itself; read this property to check for crossings.
         /// </summary>
         public int SelfIntersections { get; private set; } = -1;
+        /// <summary>
+        /// of the last Compute() with ResultCheck: the volume of Result (as triangles) divided by that of Mesh, eg 0.8 if a fifth of the volume is lost; NaN if not checked
+        /// (ResultCheck is Off, no result to check, the check could not run), or if Mesh or Result is not closed or Mesh has no volume to speak of.
+        /// Walls and rods about as thin as TargetEdgeLength get slimmer, although ResultDistance stays below 1. Not part of NotCleanReason: a Success can have lost volume; read this property.
+        /// Only the sum over the whole mesh: a thin rib that is lost on a large body hardly changes it, and parts that are inside out beside others that are not count as negative.
+        /// </summary>
+        public double VolumeRatio { get; private set; } = double.NaN;
         /// <summary> of the last Compute() with ResultCheck: a certified upper bound of the two-sided Hausdorff distance between Result (as triangles) and Mesh, in units of TargetEdgeLength; NaN if not checked </summary>
         public double ResultDistance { get; private set; } = double.NaN;
 
@@ -489,12 +496,28 @@ namespace gs
             Status = QuadRemeshStatus.NotComputed; Result = null;   // (left if the check throws)
             var check = new PolyRemeshCheck(Mesh, result, TargetEdgeLength);
             bool ran = check.Compute();
-            int crossings = ran ? MeshRepairMetrics.SelfIntersections(result.ToDMesh3(out int[] _)) : -1;
+            DMesh3 tris = ran ? result.ToDMesh3(out int[] _) : null;
+            int crossings = ran ? MeshRepairMetrics.SelfIntersections(tris) : -1;
+            double volumeRatio = ran ? RatioOfVolumes(tris, Mesh) : double.NaN;
             Result = result; Status = QuadRemeshStatus.Success;
             if (ran) { FoldedFaces = check.FoldedFaces; ResultDistance = check.Hausdorff; SelfIntersections = crossings; }
             else SelfIntersections = -1;
+            VolumeRatio = volumeRatio;
             NotCleanReason = CleanRefusal(ran ? check : null, MaxResultDistance);
             folded = ran && IsFolded(check);
+        }
+
+        // volume of result over that of input, both from the centre of the input's box (so that a mesh far from the origin loses no digits); NaN if one is open or the input has no volume
+        internal static double RatioOfVolumes(DMesh3 result, DMesh3 input)
+        {
+            if (!input.IsClosed() || !result.IsClosed()) return double.NaN;
+            AxisAlignedBox3d box = input.GetBounds();
+            Vector3d o = box.Center;
+            Vector2d a = MeshMeasurements.VolumeArea(input, input.TriangleIndices(), v => input.GetVertex(v) - o);
+            Vector2d b = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), v => result.GetVertex(v) - o);
+            if (!(Math.Abs(a.x) > 1e-9 * a.y * box.DiagonalLength)) return double.NaN;
+            double ratio = b.x / a.x;
+            return double.IsInfinity(ratio) ? double.NaN : ratio;
         }
 
         static readonly double[] CleanRunScales = { 0.85, 0.75 };
@@ -794,7 +817,7 @@ namespace gs
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
             RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; failedAdaptedEdge = 0; SuggestedEdgeLength = 0; cachedWallMesh = null; cachedWallP05 = -1; AlignCreasesRung = 0;
-            FoldedFaces = -1; SelfIntersections = -1; ResultDistance = double.NaN; NotCleanReason = null; folded = false;
+            FoldedFaces = -1; SelfIntersections = -1; VolumeRatio = double.NaN; ResultDistance = double.NaN; NotCleanReason = null; folded = false;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 

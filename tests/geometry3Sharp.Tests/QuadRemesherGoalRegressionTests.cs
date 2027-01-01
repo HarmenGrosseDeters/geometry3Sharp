@@ -158,6 +158,7 @@ namespace geometry3Sharp.Tests
             Assert.Null(qr.NotCleanReason);
             Assert.Equal(0, qr.FoldedFaces);
             Assert.Equal(0, qr.SelfIntersections);
+            Assert.True(qr.VolumeRatio >= 0.75, $"VolumeRatio={qr.VolumeRatio}");
             Assert.True(qr.ResultDistance <= 1.0, $"ResultDistance={qr.ResultDistance}");
 
             for (int v = 0; v < qr.Result.VertexCount; ++v)
@@ -227,8 +228,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CurvatureRunFallback_ClosesCleanly_AndRestoresCurvatureAlignment()
         {
-            DMesh3 ring = MakeRing(rOuter: 0.5, wall: 0.0272, height: 0.1038, segs: 40);
-            AssertFallbackIsSolo(ring, 0.0532, 0, QuadRemesher.CleanFallbackSteps.CurvatureRun,
+            DMesh3 slot = MakeSlot(0.0251, 0.3441);
+            AssertFallbackIsSolo(slot, 0.1475, 2, QuadRemesher.CleanFallbackSteps.CurvatureRun,
                 qr => Assert.Equal(0.0, qr.CurvatureAlignment));
         }
 
@@ -339,6 +340,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(without.NotCleanReason, with.NotCleanReason);
             Assert.Equal(without.FoldedFaces, with.FoldedFaces);
             Assert.Equal(without.SelfIntersections, with.SelfIntersections);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(without.VolumeRatio), BitConverter.DoubleToInt64Bits(with.VolumeRatio));
             Assert.Equal(BitConverter.DoubleToInt64Bits(without.ResultDistance), BitConverter.DoubleToInt64Bits(with.ResultDistance));
             Assert.Equal(BitConverter.DoubleToInt64Bits(without.SuggestedEdgeLength), BitConverter.DoubleToInt64Bits(with.SuggestedEdgeLength));
             Assert.Equal(without.FinerScale, with.FinerScale);
@@ -407,6 +409,179 @@ namespace geometry3Sharp.Tests
             qr.TargetEdgeLength = 0.15;
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.Equal(0, qr.SelfIntersections);
+        }
+
+        // ---- VolumeRatio and MinFallbackVolumeRatio (0.75) ----
+
+        [Fact]
+        public void Fallback_EarlierVariantLosesTooMuchVolume_LaterVariantWins()
+        {
+            var candidates = new (Func<DMesh3> Make, double Edge)[] {
+                (() => MakeU(0.0428, 0.3111), 0.133),
+                (() => MakeSlot(0.0596, 0.2941), 0.119),
+                (() => MakeU(0.0486, 0.3393), 0.107),
+                (() => MakeBox(1.0, 0.3509, 0.0238), 0.0898),
+            };
+
+            int laterWins = 0;
+            foreach (var c in candidates) {
+                DMesh3 m = c.Make();
+                var zeroCrossTags = new List<string>();
+                var qr = new QuadRemesher(new DMesh3(m)) {
+                    TargetEdgeLength = c.Edge,
+                    CleanFallbackResultProbe = (tag, si) => {
+                        if (si == 0) zeroCrossTags.Add(tag);
+                    }
+                };
+                qr.Compute();
+                if (qr.Status == QuadRemeshStatus.Success) {
+                    Assert.True(qr.VolumeRatio >= QuadRemesher.MinFallbackVolumeRatio,
+                        $"expected VolumeRatio >= 0.75 on Success, got {qr.VolumeRatio}");
+                    if (qr.NotCleanReason == null && qr.SelfIntersections == 0 && zeroCrossTags.Count >= 2) {
+                        AssertCleanClosed(qr, m, 2);
+                        ++laterWins;
+                    }
+                }
+            }
+            Assert.True(laterWins > 0, "expected at least one shape where an earlier 0-crossing candidate was refused for volume and a later variant won");
+        }
+
+        [Fact]
+        public void Fallback_AllVariantsRefusedForVolume_ReturnsSameResultBitForBitAsWithoutFallbacks()
+        {
+            var candidates = new (Func<DMesh3> Make, double Edge)[] {
+                (() => MakeBox(1.0, 0.076, 0.0533), 0.1338),
+                (() => MakeSlot(0.059, 0.0715), 0.096),
+                (() => MakeBox(1.0, 0.1226, 0.0623), 0.1469),
+            };
+
+            int allRefusedCount = 0;
+            foreach (var c in candidates) {
+                DMesh3 m = c.Make();
+                var without = new QuadRemesher(new DMesh3(m)) {
+                    TargetEdgeLength = c.Edge,
+                    EnabledCleanFallbacks = QuadRemesher.CleanFallbackSteps.None
+                };
+                without.Compute();
+
+                var zeroCrossTags = new List<string>();
+                var with = new QuadRemesher(new DMesh3(m)) {
+                    TargetEdgeLength = c.Edge,
+                    CleanFallbackResultProbe = (tag, si) => {
+                        if (si == 0) zeroCrossTags.Add(tag);
+                    }
+                };
+                with.Compute();
+
+                if (zeroCrossTags.Count > 0 && with.Status == without.Status) {
+                    Assert.Equal(without.Status, with.Status);
+                    Assert.Equal(without.Error, with.Error);
+                    Assert.Equal(without.NotCleanReason, with.NotCleanReason);
+                    Assert.Equal(without.FoldedFaces, with.FoldedFaces);
+                    Assert.Equal(without.SelfIntersections, with.SelfIntersections);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(without.VolumeRatio), BitConverter.DoubleToInt64Bits(with.VolumeRatio));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(without.ResultDistance), BitConverter.DoubleToInt64Bits(with.ResultDistance));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(without.SuggestedEdgeLength), BitConverter.DoubleToInt64Bits(with.SuggestedEdgeLength));
+                    Assert.Equal(without.FinerScale, with.FinerScale);
+                    Assert.Equal(without.RemeshedRun, with.RemeshedRun);
+                    Assert.Equal(Hash(without.Result), Hash(with.Result));
+                    ++allRefusedCount;
+                }
+            }
+            Assert.True(allRefusedCount > 0, "expected at least one shape where all 0-crossing candidates were refused for volume and output matched no-fallback bit for bit");
+        }
+
+        [Fact]
+        public void VolumeRatio_OlderPathOnlyMeasured_UncheckedIsNaN_AndResetOnReuse()
+        {
+            var candidates = new (Func<DMesh3> Make, double Edge)[] {
+                (() => MakeBox(1.0, 0.1617, 0.0683), 0.1149),
+                (() => MakeBox(1.0, 0.3119, 0.0169), 0.1398),
+            };
+
+            QuadRemesher qr = null;
+            DMesh3 matchedMesh = null;
+            foreach (var c in candidates) {
+                DMesh3 m = c.Make();
+                var attempt = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = c.Edge };
+                if (attempt.Compute() == QuadRemeshStatus.Success && attempt.NotCleanReason == null && attempt.VolumeRatio < QuadRemesher.MinFallbackVolumeRatio) {
+                    qr = attempt;
+                    matchedMesh = m;
+                    break;
+                }
+            }
+            Assert.NotNull(qr);
+            Assert.Equal(QuadRemeshStatus.Success, qr.Status);
+            Assert.Null(qr.NotCleanReason);
+            Assert.True(qr.VolumeRatio < QuadRemesher.MinFallbackVolumeRatio, $"VolumeRatio={qr.VolumeRatio}");
+
+            DMesh3 tris = qr.Result.ToDMesh3(out int[] _);
+            Vector3d o = matchedMesh.GetBounds().Center;
+            double vIn = MeshMeasurements.VolumeArea(matchedMesh, matchedMesh.TriangleIndices(), v => matchedMesh.GetVertex(v) - o).x;
+            double vOut = MeshMeasurements.VolumeArea(tris, tris.TriangleIndices(), v => tris.GetVertex(v) - o).x;
+            Assert.True(Math.Abs(qr.VolumeRatio - vOut / vIn) < 1e-9, $"VolumeRatio={qr.VolumeRatio}, expected={vOut / vIn}");
+
+            // ResultCheck = Off on the same instance resets VolumeRatio to NaN
+            qr.ResultCheck = QuadResultCheckMode.Off;
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            Assert.True(double.IsNaN(qr.VolumeRatio));
+
+            // A second mesh gets its own VolumeRatio
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 16 }.Generate().MakeDMesh();
+            qr.ResultCheck = QuadResultCheckMode.RefuseFolded;
+            qr.Mesh = sphere;
+            qr.TargetEdgeLength = 0.15;
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            Assert.True(qr.VolumeRatio > 0.9 && qr.VolumeRatio < 1.1, $"sphere VolumeRatio={qr.VolumeRatio}");
+        }
+
+        [Fact]
+        public void VolumeRatio_Inputs_Invariance_And_Determinism()
+        {
+            DMesh3 u = MakeU(0.1, 0.3);
+            double edge = 0.08;
+
+            var serial = new QuadRemesher(new DMesh3(u)) { TargetEdgeLength = edge, Parallel = false };
+            var parallel = new QuadRemesher(new DMesh3(u)) { TargetEdgeLength = edge, Parallel = true };
+            Assert.Equal(QuadRemeshStatus.Success, serial.Compute());
+            Assert.Equal(QuadRemeshStatus.Success, parallel.Compute());
+            Assert.InRange(serial.VolumeRatio, 0.9, 1.0);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(serial.VolumeRatio), BitConverter.DoubleToInt64Bits(parallel.VolumeRatio));
+
+            // Turned inside out as a whole: positive, above 0.9
+            DMesh3 flipped = new DMesh3(u);
+            flipped.ReverseOrientation();
+            var qrFlip = new QuadRemesher(flipped) { TargetEdgeLength = edge };
+            Assert.Equal(QuadRemeshStatus.Success, qrFlip.Compute());
+            Assert.True(qrFlip.VolumeRatio > 0.9, $"flipped VolumeRatio={qrFlip.VolumeRatio}");
+
+            // Open input (one triangle removed): NaN
+            DMesh3 open = new DMesh3(u);
+            open.RemoveTriangle(0);
+            var qrOpen = new QuadRemesher(open) { TargetEdgeLength = edge };
+            qrOpen.Compute();
+            Assert.True(double.IsNaN(qrOpen.VolumeRatio), $"open VolumeRatio={qrOpen.VolumeRatio}");
+
+            // Equal copy beside it that is inside out (zero net volume): NaN
+            DMesh3 zeroVol = new DMesh3(u);
+            DMesh3 invertedCopy = new DMesh3(u);
+            invertedCopy.ReverseOrientation();
+            MeshTransforms.Translate(invertedCopy, new Vector3d(2.0, 0, 0));
+            MeshEditor.Append(zeroVol, invertedCopy);
+            var qrZero = new QuadRemesher(zeroVol) { TargetEdgeLength = edge };
+            Assert.Equal(QuadRemeshStatus.Success, qrZero.Compute());
+            Assert.True(double.IsNaN(qrZero.VolumeRatio), $"zero-volume VolumeRatio={qrZero.VolumeRatio}");
+
+            // Over Similarity.All(), exact 2^k scales give the exact same VolumeRatio bit for bit
+            long expectedBits = BitConverter.DoubleToInt64Bits(serial.VolumeRatio);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 moved = Invariance.Transformed(u, s);
+                var qrS = new QuadRemesher(moved) { TargetEdgeLength = s.ApplyLength(edge) };
+                Assert.Equal(QuadRemeshStatus.Success, qrS.Compute());
+                Assert.True(qrS.VolumeRatio > 0.9, $"{s.Name}: VolumeRatio={qrS.VolumeRatio}");
+                if (s.IsExact)
+                    Assert.Equal(expectedBits, BitConverter.DoubleToInt64Bits(qrS.VolumeRatio));
+            }
         }
 
         // ---- Algorithm unit tests (normal guard, coarsen normal dot, parallel transport, safe midpoint) ----
