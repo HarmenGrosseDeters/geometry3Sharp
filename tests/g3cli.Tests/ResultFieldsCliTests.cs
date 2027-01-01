@@ -415,6 +415,18 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void LossWarning_NamesAThinNewWall()
+        {
+            const string text = "the repair made a thin wall that the input does not have, eg a sheet across a bore or a window";
+            var losses = new Commands.RepairLosses(MeshRobustRepair.Losses.ThinNewWall, 0, 0, double.NaN, double.NaN, double.NaN, 0, 0, 0, 0, 0, 0, 0, 0.0123);
+            Assert.Equal(text + ": 1.2 % of the result's area. It may be wrong: look at it", Commands.LossWarning(losses));
+            Assert.Equal(text + ". It may be wrong: look at it", Commands.LossWarning(losses with { ThinNew = double.NaN }));
+            var o = new JsonObject();
+            Commands.AddLosses(o, losses);
+            Assert.Equal("thin_new_wall", S(o["result_losses"].AsArray().Single()));
+        }
+
+        [Fact]
         public void LossWarning_NamesEnclosedSpaceThatIsEmpty()
         {
             // a box of side 1 with an opening in its top, and a closed box beside it: a wrap with a small alpha goes in and leaves a skin of the first

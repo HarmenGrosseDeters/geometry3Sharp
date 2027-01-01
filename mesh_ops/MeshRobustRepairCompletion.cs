@@ -174,6 +174,9 @@ namespace gs
             // (a wrap of the file as given is asked for where closed gaps are wanted)
             if (ok && markLostSurface && UsedAlphaWrap && AlphaWrap != null && InputWrapReason == "" && (ResultLosses & Losses.NarrowSpace) == 0 && CancelF() == false)
                 mark_covered_surface(given);
+            // (the wrap of a file as given is a thin skin around its sheets in any case)
+            if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && Mesh.TriangleCount > 0 && CancelF() == false)
+                mark_thin_new_walls(given);
             // (last: a mark for the reader, no step asks for it)
             if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
                 WallsAcrossBodies = 0;
