@@ -20,8 +20,9 @@ namespace gs
         /// or corner normals depend on the rebuilt surface triangles), and every entry in
         /// <see cref="TerrainTileUpdateResult.RebuiltWallTileCoords"/>. Sorted deterministically by
         /// <c>(level, tileY, tileX)</c>. Returns an empty list if <paramref name="update"/> did not succeed.
-        /// Note: if <see cref="TerrainTileUpdateResult.SharedDatumChanged"/> is <c>true</c>, untouched tiles outside this
-        /// list keep their existing normals and only need their <see cref="TerrainTile.TileOrigin"/> Z updated.
+        /// Note: if <see cref="TerrainTileUpdateResult.SharedDatumChanged"/> is <c>true</c>, tiles outside this list keep
+        /// their vertex positions and normals; only <see cref="TerrainTile.TileOrigin"/> Z changes. A mesh already
+        /// exported relative to the old origin stays correct where it is: move it only together with a re-export.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="pyramid"/> or <paramref name="update"/> is <c>null</c>.</exception>
         /// <exception cref="InvalidOperationException"><paramref name="pyramid"/> has not succeeded (<c>Status != Ok</c>).</exception>
@@ -102,19 +103,7 @@ namespace gs
 
         internal static double ComputeLevelNormalInvScale(TerrainTilePyramid pyramid, int level, bool includeWalls)
         {
-            double minZ = double.PositiveInfinity, maxZ = double.NegativeInfinity;
-            for (int ty = 0; ty < pyramid.TilesY; ++ty) {
-                for (int tx = 0; tx < pyramid.TilesX; ++tx) {
-                    TerrainTile t = pyramid.GetTile(tx, ty, level);
-                    if (t == null || !t.HasData) continue;
-                    DMesh3 m = includeWalls ? t.MeshWithWalls : t.SurfaceMesh;
-                    foreach (int vid in m.VertexIndices()) {
-                        double z = m.GetVertex(vid).z;
-                        if (z < minZ) minZ = z;
-                        if (z > maxZ) maxZ = z;
-                    }
-                }
-            }
+            pyramid.GetDataZRange(includeWalls, out double minZ, out double maxZ);
             double zHalfSpan = minZ <= maxZ ? Math.Abs(0.5 * maxZ - 0.5 * minZ) : 0.0;
             double maxSpan = Math.Max(zHalfSpan, Math.Abs(pyramid._computedCellSize));
             if (!(maxSpan > 0.0) || double.IsInfinity(maxSpan) || double.IsNaN(maxSpan))

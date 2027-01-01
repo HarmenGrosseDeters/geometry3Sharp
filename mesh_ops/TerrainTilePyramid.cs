@@ -194,6 +194,21 @@ namespace gs
             public long NodeArea => (long)(MaxI - MinI + 1) * (MaxJ - MinJ + 1);
         }
 
+        // Z range of the computed data from the per-tile ranges (kept current by UpdateRegion): O(tiles), not O(vertices).
+        internal void GetDataZRange(bool includeWalls, out double minZ, out double maxZ)
+        {
+            minZ = double.PositiveInfinity;
+            maxZ = double.NegativeInfinity;
+            for (int ty = 0; ty < _tileMinZ.GetLength(1); ++ty) {
+                for (int tx = 0; tx < _tileMinZ.GetLength(0); ++tx) {
+                    if (_tileMinZ[tx, ty] < minZ) minZ = _tileMinZ[tx, ty];
+                    if (_tileMaxZ[tx, ty] > maxZ) maxZ = _tileMaxZ[tx, ty];
+                }
+            }
+            if (includeWalls)
+                minZ -= _wallDrop;
+        }
+
         /// <summary>
         /// Returns the built tile at <paramref name="tileX"/>, <paramref name="tileY"/>, <paramref name="level"/>,
         /// or <c>null</c> if <see cref="Compute"/> has not succeeded.

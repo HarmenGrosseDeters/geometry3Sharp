@@ -772,6 +772,32 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void SharedNormals_BetweenTwoSingleTileExports_UseTheHeightRangeOfTheLatestUpdate()
+        {
+            // The normal scale comes from the pyramid's height range. A range left over from before a dig underflows
+            // the cross products of an ordinary slope to (0, 0, 1) once a 2^600 spike has been dug away. The error bound
+            // has to exceed the spike's rounding margin; walls are off because their drop (2 x bound) is huge too.
+            var g = new HeightGrid(new double[33 * 33], 33, 33, 0, 0, 1.0);
+            for (int j = 0; j < 33; ++j)
+                for (int i = 0; i < 33; ++i)
+                    g[i, j] = 0.25 * i - 0.5 * j;
+            double original = g[5, 5];
+            g[5, 5] = Math.Pow(2.0, 600);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 1, eps: Math.Pow(2.0, 560));
+            TerrainTileNormals.BuildTileMeshWithSharedNormals(p, 1, 1, 0, includeWalls: false);
+
+            g[5, 5] = original;
+            Assert.Equal(TerrainTilePyramidStatus.Ok, p.UpdateRegion(5, 5, 5, 5).Status);
+            DMesh3 after = TerrainTileNormals.BuildTileMeshWithSharedNormals(p, 1, 1, 0, includeWalls: false);
+
+            Vector3f expected = (Vector3f)new Vector3d(-0.25, 0.5, 1.0).Normalized;
+            DMesh3 surface = p.GetTile(1, 1, 0).SurfaceMesh;
+            Assert.True(surface.VertexCount > 0);
+            foreach (int vid in surface.VertexIndices())
+                Assert.True(after.GetVertexNormal(vid).Distance(expected) < 1e-5f, $"vid {vid}: {after.GetVertexNormal(vid)}");
+        }
+
         // Minimal net48-compatible JSON parser for tileset.json assertions.
         static object MiniJsonParse(string s)
         {
