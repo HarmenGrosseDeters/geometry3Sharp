@@ -17,7 +17,7 @@ namespace gs
             get {
                 if (InputWrapReason == "")
                     return "";
-                return "the result is a rough shell around the surfaces of the file, with some thickness, and not its repair: " + InputWrapReason
+                return "the result is a rough shell around the surfaces of the file, with some thickness and its narrow gaps closed, and not its repair: " + InputWrapReason
                     + ((ResultLosses & Losses.HollowSpaceFilled) != 0 ? ". Hollow space of the file may be solid in it" : "")
                     + ((ResultLosses & Losses.EnclosedSpace) != 0 ? ". A solid of the file may be only an empty skin in it" : "");
             }

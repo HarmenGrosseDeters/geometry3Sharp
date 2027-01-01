@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
             Assert.NotEqual("", r.InputWrapReason);
-            Assert.StartsWith("the result is a rough shell around the surfaces of the file, with some thickness, and not its repair: " + r.InputWrapReason, r.InputWrapWarning);
+            Assert.StartsWith("the result is a rough shell around the surfaces of the file, with some thickness and its narrow gaps closed, and not its repair: " + r.InputWrapReason, r.InputWrapWarning);
             Assert.True((r.ResultLosses & Skin) != 0);
             Assert.Equal((r.ResultLosses & Filled) != 0, r.InputWrapWarning.Contains("Hollow space of the file may be solid in it"));
             Assert.Equal((r.ResultLosses & Emptied) != 0, r.InputWrapWarning.Contains("only an empty skin"));
