@@ -15,7 +15,7 @@ namespace gs
         MeshAlphaWrap MakeWrap(Func<Vector3d, double> alphaField, double surfaceAngle)
         {
             double ra = targetAlphaOverride > 0 ? targetAlphaOverride : RelativeAlpha;
-            return new MeshAlphaWrap(Mesh) { RelativeAlpha = ra, RelativeOffset = RelativeOffset, CancelF = CancelF, MaxThreads = MaxThreads, GuardNarrowPassages = WrapGuardNarrowPassages,
+            return new MeshAlphaWrap(Mesh) { SkipNearFacets = false, RelativeAlpha = ra, RelativeOffset = RelativeOffset, CancelF = CancelF, MaxThreads = MaxThreads, GuardNarrowPassages = WrapGuardNarrowPassages,
                 RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField, CenterInput = false, Shared = shared };
         }
 

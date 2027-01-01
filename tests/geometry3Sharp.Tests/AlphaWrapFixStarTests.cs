@@ -17,9 +17,9 @@ namespace geometry3Sharp.Tests
     {
         static DMesh3 Sphere(int n) => MeshRepairIssueCasesTests.Sphere(Vector3d.Zero, 1, n);
 
-        static MeshAlphaWrap Limit(DMesh3 input, int points, bool reference)
+        static MeshAlphaWrap Limit(DMesh3 input, int points, bool reference, bool near = true)
         {
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = 1e5, RelativeOffset = 1e6, MaxSteinerPoints = points, ReferenceFixStar = reference };
+            var w = new MeshAlphaWrap(input) { SkipNearFacets = near, RelativeAlpha = 1e5, RelativeOffset = 1e6, MaxSteinerPoints = points, ReferenceFixStar = reference };
             w.Compute();
             return w;
         }
@@ -95,7 +95,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void PointLimit_WorkIsLinearInTheMoves()
         {
-            MeshAlphaWrap w = Limit(Sphere(6), 20000, false);
+            MeshAlphaWrap w = Limit(Sphere(6), 20000, false, near: false);
             Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, w.Status);
             long flips = w.Counts["manifold_flips"], work = w.Counts["manifold_star_work"];
             Assert.True(flips > 10000, $"{flips} moves");
@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the soups of the sweep behind the two tests below (400 seeds): the input and the wrap's parameters of one seed
-        static MeshAlphaWrap Sweep(int seed, bool reference)
+        static MeshAlphaWrap Sweep(int seed, bool reference, bool near = true)
         {
             var rnd = new Random(1000 + seed);
             var m = new DMesh3();
@@ -131,7 +131,7 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i + 2 < np; ++i) m.AppendTriangle(i, i + 1, i + 2);
             double ra = Math.Pow(10, 1.0 + 4.5 * rnd.NextDouble()), ro = ra * (1 + 80 * rnd.NextDouble());
             int points = 300 + rnd.Next(4000);
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = ra, RelativeOffset = ro, MaxSteinerPoints = points, ReferenceFixStar = reference };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = near, RelativeAlpha = ra, RelativeOffset = ro, MaxSteinerPoints = points, ReferenceFixStar = reference };
             w.Compute();
             return w;
         }
@@ -158,7 +158,7 @@ namespace geometry3Sharp.Tests
         [InlineData(187)] [InlineData(320)] [InlineData(365)]
         public void Sweep_WorkIsBelowAQuarterOfTheOldSteps(int seed)
         {
-            MeshAlphaWrap now = Sweep(seed, false), old = Sweep(seed, true);
+            MeshAlphaWrap now = Sweep(seed, false, near: false), old = Sweep(seed, true, near: false);
             AssertSameResult(now.Result, old.Result, $"sweep seed {seed}");
             long wn = now.Counts["manifold_star_work"], wo = old.Counts["manifold_star_work"];
             Assert.True(wo > 1000000, $"seed {seed}: the old step visited {wo} cells");

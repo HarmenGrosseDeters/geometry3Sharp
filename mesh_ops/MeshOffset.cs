@@ -96,7 +96,9 @@ namespace gs
             /// <summary> CancelF returned true (during the repair of RefineMissingSurface: Success with the result so far, see SurfaceComplete) </summary>
             Cancelled,
             /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and two halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes, MaxRefinementNodes or MaxStoredNodes (RefinementLimited), or the retry grid would exceed MaxStoredNodes (sparse) or MaxGridNodes (dense): try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
-            NotResolved
+            NotResolved,
+            /// <summary> Compute() returns false and Result is set, for a caller that can use it: a part of the offset surface is missing that is farther than |Distance| from it (MissingDistance), eg a whole wall. Its other outputs are those of Success. Needs CheckMissingSurface </summary>
+            LargePartMissing
         }
 
         /// <summary> the input: closed, outward, free of self-intersections (see the class comment) </summary>
@@ -170,14 +172,14 @@ namespace gs
         /// <summary> asked during Compute(), also from several threads at once. The first true ends the run; later answers do not count </summary>
         public Func<bool> CancelF = () => false;
 
-        /// <summary> the offset surface (a new mesh), null unless Success or Failed </summary>
+        /// <summary> the offset surface (a new mesh), null unless Success, LargePartMissing or Failed </summary>
         public DMesh3 Result;
         public Status ResultStatus;
         /// <summary> no two triangles of Result intersect except in shared vertices and edges (decided exactly) </summary>
         public bool SelfIntersectionFree;
         /// <summary>
         /// Result and the offset surface are within BandTolerance of each other, proven both ways: BandDeviation &lt;= BandTolerance (Result is near the offset) and
-        /// SurfaceComplete (no part of the offset is missing in Result, except as MissingThinPoints says); and Result does not cross itself (SelfIntersectionFree). If false on a Success, turn on RefineUncertified and FallbackToFinerCell (off by default; RefineMissingSurface is on)
+        /// SurfaceComplete (no part of the offset is missing in Result, except as MissingThinPoints says); and Result does not cross itself (SelfIntersectionFree). If false on a Success: where UncertifiedTriangles is above 0, turn on RefineUncertified (off by default); where SurfaceComplete is false, raise MaxMissingRefineCells or use a smaller cell and compare MissingBound
         /// </summary>
         public bool BandCertified;
         /// <summary> proven: |sd(x) - Distance| &lt;= BandDeviation for every point x of Result, in mesh units </summary>
@@ -190,23 +192,25 @@ namespace gs
         /// worse in SelfIntersectionFree and degenerate triangles, and has a lower BandDeviation (or the same with fewer uncertified triangles). BandTolerance stays
         /// that of the requested cell (half of it by default), so a refined result certifies where the finer cells bring the bound below it. Changes the output
         /// only where it is on and the result was not certified. RefinedCells is the number of coarse cells refined in a kept result.
+        /// Turn it on where a result is not certified and FinerCellStatus is GridTooLarge (FallbackToFinerCell's grid did not fit): refining only some cells can still certify and complete it.
         /// </summary>
         public bool RefineUncertified;
         /// <summary>
-        /// Opt-in (default false, #2623): when the result is Success but still not band certified (after RefineUncertified, if that is on), the offset is computed once more
+        /// On by default (#4492): when the result is Success but still not band certified (after RefineUncertified, if that is on), the offset is computed once more
         /// on a grid of half the cell (CellSize or RelativeCellSize halved, up to 8 times the nodes) with the tolerance of the requested cell (BandTolerance, or half the
         /// requested cell), and that result replaces the first only if it is Success, within the band (BandDeviation at most BandTolerance), closed and manifold, no worse in
         /// SelfIntersectionFree and not less complete: SurfaceComplete, or else the first result is not SurfaceComplete either and MissingBound does not grow. A first result
-        /// that is within the band and only lacks surface (or crosses itself) is replaced only by a certified one. A grid
-        /// over MaxGridNodes / MaxStoredNodes, a cancel or a finer result that fails one of these leave the first result as it was (FinerCellUsed false). UsedCellSize and the
+        /// that is within the band and only lacks surface (or crosses itself) is replaced only by a certified one, or by one whose MissingBound is at most half as large. A grid
+        /// over MaxGridNodes / MaxStoredNodes, a lack of memory, a cancel or a finer result that fails one of these leave the first result as it was (FinerCellUsed false). It takes time only where the first
+        /// result is not certified: mostly 2 to 3 times as long there, single models with thin walls everywhere take minutes and several GB. UsedCellSize and the
         /// refine outputs then describe the finer result. Changes the output only where it is on and the result was not certified.
         /// </summary>
-        public bool FallbackToFinerCell;
+        public bool FallbackToFinerCell = true;
         /// <summary> with FallbackToFinerCell: the result is that of the grid of half the cell </summary>
         public bool FinerCellUsed;
         /// <summary> with FallbackToFinerCell: the second computation was made (the first result was Success and not certified, no cancel; with CheckMissingSurface off: not within the band) </summary>
         public bool FinerCellTried;
-        /// <summary> with FinerCellTried: the status of the second computation (GridTooLarge where its grid was over the node limits; Success does not mean it was kept, see FinerCellUsed) </summary>
+        /// <summary> with FinerCellTried: the status of the second computation (GridTooLarge where its grid was over the node limits or the memory ran out; Success does not mean it was kept, see FinerCellUsed) </summary>
         public Status FinerCellStatus;
         /// <summary>
         /// Opt-in (default false, #2623/#2624, owner decision 2026-12-12): when the first computation ends in GridTooLarge (the grid of the requested cell is over MaxGridNodes /
@@ -260,6 +264,7 @@ namespace gs
             GridShift, new Vector3d(0.2893, 0.4417, 0.1259), new Vector3d(0.4631, 0.0873, 0.3347), new Vector3d(0.0911, 0.3769, 0.4723) };
         int gridAttempt;
         bool wayBackBroke;
+        bool innerRun;              // (a second run inside Compute: its caller compares what is missing)
         /// <summary> (tests) the attempts of the last Compute(): 1, or more where the way back from a far position made an intersection-free contour self-intersecting </summary>
         internal int Attempts;
         /// <summary> (tests) the most attempts of Compute (4, the number of grid shifts) </summary>
@@ -271,7 +276,7 @@ namespace gs
 
         /// <summary> (tests) true: the first attempt counts as having broken on the way back and no later attempt is free and refined, so the first attempt's result is restored (Snapshot) </summary>
         internal bool ForceRetryForTests;
-        bool suppressRefine, suppressMissing;
+        bool suppressRefine, suppressMissing, suppressSteps;
         bool bandWithin;            // BandDeviation <= BandTolerance: the band side of BandCertified
 
         /// <summary> (tests) fine cells (sign change on a fine cell) of the last refinement round tried, by RefineUncertified </summary>
@@ -291,7 +296,10 @@ namespace gs
             try {
                 Error = "";
                 failedWith = Status.Success;
+                suppressRefine = suppressMissing = suppressSteps = false;      // (an exception of CancelF can have left one set)
                 bool ok = compute_all();
+                if (ok && !innerRun && ResultStatus == Status.Success && MissingDistance > Math.Abs(Distance))
+                    ok = fail(Status.LargePartMissing);
                 if (!ok)
                     Error = failedWith == ResultStatus && failedBecause != null ? failedBecause : describe(ResultStatus);
                 return ok;
@@ -317,6 +325,7 @@ namespace gs
                 case Status.Empty: return "nothing is left: the inset is beyond the thickness of the part";
                 case Status.Failed: return "the contour is not closed and manifold, or not finite (Result is kept for diagnostics)";
                 case Status.Cancelled: return "cancelled";
+                case Status.LargePartMissing: return "a part of the offset surface is missing farther than |Distance| from Result (MissingDistance): use a smaller cell or raise MaxMissingRefineCells";
                 case Status.NotResolved: return "not resolved at this grid: try SuggestedCellSize (with a larger MaxGridNodes)";
                 default: return "the offset failed";
             }
@@ -342,11 +351,11 @@ namespace gs
             bool finer = CellSize > 0 ? CellSize < 0.5 * ad : RelativeCellSize < 0.5;
             if (!finer || !(RelativeCellSize > 0 || CellSize > 0)) return false;
             var o = new MeshOffset(new DMesh3(Mesh), Distance) {      // (Mesh is read already)
-                ReadOneSide = false,
+                ReadOneSide = false, innerRun = true, FallbackToFinerCell = false,
                 CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF,
-                RefineUncertified = RefineUncertified, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells };
+                RefineUncertified = RefineUncertified, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells, GradedRounds = GradedRounds };
             CoarserCellTried = true;
             bool okc = o.Compute();
             CoarserCellStatus = o.ResultStatus;
@@ -369,31 +378,46 @@ namespace gs
         }
 
         // (FallbackToFinerCell) the same offset on a grid of half the cell with the tolerance of the requested cell; kept only if it is within the band and lacks no more surface,
-        // and in place of a result that is within the band already only if it is certified (four times the triangles for a part of what was missing is no gain)
+        // and in place of a result that is within the band already only if it is certified or the farthest missing part is at most half as far (four times the triangles for a small part
+        // of what was missing is no gain)
+        const double MuchLess = 0.5;
         void finer_cell_fallback()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             double tol = (BandTolerance > 0) ? BandTolerance : 0.5 * UsedCellSize;
             var o = new MeshOffset(new DMesh3(Mesh), Distance) {      // (Mesh is read already)
-                ReadOneSide = false,
+                ReadOneSide = false, innerRun = true, FallbackToFinerCell = false,
                 CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxCellRefinements = MaxCellRefinements,
-                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells };
+                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface, MaxMissingRefineCells = MaxMissingRefineCells, GradedRounds = GradedRounds };
             FinerCellTried = true;
-            bool okf = o.Compute();
+            bool okf;
+            try {
+                FinerRunForTests?.Invoke();
+                okf = o.Compute();
+            } catch (Exception e) when (OutOfMemory(e)) { FinerCellStatus = Status.GridTooLarge; return; }      // (the first result needed a fraction of it and is there)
             FinerCellStatus = o.ResultStatus;
-            // (the two guards below are the acceptance contract; no known input reaches them (a certified Success result is closed and manifold; a finer result that
-            // self-intersects where the first is free is conceivable in a far frame), so no test covers them without a hook)
+            // (the two guards below are the acceptance contract; a Success result is closed and manifold, so no known input reaches the first; a finer
+            // result that self-intersects where the first is free is made with a hook: MeshOffsetRefineUncertifiedTests.SelfIntersectingRefinedMesh_IsRefused)
             if (!okf || o.ResultStatus != Status.Success || o.Result == null || !o.bandWithin || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return;
             if (SelfIntersectionFree && !o.SelfIntersectionFree) return;
             // (the band side says nothing about surface that is missing: the finer run has the same limit of the repair on smaller cells and can lose what the first had)
             if (!o.SurfaceComplete && (SurfaceComplete || o.MissingBound > MissingBound)) return;
-            if (bandWithin && !o.BandCertified) return;
+            if (bandWithin && !o.BandCertified && !(o.MissingBound <= MuchLess * MissingBound)) return;
             long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;
             new Snapshot(o).Restore(this);
             PhaseMilliseconds["first"] = firstMs;
             PhaseMilliseconds["fallback"] = sw.ElapsedMilliseconds;
             FinerCellUsed = true;
+        }
+
+        internal Action FinerRunForTests, RepairForTests;      // (tests) called where the second run, and the repair of missing surface, start
+
+        // (a parallel loop wraps what its threads throw)
+        static bool OutOfMemory(Exception e)
+        {
+            var all = e as AggregateException;
+            return e is OutOfMemoryException || (all != null && all.Flatten().InnerExceptions.All(OutOfMemory));
         }
 
         bool compute_attempts()
@@ -471,7 +495,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedLargerCells = false; UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; RoundsForeseen = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedLargerCells = false; UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; GradedSteps = 0; RoundsForeseen = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
         }
 
         bool compute_once()
@@ -826,6 +850,7 @@ namespace gs
                     dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h; contourLast = contourOf;
                     resultOfRound = dc.Mesh;
                     nonManifold = dc.NonManifoldTriangles; selfFree = dc.SelfIntersectionFree;
+                    dc.ReleaseWork();      // (dc stays for the rounds on the whole grid)
                 }
                 result = resultOfRound;
                 if (cells.Count == 0 || result == null || result.TriangleCount == 0) {
@@ -882,7 +907,7 @@ namespace gs
                 wayBack = Math.Sqrt(3) * Pow2(Exponent(m) - 52);
             }
             // (the result before the repair of missing surface)
-            DMesh3 before = result; double beforeDev = dev; int beforeUnc = unc; bool beforeFree = SelfIntersectionFree; Cover beforeCover = null;
+            DMesh3 before = result; double beforeDev = dev; int beforeUnc = unc; bool beforeFree = SelfIntersectionFree; Cover beforeCover = null; List<Vector3i> regionBefore = region;
             if (CheckMissingSurface) {
                 double near = Math.Max(0.5 * tol, tol - wayBack);
                 Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF);
@@ -892,7 +917,14 @@ namespace gs
                 bool repairing = false; missingRefineCells = 0; missingWork = new_missing_work();
                 if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     repairing = cover.Bound > near;
-                    repair_missing(dcLast, localBase, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc);
+                    try {
+                        RepairForTests?.Invoke();
+                        repair_missing(dcLast, localBase, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc);
+                    } catch (Exception e) when (OutOfMemory(e)) {
+                        // (the result without the repair is there; one of its steps may have changed the outputs)
+                        result = before; cover = beforeCover; region = regionBefore; dev = beforeDev; unc = beforeUnc;
+                        SelfIntersectionFree = beforeFree; MissingRefineFactor = 1; GradedSteps = 0; RefineRejectReason = "out of memory";
+                    }
                     phase("refinemissing");
                 }
                 if (repairing && CancelF()) RefineRejectReason = Cut;       // (the result of the last round that was kept)
@@ -900,6 +932,24 @@ namespace gs
             }
 
             bool ok = way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
+            if (wayBackBroke && MissingRefineFactor > 1 && GradedSteps > 0 && !CancelF()) {
+                // (broken with the finer cells of the steps: the rounds that cut everything again have other triangles, so they are tried on this grid before another one)
+                var steps = new Snapshot(this);
+                DMesh3 result2 = before; double dev2 = beforeDev; int unc2 = beforeUnc; Cover cover2 = beforeCover; List<Vector3i> region2 = regionBefore;
+                double near = Math.Max(0.5 * tol, tol - wayBack);
+                SelfIntersectionFree = beforeFree; MissingRefineFactor = 1; RefineRejectReason = ""; missingRefineCells = 0; missingWork = new_missing_work(); localBase.Misfit.Clear();
+                suppressSteps = true;
+                repair_missing(dcLast, localBase, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, h, tol, near, ref result2, ref cover2, ref region2, ref dev2, ref unc2);
+                suppressSteps = false;
+                phase("refinemissing");
+                if (MissingRefineFactor > 1) {
+                    if (CancelF()) RefineRejectReason = Cut;
+                    set_cover(cover2, cover2.Thin, result2, h, wayBack, tol, sInv);
+                    wayBackBroke = false;
+                    ok = way_back(result2, dev2, unc2, wayBack, tol, refPt, sInv, recentred, phase);
+                } else
+                    steps.Restore(this);
+            }
             if (wayBackBroke && MissingRefineFactor > 1) {
                 // (broken with the finer cells: the result without them, for compute_attempts)
                 var with = new Snapshot(this);
@@ -950,11 +1000,21 @@ namespace gs
             // owed: cover is that of the result before cells became small (LargerCells): a round that is kept checks what changed, else it is checked here
             string reasonBefore = RefineRejectReason;
             if (at_limit(reasonBefore)) RefineRejectReason = "";      // (that of RefineUncertified: it does not end this repair)
+            int from = Math.Max(2, 1 << RefineRounds);
+            if (GradedRounds && !suppressSteps && !largerPath && !owed && local != null && LocalRefinement) {
+                bool done = repair_graded(dc, local, nodeValue, origin, hGrid, contour, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc);
+                if (done) {
+                    if (RefineRejectReason == "" && at_limit(reasonBefore)) RefineRejectReason = reasonBefore;
+                    return;
+                }
+                RefineRejectReason = "";
+                from = Math.Max(from, MissingRefineFactor);
+            }
             var badCells = new List<Vector3i>();
             var again = new RejectedCells(cell_at(mesh.CachedBounds.Max + Math.Abs(d) * Vector3d.One, origin, hGrid));
             MissingRound last = null;        // (the round before)
             MissingRound finest = null;      // (the round at the finest cells, if it is kept)
-            for (int F = Math.Max(2, 1 << RefineRounds); F <= FinestRound && cover.Bound > near && !CancelF(); F *= 2) {
+            for (int F = from; F <= FinestRound && cover.Bound > near && !CancelF(); F *= 2) {
                 List<Vector3i> region2 = region; double dev2 = dev; int unc2 = unc;
                 Func<Vector3d, bool> nearby = null; bool free2 = SelfIntersectionFree;
                 var round = new MissingRound();

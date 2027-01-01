@@ -161,9 +161,13 @@ namespace g3cli.Tests
             Assert.True(B(r["result"]["isError"]));
             Assert.Equal("invalid_arguments", S(r["result"]["structuredContent"]["code"]));
 
-            r = Handle(server, Call(3, "simplify", new JsonObject() { ["input"] = m.Sphere, ["output"] = m.Path_("mcp_s.off"), ["triangles"] = 50.0 }));
+            r = Handle(server, Call(3, "simplify", new JsonObject() { ["input"] = m.Sphere, ["output"] = m.Path_("mcp_s.off"), ["triangles"] = 50.0, ["keep_shape"] = false }));
             Assert.False(B(r["result"]["isError"]), r.ToJsonString());
             Assert.InRange(I(r["result"]["structuredContent"]["mesh"]["triangles"]), 1, 50);
+            // (a ball of 50 triangles has lost more than 5 % of its volume)
+            r = Handle(server, Call(3, "simplify", new JsonObject() { ["input"] = m.Sphere, ["output"] = m.Path_("mcp_s.off"), ["triangles"] = 50.0 }));
+            Assert.InRange(I(r["result"]["structuredContent"]["mesh"]["triangles"]), 51, 150);
+            Assert.Equal("KeptByRepeat", S(r["result"]["structuredContent"]["shape_check"]));
         }
 
         [Fact]

@@ -52,14 +52,39 @@ namespace gs
         /// </summary>
         public static DMesh3 PutBack(DMesh3 input, DMesh3 result, Func<bool> cancelF, out int back, out int missing)
         {
+            return PutBack(input, result, cancelF, default(System.Threading.CancellationToken), out back, out missing, out _);
+        }
+
+        public static DMesh3 PutBack(DMesh3 input, DMesh3 result, Func<bool> cancelF, System.Threading.CancellationToken cancellation, out int back, out int missing)
+        {
+            return PutBack(input, result, cancelF, cancellation, out back, out missing, out _);
+        }
+
+        public static DMesh3 PutBack(DMesh3 input, DMesh3 result, Func<bool> cancelF, System.Threading.CancellationToken cancellation, out int back, out int missing, out bool cancelled)
+        {
             back = missing = 0;
+            cancelled = false;
+            int cancelHit = 0;
+            Func<bool> latched = (cancelF == null && cancellation.CanBeCanceled == false) ? (Func<bool>)(() => false) : () => {
+                if (System.Threading.Volatile.Read(ref cancelHit) != 0)
+                    return true;
+                if (cancellation.IsCancellationRequested || (cancelF != null && cancelF())) {
+                    System.Threading.Volatile.Write(ref cancelHit, 1);
+                    return true;
+                }
+                return false;
+            };
+            bool didCancel() => System.Threading.Volatile.Read(ref cancelHit) != 0;
             if (input.TriangleCount == 0 || result.TriangleCount == 0)
                 return null;
+            if (latched()) { cancelled = true; return null; }
             var parts = new MeshConnectedComponents(input);
             parts.FindConnectedT();
+            if (latched()) { cancelled = true; return null; }
             List<Body> bodies = closed_components(input, parts, out HashSet<int> twins);
             if (bodies.Exists(b => b.Outward) == false)
                 return null;
+            if (latched()) { cancelled = true; return null; }
             if (twins.Count > 0) {
                 // (a copy without the second ones: the winding number is then that of one body)
                 input = new DMesh3(input);
@@ -67,28 +92,42 @@ namespace gs
                     input.RemoveTriangle(t);
             }
             var tree = new DMeshAABBTree3(input, true);
-            for (int b = 0; b < bodies.Count; ++b)
+            for (int b = 0; b < bodies.Count; ++b) {
+                if (latched()) { cancelled = true; return null; }
                 if (bodies[b].Outward)
-                    bodies[b].Whole = with_hollows(input, bodies, b);
+                    bodies[b].Whole = with_hollows(input, bodies, b, latched, cancellation);
+            }
+            if (latched()) { cancelled = true; return null; }
             DMeshAABBTree3 rest = tree_of_rest(input, bodies);
-            List<int> damaged = damaged_bodies(input, rest, bodies, result, cancelF);
-            if (damaged.Count == 0 || cancelF())
+            List<int> damaged = damaged_bodies(input, rest, bodies, result, latched, cancellation);
+            if (didCancel() || latched()) { cancelled = true; return null; }
+            if (damaged.Count == 0)
                 return null;
             var put = new HashSet<int>();
-            DMesh3 with = put_back(input, tree, parts, twins, bodies, damaged, result, cancelF, put);
-            back = damaged.Count(put.Contains);
+            DMesh3 with = put_back(input, tree, parts, twins, bodies, damaged, result, latched, cancellation, put);
+            if (didCancel() || latched()) { cancelled = true; return null; }
             List<int> left = damaged.FindAll(b => put.Contains(b) == false && bodies[b].Lost > MostLost);
             if (with != null && left.Count > 0) {
                 // (one that lies in the solid of a body that is back is there with it)
                 Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(with);
-                foreach (int b in left)
-                    measure(input, bodies[b], bodies, rest, solid, new Random(1 + 7919 * b));
+                foreach (int b in left) {
+                    if (latched()) { cancelled = true; return null; }
+                    measure(input, bodies[b], bodies, rest, solid, new Random(1 + 7919 * b), latched, cancellation);
+                    if (didCancel()) { cancelled = true; return null; }
+                }
             }
+            if (didCancel() || latched()) { cancelled = true; return null; }
+            back = damaged.Count(put.Contains);
             missing = left.Count(b => bodies[b].Lost > MostLost);
             return with;
         }
 
-        static DMesh3 put_back(DMesh3 input, DMeshAABBTree3 inputTree, MeshConnectedComponents parts, HashSet<int> twins, List<Body> bodies, List<int> damaged, DMesh3 result, Func<bool> cancelF, HashSet<int> put)
+        static bool is_cancelled(Func<bool> cancelF, System.Threading.CancellationToken cancellation)
+        {
+            return cancellation.IsCancellationRequested || (cancelF != null && cancelF());
+        }
+
+        static DMesh3 put_back(DMesh3 input, DMeshAABBTree3 inputTree, MeshConnectedComponents parts, HashSet<int> twins, List<Body> bodies, List<int> damaged, DMesh3 result, Func<bool> cancelF, System.Threading.CancellationToken cancellation, HashSet<int> put)
         {
             // which body each triangle of the input belongs to. The parts of no body (open ones, walls of no body) follow after the bodies
             var owner = new Dictionary<int, int>();
@@ -108,15 +147,22 @@ namespace gs
                     areaOfPart[nBodies + k] += input.GetTriArea(t);
                 }
             }
+            if (is_cancelled(cancelF, cancellation))
+                return null;
             // the area of each component of the result by the body that is nearest
             var comps = new MeshConnectedComponents(result);
             comps.FindConnectedT();
             var componentOf = new int[result.MaxTriangleID];
             var area = new double[comps.Count];
             var areaOf = new Dictionary<int, double>[comps.Count];
+            int checkedTris = 0;
             for (int c = 0; c < comps.Count; ++c) {
+                if (is_cancelled(cancelF, cancellation))
+                    return null;
                 areaOf[c] = new Dictionary<int, double>();
                 foreach (int t in comps[c].Indices) {
+                    if ((++checkedTris & 31) == 0 && is_cancelled(cancelF, cancellation))
+                        return null;
                     componentOf[t] = c;
                     int b = owner[inputTree.FindNearestTriangle(result.GetTriCentroid(t))];
                     double a = result.GetTriArea(t);
@@ -125,7 +171,7 @@ namespace gs
                     areaOf[c][b] = sum + a;
                 }
             }
-            if (cancelF())
+            if (is_cancelled(cancelF, cancellation))
                 return null;
             var componentsOf = new Dictionary<int, List<int>>();
             for (int c = 0; c < comps.Count; ++c)
@@ -140,6 +186,8 @@ namespace gs
             var groups = new List<Group>();
             var grouped = new HashSet<int>();
             foreach (int first in damaged) {
+                if (is_cancelled(cancelF, cancellation))
+                    return null;
                 if (grouped.Add(first) == false)
                     continue;
                 var group = new Group();
@@ -165,11 +213,16 @@ namespace gs
                 if (fits == false)
                     continue;
                 group.Mesh = mesh_of(input, group.Bodies.SelectMany(b => bodies[b].Whole));
-                if (MeshRobustRepair.NotCleanReason(group.Mesh, true) != "")
+                if (MeshRobustRepair.NotCleanReasonCancellable(group.Mesh, true, cancelF, cancellation) != "") {
+                    if (is_cancelled(cancelF, cancellation))
+                        return null;
                     continue;
+                }
+                if (is_cancelled(cancelF, cancellation))
+                    return null;
                 group.Tree = new DMeshAABBTree3(group.Mesh, true);
                 groups.Add(group);
-                if (cancelF())
+                if (is_cancelled(cancelF, cancellation))
                     return null;
             }
             // small pieces near these groups, and near nothing else, go with each group they are near
@@ -180,22 +233,32 @@ namespace gs
                         if (group.Bodies.Exists(areaOf[c].ContainsKey))
                             group.Remains.Add(c);
 
+            if (is_cancelled(cancelF, cancellation))
+                return null;
             // a group that crosses a component that stays, or a group before it, does not go back; its own remains then stay, and can be in the way of another
             var resultTree = new DMeshAABBTree3(result, true);
             foreach (Group group in groups) {
+                if (is_cancelled(cancelF, cancellation))
+                    return null;
                 var hits = resultTree.FindAllIntersections(group.Tree);
                 foreach (var hit in hits.Points)
                     group.Crosses.Add(componentOf[hit.t0]);
                 foreach (var hit in hits.Segments)
                     group.Crosses.Add(componentOf[hit.t0]);
                 group.Crosses.ExceptWith(group.Remains);
-                if (cancelF())
+                if (is_cancelled(cancelF, cancellation))
                     return null;
             }
-            for (int i = 0; i < groups.Count; ++i)
-                for (int j = groups.Count - 1; j > i; --j)
+            for (int i = 0; i < groups.Count; ++i) {
+                if (is_cancelled(cancelF, cancellation))
+                    return null;
+                for (int j = groups.Count - 1; j > i; --j) {
+                    if (is_cancelled(cancelF, cancellation))
+                        return null;
                     if (groups[i].Mesh.CachedBounds.Intersects(groups[j].Mesh.CachedBounds) && groups[i].Tree.TestIntersection(groups[j].Tree))
                         groups.RemoveAt(j);
+                }
+            }
             for (bool changed = true; changed; ) {
                 var gone = new HashSet<int>(groups.SelectMany(g => g.Remains));
                 changed = groups.RemoveAll(g => g.Crosses.IsSubsetOf(gone) == false) > 0;
@@ -207,18 +270,26 @@ namespace gs
             int tries = MaxTries;
             Action<List<Group>> add = null;
             add = (some) => {
-                if (some.Count == 0 || tries-- <= 0 || cancelF())
+                if (some.Count == 0 || tries-- <= 0 || is_cancelled(cancelF, cancellation))
                     return;
                 DMesh3 with = replaced(result, comps, kept.Concat(some).ToList());
-                if (MeshRobustRepair.NotCleanReason(with, true) == "") {
+                if (is_cancelled(cancelF, cancellation))
+                    return;
+                if (MeshRobustRepair.NotCleanReasonCancellable(with, true, cancelF, cancellation) == "") {
+                    if (is_cancelled(cancelF, cancellation))
+                        return;
                     all = with;
                     kept.AddRange(some);
+                } else if (is_cancelled(cancelF, cancellation)) {
+                    return;
                 } else if (some.Count > 1) {
                     add(some.GetRange(0, some.Count / 2));
                     add(some.GetRange(some.Count / 2, some.Count - some.Count / 2));
                 }
             };
             add(groups);
+            if (is_cancelled(cancelF, cancellation))
+                return null;
             foreach (Group group in kept)
                 put.UnionWith(group.Bodies);
             return all;
@@ -289,16 +360,18 @@ namespace gs
             return rest.Count > 0 ? new DMeshAABBTree3(mesh_of(input, rest), true) : null;
         }
 
-        static List<int> damaged_bodies(DMesh3 input, DMeshAABBTree3 rest, List<Body> bodies, DMesh3 result, Func<bool> cancelF)
+        static List<int> damaged_bodies(DMesh3 input, DMeshAABBTree3 rest, List<Body> bodies, DMesh3 result, Func<bool> cancelF, System.Threading.CancellationToken cancellation)
         {
             var damaged = new List<int>();
             Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(result);
             int judged = 0;
-            for (int k = 0; k < bodies.Count && judged < MaxBodies && cancelF() == false; ++k) {
+            for (int k = 0; k < bodies.Count && judged < MaxBodies && is_cancelled(cancelF, cancellation) == false; ++k) {
                 if (bodies[k].Outward == false)
                     continue;
                 ++judged;
-                measure(input, bodies[k], bodies, rest, solid, new Random(1 + 7919 * k));
+                measure(input, bodies[k], bodies, rest, solid, new Random(1 + 7919 * k), cancelF, cancellation);
+                if (is_cancelled(cancelF, cancellation))
+                    return damaged;
                 if (bodies[k].Lost > MaxLost)
                     damaged.Add(k);
             }
@@ -306,27 +379,34 @@ namespace gs
         }
 
         // the share of the body's solid that the result lacks, 0 if the points do not tell
-        static void measure(DMesh3 input, Body body, List<Body> bodies, DMeshAABBTree3 rest, Func<Vector3d, bool> solid, Random rnd)
+        static void measure(DMesh3 input, Body body, List<Body> bodies, DMeshAABBTree3 rest, Func<Vector3d, bool> solid, Random rnd, Func<bool> cancelF, System.Threading.CancellationToken cancellation)
         {
             var bodyTree = body.Whole.Count == body.Triangles.Length ? tree_of(input, body) : new DMeshAABBTree3(mesh_of(input, body.Whole), true);
             // the winding number of the input. (A closed component adds nothing outside its box: with many bodies this takes a fraction of the time that one tree of the whole input takes)
             List<Body> near = bodies.FindAll(b => b.Box.Intersects(body.Box));
             Func<Vector3d, double> winding = (p) => {
                 double w = rest != null ? rest.FastWindingNumber(p) : 0;
-                foreach (Body b in near)
+                foreach (Body b in near) {
+                    if (is_cancelled(cancelF, cancellation))
+                        return w;
                     if (b.Box.Contains(p))
                         w += tree_of(input, b).FastWindingNumber(p);
+                }
                 return w;
             };
             foreach (IEnumerable<Vector3d> points in new[] { random_points(body, rnd), points_below(input, body) }) {
                 int decided = 0, lost = 0, twice = 0;
                 foreach (Vector3d p in points) {
+                    if (is_cancelled(cancelF, cancellation))
+                        return;
                     // (in the wall of the body, by its own small tree, and solid in the input)
                     if (bodyTree.FastWindingNumber(p) < 0.75)
                         continue;
                     // (that of the input costs most: asked only where the result is empty)
                     if (solid(p) == false) {
                         double w = winding(p);
+                        if (is_cancelled(cancelF, cancellation))
+                            return;
                         if (w < 0.75)
                             continue;
                         if (w > 1.5)
@@ -389,11 +469,13 @@ namespace gs
         }
 
         // the body with the walls of the hollow spaces that lie in it directly: not those of another body in such a space
-        static List<int> with_hollows(DMesh3 input, List<Body> bodies, int k)
+        static List<int> with_hollows(DMesh3 input, List<Body> bodies, int k, Func<bool> cancelF, System.Threading.CancellationToken cancellation)
         {
             Body body = bodies[k];
             var triangles = new List<int>(body.Triangles);
             foreach (Body wall in bodies) {
+                if (is_cancelled(cancelF, cancellation))
+                    return triangles;
                 if (wall.Outward || body.Box.Contains(wall.Box) == false || lies_in(input, wall, body) == false)
                     continue;
                 if (bodies.Exists(b => b.Outward && b != body && body.Box.Contains(b.Box) && b.Box.Contains(wall.Box) && lies_in(input, wall, b)) == false)

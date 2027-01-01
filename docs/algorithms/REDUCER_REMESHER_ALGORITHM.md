@@ -175,9 +175,18 @@ The quadrics are added up, not recomputed from the current planes; this is the u
 
 With a projection target, `Reproject` moves the vertices back onto it at the end. It is not guarded against self-intersection and not covered by `MaxDeviation`.
 
+**The shape before the count.** A count says nothing about the shape, and neither the quadrics nor the queue compare the result with the input (Garland's thesis, 3.1: no guaranteed error bounds). So `ReduceToTriangleCount` and `ReduceToVertexCount` do it at the end (`KeepShape`): points of both meshes are measured against the other (`SimplifiedShape`, up to 2,000 vertices, triangle centres and edge middles each; then exactly, with `MeshHausdorffDistance`, if they find 0.04 to 2 %), and the volume of the closed parts, each counted positive, whether the mesh has open parts too or not. Beyond 2 % of the diagonal, 5 % of the volume of all closed parts or 25 % of that of one larger part the shape counts as lost, and `reduce_and_keep_shape` restores the input and reduces it again with two guards per collapse:
+
+- The volume (`collapse_changes_volume_too_far`): the sum of all changes stays within 5 %, and that of each larger part within 25 %. Where only the volume was lost this guard is tried alone first, because it costs next to nothing. Thin walls can lose most of their volume within 2 %, and a smaller distance limit alone kept far more triangles there (396 of 396 instead of 198 on a table with chairs).
+- The limit per part is for parts that are lost beside a large one: a chair leg has hardly any of the volume of the room. It holds for closed parts whose box has at least a tenth of the diagonal and that fill at least 0.001 of its cube. On 40 web models at three counts it took the results with such a part from 23 to 0 of 120, for 0.8 % more triangles.
+- The exact measurement comes in two steps, coarse until no place can be beyond the limit, and finer only if that stays open. The points alone are not enough: one web model was 5.2 % off where they found 0.8 %.
+- `MaxDeviation` of 2 % both ways, many times slower. A collapse beyond it is refused and others go on, so the triangles are spent where the shape needs them.
+
+If the measured result still fails (eg with `PairCoincidentVertices`, where the volume guard doesn't apply), the distance limit is halved, up to four times; if none keeps the shape, the result is the try that comes closest to it, the first reduction included. On meshes of more than about 100,000 triangles the first collapses are done without the slow distance guard (`head_start`, in halves down to 50,000 triangles or twice the count), as long as the mesh stays within a quarter of both limits. A plain reduction to the smallest count that keeps the shape, found by bisection, was tried instead: it needs 1.2 times as many triangles in the median.
+
 Variants: `FastCollapsePass` (edges in id order, no queue, no boundary collapses, one round unless more are asked for), `PartitionedReducer` (opt-in, reduces slabs in parallel) and `ReduceToMaxQuadricErrorWithLocalizedReplay` (internal, replays a collapse log inside a region).
 
-**Names**: `FastCollapsePass`, `PartitionedReducer`, `ReduceToMaxQuadricErrorWithLocalizedReplay`, `Reproject`.
+**Names**: `KeepShape`, `SimplifiedShape`, `reduce_and_keep_shape`, `collapse_changes_volume_too_far`, `head_start`, `FastCollapsePass`, `PartitionedReducer`, `ReduceToMaxQuadricErrorWithLocalizedReplay`, `Reproject`.
 
 ## 9. M0 setup and M1 edge operations
 
@@ -259,13 +268,13 @@ An overload of `GuardedRemesh.Run` with `redoCollapsedParts` remeshes again, wit
 1. **Speed.** The reference tool meshoptimizer (MIT, used only as an outside program in a benchmark) reduces several times faster. Tuning the Reducer's loop can save perhaps a third; more needs another algorithm, which would change the output.
 2. **Remesher slivers** at crease junctions (section 9, [REMESHER_CREASE_SLIVERS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESHER_CREASE_SLIVERS.md)).
 3. **Passages without a crossing** that the checks above do not see, including a closed part that ends on another side of another in an `Unguarded` or `GuardedRegionRerun` result (section 11).
-4. **Surface left behind.** The quadric measures how far the new point is from the planes of the old triangles, not how far the old surface is from the new one, so cutting off the end of a thin wall looks almost free. A cost that adds the lost surface cures single models, but on random thin-walled ones it made at least half as many results worse as better, at a quarter of the triangles even more, so it was not taken ([issue 4153](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4153)). `MaxDeviation` with `MaxDeviationTwoSided` (the default) bounds the loss.
+4. **Surface left behind.** The quadric measures how far the new point is from the planes of the old triangles, not how far the old surface is from the new one, so cutting off the end of a thin wall looks almost free. A cost that adds the lost surface cures single models, but on random thin-walled ones it made at least half as many results worse as better, at a quarter of the triangles even more, so it was not taken ([issue 4153](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4153)). `MaxDeviation` with `MaxDeviationTwoSided` (the default) bounds the loss, and so does `KeepShape` for a triangle or vertex count (section 8).
 
 ## 13. Tests
 
 The result of every path is judged by `MeshRobustRepair.NotCleanReason` and by the distance to the input. Procedural tests:
 
-- Reducer: `ReducerQualityTests`, `ReducerFoldOverTests`, `ReducerScaleInvarianceTests` (2^k scales), `ReducerRobustnessTests`, `ReducerSelfIntersectionValenceTests`, `PartitionedReducerTests`.
+- Reducer: `ReducerKeepShapeTests`, `ReducerQualityTests`, `ReducerFoldOverTests`, `ReducerScaleInvarianceTests` (2^k scales), `ReducerRobustnessTests`, `ReducerSelfIntersectionValenceTests`, `PartitionedReducerTests`.
 - Remesher: `RemeshQualityPassTests`, `RemesherBandTests`, `GuardedRemeshTests`, `CertifiedRemesherTests`.
 
 Real-data runs use the modules `remesh` and `reduce_ext` of `benchmarks/RealDataModulesThingi` on GitHub runners, always with a model of known result.

@@ -47,7 +47,7 @@ bool crosses = repair.ResultSelfIntersects == true;   // then use MeshRobustRepa
 - **Namespace & class:** `gs.MeshRobustRepair`
 - **Input / mutability:** Produces the repaired solid in `robust.Mesh`, working in a power-of-two normalized frame for scale invariance and scaling back on return.
 - **Guarantees & limits:** Returns `true` only when `ResultReason` and `NotCleanReason(Mesh, CheckSelfIntersections)` are empty (a closed, manifold, self-intersection-free mesh); returns `false` if cancelled (`ResultReason` is then `"cancelled"`, or keeps a refusal that was settled before; a `true` despite a cancel sets `CutShortByCancel`), all fallbacks fail or stay unclean (e.g. an unclean solidify when the alpha wrap is off, failed, or rejected), or a scale disparity, nesting ambiguity, coarse-stage, thin-shell, or lost-component guard triggers.
-- **Time limit:** set `Cancellation` (a `CancellationToken`) or `CancelF`. The token stops sooner: it also ends an exact resolve while it runs. `CancelF` is asked between the stages, so it can lag by one exact resolve (3 to 4 s on a damaged mesh of 45,000 triangles).
+- **Time limit:** set `Cancellation` (a `CancellationToken`) or `CancelF`. Both are polled across solidify, dual contouring, alpha wrap and its simplification, self-intersection checks, lost-body/hollow-space put-back, and lost-area reporting (`CancelF` must be thread-safe). `Cancellation` also stops inside exact resolves (including those that put hollow spaces back); `CancelF` alone is not polled inside `ExactMeshBoolean.Compute()`, so it can lag by one exact resolve (3 to 5 s on complex damaged meshes).
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs), [Tutorial03RemeshingAndRepairExample.cs](../examples/Tutorial03RemeshingAndRepairExample.cs) ([Tutorial 3 — Then and Now](tutorials/03-remeshing-and-repair.md))
 
 ```csharp
@@ -342,7 +342,7 @@ About a quarter of web models are no solids but surfaces without thickness: stag
 For callers that need the solid of a real body, `RefuseOpenSurfaces = true` (off by default) refuses a file of surfaces instead of making a solid of it. Cracks and missing patches are repaired as without it.
 
 - **Before the repair:** a file that is not closed, and of whose visible surface less than half bounds a solid, is refused with `OpenSurfaceInput`; the mesh is not repaired. The share is an area measure: a cube without its lid still has a share of about 0.999 and passes.
-- **After the repair:** a result that lacks open surfaces of the file or holds them as plates (`OpenSurface` or `ThickenedSurface` in `ResultLosses`, more than 1 % of the area), or has a part without thickness, is refused with `OpenSurfaceLost`; the result stays in `Mesh`. One small sheet beside a solid is enough.
+- **After the repair:** a result that lacks open surfaces of the file or holds them as plates (`OpenSurface` or `ThickenedSurface` in `ResultLosses`, more than 1 % of the area, or a result of the grid step or the wrap with much more volume than the solids of the file; after an exact repair that is only marked, `NarrowSpace`), or has a part without thickness, is refused with `OpenSurfaceLost`; the result stays in `Mesh`. One small sheet beside a solid is enough.
 - **No wraps of the file:** `WrapInput` is taken as `None`, and `MarkLostSurface` as on.
 - **Not seen:** open surfaces below 1 % of the area that the repair drops, and a closed file (it is not asked for its share): a box of height 0 beside solids can come back as a flat fin on one and is accepted.
 

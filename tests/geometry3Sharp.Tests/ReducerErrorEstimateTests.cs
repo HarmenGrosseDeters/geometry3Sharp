@@ -44,7 +44,7 @@ namespace geometry3Sharp.Tests
 
         static Reducer Reduce(DMesh3 m, double share, int samples = 2000)
         {
-            var r = new Reducer(m) { CheckSelfIntersections = false, ErrorSamples = samples };
+            var r = new Reducer(m) { CheckSelfIntersections = false, KeepShape = false, ErrorSamples = samples };
             r.ReduceToTriangleCount((int)(share * m.TriangleCount));
             return r;
         }
@@ -199,7 +199,7 @@ namespace geometry3Sharp.Tests
             Reducer twice = Reduce(again, 0.5);
             DMesh3 middle = new DMesh3(again);
             twice.ReduceToTriangleCount(again.TriangleCount / 4);
-            var one = new Reducer(middle) { CheckSelfIntersections = false };
+            var one = new Reducer(middle) { CheckSelfIntersections = false, KeepShape = false };
             one.ReduceToTriangleCount(middle.TriangleCount / 4);
             Assert.Equal(one.LargestErrorEstimate, twice.LargestErrorEstimate);
             Reducer fast = Reduce(new DMesh3(m), 0.1);

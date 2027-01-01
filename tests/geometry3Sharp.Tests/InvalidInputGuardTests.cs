@@ -51,10 +51,10 @@ namespace geometry3Sharp.Tests
         public void ReduceToEdgeLength_NaN_DoesNotLeakIntoTheNextReduction()
         {
             DMesh3 mesh = Sphere(), fresh = new DMesh3(mesh);
-            var reused = new Reducer(mesh);
+            var reused = new Reducer(mesh) { KeepShape = false };
             reused.ReduceToEdgeLength(double.NaN);
             reused.ReduceToTriangleCount(50);
-            new Reducer(fresh).ReduceToTriangleCount(50);
+            new Reducer(fresh) { KeepShape = false }.ReduceToTriangleCount(50);
             Assert.True(mesh.TriangleCount <= 50);
             Assert.Equal("", Invariance.Difference(fresh, mesh));
             AssertClosed(mesh);

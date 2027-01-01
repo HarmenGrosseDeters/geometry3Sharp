@@ -351,6 +351,14 @@ namespace g3
         protected int TargetCount = int.MaxValue;
         protected double MaxQuadricError = double.MaxValue;
         bool enforceQuadricBudget;
+
+        // set around the collapses of the queue loop of a plain Reducer, which tells apart only "collapsed", "too far outside" (queued
+        // again) and the rest: a collapse that the mesh would refuse may then be dropped before the dear checks, see CollapseEdge
+        bool askMeshFirst;
+        /// <summary> (tests) false: the dear checks run first, as the reference for the results </summary>
+        internal bool MeshRefusalFirst = true;
+        /// <summary> (tests) the collapses dropped by the mesh's tests before the dear checks </summary>
+        internal long RefusedByMeshFirst;
         protected enum TargetModes
         {
             TriangleCount, VertexCount, MinEdgeLength, MaxQuadricError

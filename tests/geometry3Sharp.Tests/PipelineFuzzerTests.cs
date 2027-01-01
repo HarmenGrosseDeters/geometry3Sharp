@@ -38,16 +38,16 @@ namespace geometry3Sharp.Tests
             Assert.True(options.StepsRun >= 1, "no step ran: " + chain);
         }
 
-        public static IEnumerable<object[]> SmokeSeedsWithRemesh() => SmokeSeeds().Where(o => PipelineFuzzer.Generate((int)o[0]).Steps.Any(s => s.Name == "Remesh"));
+        public static IEnumerable<object[]> SmokeSeedsWithRemeshOrReduce() => SmokeSeeds().Where(o => PipelineFuzzer.Generate((int)o[0]).Steps.Any(s => s.Name == "Remesh" || s.Name == "Reduce"));
 
-        // the same with the remesher at its default
+        // the same with the remesher and the reducer at their defaults
         [Theory]
-        [MemberData(nameof(SmokeSeedsWithRemesh))]
-        public void Smoke_ChainWithTheDefaultRemesher_KeepsTheContract(int seed)
+        [MemberData(nameof(SmokeSeedsWithRemeshOrReduce))]
+        public void Smoke_ChainWithTheDefaultSettings_KeepsTheContract(int seed)
         {
-            var options = new PipelineOptions { Steps = PipelineFuzzer.DefaultRemesherSteps };
+            var options = new PipelineOptions { Steps = PipelineFuzzer.DefaultSettingSteps };
             AssertHolds(PipelineFuzzer.Generate(seed), options);
-            Assert.Contains("Remesh", options.StepNamesRun);
+            Assert.Contains(options.StepNamesRun, n => n == "Remesh" || n == "Reduce");
         }
 
         // the chains over all step sets and every input kind (GenerateExtended: second and third sets plus the extruded 2D profile): seeds that run

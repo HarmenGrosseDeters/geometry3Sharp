@@ -21,8 +21,8 @@ namespace gs
         /// </summary>
         public bool CheckMissingSurface = true;
         /// <summary>
-        /// Default true: where the check finds missing surface, the cells around it are contoured again at half, a quarter and an eighth of the cell, and what is
-        /// missing then (the thin edge of a wedge) at down to a sixty-fourth of it. A
+        /// Default true: where the check finds missing surface, the cells around it are contoured again at half the cell, then at half of that only around
+        /// what is still missing, and so on down to a sixty-fourth. A
         /// result is kept only if it is closed and manifold, no worse in SelfIntersectionFree and degenerate triangles, its BandDeviation is within the tolerance or
         /// no larger than before, and MissingBound is lower (or as high with less missing). Changes the output only where SurfaceComplete is
         /// false without it, and takes 2 to 3 times the time there in total, limited by MaxMissingRefineCells. Needs CheckMissingSurface: without it nothing is repaired. A part can still stay missing (thinner than the finest cells, or over a limit on their number): see SurfaceComplete.
@@ -31,12 +31,14 @@ namespace gs
         /// <summary>
         /// Limit on the work of RefineMissingSurface, in contoured cells: the finer cells that hold a part of the surface, over all rounds, and a share of the result's size for each
         /// round. A round that would exceed it is not contoured: the result is that of the rounds before, with what is still missing reported (SurfaceComplete) and RefineRejectReason
-        /// "work limit". The default takes about 10 s on a 4-core machine at the default BandTolerance. A tighter one makes the certificate and the check of
+        /// "work limit". The default mostly takes 10 to 40 s, for single models over a minute, on a 4-core machine at the default BandTolerance. A tighter one makes the certificate and the check of
         /// each cell far more costly: their work is counted beside the cells and has a limit of its own, so the repair takes up to about five times as long, and at a tight
-        /// tolerance it may stop with fewer rounds (raise the limit for more). It counts work, not time, so the same input gives the same result everywhere.
-        /// It counts from 0 again for each grid that Compute() tries (another grid shift far from the origin, FallbackToFinerCell, AllowCoarserCell). 0 or less: no limit
+        /// tolerance it may stop with fewer rounds (raise the limit for more). It counts work, not time, so the same input gives the same result everywhere, unless the
+        /// memory runs out: then the result before the repair is returned (RefineRejectReason "out of memory").
+        /// It counts from 0 again for each grid that Compute() tries (another grid shift far from the origin, FallbackToFinerCell, AllowCoarserCell), and far from the origin once more on the same grid
+        /// where the first repair crosses itself after the way back. 0 or less: no limit
         /// </summary>
-        public long MaxMissingRefineCells = 300000;
+        public long MaxMissingRefineCells = 1000000;
         long missingRefineCells;      // spent, of the grid in work
         internal long MissingRefineCells { get { return missingRefineCells; } }
         // The time of a round is that of its cells at a usual tolerance. A tight one makes the certificate ask thousands of distances for each cell and the check split its patches further, so
@@ -61,7 +63,7 @@ namespace gs
             return cover;
         }
         // cells of the finer grid that take the time of a round for each triangle of the result, whose mesh is copied, joined and checked
-        const int TrianglesPerCell = 16;
+        const int TrianglesPerCell = 32;
         // Cells half as large: a surface crosses about 4 times as many of them (4.3 to 6.4 times in the rounds of 5 real models: a new round also has the cells of what was missing), but a
         // thread thinner than the cells only 2 times. So a kept round with cells enough for 3 times as many to be over the limit is the last one only if a sample of its cells says
         // so too, with a quarter to spare: the search for the cells of the next would only find that out. A forecast, not a proof; what is left is reported as at the limit
@@ -910,7 +912,7 @@ namespace gs
             foreach (Vector3i c in badCells) add(c.x, c.y, c.z);
             var fineCells = new List<Vector3i>();
             if (round.FineCells != null) { cells = round.Cells; fineCells = round.FineCells; }      // (known from the call before)
-            if (round.OnlyCells && cells.Count > LargeGap && !worthwhile(round, cells, missing, tree, fine, origin, h, ad, F)) return null;
+            if (round.OnlyCells && !round.Always && cells.Count > LargeGap && !worthwhile(round, cells, missing, tree, fine, origin, h, ad, F)) return null;
             // the cells in layers: each layer in parallel, its finds and the cells it adds in the order of its cells (cells grows)
             long evaluations = 0;
             if (redo) fineCells.AddRange(previous.FineCells);
@@ -981,11 +983,12 @@ namespace gs
             DMesh3 joined = null;
             bool free2 = local != null && local.CoarseFree;
             if (redo && local != null) {
-                var from = new LocalBase { Coarse = previous.Mesh, CoarseBad = previous.Bad, CoarseDev = previous.Dev, CoarseFree = previous.Free, Previous = previous, Cells = local.Cells, OnlyPart = local.OnlyPart, Contour = local.Contour };
+                var from = new LocalBase { Coarse = previous.Mesh, CoarseBad = previous.Bad, CoarseDev = previous.Dev, CoarseFree = previous.Free, Previous = previous, Cells = local.Cells, OnlyPart = local.OnlyPart, Contour = local.Contour,
+                    Finest = local.Finest, Steps = local.Steps, Per = local.Per };
                 for (int attempt = 0; attempt < 2 && joined == null && (attempt == 0 || from.Misfit.Count > 0); ++attempt) {
                     foreach (Vector3i c in from.Misfit) if (c.x >= 0 && c.y >= 0 && c.z >= 0) newCells.Add(c);
                     RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0;
-                    joined = refine_local(from, origin, h, tree, input, first, newCells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
+                    joined = refine_local(from, origin, h, tree, input, first, local.Steps ? holding(newCells, fineCells, F) : newCells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
                     if (CancelF() || at_limit(RefineRejectReason)) return null;
                 }
                 if (joined != null) { free2 = true; ++ReusedRounds; }
@@ -997,7 +1000,7 @@ namespace gs
             }
             if (joined == null) {
                 bool onlyPart = local != null && local.OnlyPart;      // (there is no contour of the whole: where the two parts split a quad along different diagonals, the part is taken wider)
-                List<Vector3i> replaced = cells;
+                List<Vector3i> replaced = local != null && local.Steps ? holding(cells, fineCells, F) : cells;      // (an empty cell changes no triangle; its missing points are checked again all the same)
                 for (int attempt = 0; joined == null && attempt < (onlyPart ? MaxWiderParts : 1); ++attempt) {
                     if (attempt > 0) {
                         if (local.Misfit.Count == 0) break;
@@ -1041,6 +1044,14 @@ namespace gs
             if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; rejectedUnc = unc2; rejectedDev = dev2; return null; }
             dev = dev2; unc = unc2; region = cells; free = dc.SelfIntersectionFree;
             return second;
+        }
+
+        // the cells that one of the finer cells lies in, in their order
+        static List<Vector3i> holding(List<Vector3i> cells, List<Vector3i> fineCells, int F)
+        {
+            var held = new HashSet<long>(EdgeKeyComparer.Instance);
+            foreach (Vector3i c in fineCells) held.Add(pack(c.x / F, c.y / F, c.z / F));
+            return cells.FindAll(c => held.Contains(pack(c.x, c.y, c.z)));
         }
 
         // about how many finer cells the surface crosses in these cells, from every sixteenth of them (all of a few)

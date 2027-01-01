@@ -33,6 +33,9 @@ Relation to upstream: stay public-API compatible with `1.0.324`, which existing 
 
 ## Now
 
+**Released 2026-12-30:** [v2.0.0-beta.1](https://github.com/HarmenGrosseDeters/geometry3Sharp/releases/tag/v2.0.0-beta.1), a GitHub pre-release ([plans/release-github.md](plans/release-github.md)).
+Its known limits are in the [notes](plans/release-notes-draft.md).
+
 Status of the bullets below: they were last rewritten on 2026-12-08, and later merges are appended to them up to 2026-12-23 (Berlin; the main behaviour changes, not every PR); the date of each merge is in the bullet. See [OPEN_TOPICS.md](OPEN_TOPICS.md) for the live item-by-item board and [roadmap/history.md](roadmap/history.md) for the milestone log.
 
 - **Exact Boolean & Multi-Material Pipeline** (speed stop lifted 2026-11-29):
@@ -99,6 +102,7 @@ Standing rules (not pending): a Phase 5 item that is not small goes to the owner
 - Tutorial series "then and now" (idea, owner 2026-12-09): our own tutorials in `docs/guides/tutorials/` on the topics of the upstream gradientspace g3Sharp posts (mesh creation and spatial queries, simplification, merging meshes with signed distance fields, voxels and winding numbers, `DMesh3`, implicit modelling, remeshing with constraints, point sets with fast winding numbers). Each runs the same input through the old and the new route (eg the SDF merge against exact booleans) with measured differences; own text and compiled examples, links to the originals, no copied text.
 - Game example (idea, owner 2026-12-09): a small "tunnel digger" in the browser demo stack (`demos/G3Demos`, Blazor WebAssembly + three.js): digging by boolean subtraction, lined tunnels (offset), a navigation mesh from 2D CDT, runtime LOD (`Reducer`). Measures what runs interactively in WebAssembly (AOT on/off, single-threaded) and whether results match the desktop bit for bit. A Unity integration example (`G3_USING_UNITY`) is a possible follow-up. Design note and dig-latency spike (2026-12-10, bits match native in the browser; whole-world digs need chunking): [TUNNEL_DIGGER_GAME.md](design/TUNNEL_DIGGER_GAME.md).
 - Game idea (owner 2026-12-12, not scheduled): a turn-based tactics prototype where exact booleans change the level (cut, add, combine, with elements such as freeze, flood and melt). Entry in [the open work plan](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/plans/open-work-plan-2026-12-12.md) section 12.6.
+- Ideas from the siege game (owner 2026-12-31, planned, not started): mesh fingerprint, standing check, Z-up option for Godot, then the later ones ([GAME_IDEAS_PLANNED.md](design/GAME_IDEAS_PLANNED.md)).
 - Hard open problems, Phase 5 research candidates, Z3 SMT checks, and unread permissive sources: [research.md](roadmap/research.md), [sources-surveys.md](roadmap/sources-surveys.md), [hotspots.md](roadmap/hotspots.md).
 
 ## Done

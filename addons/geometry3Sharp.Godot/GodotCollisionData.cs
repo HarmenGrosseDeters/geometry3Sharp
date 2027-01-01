@@ -16,10 +16,14 @@ namespace g3
         /// <summary>
         /// Extract hull point coordinates from a completed <see cref="ConvexHull3"/>, shifted by
         /// <paramref name="originOffset"/> in <c>double</c> precision before narrowing to <c>float</c>.
+        /// When <paramref name="zUpMesh"/> is <c>true</c>, the g3 Z-up points are rotated to Godot Y-up
+        /// (<c>(x, y, z)</c> to <c>(x, z, -y)</c>) via <see cref="GodotMathInterop.ToGodotFromZUp"/> after subtracting
+        /// <paramref name="originOffset"/> in g3 axes. Experimental (#4778, review 2027-01-28): stays off by default;
+        /// callers whose data has z as up turn it on, and all others must not change.
         /// Throws <see cref="InvalidOperationException"/> if <see cref="ConvexHull3.Status"/> is not
         /// <see cref="ConvexHull3.HullStatus.Success"/>, and <see cref="ArgumentException"/> on non-finite or overflowing values.
         /// </summary>
-        public static Vector3[] FromConvexHull(ConvexHull3 hull, Vector3d originOffset = default)
+        public static Vector3[] FromConvexHull(ConvexHull3 hull, Vector3d originOffset = default, bool zUpMesh = false)
         {
             if (hull == null)
                 throw new ArgumentNullException(nameof(hull));
@@ -34,7 +38,7 @@ namespace g3
                 Vector3d p = src[i];
                 if (!p.IsFinite)
                     throw new ArgumentException($"ConvexHull3 vertex {i} is non-finite: {p}.", nameof(hull));
-                Vector3 pf = p.ToGodot(originOffset);
+                Vector3 pf = zUpMesh ? p.ToGodotFromZUp(originOffset) : p.ToGodot(originOffset);
                 if (!GodotMeshData.IsFinite(pf))
                     throw new ArgumentException($"ConvexHull3 vertex {i} overflows float after applying originOffset.", nameof(hull));
                 pts[i] = pf;
@@ -45,8 +49,12 @@ namespace g3
         /// <summary>
         /// Extract per-piece convex hull point arrays from <see cref="ConvexDecompositionPiece"/> entries,
         /// keeping only live vertices referenced by triangles in ascending vertex-ID order.
+        /// When <paramref name="zUpMesh"/> is <c>true</c>, the g3 Z-up points are rotated to Godot Y-up
+        /// (<c>(x, y, z)</c> to <c>(x, z, -y)</c>) via <see cref="GodotMathInterop.ToGodotFromZUp"/> after subtracting
+        /// <paramref name="originOffset"/> in g3 axes. Experimental (#4778, review 2027-01-28): stays off by default;
+        /// callers whose data has z as up turn it on, and all others must not change.
         /// </summary>
-        public static Vector3[][] FromConvexDecomposition(IReadOnlyList<ConvexDecompositionPiece> pieces, Vector3d originOffset = default)
+        public static Vector3[][] FromConvexDecomposition(IReadOnlyList<ConvexDecompositionPiece> pieces, Vector3d originOffset = default, bool zUpMesh = false)
         {
             if (pieces == null)
                 throw new ArgumentNullException(nameof(pieces));
@@ -58,7 +66,7 @@ namespace g3
                 ConvexDecompositionPiece piece = pieces[i] ?? throw new ArgumentException($"Piece at index {i} is null.", nameof(pieces));
                 if (piece.Hull == null)
                     throw new ArgumentException($"Piece at index {i} has a null Hull mesh.", nameof(pieces));
-                hulls[i] = ExtractReferencedVertices(piece.Hull, originOffset, $"pieces[{i}].Hull");
+                hulls[i] = ExtractReferencedVertices(piece.Hull, originOffset, zUpMesh, $"pieces[{i}].Hull");
             }
             return hulls;
         }
@@ -72,11 +80,16 @@ namespace g3
         /// to explicitly accept <see cref="ConvexDecompositionStatus.BudgetExceeded"/> best-effort hulls;
         /// <c>NotComputed</c>, <c>InvalidInput</c>, <c>NotCleanInput</c>, <c>CutFailed</c>, and <c>Cancelled</c> always throw.
         /// A <c>Success</c> with <see cref="MeshConvexDecomposition.UsedOverlapFallback"/> is returned as it is: its hulls may overlap.
+        /// When <paramref name="zUpMesh"/> is <c>true</c>, the g3 Z-up points are rotated to Godot Y-up
+        /// (<c>(x, y, z)</c> to <c>(x, z, -y)</c>) via <see cref="GodotMathInterop.ToGodotFromZUp"/> after subtracting
+        /// <paramref name="originOffset"/> in g3 axes. Experimental (#4778, review 2027-01-28): stays off by default;
+        /// callers whose data has z as up turn it on, and all others must not change.
         /// </summary>
         public static Vector3[][] FromConvexDecomposition(
             MeshConvexDecomposition decomposition,
             Vector3d originOffset = default,
-            bool allowBestEffort = false)
+            bool allowBestEffort = false,
+            bool zUpMesh = false)
         {
             if (decomposition == null)
                 throw new ArgumentNullException(nameof(decomposition));
@@ -91,14 +104,18 @@ namespace g3
                 throw new InvalidOperationException(
                     $"MeshConvexDecomposition did not succeed (Status={decomposition.Status}): {decomposition.Error}");
             }
-            return FromConvexDecomposition(decomposition.Pieces, originOffset);
+            return FromConvexDecomposition(decomposition.Pieces, originOffset, zUpMesh);
         }
 
         /// <summary>
         /// Extract per-mesh compact convex hull point arrays from a sequence of convex <see cref="DMesh3"/> hulls,
         /// keeping only live vertices referenced by triangles in ascending vertex-ID order.
+        /// When <paramref name="zUpMesh"/> is <c>true</c>, the g3 Z-up points are rotated to Godot Y-up
+        /// (<c>(x, y, z)</c> to <c>(x, z, -y)</c>) via <see cref="GodotMathInterop.ToGodotFromZUp"/> after subtracting
+        /// <paramref name="originOffset"/> in g3 axes. Experimental (#4778, review 2027-01-28): stays off by default;
+        /// callers whose data has z as up turn it on, and all others must not change.
         /// </summary>
-        public static Vector3[][] FromConvexMeshes(IEnumerable<DMesh3> meshes, Vector3d originOffset = default)
+        public static Vector3[][] FromConvexMeshes(IEnumerable<DMesh3> meshes, Vector3d originOffset = default, bool zUpMesh = false)
         {
             if (meshes == null)
                 throw new ArgumentNullException(nameof(meshes));
@@ -110,7 +127,7 @@ namespace g3
             {
                 if (mesh == null)
                     throw new ArgumentException($"Hull mesh at index {idx} is null.", nameof(meshes));
-                result.Add(ExtractReferencedVertices(mesh, originOffset, $"meshes[{idx}]"));
+                result.Add(ExtractReferencedVertices(mesh, originOffset, zUpMesh, $"meshes[{idx}]"));
                 idx++;
             }
             return result.ToArray();
@@ -120,9 +137,13 @@ namespace g3
         /// Export a <see cref="DMesh3"/> via <see cref="DMesh3Buffers.CopyTriangleSoup(DMesh3, Span{float}, bool, Vector3d)"/>
         /// as a flat <c>3 * TriangleCount</c> triangle soup suitable for Godot's <c>ConcavePolygonShape3D</c>.
         /// Defaults to <paramref name="flipWinding"/> = <c>true</c> to match Godot's clockwise front-face convention.
+        /// When <paramref name="zUpMesh"/> is <c>true</c>, the g3 Z-up vertices are rotated to Godot Y-up
+        /// (<c>(x, y, z)</c> to <c>(x, z, -y)</c>) via <see cref="GodotMathInterop.ToGodotFromZUp"/> after subtracting
+        /// <paramref name="originOffset"/> in g3 axes. Experimental (#4778, review 2027-01-28): stays off by default;
+        /// callers whose data has z as up turn it on, and all others must not change.
         /// Handles sparse post-deletion IDs deterministically.
         /// </summary>
-        public static Vector3[] ToConcaveTriangleSoup(DMesh3 mesh, bool flipWinding = true, Vector3d originOffset = default)
+        public static Vector3[] ToConcaveTriangleSoup(DMesh3 mesh, bool flipWinding = true, Vector3d originOffset = default, bool zUpMesh = false)
         {
             if (mesh == null)
                 throw new ArgumentNullException(nameof(mesh));
@@ -136,13 +157,16 @@ namespace g3
             DMesh3Buffers.CopyTriangleSoup(mesh, MemoryMarshal.Cast<Vector3, float>(faces.AsSpan()), flipWinding, originOffset);
             for (int i = 0; i < faces.Length; ++i)
             {
-                if (!GodotMeshData.IsFinite(faces[i]))
+                Vector3 v = faces[i];
+                if (!GodotMeshData.IsFinite(v))
                     throw new ArgumentException($"DMesh3 triangle soup vertex {i} is non-finite or overflows float after applying originOffset.", nameof(mesh));
+                if (zUpMesh)
+                    faces[i] = GodotMathInterop.ConvertZUpToGodot(v);
             }
             return faces;
         }
 
-        static Vector3[] ExtractReferencedVertices(DMesh3 mesh, Vector3d originOffset, string label)
+        static Vector3[] ExtractReferencedVertices(DMesh3 mesh, Vector3d originOffset, bool zUpMesh, string label)
         {
             if (mesh.TriangleCount == 0)
                 return Array.Empty<Vector3>();
@@ -158,7 +182,7 @@ namespace g3
                 OmitUnusedVertices = true
             });
 
-            return GodotMeshData.UnpackVector3(compact.Positions, compact.VertexCount, reject: true, label, nameof(mesh));
+            return GodotMeshData.UnpackVector3(compact.Positions, compact.VertexCount, reject: true, label, nameof(mesh), zUpMesh);
         }
     }
 }

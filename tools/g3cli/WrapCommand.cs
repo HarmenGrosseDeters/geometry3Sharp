@@ -36,8 +36,8 @@ namespace g3cli
                 Name = "wrap",
                 Description = "Alpha wrap (MeshAlphaWrap, Portaneri et al. 2022): a closed, 2-manifold surface that encloses the input " +
                     "(any mesh: a soup, open, self-intersecting, non-manifold) at a distance of about 'offset', following its detail down " +
-                    "to about 'alpha' (the radius of the carving ball). Without alpha / offset the library defaults apply (bounding box diagonal / 20 " +
-                    "and / 600). Opt-in options: fit_to_input (the model itself as a clean solid instead of a shell around it: the surface " +
+                    "to about 'alpha' (the radius of the carving ball). Without alpha / offset the library defaults apply (bounding box diagonal / 100 " +
+                    "and / 3000); a body that is open in the file can come out as a shell then: relative_alpha 20 with relative_offset 600 gives a solid block. Opt-in options: fit_to_input (the model itself as a clean solid instead of a shell around it: the surface " +
                     "moves onto the input and is refined at inner corners and curves; returns fit_report with the distances before and after), pull_pinch_points (resolves pinch points within 2*offset), max_estimated_triangles " +
                     "(raw-size budget coarsening alpha and offset together) and max_alpha_coarsening (cap on that coarsening). Result: wrap_status " +
                     "(success, or point_limit_reached: a valid wrap with less detail than requested, with a warning), used_alpha, used_offset, " +
@@ -47,9 +47,9 @@ namespace g3cli
             c.Params.Add(Input());
             c.Params.Add(Output());
             c.Params.Add(new Param("alpha", ParamType.Number, "ball radius in mesh units (detail; smaller = more detail and triangles). Default: bounding box diagonal / relative_alpha"));
-            c.Params.Add(new Param("relative_alpha", ParamType.Number, "bounding box diagonal divided by this gives alpha (library default 20)"));
+            c.Params.Add(new Param("relative_alpha", ParamType.Number, "bounding box diagonal divided by this gives alpha (library default 100; a smaller value closes wider openings)"));
             c.Params.Add(new Param("offset", ParamType.Number, "distance of the wrap from the input in mesh units. Default: bounding box diagonal / relative_offset"));
-            c.Params.Add(new Param("relative_offset", ParamType.Number, "bounding box diagonal divided by this gives the offset (library default 600)"));
+            c.Params.Add(new Param("relative_offset", ParamType.Number, "bounding box diagonal divided by this gives the offset (library default 3000)"));
             c.Params.Add(new Param("max_steiner_points", ParamType.Integer, "stop refining after this many Steiner points (status point_limit_reached; library default 2000000)"));
             c.Params.Add(new Param("refine_non_manifold", ParamType.Boolean, "refine at the non-manifold spots before the manifold step (library default true)"));
             c.Params.Add(new Param("refine_min_angle", ParamType.Number, "refine result facets with a smaller minimum angle (degrees, 0 = off; library default 15)"));

@@ -275,7 +275,7 @@ namespace geometry3Sharp.Tests
                 double bump = 0.18 * (p.x * p.x - p.y * p.y) * (p.z + 0.35) + 0.08 * p.x * p.y * p.z;
                 sphere.SetVertex(vid, p * (1.0 + bump));
             }
-            var wrap = new MeshAlphaWrap(sphere) { RelativeAlpha = 40, RelativeOffset = 400 };
+            var wrap = new MeshAlphaWrap(sphere) { SkipNearFacets = false, RelativeAlpha = 40, RelativeOffset = 400 };
             Assert.True(wrap.Compute());
             DMesh3 raw = wrap.Result;
             double maxDist = 0.5 * wrap.UsedOffset;
@@ -355,7 +355,7 @@ namespace geometry3Sharp.Tests
             DMesh3 sp = Sphere(0.65, 8, Vector3d.Zero);
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.25, 0.125), new Vector3d(0.375, 0.375, 0.375)) }.Generate().MakeDMesh();
             MeshEditor.Append(box, sp);
-            var wrap = new MeshAlphaWrap(sp) { RelativeAlpha = 35, RelativeOffset = 350 };
+            var wrap = new MeshAlphaWrap(sp) { SkipNearFacets = false, RelativeAlpha = 35, RelativeOffset = 350 };
             Assert.True(wrap.Compute());
             DMesh3 raw = wrap.Result;
             double maxDist = 0.5 * wrap.UsedOffset;
@@ -390,7 +390,7 @@ namespace geometry3Sharp.Tests
                 double bump = 0.18 * (p.x * p.x - p.y * p.y) * (p.z + 0.35) + 0.08 * p.x * p.y * p.z;
                 sphere.SetVertex(vid, p * (1.0 + bump));
             }
-            var wrap2 = new MeshAlphaWrap(sphere) { RelativeAlpha = 40, RelativeOffset = 400 };
+            var wrap2 = new MeshAlphaWrap(sphere) { SkipNearFacets = false, RelativeAlpha = 40, RelativeOffset = 400 };
             Assert.True(wrap2.Compute());
             DMesh3 compactRaw = wrap2.Result;
             double max2 = 0.5 * wrap2.UsedOffset;

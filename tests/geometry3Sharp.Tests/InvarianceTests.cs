@@ -257,13 +257,13 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Box(new Vector3d(-1, -1, -0.5), new Vector3d(1, 1, 0.5));
             input.AppendTriangle(input.AppendVertex(new Vector3d(-1.5, 0, 0)), input.AppendVertex(new Vector3d(1.5, 0.1, 0)),
                 input.AppendVertex(new Vector3d(0, 1.5, 0.2)));     // a stray triangle through the box
-            var w0 = new MeshAlphaWrap(input) { RelativeAlpha = 15, RelativeOffset = 300 };
+            var w0 = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 15, RelativeOffset = 300 };
             Assert.True(w0.Compute(), w0.Error);
             double reference = Invariance.Volume(w0.Result);
 
             // the relative alpha and offset come from the axis-aligned bounds, which change under a rotation: then
             // the wrap gets the same absolute values
-            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { RelativeAlpha = 15, RelativeOffset = 300 };
+            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { SkipNearFacets = false, RelativeAlpha = 15, RelativeOffset = 300 };
             if (s.IsRotated) {
                 w.Alpha = s.ApplyLength(w0.UsedAlpha);
                 w.Offset = s.ApplyLength(w0.UsedOffset);
@@ -315,9 +315,9 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 input = AlphaWrapTests.RandomSoup(42);
-            var w0 = new MeshAlphaWrap(input) { RelativeAlpha = 20, RelativeOffset = 200, RoundWindow = 0 };
+            var w0 = new MeshAlphaWrap(input) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200, RoundWindow = 0 };
             Assert.True(w0.Compute(), w0.Error);
-            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { RelativeAlpha = 20, RelativeOffset = 200, RoundWindow = 0 };
+            var w = new MeshAlphaWrap(Invariance.Transformed(input, s)) { SkipNearFacets = false, RelativeAlpha = 20, RelativeOffset = 200, RoundWindow = 0 };
             if (s.IsRotated) {
                 w.Alpha = s.ApplyLength(w0.UsedAlpha);
                 w.Offset = s.ApplyLength(w0.UsedOffset);

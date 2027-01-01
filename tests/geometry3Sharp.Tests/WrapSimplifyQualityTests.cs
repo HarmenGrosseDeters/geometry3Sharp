@@ -50,7 +50,7 @@ namespace geometry3Sharp.Tests
         [MemberData(nameof(Shapes))]
         public void SimplifyWithin_AlphaWrap_NoCapsCertifiedClean(string shape)
         {
-            var w = new MeshAlphaWrap(Shape(shape)) { RelativeAlpha = 60, RelativeOffset = 600 };
+            var w = new MeshAlphaWrap(Shape(shape)) { SkipNearFacets = false, RelativeAlpha = 60, RelativeOffset = 600 };
             Assert.True(w.Compute());
             DMesh3 wrap = w.Result;
             double tol = 0.5 * w.UsedOffset;

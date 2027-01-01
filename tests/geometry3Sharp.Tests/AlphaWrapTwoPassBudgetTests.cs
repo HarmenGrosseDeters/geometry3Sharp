@@ -21,7 +21,7 @@ namespace geometry3Sharp.Tests
 
         static MeshAlphaWrap Wrap(DMesh3 m, int budget, bool twoPass, int threads = 0)
         {
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = budget, TwoPassBudget = twoPass, MaxThreads = threads };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = budget, TwoPassBudget = twoPass, MaxThreads = threads };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -29,7 +29,7 @@ namespace geometry3Sharp.Tests
         // the retry case on the flattened sphere: the budget is the real size, the tolerance 0.9 rejects the second pass and accepts the retry
         static MeshAlphaWrap RetryWrap(DMesh3 m, int real, int threads)
         {
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.9, MaxThreads = threads };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.9, MaxThreads = threads };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -97,7 +97,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Flat();
             Sizes(m, out int real, out _, out _);
             MeshAlphaWrap one = Wrap(m, real, false);
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.01 };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.01 };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal(0L, w.Counts["budget_pass2"]);
             Assert.Equal(Hash(one), Hash(w));
@@ -112,7 +112,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Flat();
             Sizes(m, out int real, out _, out _);
             MeshAlphaWrap one = Wrap(m, real, false);
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.9 };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.9 };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal(0L, w.Counts["budget_pass2"]);
             Assert.Equal(1L, w.Counts["budget_pass3"]);
@@ -134,7 +134,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Flat();
             Sizes(m, out int real, out _, out _);
             MeshAlphaWrap one = Wrap(m, real, false);
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.7 };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.7 };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal(0L, w.Counts["budget_pass2"]);
             Assert.Equal(0L, w.Counts["budget_pass3"]);
@@ -213,7 +213,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Flat();
             Sizes(m, out int real, out _, out _);
             MeshAlphaWrap one = Wrap(m, real, false);
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.5 };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.5 };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal(0L, w.Counts["budget_pass2"]);
             Assert.Equal(1L, w.Counts["budget_pass2_stopped"]);
@@ -231,9 +231,9 @@ namespace geometry3Sharp.Tests
         static MeshAlphaWrap BallWrap(double tolerance, int budgetOfReal100, int threads = 0)
         {
             DMesh3 m = Ball();
-            var off = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500 };
+            var off = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500 };
             Assert.True(off.Compute(), off.Error);
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = off.Result.TriangleCount * budgetOfReal100 / 100, TwoPassBudget = true, BudgetPassTolerance = tolerance, MaxThreads = threads };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = off.Result.TriangleCount * budgetOfReal100 / 100, TwoPassBudget = true, BudgetPassTolerance = tolerance, MaxThreads = threads };
             Assert.True(w.Compute(), w.Error);
             return w;
         }
@@ -303,9 +303,9 @@ namespace geometry3Sharp.Tests
         public void BudgetAtTheRealSize_UsesTheRequestedAlphaAndOffset(double relAlpha, double relOffset)
         {
             DMesh3 m = Flat();
-            var off = new MeshAlphaWrap(m) { RelativeAlpha = relAlpha, RelativeOffset = relOffset };
+            var off = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = relAlpha, RelativeOffset = relOffset };
             Assert.True(off.Compute(), off.Error);
-            var two = new MeshAlphaWrap(m) { RelativeAlpha = relAlpha, RelativeOffset = relOffset, MaxEstimatedTriangles = off.Result.TriangleCount, TwoPassBudget = true };
+            var two = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = relAlpha, RelativeOffset = relOffset, MaxEstimatedTriangles = off.Result.TriangleCount, TwoPassBudget = true };
             Assert.True(two.Compute(), two.Error);
             Assert.True(two.Counts.ContainsKey("budget_pass1_triangles"), "the budget must have coarsened the first pass");
             Assert.Equal(1L, two.Counts["budget_pass2"]);
@@ -319,9 +319,9 @@ namespace geometry3Sharp.Tests
         public void FitToInput_RunsOnTheAcceptedPassOnly()
         {
             DMesh3 m = Flat();
-            var off = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, FitToInput = true };
+            var off = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, FitToInput = true };
             Assert.True(off.Compute(), off.Error);
-            var two = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, FitToInput = true, MaxEstimatedTriangles = off.Result.TriangleCount, TwoPassBudget = true };
+            var two = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, FitToInput = true, MaxEstimatedTriangles = off.Result.TriangleCount, TwoPassBudget = true };
             Assert.True(two.Compute(), two.Error);
             Assert.Equal(1L, two.Counts["budget_pass2"]);
             Assert.Equal(Hash(off), Hash(two));
@@ -335,10 +335,10 @@ namespace geometry3Sharp.Tests
         public void PredictedGainBelowTenPercent_StartsNoSecondPass()
         {
             DMesh3 m = Defects.Sphere(Vector3d.Zero, 1);
-            var off = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500 };
+            var off = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500 };
             Assert.True(off.Compute(), off.Error);
             int budget = off.Result.TriangleCount / 2;
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = budget, MaxAlphaCoarsening = 1.4, TwoPassBudget = true };
+            var w = new MeshAlphaWrap(m) { SkipNearFacets = false, RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = budget, MaxAlphaCoarsening = 1.4, TwoPassBudget = true };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal(1.4, w.AlphaCoarsening);
             double r = Math.Sqrt(w.Counts["budget_pass1_triangles"] / (double)budget);

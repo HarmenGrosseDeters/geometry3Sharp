@@ -68,6 +68,11 @@ namespace g3
         /// (0 if the repair succeeded, and 0 if ExactCheck is off: then nothing is checked)
         /// </summary>
         public int RemainingDefects;
+        /// <summary>
+        /// triangles whose input UVs had exact zero area (collinear or collapsed) before packing, after Compute()
+        /// (0 if ExactCheck is off: then nothing is checked)
+        /// </summary>
+        public int ZeroAreaInputTriangles;
 
         public UVPacker(DMesh3 mesh)
         {
@@ -88,7 +93,7 @@ namespace g3
 
         public ParameterizationResult Compute()
         {
-            ChartCount = 0; TriangleChart = null; Coverage = 0; ChartBounds = null; AchievedPadding = 0; inputOrientation = null; UnrotatedCharts = 0; RepairedVertices = 0; RemainingDefects = 0;
+            ChartCount = 0; TriangleChart = null; Coverage = 0; ChartBounds = null; AchievedPadding = 0; inputOrientation = null; UnrotatedCharts = 0; RepairedVertices = 0; RemainingDefects = 0; ZeroAreaInputTriangles = 0;
             IList<Vector2d> uv = UV;
             if (uv == null) {
                 if (!Mesh.HasVertexUVs)
@@ -306,7 +311,7 @@ namespace g3
 
         // UV triangles of the placed charts that overlap (within a chart), flip or collapse, but do not in the
         // input UVs: defects of the input itself (overlapping or mirrored input charts) are not the packer's
-        class Defects
+        internal class Defects
         {
             public List<Index2i> Pairs = new List<Index2i>();
             public List<int> Triangles = new List<int>();
@@ -317,7 +322,7 @@ namespace g3
         // orientation of each triangle in the input UVs (during Compute)
         int[] inputOrientation;
 
-        Defects roundingDefects(IList<Vector2d> uv, Vector2d[] outUV)
+        internal Defects roundingDefects(IList<Vector2d> uv, Vector2d[] outUV)
         {
             var d = new Defects();
             // single triangles: the orientation changed (mirrored, clockwise input charts included)
@@ -325,13 +330,22 @@ namespace g3
                 inputOrientation = new int[Mesh.MaxTriangleID];
                 foreach (int tid in Mesh.TriangleIndices()) {
                     Index3i t = Mesh.GetTriangle(tid);
-                    inputOrientation[tid] = ExactPredicates.Orient2d(uv[t.a], uv[t.b], uv[t.c]);
+                    int o = ExactPredicates.Orient2d(uv[t.a], uv[t.b], uv[t.c]);
+                    inputOrientation[tid] = o;
+                    if (o == 0)
+                        ZeroAreaInputTriangles++;
                 }
             }
             foreach (int tid in Mesh.TriangleIndices()) {
                 Index3i t = Mesh.GetTriangle(tid);
                 int s = inputOrientation[tid];
-                if (s != 0 && ExactPredicates.Orient2d(outUV[t.a], outUV[t.b], outUV[t.c]) != s)
+                int so = ExactPredicates.Orient2d(outUV[t.a], outUV[t.b], outUV[t.c]);
+                // A zero-area input triangle that rounds to negative orientation fails exact overlap checks
+                // (eg 84131.stl: collinear 3D triangle rotated by ContMinBox2). Unrotate/repair it; a positive
+                // non-overlapping rounding is harmless unless it overlaps another triangle in the chart.
+                // Note: a lone collinear triangle chart that still rounds negative honestly reports RemainingDefects > 0
+                // because restoreSides skips a == b when want == 0.
+                if (s != 0 ? so != s : so < 0)
                     d.Triangles.Add(tid);
             }
             // pairs: overlapping in a chart, but not in the input (the filter runs inside the test, so overlaps of
@@ -342,7 +356,7 @@ namespace g3
                 Index3i a = Mesh.GetTriangle(ta), b = Mesh.GetTriangle(tb);
                 int sa = inputOrientation[ta], sb = inputOrientation[tb];
                 if (sa == 0 || sb == 0)
-                    return false;
+                    return true;
                 Vector2d a1 = sa > 0 ? uv[a.b] : uv[a.c], a2 = sa > 0 ? uv[a.c] : uv[a.b];
                 Vector2d b1 = sb > 0 ? uv[b.b] : uv[b.c], b2 = sb > 0 ? uv[b.c] : uv[b.b];
                 return !UVOverlap.InteriorsOverlap(uv[a.a], a1, a2, uv[b.a], b1, b2);
@@ -372,7 +386,7 @@ namespace g3
         // the vertices of each defect triangle (pair) that changed sides relative to an edge of the other (or the
         // opposite edge of its own) triangle are moved back to their side in uv, a few ulps at a time, checked with
         // exact predicates. A round that does not reduce the defects is undone.
-        int repairRounding(IList<Vector2d> uv, Vector2d[] outUV, Defects defects)
+        internal int repairRounding(IList<Vector2d> uv, Vector2d[] outUV, Defects defects)
         {
             for (int round = 0; round < 8 && defects.Total > 0; ++round) {
                 Vector2d[] before = (Vector2d[])outUV.Clone();

@@ -17,6 +17,8 @@ namespace g3
             NonFiniteVertices = 0;
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
+            ShapeStatus = ReducerShapeStatus.NotChecked;
+            ShapeWarning = null;
             reset_patch_status();
             largestError = 0;
             inputSamples = null;
@@ -25,16 +27,13 @@ namespace g3
                 return;
             count_non_finite();
             List<Vector3d> samples = input_samples();
-            if (check_applies())
-                reduce_and_check();
+            if (keep_shape_applies())
+                reduce_and_keep_shape();
             else
-                reduce_once(true);
+                reduce_once_checked(null, true);
             inputSamples = samples;
             inputSamplesStamp = mesh.ShapeTimestamp;
-            if (ReduceMode == TargetModes.TriangleCount)
-                TargetReached = mesh.TriangleCount <= TargetCount;
-            else if (ReduceMode == TargetModes.VertexCount)
-                TargetReached = mesh.VertexCount <= TargetCount;
+            TargetReached = count_reached();
         }
 
         /// <summary>
@@ -57,7 +56,7 @@ namespace g3
         readonly object measureLock = new object();     // (two first reads at the same time)
 
         /// <summary>
-        /// Output: did the last ReduceToTriangleCount or ReduceToVertexCount get down to its count? If not, some parts can't have fewer triangles (a closed part keeps at least 4), and
+        /// Output: did the last ReduceToTriangleCount or ReduceToVertexCount get down to its count? If not, the count was too small for the shape (ShapeStatus = KeptByRepeat, see KeepShape), or some parts can't have fewer triangles (a closed part keeps at least 4), and
         /// the result is the last one with an error to the planes (see LargestErrorEstimate) at or below 1 % of the diagonal of the mesh, or one with 1.25 times the fewest triangles (vertices) it can be reduced to if that is less.
         /// Going on would cost the large parts their shape and miss the count all the same. So it can have more triangles than the result for a larger count that is reached: check this before the result is used as the next level of detail.
         /// With MaxDeviation, and in a derived class, it is the one with the fewest.
@@ -146,6 +145,8 @@ namespace g3
         void reduce_once(bool report)
         {
             largestError = 0;
+            volumeChange = volumeChangeAtStart;
+            partChange = partChangeAtStart == null ? null : (double[])partChangeAtStart.Clone();
 
             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
             StageProgressReporter prevProgress = activeProgress;
@@ -254,10 +255,13 @@ namespace g3
                 int vKept;
                 ProcessResult result;
                 enforceQuadricBudget = ReduceMode == TargetModes.MaxQuadricError;
+                // (a subclass sees the reason of a refusal)
+                askMeshFirst = MeshRefusalFirst && GetType() == typeof(Reducer);
                 try {
                     result = CollapseEdge(eid, EdgeQuadrics[eid].collapse_pt, out vKept);
                 } finally {
                     enforceQuadricBudget = false;
+                    askMeshFirst = false;
                 }
                 if (result == ProcessResult.Ignored_TooFarOutside) {
                     queue_with_point_on_edge(eid);
@@ -395,6 +399,8 @@ namespace g3
             // (this pass is not checked: nothing of an earlier reduction is left standing)
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
+            ShapeStatus = ReducerShapeStatus.NotChecked;
+            ShapeWarning = null;
             reset_patch_status();
             largestError = 0;
             inputSamples = null;

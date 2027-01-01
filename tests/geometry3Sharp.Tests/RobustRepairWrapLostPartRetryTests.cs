@@ -49,17 +49,6 @@ namespace geometry3Sharp.Tests
         internal static MeshRobustRepair Rr(DMesh3 m, bool retry, Func<double, bool> force = null) => new MeshRobustRepair(m) {
             RepairF = x => new DMesh3(x), ExactResolve = false, SolidifyResolution = 1, NoClusterRepair = true, WrapLostPartRetry = retry, ForceLostPartForTests = force };
 
-        static ulong Hash(DMesh3 m)
-        {
-            ulong h = 1469598103934665603UL;
-            foreach (int v in m.VertexIndices()) {
-                Vector3d p = m.GetVertex(v);
-                foreach (double d in new[] { p.x, p.y, p.z }) { h ^= (ulong)BitConverter.DoubleToInt64Bits(d); h *= 1099511628211UL; }
-            }
-            foreach (int t in m.TriangleIndices()) { Index3i tv = m.GetTriangle(t); h ^= (ulong)(tv.a * 31 + tv.b * 7 + tv.c); h *= 1099511628211UL; }
-            return h;
-        }
-
         static readonly Lazy<(double alpha, double offset)> defaultWrap = new Lazy<(double, double)>(() => {
             var rr = Rr(Scene(), false);
             Assert.True(rr.Apply());
@@ -75,7 +64,7 @@ namespace geometry3Sharp.Tests
             double a0 = DefaultAlpha();
             var rr = Rr(Scene(), true, alpha => alpha < 1.5 * a0);
             ulong firstHash = 0;
-            rr.AfterApplyCoreTestHook = m => firstHash = Hash(m);
+            rr.AfterApplyCoreTestHook = m => firstHash = MeshFingerprint.Short64(m);
             Assert.True(rr.Apply());
             Assert.Equal("", rr.ResultReason);
             Assert.True(rr.UsedAlphaWrap);
@@ -83,7 +72,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2 * a0, rr.AlphaWrap.UsedAlpha);
             Assert.Equal(2 * DefaultWrap().offset, rr.AlphaWrap.UsedOffset);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh, rr.CheckSelfIntersections));
-            Assert.NotEqual(firstHash, Hash(rr.Mesh));      // (the retry's mesh, not the refused one)
+            Assert.NotEqual(firstHash, MeshFingerprint.Short64(rr.Mesh));      // (the retry's mesh, not the refused one)
         }
 
         [Fact]
@@ -116,7 +105,7 @@ namespace geometry3Sharp.Tests
             Assert.True(off.Apply());
             Assert.True(on.Apply());
             Assert.Equal(1, on.WrapAlphaEscalation);
-            Assert.Equal(Hash(off.Mesh), Hash(on.Mesh));
+            Assert.Equal(MeshFingerprint.Short64(off.Mesh), MeshFingerprint.Short64(on.Mesh));
             Assert.Equal(off.AlphaWrap.UsedAlpha, on.AlphaWrap.UsedAlpha);
         }
 
@@ -153,7 +142,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(reference.AlphaWrap.UsedAlpha * s.Scale, rr.AlphaWrap.UsedAlpha);
                 var back = new DMesh3(rr.Mesh);
                 foreach (int v in back.VertexIndices()) back.SetVertex(v, back.GetVertex(v) / s.Scale);
-                Assert.Equal(Hash(reference.Mesh), Hash(back));
+                Assert.Equal(MeshFingerprint.Short64(reference.Mesh), MeshFingerprint.Short64(back));
             } else {
                 // (a translation or rotation moves the 1e-12 sliver that arms the check, and the forced alpha threshold is not exact: the result is judged by its contract)
                 Assert.Contains(rr.WrapAlphaEscalation, new[] { 1, 2, 4 });
@@ -189,7 +178,7 @@ namespace geometry3Sharp.Tests
                     Assert.False(rr.Apply());
                     Assert.Equal(MeshRobustRepair.LostFarPart, rr.ResultReason);
                     Assert.Equal(1, rr.WrapAlphaEscalation);
-                    string f = Fields(rr) + Hash(rr.Mesh);
+                    string f = Fields(rr) + MeshFingerprint.Short64(rr.Mesh);
                     if (!retry) off = f; else Assert.Equal(off, f);
                 }
             }
@@ -208,7 +197,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(MeshRobustRepair.LostFarPart, rr.ResultReason);
                 Assert.True(rr.UsedAlphaWrap);
                 Assert.Equal(1, rr.WrapAlphaEscalation);
-                ulong h = Hash(rr.Mesh);
+                ulong h = MeshFingerprint.Short64(rr.Mesh);
                 if (!retry) off = h; else Assert.Equal(off, h);
             }
         }
@@ -224,7 +213,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, rr.WrapAlphaEscalation);
             Assert.Equal("", rr.ResultReason);
             Assert.Equal(freshOn.AlphaWrap.UsedAlpha, rr.AlphaWrap.UsedAlpha);
-            Assert.Equal(Hash(freshOn.Mesh), Hash(rr.Mesh));
+            Assert.Equal(MeshFingerprint.Short64(freshOn.Mesh), MeshFingerprint.Short64(rr.Mesh));
             rr.WrapLostPartRetry = false;
             rr.Mesh = Scene();
             bool offOk = rr.Apply();
@@ -233,7 +222,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, rr.WrapAlphaEscalation);
             Assert.Equal(MeshRobustRepair.LostFarPart, rr.ResultReason);
             Assert.Equal(freshOff.AlphaWrap.UsedAlpha, rr.AlphaWrap.UsedAlpha);
-            Assert.Equal(Hash(freshOff.Mesh), Hash(rr.Mesh));
+            Assert.Equal(MeshFingerprint.Short64(freshOff.Mesh), MeshFingerprint.Short64(rr.Mesh));
         }
 
         [Fact]
@@ -303,7 +292,7 @@ namespace geometry3Sharp.Tests
             rr.MarkLostSurface = false;       // (measured once, on the final result, after the take-over: no output of the retry run)
             var started = new System.Collections.Generic.List<ulong>();
             var kids = new System.Collections.Generic.List<MeshRobustRepair>();
-            rr.RetryInstanceTestHook = c => { started.Add(Hash(c.Mesh)); kids.Add(c); Assert.False(ReferenceEquals(c.Mesh, rr.coreInput)); };
+            rr.RetryInstanceTestHook = c => { started.Add(MeshFingerprint.Short64(c.Mesh)); kids.Add(c); Assert.False(ReferenceEquals(c.Mesh, rr.coreInput)); };
             Assert.True(rr.Apply());
             Assert.Equal(4, rr.WrapAlphaEscalation);
             Assert.Equal(2, started.Count);
@@ -328,7 +317,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(retry ? 1 : 0, started);                   // (M10: the loop checks the cancel before the x4 retry)
                 Assert.Equal(MeshRobustRepair.LostFarPart, rr.ResultReason);
                 Assert.True(rr.UsedAlphaWrap);
-                ulong h = Hash(rr.Mesh);
+                ulong h = MeshFingerprint.Short64(rr.Mesh);
                 if (!retry) off = h; else Assert.Equal(off, h);
             }
         }
@@ -362,7 +351,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(rr.UsedExactResolve);
                 Assert.Equal(0, started);                               // (a refusal of an exact result comes from apply_core's own check, never reaching the retry)
                 Assert.Equal(0, rr.RetryCountedWork);
-                string f = Fields(rr) + Hash(rr.Mesh);
+                string f = Fields(rr) + MeshFingerprint.Short64(rr.Mesh);
                 if (!retry) off = f; else Assert.Equal(off, f);
             }
         }
@@ -404,7 +393,7 @@ namespace geometry3Sharp.Tests
             Assert.True(rr.UsedAlphaWrap);
             Assert.Equal(2, rr.WrapAlphaEscalation);
             Assert.Equal(reference.AlphaWrap.UsedAlpha, rr.AlphaWrap.UsedAlpha);
-            Assert.Equal(Hash(reference.Mesh), Hash(rr.Mesh));
+            Assert.Equal(MeshFingerprint.Short64(reference.Mesh), MeshFingerprint.Short64(rr.Mesh));
         }
 
         [Fact]
@@ -414,17 +403,17 @@ namespace geometry3Sharp.Tests
             var reference = escalatedReference.Value;
             var rr = Rr(Scene(), true, a => a < 1.5 * a0);
             Assert.True(rr.Apply());
-            ulong firstHash = Hash(rr.Mesh);
+            ulong firstHash = MeshFingerprint.Short64(rr.Mesh);
             double firstAlpha = rr.AlphaWrap.UsedAlpha;
             Assert.Equal(2, rr.WrapAlphaEscalation);
-            Assert.Equal(Hash(reference.Mesh), firstHash);
+            Assert.Equal(MeshFingerprint.Short64(reference.Mesh), firstHash);
             rr.Mesh = Scene();
             Assert.True(rr.Apply());
             Assert.True(rr.UsedAlphaWrap);
             Assert.Equal(2, rr.WrapAlphaEscalation);
             Assert.Equal("", rr.ResultReason);
             Assert.Equal(firstAlpha, rr.AlphaWrap.UsedAlpha);
-            Assert.Equal(firstHash, Hash(rr.Mesh));
+            Assert.Equal(firstHash, MeshFingerprint.Short64(rr.Mesh));
         }
 
         [Fact]
@@ -508,7 +497,7 @@ namespace geometry3Sharp.Tests
             Assert.True(rerun.Apply());
             Assert.True(carried.WrapAlphaEscalation >= 2);
             Assert.Equal(rerun.WrapAlphaEscalation, carried.WrapAlphaEscalation);
-            Assert.Equal(Hash(rerun.Mesh), Hash(carried.Mesh));
+            Assert.Equal(MeshFingerprint.Short64(rerun.Mesh), MeshFingerprint.Short64(carried.Mesh));
             Assert.Equal(rerun.AlphaWrap.UsedAlpha, carried.AlphaWrap.UsedAlpha);
             Assert.Equal(rerun.AlphaWrap.UsedOffset, carried.AlphaWrap.UsedOffset);
             Assert.Equal(rerun.ResultReason, carried.ResultReason);
@@ -559,7 +548,7 @@ namespace geometry3Sharp.Tests
             rr.RetryInstanceTestHook = c => {
                 object e = field.GetValue(rr);
                 var t = e.GetType();
-                seen.Add(new[] { "Input", "SolidifyFrom", "Reference" }.Select(n => Hash((DMesh3)t.GetField(n).GetValue(e))).ToArray());
+                seen.Add(new[] { "Input", "SolidifyFrom", "Reference" }.Select(n => MeshFingerprint.Short64((DMesh3)t.GetField(n).GetValue(e))).ToArray());
             };
             Assert.True(rr.Apply());
             Assert.Equal(4, rr.WrapAlphaEscalation);

@@ -134,7 +134,7 @@ namespace gs
 
             var s = new DMesh3(m, true);
             // (EdgeFlipTolerance: the normal of a needle says nothing, and the check on it would keep edges far shorter than the tolerance; crossings are checked)
-            new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = 0.8 * d, MaxDeviationTwoSided = true, PreventSelfIntersections = true, Progress = new ProgressCancel(CancelF) }.ReduceToTriangleCount(4);
+            new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = 0.8 * d, MaxDeviationTwoSided = true, KeepShape = false, PreventSelfIntersections = true, Progress = new ProgressCancel(CancelF) }.ReduceToTriangleCount(4);
             if (CancelF()) return cancelled();
             s = new DMesh3(s, true);
             new RemeshQualityPass(s, m) { MaxDeviation = d, TwoSided = true, CancelF = CancelF }.Compute();

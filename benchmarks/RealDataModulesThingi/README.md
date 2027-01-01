@@ -55,6 +55,13 @@ Exact-shift sweep `ex_*`: the model is first snapped to a grid of 2^-28, so ever
 
 Weak points: the sampled distance is a lower bound; frame dependence without precision loss is caught only through the control; a large control distance masks real loss. `ALPHAFRAME_OFFSET_SCALE` (0 = canary, offset 0) is a local-only environment variable (the workflow cannot set it). `budget_s` is unused here; the process timeout covers the module.
 
+## Module wraphollow (issue #4708)
+
+Question: how often does a finer alpha turn a wrap that is filled at 1/20 of the diagonal (the default until #4708) into a hollow shell, and how wide is the opening? Wraps at 1/20, 1/30, 1/50, 1/70, 1/100 and
+1/100 with `MeshAlphaWrap.SkipNearFacets`; fields, judge and self-check are in the head of `Program.WrapHollow.cs`. Through `real-data-web-sample.yml` with `modules=wraphollow`.
+
+Weak points: "surrounded" (at least 90 % of 64 directions hit the model) leaves out rooms with one open side; those show in `emptied_<n>` only, together with filled hulls around open sheets.
+
 ## Scanned sets: Objaverse and Google Scanned Objects (issue #2729)
 
 `scanned_sets.py` plans and fetches two other sets for the same driver (`run` and the rows are those of `thingi_modules.py`): Objaverse (only objects whose metadata licence is `by` or `cc0`, seeded order, glb files; by default from `objaverse_all_shards.csv`, a random list of 6,000 objects over all 160 metadata shards, written by `draw_web_list.py`; a sample cannot be larger than what the face filters leave of it, about 3,200 at 1,000 to 50,000 faces) and the Google Scanned Objects (CC-BY 4.0, the primary source Gazebo Fuel, `meshes/model.obj` of each zip; `G3_WELD=1` joins the open texture seams of the OBJ files before the module runs). Nothing is committed or uploaded: the data directory must be outside the repository. Every plan has the canary `canary-boxes` (two overlapping unit boxes, union volume 1.5); `summary` exits with 2 when it is wrong, and it prints the share of refused or failed cases with the 95 % Wilson interval.

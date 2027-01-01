@@ -151,6 +151,7 @@ namespace gs
             Array.Clear(centerStamp, 0, centerStamp.Length);
             Array.Clear(touchStamp, 0, touchStamp.Length);
             vertexDistance.Clear();
+            reset_near_facets();
             for (int v = 0; v < dt.VertexCount; ++v)
                 vertexDistance.Add(double.NaN);
             ensure_labels();
@@ -171,6 +172,7 @@ namespace gs
 
         void ensure_labels()
         {
+            if (SkipNearFacets) ensure_nearest_primitives();
             if (label.Length < dt.MaxCellID) {
                 int n = Math.Max(dt.MaxCellID, 2 * label.Length);
                 Array.Resize(ref label, n);
