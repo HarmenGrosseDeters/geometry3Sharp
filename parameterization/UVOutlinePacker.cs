@@ -106,6 +106,8 @@ namespace g3
 
         internal ParameterizationResult ComputeWithBaseline(UVPacker baseline, ParameterizationResult baseRes, bool computeBaselineOverlap)
         {
+            using var _op = UVProf.Op("outlinePack");
+            string _pstart = UVProf.Start, _pstage = UVProf.CurrentStage;
             UsedFallback = false;
             FallbackReason = null;
             BinarySearchSteps = 0;
@@ -258,6 +260,8 @@ namespace g3
                 var RR = new int[q.Length][];
                 var C = new int[q.Length];
                 Action<int> go = k => {
+                    using var _gs = UVProf.In(_pstage, _pstart);
+                    using var _tp = UVProf.Op("outlineTry");
                     X[k] = new int[charts.Count];
                     Y[k] = new int[charts.Count];
                     RR[k] = new int[charts.Count];

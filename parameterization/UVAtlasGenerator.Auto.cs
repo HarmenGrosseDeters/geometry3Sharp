@@ -136,6 +136,9 @@ namespace g3
 
         bool computeAuto()
         {
+            using var _total = UVProf.In("top");
+            using var _totalW = UVProf.WallOf("compute");
+            var _w = UVProf.WallOf("prep");
             resetAutoDiagnostics();
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
             ChartLimit = MaxCharts == DefaultMaxCharts ? 4 * DefaultMaxCharts : MaxCharts;
@@ -196,6 +199,8 @@ namespace g3
                 totalArea += work.GetTriArea(tid);
             autoTotalArea = totalArea;
 
+            _w.Dispose(); _w = UVProf.WallOf("flat");
+            var _fs = UVProf.Op("flat");
             // Step 2: whole flat faces (holes allowed).
             List<AutoFlatRegion> flatRegions;
             precomputeAutoWorkGeometry(totalArea, out autoArea, out autoNormal, out flatRegions);
@@ -210,6 +215,7 @@ namespace g3
                     isAtom[tris[k]] = true;
             }
             markRigidFlatFaces(flatRegions, totalArea);
+            _fs.Dispose(); _w.Dispose(); _w = UVProf.WallOf("starts");
 
             // Step 3, 4 & 5: curved rest + two-round gluing (with isolated second cone-growth start when rest is non-empty).
             int splitLimit = MaxCharts == DefaultMaxCharts ? 4 * DefaultMaxCharts : MaxCharts;
@@ -221,6 +227,8 @@ namespace g3
             List<List<int>> restParts = autoConnectedParts(rest);
             bool autoSplitsExceeded = false;
             if (restParts.Count == 0) {
+                using var _s0 = UVProf.In("rest", "s1");
+                using var _s0w = UVProf.WallOf("start1");
                 charts = glueAutoCharts(flatCharts, totalArea);
             } else {
                 UVAtlasGenerator start1 = cloneForAutoStart(flatCharts);
@@ -246,8 +254,15 @@ namespace g3
                 copyAutoStartWinner(winner);
             }
 
+            _w.Dispose(); _w = UVProf.WallOf("cut");
+            if (UVProf.On) {
+                double rest_a = 0; foreach (var part in restParts) foreach (int t in part) rest_a += autoArea[t];
+                UVProf.Count("restShareE6", (long)(1e6 * rest_a / totalArea));
+                UVProf.Count("keep2", AutoSecondStartKept ? 1 : 0);
+            }
             // Step 6: cut holdback pieces (only when Pack is enabled).
             if (Pack) {
+                using var _cs = UVProf.In("cut");
                 int beforeCut = charts.Count;
                 charts = cutHoldbackCharts(charts, totalArea);
                 AutoCutsApplied = charts.Count - beforeCut;
@@ -255,7 +270,10 @@ namespace g3
 
             // Steps 7, 8, 9: assemble with PR #4755 repair, no trySplitLongCharts, optional peel and 512-cell grid.
             int phaseBBudget = charts.Count + 4096;
-            assemble(allowLongSplit: false, autoMode: true, autoPhaseBBudget: phaseBBudget, autoSplitsExceeded: autoSplitsExceeded);
+            _w.Dispose(); _w = UVProf.WallOf("final");
+            using (UVProf.In("final"))
+                assemble(allowLongSplit: false, autoMode: true, autoPhaseBBudget: phaseBBudget, autoSplitsExceeded: autoSplitsExceeded);
+            _w.Dispose(); _w = UVProf.WallOf("tail");
 
             // Step 1 tail: restore exact original input vertex ids where joined vertices differed.
             if (workHasSplitInputVertices && AtlasMesh != null && UV != null)
@@ -265,7 +283,9 @@ namespace g3
             if (Status != UVAtlasStatus.Success && Status != UVAtlasStatus.InvalidInput && Status != UVAtlasStatus.InvalidMesh) {
                 var fallback = (UVAtlasGenerator)MemberwiseClone();
                 fallback.Method = Methods.Charts;
+                var _fb = UVProf.In("fallback");
                 bool ok = fallback.Compute();
+                _fb.Dispose();
                 if (ok) {
                     take(fallback);
                     AutoFallbackUsed = 1;
@@ -281,6 +301,7 @@ namespace g3
                 }
             }
 
+            _w.Dispose();
             return Status == UVAtlasStatus.Success;
         }
 
@@ -331,6 +352,8 @@ namespace g3
 
         bool runAutoStart(List<List<int>> restParts, bool useConeStart, int splitLimit, double totalArea)
         {
+            using var _st = UVProf.In("rest", useConeStart ? "s2" : "s1");
+            using var _stw = UVProf.WallOf(useConeStart ? "start2" : "start1");
             int splits = 0;
             bool exceeded = false;
             for (int pi = 0; pi < restParts.Count; ++pi) {
@@ -369,7 +392,8 @@ namespace g3
                 if (splits > splitLimit)
                     exceeded = true;
             }
-            charts = glueAutoCharts(charts, totalArea);
+            using (UVProf.WallOf((useConeStart ? "start2" : "start1") + ".glue"))
+                charts = glueAutoCharts(charts, totalArea);
             return exceeded;
         }
 
@@ -390,6 +414,8 @@ namespace g3
         // Neighbouring triangles joined pair by pair while all normals stay within a cone: narrowest cone and roundest outline first.
         int autoConeCharts(List<int> comp, double angleDeg, int splitLimit)
         {
+            using var _cn = UVProf.Op("coneGrow");
+            string _pstart = UVProf.Start;
             int n = comp.Count;
             var ix = new Dictionary<int, int>(n);
             for (int i = 0; i < n; ++i) ix[comp[i]] = i;
@@ -485,6 +511,7 @@ namespace g3
             var res = new Chart[parts.Count];
             if (!gParallel.SerialOnThisThread && !AutoSerialStarts && parts.Count > 1) {
                 System.Threading.Tasks.Parallel.For(0, parts.Count, i => {
+                    using var _ps = UVProf.In("rest", _pstart);
                     string unusedErr;
                     res[i] = flattenWithHoles(parts[i], stopAtFirstOverlap: true) ?? flattenDisc(parts[i], out unusedErr, stopAtFirstOverlap: true);
                 });
@@ -905,6 +932,13 @@ namespace g3
             public AutoRefitRefusal Refusal;
         }
 
+        static void countRefit(long t0, bool ok, AutoRefitRefusal r)
+        {
+            string k = ok ? "ok" : r.ToString();
+            UVProf.Count("refitTicks_" + k, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+            UVProf.Count("refitCalls_" + k);
+        }
+
         void recordRefitRefusal(AutoRefitRefusal r)
         {
             switch (r) {
@@ -919,6 +953,8 @@ namespace g3
         List<Chart> glueAutoCharts(List<Chart> input, double totalArea)
         {
             if (input.Count <= 1) return input;
+            using var _gl = UVProf.In("glue0");
+            string _pstart = UVProf.Start;
             double s = Math.Sqrt(totalArea);
             double tol = AutoRigidWeldTolScale * s;
             double minBorder = AutoMinSharedBorderRel * s;
@@ -975,7 +1011,9 @@ namespace g3
             for (int phase = 0; phase < 2; ++phase) {
                 double visCos = phase == 0 ? AutoHiddenSeamCos : AutoRound2VisibleCos;
                 double boxFactor = phase == 0 ? AutoGlueBoxAreaGrowthFactor : AutoRound2BoxAreaGrowthFactor;
-                bool useAhead = phase == 0 && !gParallel.SerialOnThisThread && !AutoSerialGlue && Environment.ProcessorCount > 1;
+                using var _ph = UVProf.In(phase == 0 ? "glue0" : "glue1");
+                using var _phw = UVProf.WallOf(_pstart + ".glue" + phase);
+                bool useAhead = (phase == 0 || Environment.GetEnvironmentVariable("UVT_AHEAD2") == "1") && !gParallel.SerialOnThisThread && !AutoSerialGlue && Environment.ProcessorCount > 1;
                 int aheadLimit = useAhead ? Environment.ProcessorCount : 0;
 
                 var queue = new SortedSet<(double, int, int)>();
@@ -1031,7 +1069,10 @@ namespace g3
                                 todo.Add(xy);
                             }
                             var res = new AheadEntry[todo.Count];
+                            string _pstage = UVProf.CurrentStage;
+                            UVProf.Count("aheadEval", todo.Count);
                             Action<int> evalPair = idx => {
+                                using var _es = UVProf.In(_pstage, _pstart);
                                 var pq = todo[idx];
                                 Chart P = active[pq.Item1], Q = active[pq.Item2];
                                 List<int> bd = pairEdges[pq];
@@ -1040,7 +1081,9 @@ namespace g3
                                 entry.Rigid = entry.M != null;
                                 if (!entry.Rigid && !rejBig.Contains(autoPairKey(li(pq.Item1), li(pq.Item2)))) {
                                     entry.RefitAttempted = true;
+                                    long _r0 = System.Diagnostics.Stopwatch.GetTimestamp();
                                     entry.M = tryRefitGlue(P, Q, bd, out entry.Refusal);
+                                    countRefit(_r0, entry.M != null, entry.Refusal);
                                 }
                                 res[idx] = entry;
                             };
@@ -1051,6 +1094,7 @@ namespace g3
                             got = res[0];
                         }
                         ahead.Remove(pk);
+                        UVProf.Count("aheadUsed");
                     }
 
                     Chart M = null;
@@ -1073,7 +1117,9 @@ namespace g3
                             refusal = got.Refusal;
                         } else {
                             AutoRefitAttempts++;
+                            long _r0 = System.Diagnostics.Stopwatch.GetTimestamp();
                             M = tryRefitGlue(A, B, bord, out refusal);
+                            countRefit(_r0, M != null, refusal);
                         }
                         if (M == null) {
                             recordRefitRefusal(refusal);
@@ -1158,6 +1204,7 @@ namespace g3
 
         static Dictionary<int, int> workTriIndex(Chart c)
         {
+            using var _ti = UVProf.Op("triIndex");
             var d = new Dictionary<int, int>(c.ToWorkT.Length);
             for (int i = 0; i < c.ToWorkT.Length; ++i)
                 d[c.ToWorkT[i]] = i;
@@ -1182,6 +1229,7 @@ namespace g3
 
         Chart tryRigidGlue(Chart A, Chart B, List<int> bord, double tol, double visCos)
         {
+            using var _rg = UVProf.Op("rigid");
             if (A.ToWorkT.Length < B.ToWorkT.Length) { Chart tmp = A; A = B; B = tmp; }
             var ia = workTriIndex(A);
             var ib = workTriIndex(B);
@@ -1286,6 +1334,7 @@ namespace g3
 
         Chart joinRigidCharts(Chart A, Chart B, Vector2d[] bu, Dictionary<int, int> weld)
         {
+            using var _jr = UVProf.Op("rigidJoin");
             var m = new DMesh3(A.Disc, true);
             if (m.MaxVertexID != A.Disc.VertexCount || m.MaxVertexID != A.ToWorkV.Length || m.MaxTriangleID != A.ToWorkT.Length)
                 return null;
@@ -1319,10 +1368,15 @@ namespace g3
 
         Chart flattenWithHoles(List<int> tris, bool stopAtFirstOverlap = false, Func<Chart, bool> earlyReject = null)
         {
+            using var _fh = UVProf.Op("holes");
+            var _dw = UVProf.Op("discProbe");
+            long _d0 = System.Diagnostics.Stopwatch.GetTimestamp();
             int[] sv, st;
             DMesh3 sub = extract(tris, out sv, out st);
             string why;
-            if (MeshDiscCut.IsDiscs(sub, out why)) return null;
+            bool _isd = MeshDiscCut.IsDiscs(sub, out why);
+            _dw.Dispose();
+            if (_isd) { UVProf.Count("discProbeWastedTicks", System.Diagnostics.Stopwatch.GetTimestamp() - _d0); return null; }
             MeshBoundaryLoops bl;
             try { bl = new MeshBoundaryLoops(sub); } catch (Exception) { return null; }
             if (bl.Count < 2) return null;
@@ -1352,7 +1406,9 @@ namespace g3
                 }
             }
             if (!MeshDiscCut.IsDiscs(filled, out why)) return null;
-            ParameterizationResult r = new BoundaryFirstFlattening(filled) { ScaleToSurfaceArea = true }.Compute();
+            ParameterizationResult r;
+            using (UVProf.Op(filled.VertexCount < 1000 ? "bffSmall" : "bffLarge"))
+                r = new BoundaryFirstFlattening(filled) { ScaleToSurfaceArea = true }.Compute();
             if (!hasMap(r)) return null;
             var uv = new Vector2d[sub.MaxVertexID];
             Array.Copy(r.UV, uv, uv.Length);
@@ -1364,6 +1420,7 @@ namespace g3
 
         double internalCutLength(Chart c, HashSet<int> set)
         {
+            using var _ic = UVProf.Op("refitRules");
             double sum = 0;
             foreach (int e in c.Disc.BoundaryEdgeIndices()) {
                 Index2i ev = c.Disc.GetEdgeV(e);
@@ -1397,6 +1454,7 @@ namespace g3
         // Area-weighted stretch quantile (99%): ignores isolated slivers < 1% of the piece's area.
         double stretchQuantile(Chart M)
         {
+            using var _sq = UVProf.Op("refitRules");
             var list = new List<(double, double)>(M.ToWorkT.Length);
             double total = 0;
             for (int i = 0; i < M.ToWorkT.Length; ++i) {
@@ -1445,6 +1503,7 @@ namespace g3
 
         static void chartMinBoxDims(Vector2d[] pts, out double longSide, out double area)
         {
+            using var _bd = UVProf.Op("box");
             if (pts == null || pts.Length < 3) { longSide = 0; area = 0; return; }
             Box2d b = new ContMinBox2(pts, 1e-10, QueryNumberType.QT_DOUBLE, false).MinBox;
             longSide = 2.0 * Math.Max(b.Extent.x, b.Extent.y);
@@ -1453,6 +1512,7 @@ namespace g3
 
         Vector2d[] placePairRigid(Chart A, Chart B, List<int> bord)
         {
+            using var _pp = UVProf.Op("outlinePretest");
             var ia = workTriIndex(A);
             var ib = workTriIndex(B);
             Vector2d ca = Vector2d.Zero, cb = Vector2d.Zero;
@@ -1493,6 +1553,7 @@ namespace g3
 
         Chart tryRefitGlue(Chart A, Chart B, List<int> bord, out AutoRefitRefusal refusal)
         {
+            using var _rf = UVProf.Op("refitOther");
             refusal = AutoRefitRefusal.None;
             double sh = 0;
             for (int i = 0; i < bord.Count; ++i)
@@ -1592,6 +1653,7 @@ namespace g3
 
         static double chartMinBoxArea(Chart c)
         {
+            using var _bd = UVProf.Op("box");
             if (c.UV == null || c.Disc.VertexCount < 3) return 0;
             var pts = new Vector2d[c.Disc.VertexCount];
             int k = 0;
@@ -1708,10 +1770,13 @@ namespace g3
 
         double quickPackCoverage(List<Chart> list, bool outline, double usefulCoverage, bool serial)
         {
+            using var _qs = UVProf.In("cut");
+            using var _qp = UVProf.Op("trialOther");
             DMesh3 atlas; Vector2d[] uv; int[] x1, x2, x3; List<int[]> x4; List<ChartInfo> x5; int x6;
             buildAtlas(list, out atlas, out uv, out x1, out x2, out x3, out x4, out x5, out x6);
             var p = new UVPacker(atlas) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true, Serial = serial };
-            ParameterizationResult r = p.Compute();
+            ParameterizationResult r;
+            using (UVProf.Op("rectPack")) r = p.Compute();
             if (!r.Succeeded) return 0;
             if (!outline) return p.Coverage;
             var o = new UVOutlinePacker(atlas) {
@@ -1728,6 +1793,7 @@ namespace g3
 
         List<Chart> minCutChart(Chart c, Vector2d ax, double mn, double mx)
         {
+            using var _mc = UVProf.Op("minCut");
             DMesh3 m = c.Disc;
             int n = m.TriangleCount;
             if (n < 2 || m.MaxTriangleID != n) return null;
@@ -1908,6 +1974,7 @@ namespace g3
 
         List<Chart> peelRoundingDefects(out bool anyChanged)
         {
+            using var _pl = UVProf.Op("peel");
             UVOverlap ov = UVOverlap.Compute(AtlasMesh, storedUV(UV), int.MaxValue);
             var bad = new HashSet<int>(ov.InvertedTriangleIds);
             for (int i = 0; i < ov.DegenerateTriangleIds.Count; ++i) {

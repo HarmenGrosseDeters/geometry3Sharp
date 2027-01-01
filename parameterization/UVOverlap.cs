@@ -80,6 +80,7 @@ namespace g3
         }
 
         internal static int ParallelTriangleThreshold = 4096;
+        static readonly bool EarlyInverted = Environment.GetEnvironmentVariable("UVT_EARLYINV") == "1";
 
         void compute(DMesh3 mesh, IList<Vector2d> uv, bool stopAtFirst = false)
         {
@@ -138,7 +139,7 @@ namespace g3
                     if (!finite(a) || !finite(b) || !finite(c)) { DegenerateTriangles++; DegenerateTriangleIds.Add(tid); continue; }
                     int o = ExactPredicates.Orient2d(a, b, c);
                     if (o == 0) { DegenerateTriangles++; DegenerateTriangleIds.Add(tid); continue; }   // empty interior
-                    if (o < 0) { InvertedTriangles++; InvertedTriangleIds.Add(tid); Vector2d tmp = b; b = c; c = tmp; }
+                    if (o < 0) { InvertedTriangles++; InvertedTriangleIds.Add(tid); if (stopAtFirst && EarlyInverted) { UVProf.Count("invertedStop"); return; } Vector2d tmp = b; b = c; c = tmp; }
                     AxisAlignedBox2d box = new AxisAlignedBox2d(a);
                     box.Contain(b); box.Contain(c);
                     tris[triCount] = new Tri() { Id = tid, A = a, B = b, C = c, Box = box };
@@ -146,8 +147,10 @@ namespace g3
                     triCount++;
                 }
             }
-            if (stopAtFirst && InvertedTriangles > 0)
+            if (stopAtFirst && InvertedTriangles > 0) {
+                UVProf.Count("invertedStop");
                 return;
+            }
             if (triCount < 2)
                 return;
 

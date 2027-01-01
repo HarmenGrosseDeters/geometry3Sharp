@@ -543,6 +543,7 @@ namespace g3
             out MeshChartSegmentation.State half)
         {
             double maxAngle;
+            using var _sg = UVProf.Op("segment");
             return MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, budget, 0.1, 4, 1, out labels, out maxAngle,
                 null, budget - budget / 2, out half, localFrom, abandon);
         }
@@ -695,6 +696,7 @@ namespace g3
         // the triangles (of the work mesh) as a new mesh
         DMesh3 extract(IList<int> tris, out int[] toWorkV, out int[] toWorkT)
         {
+            using var _ex = UVProf.Op("extract");
             var sub = new DMesh3();
             var map = new Dictionary<int, int>();
             var tv = new List<int>();
@@ -723,7 +725,9 @@ namespace g3
         {
             var result = new Chart[regions.Count];
             var errors = new string[regions.Count];
+            string _pstart = UVProf.Start, _pstage = UVProf.CurrentStage;
             gParallel.ForRange(regions.Count, k => {
+                using var _fs = UVProf.In(_pstage, _pstart);
                 Chart c = flattenDisc(regions[k], out errors[k]);
                 // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
                 // SLIM keeps triangles from folding, not parts apart. Where it has failed several times on a chart that
@@ -778,7 +782,9 @@ namespace g3
             int[] subToWorkV, subToWorkT;
             DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
             var cut = new MeshDiscCut(sub) { FeatureWeight = FeatureWeight };
-            if (!cut.Compute()) {
+            bool _cok;
+            using (UVProf.Op("discCut")) _cok = cut.Compute();
+            if (!_cok) {
                 error = "cutting a chart into a disc failed: " + cut.Error;
                 return null;
             }
@@ -790,11 +796,13 @@ namespace g3
                 evaluate(lc, pointLayout(disc), "point", stopAtFirstOverlap, earlyReject);
                 return lc;
             }
-            ParameterizationResult r = new BoundaryFirstFlattening(disc) { ScaleToSurfaceArea = true }.Compute();
+            ParameterizationResult r;
+            using (UVProf.Op(disc.VertexCount < 1000 ? "bffSmall" : "bffLarge"))
+                r = new BoundaryFirstFlattening(disc) { ScaleToSurfaceArea = true }.Compute();
             string method = "bff";
             bool mapped = hasMap(r);        // a folded BFF map is kept: the overlap test judges it
             if (!mapped) {
-                r = new LSCMParameterization(disc).Compute();
+                using (UVProf.Op("lscm")) r = new LSCMParameterization(disc).Compute();
                 method = "lscm";
                 mapped = r.Succeeded;
             }
@@ -909,6 +917,7 @@ namespace g3
 
         void evaluate(Chart c, ParameterizationResult r, string method, bool stopAtFirstOverlap = false, Func<Chart, bool> earlyReject = null)
         {
+            using var _ev = UVProf.Op("evaluate");
             c.UV = r.UV;
             c.Info.Method = method;
             c.Info.Distortion = r.Distortion;
@@ -917,7 +926,9 @@ namespace g3
                 c.Info.WithinLimits = false;
                 return;
             }
-            UVOverlap ov = stopAtFirstOverlap ? UVOverlap.Compute(c.Disc, r.UV, 64, true) : UVOverlap.Compute(c.Disc, r.UV);
+            UVOverlap ov;
+            using (UVProf.Op("overlap"))
+                ov = stopAtFirstOverlap ? UVOverlap.Compute(c.Disc, r.UV, 64, true) : UVOverlap.Compute(c.Disc, r.UV);
             // UV triangles may be degenerate only where the surface triangle is
             c.Injective = ov.OverlappingPairs == 0 && ov.InvertedTriangles == 0 && CollapsedTriangles(c.Disc, ov) == 0;
             c.Info.WithinLimits = c.Injective && r.Distortion.Triangles > 0
@@ -990,6 +1001,7 @@ namespace g3
         // minimum-area bounding rectangle as UVPacker.prepare.
         bool measureChartLongSide(Chart c, double sqrtTotal, out double longSide, out Vector2d axis, out double minProj, out double maxProj)
         {
+            using var _ml = UVProf.Op("box");
             longSide = 0; axis = Vector2d.AxisX; minProj = 0; maxProj = 0;
             if (!c.Injective || c.Disc.TriangleCount < 2 || c.UV == null)
                 return false;
@@ -1603,7 +1615,8 @@ namespace g3
             ParameterizationDistortion preDistortion = null;
             if (Pack) {
                 var packer = new UVPacker(atlas) { UV = UV, Padding = Padding, ScaleChartsToSurfaceArea = true };
-                ParameterizationResult pr = packer.Compute();
+                ParameterizationResult pr;
+                using (UVProf.Op("rectPack")) pr = packer.Compute();
                 if (pr.Succeeded) {
                     Vector2d[] packInputUV = UV;
                     UV = pr.UV;
@@ -1670,6 +1683,7 @@ namespace g3
             if (computeMetrics)
                 computeSeamAndDistortion(atlas, unitUV ?? UV, preDistortion);
             if (Pack) {
+                using var _fo = UVProf.Op("overlap");
                 Overlap = preOverlap ?? precomputedOverlap ?? UVOverlap.Compute(atlas, UV, OverlapMaxReportedPairs);
                 StoredOverlap = UVOverlap.Compute(atlas, storedUV(UV), OverlapMaxReportedPairs);
             } else {
