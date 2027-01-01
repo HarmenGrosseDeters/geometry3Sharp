@@ -271,7 +271,7 @@ namespace g3
                 int at = 0;
                 int levels = q.Length == 1 ? 1 : 2;
                 for (int lev = 0; lev < levels; ++lev) {
-                    if (lev > 0 && (it >= ScaleSearchIterations || hi <= sBase || hi - lo <= scaleTol * sBase))
+                    if (lev > 0 && (it >= ScaleSearchIterations || hi <= sBase || hi - lo <= scaleTol * sBase || hi * hi * baseArea < UsefulCoverage * (1.0 - 1e-9)))
                         break;
                     BinarySearchSteps++;
                     PlacementChecks += C[at];

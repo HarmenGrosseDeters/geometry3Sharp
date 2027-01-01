@@ -772,7 +772,7 @@ namespace g3
         }
 
         // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
-        Chart flattenDisc(IList<int> tris, out string error)
+        Chart flattenDisc(IList<int> tris, out string error, bool stopAtFirstOverlap = false, Func<Chart, bool> earlyReject = null)
         {
             error = null;
             int[] subToWorkV, subToWorkT;
@@ -787,7 +787,7 @@ namespace g3
                 // nothing to flatten (eg a stray collinear triangle): the vertices at one point, which the final
                 // checks accept because the surface triangles are degenerate too
                 Chart lc = makeChart(disc, cut.CutToInputVertex, cut.CutToInputTriangle, subToWorkV, subToWorkT);
-                evaluate(lc, pointLayout(disc), "point");
+                evaluate(lc, pointLayout(disc), "point", stopAtFirstOverlap, earlyReject);
                 return lc;
             }
             ParameterizationResult r = new BoundaryFirstFlattening(disc) { ScaleToSurfaceArea = true }.Compute();
@@ -803,7 +803,7 @@ namespace g3
                 c.Info.Method = method;
                 return c;   // UV null: not injective, gets the fallback
             }
-            evaluate(c, r, method);
+            evaluate(c, r, method, stopAtFirstOverlap, earlyReject);
             return c;
         }
 
@@ -907,12 +907,17 @@ namespace g3
             return c;
         }
 
-        void evaluate(Chart c, ParameterizationResult r, string method)
+        void evaluate(Chart c, ParameterizationResult r, string method, bool stopAtFirstOverlap = false, Func<Chart, bool> earlyReject = null)
         {
             c.UV = r.UV;
             c.Info.Method = method;
             c.Info.Distortion = r.Distortion;
-            UVOverlap ov = UVOverlap.Compute(c.Disc, r.UV);
+            if (earlyReject != null && earlyReject(c)) {
+                c.Injective = false;
+                c.Info.WithinLimits = false;
+                return;
+            }
+            UVOverlap ov = stopAtFirstOverlap ? UVOverlap.Compute(c.Disc, r.UV, 64, true) : UVOverlap.Compute(c.Disc, r.UV);
             // UV triangles may be degenerate only where the surface triangle is
             c.Injective = ov.OverlappingPairs == 0 && ov.InvertedTriangles == 0 && CollapsedTriangles(c.Disc, ov) == 0;
             c.Info.WithinLimits = c.Injective && r.Distortion.Triangles > 0

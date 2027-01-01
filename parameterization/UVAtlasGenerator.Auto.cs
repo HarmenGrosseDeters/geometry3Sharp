@@ -20,12 +20,23 @@ namespace g3
         const double AutoRefitMaxConformal = 1.05;
         const double AutoRefitMaxArea = 0.1;
         const double AutoRefitMaxStretch = 1.5;
+        const double AutoRefitStretchQuantile = 0.99;
         const double AutoRefitCutAllowance = 0.99;
         const double AutoRefitRigidStretchLimit = 1.02;
         const double AutoRefitRigidBentAreaShare = 0.02;
         const double AutoGlueMaxLongSide = 1.0;
         const double AutoGlueLongSideGrowth = 1.1;
         const double AutoGlueBoxAreaGrowthFactor = 0.2;
+        static readonly double AutoRound2VisibleCos = Math.Cos(75.0 * MathUtil.Deg2Rad);
+        const double AutoRound2BoxAreaGrowthFactor = 0.05;
+        const double AutoEarlyOutlineAreaFactor = 1.5;
+        const double AutoEarlyOutlineLongFactor = 1.2;
+
+        // Second start (cone growth) rules.
+        const double AutoSecondStartConeAngleDeg = 20.0;
+        const double AutoSecondStartRoundnessWeight = 0.1;
+        const double AutoSecondStartMinGain = 0.03;
+        const double AutoSeamScoreHiddenWeight = 0.2;
 
         // Step 6: holdback cut rules.
         const int AutoMaxCuts = 16;
@@ -42,7 +53,7 @@ namespace g3
         // Step 7: rounding-defect peel passes.
         const int AutoMaxPeelPasses = 6;
 
-        // Diagnostic counters for tests (reset on every Compute() call).
+        // Diagnostic counters and internal test switches (counters reset on every Compute() call).
         internal int AutoRefitAttempts;
         internal int AutoCutsApplied;
         internal int AutoPeelPasses;
@@ -54,6 +65,13 @@ namespace g3
         internal int AutoGlueRefusedLongSide;
         internal int AutoGlueRefusedBoxArea;
         internal int AutoGlueRefusedCache;
+        internal int AutoEarlyOutlineRefused;
+        internal bool AutoSecondStartKept;
+
+        internal bool AutoDisableEarlyOutlineRefusal;
+        internal bool AutoSerialStarts;
+        internal bool AutoSerialGlue;
+        internal bool AutoSerialCut;
 
         // Per-work-triangle original input vertex ids and whether any joined work vertex combines distinct input ids.
         Index3i[] workTriInputV;
@@ -62,6 +80,7 @@ namespace g3
         double[] autoArea;
         Vector3d[] autoNormal;
         bool[] autoRigid;
+        double autoTotalArea;
 
         sealed class AutoFlatRegion
         {
@@ -105,11 +124,14 @@ namespace g3
             AutoGlueRefusedLongSide = 0;
             AutoGlueRefusedBoxArea = 0;
             AutoGlueRefusedCache = 0;
+            AutoEarlyOutlineRefused = 0;
+            AutoSecondStartKept = false;
             workTriInputV = null;
             workHasSplitInputVertices = false;
             autoArea = null;
             autoNormal = null;
             autoRigid = null;
+            autoTotalArea = 0;
         }
 
         bool computeAuto()
@@ -172,68 +194,57 @@ namespace g3
             double totalArea = 0;
             foreach (int tid in work.TriangleIndices())
                 totalArea += work.GetTriArea(tid);
-
-            charts = new List<Chart>();
+            autoTotalArea = totalArea;
 
             // Step 2: whole flat faces (holes allowed).
             List<AutoFlatRegion> flatRegions;
             precomputeAutoWorkGeometry(totalArea, out autoArea, out autoNormal, out flatRegions);
+            var flatCharts = new List<Chart>();
             var isAtom = new bool[work.MaxTriangleID];
             for (int i = 0; i < flatRegions.Count; ++i) {
                 List<int> tris = flatRegions[i].Tris;
                 Chart c = isOnePlane(tris) ? projectPlanar(tris) : null;
                 if (c == null) continue;
-                charts.Add(c);
+                flatCharts.Add(c);
                 for (int k = 0; k < tris.Count; ++k)
                     isAtom[tris[k]] = true;
             }
             markRigidFlatFaces(flatRegions, totalArea);
 
-            // Step 3 & Step 4: curved rest with Charts (no cone attempt, no merging), MaxCharts counts splits.
+            // Step 3, 4 & 5: curved rest + two-round gluing (with isolated second cone-growth start when rest is non-empty).
             int splitLimit = MaxCharts == DefaultMaxCharts ? 4 * DefaultMaxCharts : MaxCharts;
             ChartLimit = splitLimit;
             var rest = new List<int>();
             foreach (int tid in work.TriangleIndices())
                 if (!isAtom[tid])
                     rest.Add(tid);
-            int splits = 0;
-            bool autoSplitsExceeded = false;
             List<List<int>> restParts = autoConnectedParts(rest);
-            for (int pi = 0; pi < restParts.Count; ++pi) {
-                List<int> comp = restParts[pi];
-                int before = charts.Count;
-                int budget = Math.Max(1, splitLimit - splits);
-                int used;
-                if (!flattenCharts(comp, budget, LocalFrom, null, out used))
-                    charts.AddRange(unfoldToCharts(comp, ref globalUnfoldSteps));
+            bool autoSplitsExceeded = false;
+            if (restParts.Count == 0) {
+                charts = glueAutoCharts(flatCharts, totalArea);
+            } else {
+                UVAtlasGenerator start1 = cloneForAutoStart(flatCharts);
+                UVAtlasGenerator start2 = cloneForAutoStart(flatCharts);
+                bool ex1 = false, ex2 = false;
+                if (!gParallel.SerialOnThisThread && !AutoSerialStarts) {
+                    System.Threading.Tasks.Parallel.For(0, 2, k => {
+                        if (k == 0) ex1 = start1.runAutoStart(restParts, false, splitLimit, totalArea);
+                        else ex2 = start2.runAutoStart(restParts, true, splitLimit, totalArea);
+                    });
+                } else {
+                    ex1 = start1.runAutoStart(restParts, false, splitLimit, totalArea);
+                    ex2 = start2.runAutoStart(restParts, true, splitLimit, totalArea);
+                }
 
-                // Loose part over distortion limits: try it whole with cones and accept if injective and within limits.
-                bool anyOver = false;
-                for (int ci = before; ci < charts.Count; ++ci) {
-                    if (!charts[ci].Info.WithinLimits) { anyOver = true; break; }
-                }
-                if (anyOver) {
-                    var attempt = new ConeAttempt { Triangles = comp.Count };
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    Chart w = flattenCones(comp, attempt);
-                    attempt.Milliseconds = sw.Elapsed.TotalMilliseconds;
-                    ConeAttempts.Add(attempt);
-                    if (w != null) { attempt.Injective = w.Injective; attempt.WithinLimits = w.Info.WithinLimits; }
-                    if (w != null && w.Injective && w.Info.WithinLimits) {
-                        attempt.Accepted = true;
-                        charts.RemoveRange(before, charts.Count - before);
-                        charts.Add(w);
-                        ConeComponents++;
-                        ConeCount += w.Info.Cones;
-                    }
-                }
-                splits += Math.Max(0, charts.Count - before - 1);
-                if (splits > splitLimit)
-                    autoSplitsExceeded = true;
+                bool keep2 = start2.charts.Count > 0
+                    && !(ex2 && !ex1)
+                    && autoSeamScore(start2.charts) < autoSeamScore(start1.charts) * (1.0 - AutoSecondStartMinGain)
+                    && autoOverArea(start2.charts) <= autoOverArea(start1.charts);
+                UVAtlasGenerator winner = keep2 ? start2 : start1;
+                autoSplitsExceeded = keep2 ? ex2 : ex1;
+                AutoSecondStartKept = keep2;
+                copyAutoStartWinner(winner);
             }
-
-            // Step 5: greedy gluing along visible borders, longest first.
-            charts = glueAutoCharts(charts, totalArea);
 
             // Step 6: cut holdback pieces (only when Pack is enabled).
             if (Pack) {
@@ -271,6 +282,259 @@ namespace g3
             }
 
             return Status == UVAtlasStatus.Success;
+        }
+
+        UVAtlasGenerator cloneForAutoStart(List<Chart> flatCharts)
+        {
+            var c = (UVAtlasGenerator)MemberwiseClone();
+            c.charts = new List<Chart>(flatCharts);
+            c.ConeAttempts = new List<ConeAttempt>();
+            c.ConeCount = 0;
+            c.ConeComponents = 0;
+            c.SlimSkipped = 0;
+            c.DistanceSplits = 0;
+            c.globalUnfoldSteps = 0;
+            c.Error = null;
+            c.AutoRefitAttempts = 0;
+            c.AutoGlueRefusedMean = 0;
+            c.AutoGlueRefusedMaxStretch = 0;
+            c.AutoGlueRefusedCut = 0;
+            c.AutoGlueRefusedBent = 0;
+            c.AutoGlueRefusedLongSide = 0;
+            c.AutoGlueRefusedBoxArea = 0;
+            c.AutoGlueRefusedCache = 0;
+            c.AutoEarlyOutlineRefused = 0;
+            c.AutoSecondStartKept = false;
+            return c;
+        }
+
+        void copyAutoStartWinner(UVAtlasGenerator w)
+        {
+            charts = w.charts;
+            ConeAttempts = w.ConeAttempts;
+            ConeComponents = w.ConeComponents;
+            ConeCount = w.ConeCount;
+            SlimSkipped = w.SlimSkipped;
+            DistanceSplits = w.DistanceSplits;
+            globalUnfoldSteps = w.globalUnfoldSteps;
+            Error = w.Error;
+            AutoRefitAttempts = w.AutoRefitAttempts;
+            AutoGlueRefusedMean = w.AutoGlueRefusedMean;
+            AutoGlueRefusedMaxStretch = w.AutoGlueRefusedMaxStretch;
+            AutoGlueRefusedCut = w.AutoGlueRefusedCut;
+            AutoGlueRefusedBent = w.AutoGlueRefusedBent;
+            AutoGlueRefusedLongSide = w.AutoGlueRefusedLongSide;
+            AutoGlueRefusedBoxArea = w.AutoGlueRefusedBoxArea;
+            AutoGlueRefusedCache = w.AutoGlueRefusedCache;
+            AutoEarlyOutlineRefused = w.AutoEarlyOutlineRefused;
+        }
+
+        bool runAutoStart(List<List<int>> restParts, bool useConeStart, int splitLimit, double totalArea)
+        {
+            int splits = 0;
+            bool exceeded = false;
+            for (int pi = 0; pi < restParts.Count; ++pi) {
+                List<int> comp = restParts[pi];
+                int before = charts.Count;
+                if (useConeStart) {
+                    splits += autoConeCharts(comp, AutoSecondStartConeAngleDeg, splitLimit);
+                } else {
+                    int budget = Math.Max(1, splitLimit - splits);
+                    int used;
+                    if (!flattenCharts(comp, budget, LocalFrom, null, out used))
+                        charts.AddRange(unfoldToCharts(comp, ref globalUnfoldSteps));
+
+                    // Loose part over distortion limits: try it whole with cones and accept if injective and within limits.
+                    bool anyOver = false;
+                    for (int ci = before; ci < charts.Count; ++ci) {
+                        if (!charts[ci].Info.WithinLimits) { anyOver = true; break; }
+                    }
+                    if (anyOver) {
+                        var attempt = new ConeAttempt { Triangles = comp.Count };
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        Chart w = flattenCones(comp, attempt);
+                        attempt.Milliseconds = sw.Elapsed.TotalMilliseconds;
+                        ConeAttempts.Add(attempt);
+                        if (w != null) { attempt.Injective = w.Injective; attempt.WithinLimits = w.Info.WithinLimits; }
+                        if (w != null && w.Injective && w.Info.WithinLimits) {
+                            attempt.Accepted = true;
+                            charts.RemoveRange(before, charts.Count - before);
+                            charts.Add(w);
+                            ConeComponents++;
+                            ConeCount += w.Info.Cones;
+                        }
+                    }
+                    splits += Math.Max(0, charts.Count - before - 1);
+                }
+                if (splits > splitLimit)
+                    exceeded = true;
+            }
+            charts = glueAutoCharts(charts, totalArea);
+            return exceeded;
+        }
+
+        static void mergeNormalCones(Vector3d a, double x, Vector3d b, double y, out Vector3d c, out double h)
+        {
+            if (x < 0) { c = b; h = y; return; }
+            if (y < 0) { c = a; h = x; return; }
+            double d = Math.Atan2(a.Cross(b).Length, a.Dot(b));
+            if (d + y <= x) { c = a; h = x; return; }
+            if (d + x <= y) { c = b; h = y; return; }
+            h = 0.5 * (d + x + y);
+            if (!(h < Math.PI * 0.5) || !(d > 0)) { c = a; h = Math.PI; return; }
+            double w = (h - x) / d;
+            c = Math.Sin((1.0 - w) * d) * a + Math.Sin(w * d) * b;
+            c.Normalize();
+        }
+
+        // Neighbouring triangles joined pair by pair while all normals stay within a cone: narrowest cone and roundest outline first.
+        int autoConeCharts(List<int> comp, double angleDeg, int splitLimit)
+        {
+            int n = comp.Count;
+            var ix = new Dictionary<int, int>(n);
+            for (int i = 0; i < n; ++i) ix[comp[i]] = i;
+            double lim = angleDeg * MathUtil.Deg2Rad;
+            var par = new int[n];
+            var ver = new int[n];
+            var ax = new Vector3d[n];
+            var half = new double[n];
+            var ar = new double[n];
+            var pe = new double[n];
+            var nb = new Dictionary<int, double>[n];
+            Func<int, int> find = x => {
+                while (par[x] != x) { par[x] = par[par[x]]; x = par[x]; }
+                return x;
+            };
+            for (int i = 0; i < n; ++i) {
+                par[i] = i;
+                int t = comp[i];
+                ax[i] = autoNormal[t];
+                half[i] = autoArea[t] > 0 ? 0.0 : -1.0;
+                ar[i] = autoArea[t];
+                nb[i] = new Dictionary<int, double>();
+                Index3i te = work.GetTriEdges(t), tn = work.GetTriNeighbourTris(t);
+                for (int j = 0; j < 3; ++j) {
+                    double l = workEdgeLen(te[j]);
+                    pe[i] += l;
+                    int o;
+                    if (tn[j] >= 0 && ix.TryGetValue(tn[j], out o)) {
+                        double prev;
+                        nb[i].TryGetValue(o, out prev);
+                        nb[i][o] = prev + l;
+                    }
+                }
+            }
+
+            var Q = new SortedSet<(double, int, int, int, int)>();
+            Action<int, int> push = (i, j) => {
+                if (i > j) { int tmp = i; i = j; j = tmp; }
+                Vector3d dummy;
+                double h;
+                mergeNormalCones(ax[i], half[i], ax[j], half[j], out dummy, out h);
+                if (h > lim) return;
+                double A = ar[i] + ar[j];
+                double P = pe[i] + pe[j] - 2.0 * nb[i][j];
+                double roundness = A > 0 ? Math.Min(50.0, P * P / (4.0 * Math.PI * A)) : 0.0;
+                Q.Add((Math.Max(h, 0.0) / lim + AutoSecondStartRoundnessWeight * roundness, i, j, ver[i], ver[j]));
+            };
+
+            for (int i = 0; i < n; ++i) {
+                foreach (int j in nb[i].Keys)
+                    if (j > i) push(i, j);
+            }
+            while (Q.Count > 0) {
+                var q = Q.Min;
+                Q.Remove(q);
+                int i = q.Item2, j = q.Item3;
+                if (par[i] != i || par[j] != j || ver[i] != q.Item4 || ver[j] != q.Item5) continue;
+                if (nb[i].Count < nb[j].Count) { int tmp = i; i = j; j = tmp; }
+                Vector3d nc;
+                double nh;
+                mergeNormalCones(ax[i], half[i], ax[j], half[j], out nc, out nh);
+                ax[i] = nc;
+                half[i] = nh;
+                pe[i] += pe[j] - 2.0 * nb[i][j];
+                ar[i] += ar[j];
+                par[j] = i;
+                ++ver[i];
+                nb[i].Remove(j);
+                foreach (var kv in nb[j]) {
+                    if (kv.Key == i) continue;
+                    double l;
+                    nb[i].TryGetValue(kv.Key, out l);
+                    nb[i][kv.Key] = l + kv.Value;
+                    nb[kv.Key].Remove(j);
+                    nb[kv.Key][i] = nb[i][kv.Key];
+                }
+                nb[j] = null;
+                var keys = new List<int>(nb[i].Keys);
+                keys.Sort();
+                for (int k = 0; k < keys.Count; ++k)
+                    push(i, keys[k]);
+            }
+
+            var reg = new SortedDictionary<int, List<int>>();
+            for (int i = 0; i < n; ++i) {
+                int r = find(i);
+                List<int> list;
+                if (!reg.TryGetValue(r, out list)) reg[r] = list = new List<int>();
+                list.Add(comp[i]);
+            }
+            int n0 = charts.Count;
+            var parts = new List<List<int>>(reg.Values);
+            var res = new Chart[parts.Count];
+            if (!gParallel.SerialOnThisThread && !AutoSerialStarts && parts.Count > 1) {
+                System.Threading.Tasks.Parallel.For(0, parts.Count, i => {
+                    string unusedErr;
+                    res[i] = flattenWithHoles(parts[i], stopAtFirstOverlap: true) ?? flattenDisc(parts[i], out unusedErr, stopAtFirstOverlap: true);
+                });
+            } else {
+                for (int i = 0; i < parts.Count; ++i) {
+                    string unusedErr;
+                    res[i] = flattenWithHoles(parts[i], stopAtFirstOverlap: true) ?? flattenDisc(parts[i], out unusedErr, stopAtFirstOverlap: true);
+                }
+            }
+            for (int i = 0; i < res.Length; ++i) {
+                if (res[i] != null && res[i].Injective && res[i].Info.WithinLimits) {
+                    charts.Add(res[i]);
+                    continue;
+                }
+                int used;
+                if (!flattenCharts(parts[i], splitLimit, LocalFrom, null, out used))
+                    charts.AddRange(unfoldToCharts(parts[i], ref globalUnfoldSteps));
+            }
+            return charts.Count - n0 - 1;
+        }
+
+        double autoSeamScore(List<Chart> list)
+        {
+            double s = 0;
+            for (int ci = 0; ci < list.Count; ++ci) {
+                Chart c = list[ci];
+                foreach (int e in c.Disc.BoundaryEdgeIndices()) {
+                    Index2i ev = c.Disc.GetEdgeV(e);
+                    int w = work.FindEdge(c.ToWorkV[ev.a], c.ToWorkV[ev.b]);
+                    if (w < 0) continue;
+                    Index2i et = work.GetEdgeT(w);
+                    if (et.b < 0) continue;
+                    bool hid = autoArea[et.a] > 0 && autoArea[et.b] > 0 && autoNormal[et.a].Dot(autoNormal[et.b]) < AutoHiddenSeamCos;
+                    s += 0.5 * workEdgeLen(w) * (hid ? AutoSeamScoreHiddenWeight : 1.0);
+                }
+            }
+            return s;
+        }
+
+        double autoOverArea(List<Chart> list)
+        {
+            double a = 0;
+            for (int ci = 0; ci < list.Count; ++ci) {
+                Chart c = list[ci];
+                if (!c.Info.WithinLimits) {
+                    for (int k = 0; k < c.ToWorkT.Length; ++k)
+                        a += autoArea[c.ToWorkT[k]];
+                }
+            }
+            return a;
         }
 
         // ---- Step 1: join coincident corners for division ----
@@ -609,17 +873,47 @@ namespace g3
             return a < b ? (a, b) : (b, a);
         }
 
-        bool isVisibleWorkEdge(int e)
+        bool isEdgeWithinCos(int e, double cosLimit)
         {
             Index2i et = work.GetEdgeT(e);
             if (et.b == DMesh3.InvalidID) return false;
-            return !(autoArea[et.a] > 0 && autoArea[et.b] > 0 && autoNormal[et.a].Dot(autoNormal[et.b]) < AutoHiddenSeamCos);
+            return !(autoArea[et.a] > 0 && autoArea[et.b] > 0 && autoNormal[et.a].Dot(autoNormal[et.b]) < cosLimit);
         }
 
         double workEdgeLen(int e)
         {
             Index2i ev = work.GetEdgeV(e);
             return work.GetVertex(ev.a).Distance(work.GetVertex(ev.b));
+        }
+
+        enum AutoRefitRefusal
+        {
+            None,
+            EarlyOutline,
+            OverlapOrFail,
+            Mean,
+            Stretch,
+            Cut,
+            Bent
+        }
+
+        sealed class AheadEntry
+        {
+            public Chart M;
+            public bool Rigid;
+            public bool RefitAttempted;
+            public AutoRefitRefusal Refusal;
+        }
+
+        void recordRefitRefusal(AutoRefitRefusal r)
+        {
+            switch (r) {
+                case AutoRefitRefusal.EarlyOutline: AutoEarlyOutlineRefused++; break;
+                case AutoRefitRefusal.Mean: AutoGlueRefusedMean++; break;
+                case AutoRefitRefusal.Stretch: AutoGlueRefusedMaxStretch++; break;
+                case AutoRefitRefusal.Cut: AutoGlueRefusedCut++; break;
+                case AutoRefitRefusal.Bent: AutoGlueRefusedBent++; break;
+            }
         }
 
         List<Chart> glueAutoCharts(List<Chart> input, double totalArea)
@@ -656,8 +950,6 @@ namespace g3
                 list.Add(e);
             }
             pairKeys.Sort((p, q) => p.Item1 != q.Item1 ? p.Item1.CompareTo(q.Item1) : p.Item2.CompareTo(q.Item2));
-
-            var queue = new SortedSet<(double, int, int)>();
             for (int i = 0; i < pairKeys.Count; ++i) {
                 var k = pairKeys[i];
                 SortedSet<int> na, nb;
@@ -665,16 +957,8 @@ namespace g3
                 if (!nbrs.TryGetValue(k.Item2, out nb)) nbrs[k.Item2] = nb = new SortedSet<int>();
                 na.Add(k.Item2);
                 nb.Add(k.Item1);
-                List<int> bord = pairEdges[k];
-                bord.Sort();
-                double visLen = sharedVisibleLength(bord);
-                if (visLen > minBorder)
-                    queue.Add((-visLen, k.Item1, k.Item2));
+                pairEdges[k].Sort();
             }
-
-            var rejBig = new HashSet<(int, int)>();
-            var lin = new Dictionary<int, int>();
-            Func<int, int> li = id => { int r; return lin.TryGetValue(id, out r) ? r : id; };
 
             var boxAreaCache = new Dictionary<Chart, double>();
             Func<Chart, double> getBoxArea = c => {
@@ -686,91 +970,175 @@ namespace g3
                 return v;
             };
 
-            while (queue.Count > 0) {
-                var top = queue.Min;
-                queue.Remove(top);
-                int a = top.Item2, b = top.Item3;
-                Chart A, B;
-                if (!active.TryGetValue(a, out A) || !active.TryGetValue(b, out B))
-                    continue;
-                var pk = autoPairKey(a, b);
-                List<int> bord;
-                if (!pairEdges.TryGetValue(pk, out bord))
-                    continue;
-                if (!A.Injective || !B.Injective || A.UV == null || B.UV == null)
-                    continue;
+            // Round 0: visible borders up to 30 deg, box growth 0.2.
+            // Round 1: remaining pairs up to 75 deg, box growth 0.05; edges > 75 deg stay borders.
+            for (int phase = 0; phase < 2; ++phase) {
+                double visCos = phase == 0 ? AutoHiddenSeamCos : AutoRound2VisibleCos;
+                double boxFactor = phase == 0 ? AutoGlueBoxAreaGrowthFactor : AutoRound2BoxAreaGrowthFactor;
+                bool useAhead = phase == 0 && !gParallel.SerialOnThisThread && !AutoSerialGlue && Environment.ProcessorCount > 1;
+                int aheadLimit = useAhead ? Environment.ProcessorCount : 0;
 
-                double visLen = sharedVisibleLength(bord);
-                Chart M = tryRigidGlue(A, B, bord, tol);
-                if (M == null) {
-                    var lkey = autoPairKey(li(a), li(b));
-                    if (rejBig.Contains(lkey)) {
-                        AutoGlueRefusedCache++;
+                var queue = new SortedSet<(double, int, int)>();
+                var phaseKeys = new List<(int, int)>(pairEdges.Keys);
+                phaseKeys.Sort((p, q) => p.Item1 != q.Item1 ? p.Item1.CompareTo(q.Item1) : p.Item2.CompareTo(q.Item2));
+                for (int i = 0; i < phaseKeys.Count; ++i) {
+                    var k = phaseKeys[i];
+                    double visLen = sharedEdgeLength(pairEdges[k], visCos);
+                    if (visLen > minBorder)
+                        queue.Add((-visLen, k.Item1, k.Item2));
+                }
+
+                var ahead = useAhead ? new Dictionary<(int, int), AheadEntry>() : null;
+                var rejBig = new HashSet<(int, int)>();
+                var lin = new Dictionary<int, int>();
+                Func<int, int> li = id => { int r; return lin.TryGetValue(id, out r) ? r : id; };
+
+                while (queue.Count > 0) {
+                    var top = queue.Min;
+                    queue.Remove(top);
+                    int a = top.Item2, b = top.Item3;
+                    Chart A, B;
+                    if (!active.TryGetValue(a, out A) || !active.TryGetValue(b, out B))
                         continue;
+                    var pk = autoPairKey(a, b);
+                    List<int> bord;
+                    if (!pairEdges.TryGetValue(pk, out bord))
+                        continue;
+                    if (!A.Injective || !B.Injective || A.UV == null || B.UV == null)
+                        continue;
+
+                    double visLen = sharedEdgeLength(bord, visCos);
+                    AheadEntry got = null;
+                    if (useAhead) {
+                        if (!ahead.TryGetValue(pk, out got)) {
+                            var todo = new List<(int, int)> { pk };
+                            var busy = new HashSet<int> { a, b };
+                            int look = 0;
+                            foreach (var t in queue) {
+                                if (todo.Count >= aheadLimit || ++look > 16 * aheadLimit) break;
+                                int x = t.Item2, y = t.Item3;
+                                if (!active.ContainsKey(x) || !active.ContainsKey(y)) continue;
+                                var xy = autoPairKey(x, y);
+                                AheadEntry h0;
+                                if (ahead.TryGetValue(xy, out h0)) {
+                                    if (h0.M != null) { busy.Add(x); busy.Add(y); }
+                                    continue;
+                                }
+                                if (busy.Contains(x) || busy.Contains(y)) { busy.Add(x); busy.Add(y); continue; }
+                                busy.Add(x); busy.Add(y);
+                                Chart cx = active[x], cy = active[y];
+                                if (!cx.Injective || !cy.Injective || cx.UV == null || cy.UV == null) continue;
+                                todo.Add(xy);
+                            }
+                            var res = new AheadEntry[todo.Count];
+                            Action<int> evalPair = idx => {
+                                var pq = todo[idx];
+                                Chart P = active[pq.Item1], Q = active[pq.Item2];
+                                List<int> bd = pairEdges[pq];
+                                var entry = new AheadEntry();
+                                entry.M = tryRigidGlue(P, Q, bd, tol, visCos);
+                                entry.Rigid = entry.M != null;
+                                if (!entry.Rigid && !rejBig.Contains(autoPairKey(li(pq.Item1), li(pq.Item2)))) {
+                                    entry.RefitAttempted = true;
+                                    entry.M = tryRefitGlue(P, Q, bd, out entry.Refusal);
+                                }
+                                res[idx] = entry;
+                            };
+                            if (todo.Count == 1) evalPair(0);
+                            else System.Threading.Tasks.Parallel.For(0, todo.Count, evalPair);
+                            for (int idx = 0; idx < res.Length; ++idx)
+                                ahead[todo[idx]] = res[idx];
+                            got = res[0];
+                        }
+                        ahead.Remove(pk);
                     }
-                    M = tryRefitGlue(A, B, bord);
+
+                    Chart M = null;
+                    if (got != null) {
+                        if (got.Rigid) M = got.M;
+                    } else {
+                        M = tryRigidGlue(A, B, bord, tol, visCos);
+                    }
+
                     if (M == null) {
-                        rejBig.Add(lkey);
+                        var lkey = autoPairKey(li(a), li(b));
+                        if (rejBig.Contains(lkey)) {
+                            AutoGlueRefusedCache++;
+                            continue;
+                        }
+                        AutoRefitRefusal refusal;
+                        if (got != null && got.RefitAttempted) {
+                            AutoRefitAttempts++;
+                            M = got.M;
+                            refusal = got.Refusal;
+                        } else {
+                            AutoRefitAttempts++;
+                            M = tryRefitGlue(A, B, bord, out refusal);
+                        }
+                        if (M == null) {
+                            recordRefitRefusal(refusal);
+                            rejBig.Add(lkey);
+                            continue;
+                        }
+                    }
+
+                    // Shape refusal 1: longer side > 1.0 * s and > 1.1 * max(longSide(A), longSide(B)).
+                    double lsM, mn, mx;
+                    Vector2d ax;
+                    if (measureChartLongSide(M, s, out lsM, out ax, out mn, out mx) && lsM > AutoGlueMaxLongSide) {
+                        double lsA = 0, lsB = 0;
+                        measureChartLongSide(A, s, out lsA, out ax, out mn, out mx);
+                        measureChartLongSide(B, s, out lsB, out ax, out mn, out mx);
+                        if (lsM > AutoGlueLongSideGrowth * Math.Max(lsA, lsB)) {
+                            AutoGlueRefusedLongSide++;
+                            continue;
+                        }
+                    }
+
+                    // Shape refusal 2: min-box area growth > boxFactor * s * shared visible border.
+                    if (getBoxArea(M) - getBoxArea(A) - getBoxArea(B) > boxFactor * visLen * s) {
+                        AutoGlueRefusedBoxArea++;
                         continue;
                     }
-                }
 
-                // Shape refusal 1: longer side > 1.0 * s and > 1.1 * max(longSide(A), longSide(B)).
-                double lsM, mn, mx;
-                Vector2d ax;
-                if (measureChartLongSide(M, s, out lsM, out ax, out mn, out mx) && lsM > AutoGlueMaxLongSide) {
-                    double lsA = 0, lsB = 0;
-                    measureChartLongSide(A, s, out lsA, out ax, out mn, out mx);
-                    measureChartLongSide(B, s, out lsB, out ax, out mn, out mx);
-                    if (lsM > AutoGlueLongSideGrowth * Math.Max(lsA, lsB)) {
-                        AutoGlueRefusedLongSide++;
-                        continue;
+                    int id = nextId++;
+                    active.Remove(a);
+                    active.Remove(b);
+                    active[id] = M;
+                    for (int k = 0; k < M.ToWorkT.Length; ++k)
+                        triChart[M.ToWorkT[k]] = id;
+                    lin[id] = A.ToWorkT.Length >= B.ToWorkT.Length ? li(a) : li(b);
+
+                    var mergedNbrs = new SortedSet<int>();
+                    SortedSet<int> tmp;
+                    if (nbrs.TryGetValue(a, out tmp)) mergedNbrs.UnionWith(tmp);
+                    if (nbrs.TryGetValue(b, out tmp)) mergedNbrs.UnionWith(tmp);
+                    mergedNbrs.Remove(a);
+                    mergedNbrs.Remove(b);
+                    nbrs[id] = mergedNbrs;
+                    pairEdges.Remove(pk);
+
+                    foreach (int o in mergedNbrs) {
+                        var combined = new List<int>();
+                        List<int> q;
+                        var kao = autoPairKey(a, o);
+                        if (pairEdges.TryGetValue(kao, out q)) { combined.AddRange(q); pairEdges.Remove(kao); }
+                        var kbo = autoPairKey(b, o);
+                        if (pairEdges.TryGetValue(kbo, out q)) { combined.AddRange(q); pairEdges.Remove(kbo); }
+                        combined.Sort();
+                        var kno = autoPairKey(o, id);
+                        pairEdges[kno] = combined;
+                        SortedSet<int> no = nbrs[o];
+                        no.Remove(a);
+                        no.Remove(b);
+                        no.Add(id);
+                        double newVis = sharedEdgeLength(combined, visCos);
+                        if (newVis > minBorder)
+                            queue.Add((-newVis, kno.Item1, kno.Item2));
                     }
+                    nbrs.Remove(a);
+                    nbrs.Remove(b);
                 }
-
-                // Shape refusal 2: min-box area growth > 0.2 * s * shared visible border.
-                if (getBoxArea(M) - getBoxArea(A) - getBoxArea(B) > AutoGlueBoxAreaGrowthFactor * visLen * s) {
-                    AutoGlueRefusedBoxArea++;
-                    continue;
-                }
-
-                int id = nextId++;
-                active.Remove(a);
-                active.Remove(b);
-                active[id] = M;
-                for (int k = 0; k < M.ToWorkT.Length; ++k)
-                    triChart[M.ToWorkT[k]] = id;
-                lin[id] = A.ToWorkT.Length >= B.ToWorkT.Length ? li(a) : li(b);
-
-                var mergedNbrs = new SortedSet<int>();
-                SortedSet<int> tmp;
-                if (nbrs.TryGetValue(a, out tmp)) mergedNbrs.UnionWith(tmp);
-                if (nbrs.TryGetValue(b, out tmp)) mergedNbrs.UnionWith(tmp);
-                mergedNbrs.Remove(a);
-                mergedNbrs.Remove(b);
-                nbrs[id] = mergedNbrs;
-                pairEdges.Remove(pk);
-
-                foreach (int o in mergedNbrs) {
-                    var combined = new List<int>();
-                    List<int> q;
-                    var kao = autoPairKey(a, o);
-                    if (pairEdges.TryGetValue(kao, out q)) { combined.AddRange(q); pairEdges.Remove(kao); }
-                    var kbo = autoPairKey(b, o);
-                    if (pairEdges.TryGetValue(kbo, out q)) { combined.AddRange(q); pairEdges.Remove(kbo); }
-                    combined.Sort();
-                    var kno = autoPairKey(o, id);
-                    pairEdges[kno] = combined;
-                    SortedSet<int> no = nbrs[o];
-                    no.Remove(a);
-                    no.Remove(b);
-                    no.Add(id);
-                    double newVis = sharedVisibleLength(combined);
-                    if (newVis > minBorder)
-                        queue.Add((-newVis, kno.Item1, kno.Item2));
-                }
-                nbrs.Remove(a);
-                nbrs.Remove(b);
             }
 
             var result = new List<Chart>(active.Count);
@@ -779,11 +1147,11 @@ namespace g3
             return result;
         }
 
-        double sharedVisibleLength(List<int> bord)
+        double sharedEdgeLength(List<int> bord, double cosLimit)
         {
             double sum = 0;
             for (int i = 0; i < bord.Count; ++i)
-                if (isVisibleWorkEdge(bord[i]))
+                if (isEdgeWithinCos(bord[i], cosLimit))
                     sum += workEdgeLen(bord[i]);
             return sum;
         }
@@ -812,7 +1180,7 @@ namespace g3
             return r;
         }
 
-        Chart tryRigidGlue(Chart A, Chart B, List<int> bord, double tol)
+        Chart tryRigidGlue(Chart A, Chart B, List<int> bord, double tol, double visCos)
         {
             if (A.ToWorkT.Length < B.ToWorkT.Length) { Chart tmp = A; A = B; B = tmp; }
             var ia = workTriIndex(A);
@@ -844,7 +1212,7 @@ namespace g3
 
             var chainMap = new Dictionary<int, List<int>>();
             for (int i = 0; i < n; ++i) {
-                if (!isVisibleWorkEdge(bord[i])) continue;
+                if (!isEdgeWithinCos(bord[i], visCos)) continue;
                 int root = find(i);
                 List<int> list;
                 if (!chainMap.TryGetValue(root, out list))
@@ -945,11 +1313,11 @@ namespace g3
             M.Info.Triangles = wt.Count;
             Vector2d[] uvArr = uv.ToArray();
             var pr = new ParameterizationResult { UV = uvArr, Distortion = ParameterizationDistortion.Compute(m, uvArr) };
-            evaluate(M, pr, "glued");
+            evaluate(M, pr, "glued", stopAtFirstOverlap: true);
             return M.Injective ? M : null;
         }
 
-        Chart flattenWithHoles(List<int> tris)
+        Chart flattenWithHoles(List<int> tris, bool stopAtFirstOverlap = false, Func<Chart, bool> earlyReject = null)
         {
             int[] sv, st;
             DMesh3 sub = extract(tris, out sv, out st);
@@ -990,7 +1358,7 @@ namespace g3
             Array.Copy(r.UV, uv, uv.Length);
             var ch = new Chart { Disc = sub, ToWorkV = sv, ToWorkT = st };
             ch.Info.Triangles = sub.TriangleCount;
-            evaluate(ch, new ParameterizationResult { UV = uv, Distortion = ParameterizationDistortion.Compute(sub, uv) }, "bffholes");
+            evaluate(ch, new ParameterizationResult { UV = uv, Distortion = ParameterizationDistortion.Compute(sub, uv) }, "bffholes", stopAtFirstOverlap, earlyReject);
             return ch.Injective && ch.Info.WithinLimits ? ch : null;
         }
 
@@ -1026,47 +1394,183 @@ namespace g3
             return lo > 0 ? Math.Max(hi / lo, Math.Max(hi, 1.0 / lo)) : 1e9;
         }
 
-        double maxTriangleStretch(Chart M)
+        // Area-weighted stretch quantile (99%): ignores isolated slivers < 1% of the piece's area.
+        double stretchQuantile(Chart M)
         {
-            double best = 1.0;
+            var list = new List<(double, double)>(M.ToWorkT.Length);
+            double total = 0;
             for (int i = 0; i < M.ToWorkT.Length; ++i) {
-                if (!(autoArea[M.ToWorkT[i]] > 0)) continue;
-                double st = triangleStretch(M, i);
+                double a = autoArea[M.ToWorkT[i]];
+                if (!(a > 0)) continue;
+                list.Add((triangleStretch(M, i), a));
+                total += a;
+            }
+            if (list.Count == 0) return 1.0;
+            list.Sort((x, y) => x.Item1.CompareTo(y.Item1));
+            double target = AutoRefitStretchQuantile * total * (1.0 - 1e-12);
+            double acc = 0;
+            for (int i = 0; i < list.Count; ++i) {
+                acc += list[i].Item2;
+                if (acc >= target)
+                    return list[i].Item1;
+            }
+            return list[list.Count - 1].Item1;
+        }
+
+        internal static double TestStretchQuantile(DMesh3 disc, Vector2d[] uv)
+        {
+            var g = new UVAtlasGenerator(disc);
+            int n = disc.TriangleCount;
+            var wt = new int[n];
+            g.autoArea = new double[disc.MaxTriangleID];
+            int k = 0;
+            foreach (int t in disc.TriangleIndices()) {
+                wt[k++] = t;
+                g.autoArea[t] = disc.GetTriArea(t);
+            }
+            var c = new Chart { Disc = disc, UV = uv, ToWorkT = wt };
+            return g.stretchQuantile(c);
+        }
+
+        internal static double TestMaxStretch(DMesh3 disc, Vector2d[] uv)
+        {
+            var c = new Chart { Disc = disc, UV = uv };
+            double best = 1.0;
+            for (int i = 0; i < disc.TriangleCount; ++i) {
+                double st = triangleStretch(c, i);
                 if (st > best) best = st;
             }
             return best;
         }
 
-        Chart tryRefitGlue(Chart A, Chart B, List<int> bord)
+        static void chartMinBoxDims(Vector2d[] pts, out double longSide, out double area)
         {
-            AutoRefitAttempts++;
+            if (pts == null || pts.Length < 3) { longSide = 0; area = 0; return; }
+            Box2d b = new ContMinBox2(pts, 1e-10, QueryNumberType.QT_DOUBLE, false).MinBox;
+            longSide = 2.0 * Math.Max(b.Extent.x, b.Extent.y);
+            area = 4.0 * b.Extent.x * b.Extent.y;
+        }
+
+        Vector2d[] placePairRigid(Chart A, Chart B, List<int> bord)
+        {
+            var ia = workTriIndex(A);
+            var ib = workTriIndex(B);
+            Vector2d ca = Vector2d.Zero, cb = Vector2d.Zero;
+            double w = 0;
+            var pts = new List<(Vector2d, Vector2d, double)>(2 * bord.Count);
+            for (int i = 0; i < bord.Count; ++i) {
+                Index2i x = discVertsOnWorkEdge(A, ia, bord[i]);
+                Index2i y = discVertsOnWorkEdge(B, ib, bord[i]);
+                double l = A.UV[x.a].Distance(A.UV[x.b]);
+                pts.Add((A.UV[x.a], B.UV[y.a], l));
+                pts.Add((A.UV[x.b], B.UV[y.b], l));
+            }
+            for (int i = 0; i < pts.Count; ++i) {
+                var q = pts[i];
+                ca += q.Item3 * q.Item1;
+                cb += q.Item3 * q.Item2;
+                w += q.Item3;
+            }
+            if (w > 0) { ca /= w; cb /= w; }
+            double cs = 0, sn = 0;
+            for (int i = 0; i < pts.Count; ++i) {
+                var q = pts[i];
+                Vector2d db = q.Item2 - cb;
+                Vector2d da = q.Item1 - ca;
+                cs += q.Item3 * db.Dot(da);
+                sn += q.Item3 * db.Cross(da);
+            }
+            double r = Math.Sqrt(cs * cs + sn * sn);
+            if (r > 0) { cs /= r; sn /= r; } else { cs = 1.0; sn = 0.0; }
+            var all = new Vector2d[A.UV.Length + B.UV.Length];
+            Array.Copy(A.UV, all, A.UV.Length);
+            for (int i = 0; i < B.UV.Length; ++i) {
+                Vector2d d = B.UV[i] - cb;
+                all[A.UV.Length + i] = new Vector2d(cs * d.x - sn * d.y, sn * d.x + cs * d.y) + ca;
+            }
+            return all;
+        }
+
+        Chart tryRefitGlue(Chart A, Chart B, List<int> bord, out AutoRefitRefusal refusal)
+        {
+            refusal = AutoRefitRefusal.None;
             double sh = 0;
             for (int i = 0; i < bord.Count; ++i)
                 sh += workEdgeLen(bord[i]);
+
+            // Rule D: early rigid least-squares outline refusal (uses 0.2 box factor in both rounds and full sh).
+            if (!AutoDisableEarlyOutlineRefusal && A.UV != null && B.UV != null) {
+                Vector2d[] all = placePairRigid(A, B, bord);
+                double pl, pa, la, ba, lb, bb;
+                chartMinBoxDims(all, out pl, out pa);
+                chartMinBoxDims(A.UV, out la, out ba);
+                chartMinBoxDims(B.UV, out lb, out bb);
+                double s = Math.Sqrt(autoTotalArea);
+                if (pa - ba - bb > AutoEarlyOutlineAreaFactor * AutoGlueBoxAreaGrowthFactor * sh * s
+                    || (pl > AutoEarlyOutlineLongFactor * s && pl > AutoEarlyOutlineLongFactor * AutoGlueLongSideGrowth * Math.Max(la, lb))) {
+                    refusal = AutoRefitRefusal.EarlyOutline;
+                    return null;
+                }
+            }
 
             var tris = new List<int>(A.ToWorkT.Length + B.ToWorkT.Length);
             tris.AddRange(A.ToWorkT);
             tris.AddRange(B.ToWorkT);
             tris.Sort();
 
+            // Rule E: refuse on distortion, p99 stretch, or bent rigid face BEFORE running exact overlap.
+            AutoRefitRefusal earlyWhy = AutoRefitRefusal.None;
+            Func<Chart, bool> holesEarly = c => {
+                ParameterizationDistortion q = c.Info.Distortion;
+                return q == null || !(q.MeanConformal <= MaxConformalDistortion) || !(q.MeanAreaDistortion <= MaxAreaDistortion);
+            };
+            Func<Chart, bool> discEarly = c => {
+                ParameterizationDistortion q = c.Info.Distortion;
+                if (q == null || !(q.MeanConformal <= AutoRefitMaxConformal) || !(q.MeanAreaDistortion <= AutoRefitMaxArea)) {
+                    earlyWhy = AutoRefitRefusal.Mean;
+                    return true;
+                }
+                if (stretchQuantile(c) > AutoRefitMaxStretch) {
+                    earlyWhy = AutoRefitRefusal.Stretch;
+                    return true;
+                }
+                double fa0 = 0, bent0 = 0;
+                for (int i = 0; i < c.ToWorkT.Length; ++i) {
+                    int w = c.ToWorkT[i];
+                    if (!autoRigid[w]) continue;
+                    fa0 += autoArea[w];
+                    if (triangleStretch(c, i) > AutoRefitRigidStretchLimit)
+                        bent0 += autoArea[w];
+                }
+                if (bent0 > AutoRefitRigidBentAreaShare * fa0) {
+                    earlyWhy = AutoRefitRefusal.Bent;
+                    return true;
+                }
+                return false;
+            };
+
             string err;
-            Chart M = flattenWithHoles(tris) ?? flattenDisc(tris, out err);
-            if (M == null || !M.Injective || M.UV == null)
-                return null;
-            ParameterizationDistortion d = M.Info.Distortion;
-            if (d == null || !(d.MeanConformal <= AutoRefitMaxConformal) || !(d.MeanAreaDistortion <= AutoRefitMaxArea)) {
-                AutoGlueRefusedMean++;
+            Chart M = flattenWithHoles(tris, stopAtFirstOverlap: true, earlyReject: holesEarly);
+            if (M == null)
+                M = flattenDisc(tris, out err, stopAtFirstOverlap: true, earlyReject: discEarly);
+            if (M == null || !M.Injective || M.UV == null) {
+                refusal = earlyWhy != AutoRefitRefusal.None ? earlyWhy : AutoRefitRefusal.OverlapOrFail;
                 return null;
             }
-            if (maxTriangleStretch(M) > AutoRefitMaxStretch) {
-                AutoGlueRefusedMaxStretch++;
+            ParameterizationDistortion d = M.Info.Distortion;
+            if (d == null || !(d.MeanConformal <= AutoRefitMaxConformal) || !(d.MeanAreaDistortion <= AutoRefitMaxArea)) {
+                refusal = AutoRefitRefusal.Mean;
+                return null;
+            }
+            if (stretchQuantile(M) > AutoRefitMaxStretch) {
+                refusal = AutoRefitRefusal.Stretch;
                 return null;
             }
             var sa = new HashSet<int>(A.ToWorkT);
             var sb = new HashSet<int>(B.ToWorkT);
             var sm = new HashSet<int>(tris);
             if (internalCutLength(M, sm) > internalCutLength(A, sa) + internalCutLength(B, sb) + AutoRefitCutAllowance * sh) {
-                AutoGlueRefusedCut++;
+                refusal = AutoRefitRefusal.Cut;
                 return null;
             }
             double fa = 0, bent = 0;
@@ -1078,7 +1582,7 @@ namespace g3
                     bent += autoArea[w];
             }
             if (bent > AutoRefitRigidBentAreaShare * fa) {
-                AutoGlueRefusedBent++;
+                refusal = AutoRefitRefusal.Bent;
                 return null;
             }
             return M;
@@ -1127,46 +1631,71 @@ namespace g3
             for (int i = 0; i < cur.Count; ++i)
                 scoreChart(cur[i]);
 
-            for (int step = 0; step < AutoMaxCuts && since < maxUnkept; ++step) {
-                int bi = -1;
-                double bs = 0;
-                for (int i = 0; i < cur.Count; ++i) {
-                    var m = met[cur[i]];
-                    if (m.score > bs) { bs = m.score; bi = i; }
+            Func<bool> cutNext = () => {
+                while (true) {
+                    int bi = -1;
+                    double bs = 0;
+                    for (int i = 0; i < cur.Count; ++i) {
+                        var m = met[cur[i]];
+                        if (m.score > bs) { bs = m.score; bi = i; }
+                    }
+                    if (bi < 0) return false;
+                    var q = met[cur[bi]];
+                    List<Chart> parts = minCutChart(cur[bi], q.ax, q.mn, q.mx);
+                    if (parts != null && cur[bi].Info.WithinLimits && parts.Exists(z => !z.Info.WithinLimits))
+                        parts = null;
+                    if (parts == null) {
+                        met[cur[bi]] = (0, q.ax, q.mn, q.mx);
+                        continue;
+                    }
+                    cur.RemoveAt(bi);
+                    cur.InsertRange(bi, parts);
+                    for (int i = 0; i < parts.Count; ++i)
+                        scoreChart(parts[i]);
+                    return true;
                 }
-                if (bi < 0) break;
+            };
+
+            int batchP = (gParallel.SerialOnThisThread || AutoSerialCut) ? 1 : Math.Max(1, Math.Min(Environment.ProcessorCount, many ? 3 : 8));
+            double maxCov = (1.0 - 2.0 * Padding) * (1.0 - 2.0 * Padding);
+            int made = 0;
+            bool more = true, stop = false;
+            while (!stop && more && made < AutoMaxCuts) {
+                var lists = new List<List<Chart>>(batchP);
+                while (lists.Count < batchP && made + lists.Count < AutoMaxCuts && (more = cutNext()))
+                    lists.Add(new List<Chart>(cur));
+                if (lists.Count == 0) break;
                 if (best0 < 0) {
-                    best = best0 = quickPackCoverage(cur, !many);
+                    best = best0 = quickPackCoverage(input, !many, 0.0, false);
                     if (!(best0 > 0)) break;
+                    if (!many && best0 * AutoCutKeepTotalRatio > maxCov)
+                        return input;
                 }
-                var q = met[cur[bi]];
-                List<Chart> parts = minCutChart(cur[bi], q.ax, q.mn, q.mx);
-                if (parts != null && cur[bi].Info.WithinLimits && parts.Exists(z => !z.Info.WithinLimits))
-                    parts = null;
-                if (parts == null) {
-                    met[cur[bi]] = (0, q.ax, q.mn, q.mx);
-                    --step;
-                    continue;
-                }
-                cur.RemoveAt(bi);
-                cur.InsertRange(bi, parts);
-                for (int i = 0; i < parts.Count; ++i)
-                    scoreChart(parts[i]);
-                double cov = quickPackCoverage(cur, !many);
-                if (cov > best * (1.0 + AutoCutKeepStepGain)) {
-                    best = cov;
-                    bestRes = new List<Chart>(cur);
-                    since = 0;
-                } else {
-                    ++since;
+                var cov = new double[lists.Count];
+                double useful = best * (1.0 + AutoCutKeepStepGain);
+                bool serialPack = lists.Count > 1 || gParallel.SerialOnThisThread || AutoSerialCut;
+                Action<int> evalTrial = k => cov[k] = quickPackCoverage(lists[k], !many, useful, serialPack);
+                if (lists.Count == 1) evalTrial(0);
+                else System.Threading.Tasks.Parallel.For(0, lists.Count, evalTrial);
+                for (int k = 0; k < cov.Length && !stop; ++k) {
+                    ++made;
+                    if (cov[k] > best * (1.0 + AutoCutKeepStepGain)) {
+                        best = cov[k];
+                        bestRes = lists[k];
+                        since = 0;
+                    } else {
+                        ++since;
+                    }
+                    if (since >= maxUnkept)
+                        stop = true;
                 }
             }
 
             if (bestRes != input) {
                 double ratio;
                 if (many) {
-                    double baseCov = quickPackCoverage(input, true);
-                    double resCov = quickPackCoverage(bestRes, true);
+                    double baseCov = quickPackCoverage(input, true, 0.0, false);
+                    double resCov = quickPackCoverage(bestRes, true, 0.0, false);
                     ratio = baseCov > 0 ? resCov / baseCov : 0;
                 } else {
                     ratio = best / best0;
@@ -1177,15 +1706,22 @@ namespace g3
             return bestRes;
         }
 
-        double quickPackCoverage(List<Chart> list, bool outline)
+        double quickPackCoverage(List<Chart> list, bool outline, double usefulCoverage, bool serial)
         {
             DMesh3 atlas; Vector2d[] uv; int[] x1, x2, x3; List<int[]> x4; List<ChartInfo> x5; int x6;
             buildAtlas(list, out atlas, out uv, out x1, out x2, out x3, out x4, out x5, out x6);
-            var p = new UVPacker(atlas) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true };
+            var p = new UVPacker(atlas) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true, Serial = serial };
             ParameterizationResult r = p.Compute();
             if (!r.Succeeded) return 0;
             if (!outline) return p.Coverage;
-            var o = new UVOutlinePacker(atlas) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true, UseFinerGridForManyCharts = true };
+            var o = new UVOutlinePacker(atlas) {
+                UV = uv,
+                Padding = Padding,
+                ScaleChartsToSurfaceArea = true,
+                UseFinerGridForManyCharts = true,
+                Serial = serial,
+                UsefulCoverage = usefulCoverage
+            };
             o.ComputeWithBaseline(p, r, false);
             return Math.Max(p.Coverage, o.Coverage);
         }

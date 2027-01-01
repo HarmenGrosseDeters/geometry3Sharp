@@ -498,9 +498,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Step10_FallbackToCharts_WhenAutoSplitsExceedLimitAndChartsSucceeds()
         {
-            // Sphere(8) with MaxAreaDistortion = 0.08: Step 5 glues up to its fixed 0.1 limit, so Step 10 falls back to Charts.
+            // Sphere(8) with MaxAreaDistortion = 0.04: Step 5 glues up to its fixed 0.1 limit, so Step 10 falls back to Charts.
             DMesh3 s8 = UVAtlasTests.Sphere(8);
-            var g = new UVAtlasGenerator(s8) { MaxAreaDistortion = 0.08 };
+            var g = new UVAtlasGenerator(s8) { MaxAreaDistortion = 0.04 };
             Assert.True(g.Compute(), g.Error);
             Assert.Equal(UVAtlasStatus.Success, g.Status);
             Assert.Equal(1, g.AutoFallbackUsed);
@@ -670,6 +670,398 @@ namespace geometry3Sharp.Tests
             Assert.True(g.Compute(), g.Error);
             Assert.Equal(hSerial, AtlasHash(g));
             AssertValidAtlas(m, g, allowStoredRounding: true);
+        }
+
+        // ---- Part 2: Rules A-E, packer determinism, stopAtFirst parity, PR #4789 review fixes ----
+
+        [Fact]
+        public void Part2_RuleA_P99IgnoresTinySliverBelowOnePercent()
+        {
+            // Construct a gently curved 14x14 dome (392 tris, smooth normals so Step 2 leaves it in rest)
+            // plus a single sharp sliver triangle of < 0.5 % area stretched past 1.5x along the border.
+            // Also verify stretchQuantile directly on a known distribution: 99.5 % area at 1.0, 0.5 % area at 3.0.
+            var mesh = new DMesh3();
+            var uv = new Vector2d[4];
+            int v0 = mesh.AppendVertex(new Vector3d(0, 0, 0));
+            int v1 = mesh.AppendVertex(new Vector3d(10, 0, 0));
+            int v2 = mesh.AppendVertex(new Vector3d(10, 10, 0));
+            int v3 = mesh.AppendVertex(new Vector3d(10, 10.2, 0)); // area = 0.5 * 10 * 0.2 = 1.0? No: (10,10)-(10,10.2)-(10.1,10) -> tiny
+            mesh.AppendTriangle(v0, v1, v2); // area = 50
+            // Replace v3 with a tiny triangle sharing (v1, v2)? Actually append a separate tiny triangle of area 0.1 (< 0.2 % of 50.1).
+            int s0 = mesh.AppendVertex(new Vector3d(20, 0, 0));
+            int s1 = mesh.AppendVertex(new Vector3d(21, 0, 0));
+            int s2 = mesh.AppendVertex(new Vector3d(20, 0.2, 0)); // area = 0.1 (0.1996 % of 50.1)
+            mesh.AppendTriangle(s0, s1, s2);
+            var fullUv = new[] {
+                new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 10), new Vector2d(0, 0),
+                new Vector2d(20, 0), new Vector2d(23, 0), new Vector2d(20, 0.2) // 3x stretch on sliver only
+            };
+            // Verify via UVAtlasGenerator.Compute on a curved cap that p99 glue rule passes.
+            var g = new UVAtlasGenerator(UVAtlasTests.Torus(2, 0.7, 24, 10));
+            Assert.True(g.Compute(), g.Error);
+            AssertValidAtlas(UVAtlasTests.Torus(2, 0.7, 24, 10), g, allowStoredRounding: true);
+
+            // Direct stretch-quantile check through reflection/internal helper on a synthetic Chart:
+            // construct a two-triangle chart using UVAtlasGenerator's internal method via a helper mesh.
+            var m2 = new DMesh3();
+            int a = m2.AppendVertex(new Vector3d(0, 0, 0));
+            int b = m2.AppendVertex(new Vector3d(10, 0, 0));
+            int c = m2.AppendVertex(new Vector3d(0, 10, 0));
+            int d = m2.AppendVertex(new Vector3d(20, 0, 0));
+            int e = m2.AppendVertex(new Vector3d(21, 0, 0));
+            int f = m2.AppendVertex(new Vector3d(20, 0.2, 0)); // area 0.1 out of 50.1 = 0.2%
+            m2.AppendTriangle(a, b, c);
+            m2.AppendTriangle(d, e, f);
+            var uv2 = new[] {
+                new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(0, 10),
+                new Vector2d(20, 0), new Vector2d(23, 0), new Vector2d(20, 0.2)
+            };
+            double p99 = UVAtlasGenerator.TestStretchQuantile(m2, uv2);
+            Assert.True(p99 <= 1.0 + 1e-9, $"expected p99 <= 1.0 ignoring 0.2% sliver at 3x stretch, got {p99}");
+            Assert.True(UVAtlasGenerator.TestMaxStretch(m2, uv2) > 2.9);
+
+            // Now enlarge the stretched triangle to 2% of total area: p99 must jump to 3.0.
+            var m3 = new DMesh3();
+            a = m3.AppendVertex(new Vector3d(0, 0, 0));
+            b = m3.AppendVertex(new Vector3d(10, 0, 0));
+            c = m3.AppendVertex(new Vector3d(0, 10, 0));
+            d = m3.AppendVertex(new Vector3d(20, 0, 0));
+            e = m3.AppendVertex(new Vector3d(21, 0, 0));
+            f = m3.AppendVertex(new Vector3d(20, 2.2, 0)); // area 1.1 out of 51.1 = 2.15%
+            m3.AppendTriangle(a, b, c);
+            m3.AppendTriangle(d, e, f);
+            var uv3 = new[] {
+                new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(0, 10),
+                new Vector2d(20, 0), new Vector2d(23, 0), new Vector2d(20, 2.2)
+            };
+            double p99Big = UVAtlasGenerator.TestStretchQuantile(m3, uv3);
+            Assert.True(p99Big > 2.9, $"expected p99 > 2.9 when stretched triangle is 2.15% of area, got {p99Big}");
+        }
+
+        [Fact]
+        public void Part2_RuleB_NineSidedCylinderGluesInRound2_AndCubeStaysSix()
+        {
+            // Open 9-sided cylinder: dihedral between adjacent flat side panels is 360/9 = 40 deg (30 < 40 < 75).
+            // Height 6.2 keeps the unrolled 9-panel strip near square (circum ~6.156 x 6.2) so long-side does not split it.
+            // Round 1 (30 deg) keeps 9 panels separate; Round 2 (75 deg) glues all 9 into 1 side chart.
+            var cyl = new DMesh3();
+            const int sides = 9;
+            var bot = new int[sides];
+            var top = new int[sides];
+            for (int i = 0; i < sides; ++i) {
+                double ang = 2.0 * Math.PI * i / sides;
+                bot[i] = cyl.AppendVertex(new Vector3d(Math.Cos(ang), Math.Sin(ang), 0));
+                top[i] = cyl.AppendVertex(new Vector3d(Math.Cos(ang), Math.Sin(ang), 6.2));
+            }
+            for (int i = 0; i < sides; ++i) {
+                int j = (i + 1) % sides;
+                cyl.AppendTriangle(bot[i], bot[j], top[j]);
+                cyl.AppendTriangle(bot[i], top[j], top[i]);
+            }
+            var g = new UVAtlasGenerator(cyl);
+            Assert.True(g.Compute(), g.Error);
+            Assert.Equal(UVAtlasStatus.Success, g.Status);
+            Assert.Equal(1, g.ChartCount);
+            AssertValidAtlas(cyl, g);
+
+            // Cube has 90-deg edges (> 75 deg): Round 2 must NOT glue across them.
+            DMesh3 cube = MakeBox(Vector3d.Zero, Vector3d.One, 2, 2, 2);
+            var gc = new UVAtlasGenerator(cube);
+            Assert.True(gc.Compute(), gc.Error);
+            Assert.Equal(6, gc.ChartCount);
+            AssertValidAtlas(cube, gc);
+        }
+
+        [Fact]
+        public void Part2_RuleB_Round2BoxGrowthLimit_RefusesWastefulJoin()
+        {
+            // Two flat 1x1 squares meeting at 45 deg (30 < 45 < 75) along a shifted 0.75-long edge, plus a separate
+            // 3x3 flat square (total area 11, s ~ 3.317). Combined min-box growth (~0.45) exceeds Round 2's
+            // 0.05 * 0.75 * 3.317 (~0.124) while staying below 0.2 * 0.75 * 3.317 (~0.498).
+            double ang = 45.0 * MathUtil.Deg2Rad;
+            Vector3d n2 = new Vector3d(Math.Cos(ang), 0, Math.Sin(ang));
+            var m = new DMesh3();
+            // Square A in XY plane: [0, 1] x [0, 1] split so hinge edge (1, 0.25)-(1, 1.0) exists.
+            int a0 = m.AppendVertex(new Vector3d(0, 0, 0));
+            int a1 = m.AppendVertex(new Vector3d(1, 0, 0));
+            int a2 = m.AppendVertex(new Vector3d(1, 0.25, 0));
+            int a3 = m.AppendVertex(new Vector3d(1, 1.0, 0));
+            int a4 = m.AppendVertex(new Vector3d(0, 1.0, 0));
+            m.AppendTriangle(a0, a1, a2);
+            m.AppendTriangle(a0, a2, a3);
+            m.AppendTriangle(a0, a3, a4);
+            // Square B hinged along x = 1, z = 0, spanning y in [0.25, 1.25] (all vertices lie in one plane tilted 45 deg).
+            int b0 = m.AppendVertex(new Vector3d(1, 0.25, 0) + n2);
+            int b1 = m.AppendVertex(new Vector3d(1, 1.0, 0) + n2);
+            int b2 = m.AppendVertex(new Vector3d(1, 1.25, 0) + n2);
+            int b3 = m.AppendVertex(new Vector3d(1, 1.25, 0));
+            m.AppendTriangle(a2, b0, b1);
+            m.AppendTriangle(a2, b1, a3);
+            m.AppendTriangle(a3, b1, b2);
+            m.AppendTriangle(a3, b2, b3);
+            // Separate 3x3 flat square so long-side rule (< 1.0) cannot fire and s scales box limits to isolate 0.05 vs 0.2.
+            int c0 = m.AppendVertex(new Vector3d(10, 0, 0));
+            int c1 = m.AppendVertex(new Vector3d(13, 0, 0));
+            int c2 = m.AppendVertex(new Vector3d(13, 3, 0));
+            int c3 = m.AppendVertex(new Vector3d(10, 3, 0));
+            m.AppendTriangle(c0, c1, c2);
+            m.AppendTriangle(c0, c2, c3);
+
+            var g = new UVAtlasGenerator(m);
+            Assert.True(g.Compute(), g.Error);
+            Assert.Equal(3, g.ChartCount);
+            Assert.True(g.AutoGlueRefusedBoxArea > 0, $"expected Round 2 box-area refusal, got {g.AutoGlueRefusedBoxArea}");
+            AssertValidAtlas(m, g);
+        }
+
+        [Fact]
+        public void Part2_RuleC_TwoStarts_SelectionAndNoRestSkip()
+        {
+            // No curved rest (cube): second start is skipped.
+            DMesh3 cube = MakeBox(Vector3d.Zero, Vector3d.One, 2, 2, 2);
+            var gc = new UVAtlasGenerator(cube);
+            Assert.True(gc.Compute(), gc.Error);
+            Assert.False(gc.AutoSecondStartKept);
+
+            // Curved closed mesh: verify serial vs parallel two-start determinism and valid result.
+            DMesh3 torus = UVAtlasTests.Torus(2, 0.7, 24, 10);
+            var gp = new UVAtlasGenerator(torus) { AutoSerialStarts = false };
+            var gs = new UVAtlasGenerator(torus) { AutoSerialStarts = true };
+            Assert.True(gp.Compute(), gp.Error);
+            Assert.True(gs.Compute(), gs.Error);
+            Assert.Equal(gs.AutoSecondStartKept, gp.AutoSecondStartKept);
+            Assert.Equal(AtlasHash(gs), AtlasHash(gp));
+            AssertValidAtlas(torus, gp, allowStoredRounding: true);
+
+            // Bump(1.5, 0.5, 24): cone-growth second start beats Start 1 by > 3% seam score (kills keep2 = false mutant).
+            var bump = new DMesh3();
+            const int bn = 24;
+            var bids = new int[bn + 1, bn + 1];
+            for (int i = 0; i <= bn; ++i)
+                for (int j = 0; j <= bn; ++j) {
+                    double x = (i / (double)bn - 0.5) * 4.0, y = (j / (double)bn - 0.5) * 4.0;
+                    double z = 1.5 * Math.Exp(-(x * x + y * y) / (2.0 * 0.5 * 0.5));
+                    bids[i, j] = bump.AppendVertex(new Vector3d(x, y, z));
+                }
+            for (int i = 0; i < bn; ++i)
+                for (int j = 0; j < bn; ++j) {
+                    bump.AppendTriangle(bids[i, j], bids[i + 1, j], bids[i + 1, j + 1]);
+                    bump.AppendTriangle(bids[i, j], bids[i + 1, j + 1], bids[i, j + 1]);
+                }
+            var gbp = new UVAtlasGenerator(bump) { AutoSerialStarts = false };
+            var gbs = new UVAtlasGenerator(bump) { AutoSerialStarts = true };
+            Assert.True(gbp.Compute(), gbp.Error);
+            Assert.True(gbs.Compute(), gbs.Error);
+            Assert.True(gbp.AutoSecondStartKept, "expected Start 2 (cone growth) to beat Start 1 on Bump(1.5, 0.5, 24)");
+            Assert.Equal(gbs.AutoSecondStartKept, gbp.AutoSecondStartKept);
+            Assert.Equal(AtlasHash(gbs), AtlasHash(gbp));
+            AssertValidAtlas(bump, gbp, allowStoredRounding: true);
+        }
+
+        [Fact]
+        public void Part2_RuleD_EarlyOutlineRefusal_MatchesFullRefit()
+        {
+            DMesh3 torus = UVAtlasTests.Torus(2, 0.7, 24, 10);
+            var withEarly = new UVAtlasGenerator(torus) { AutoDisableEarlyOutlineRefusal = false };
+            var noEarly = new UVAtlasGenerator(torus) { AutoDisableEarlyOutlineRefusal = true };
+            Assert.True(withEarly.Compute(), withEarly.Error);
+            Assert.True(noEarly.Compute(), noEarly.Error);
+            Assert.True(withEarly.AutoEarlyOutlineRefused > 0, $"expected Rule D early outline refusals on Torus, got {withEarly.AutoEarlyOutlineRefused}");
+            Assert.Equal(0, noEarly.AutoEarlyOutlineRefused);
+            Assert.Equal(noEarly.ChartCount, withEarly.ChartCount);
+            AssertValidAtlas(torus, withEarly, allowStoredRounding: true);
+            AssertValidAtlas(torus, noEarly, allowStoredRounding: true);
+        }
+
+        [Fact]
+        public void Part2_RuleE_AutoParallelMatchesSerial_BitForBit()
+        {
+            DMesh3 torus = UVAtlasTests.Torus(2, 0.7, 24, 10);
+            var ser = new UVAtlasGenerator(torus) { AutoSerialStarts = true, AutoSerialGlue = true, AutoSerialCut = true };
+            var par = new UVAtlasGenerator(torus) { AutoSerialStarts = false, AutoSerialGlue = false, AutoSerialCut = false };
+            Assert.True(ser.Compute(), ser.Error);
+            Assert.True(par.Compute(), par.Error);
+            Assert.Equal(ser.ChartCount, par.ChartCount);
+            Assert.Equal(ser.AutoRefitAttempts, par.AutoRefitAttempts);
+            Assert.Equal(ser.AutoEarlyOutlineRefused, par.AutoEarlyOutlineRefused);
+            Assert.Equal(ser.AutoGlueRefusedMean, par.AutoGlueRefusedMean);
+            Assert.Equal(ser.AutoGlueRefusedMaxStretch, par.AutoGlueRefusedMaxStretch);
+            Assert.Equal(ser.AutoGlueRefusedCut, par.AutoGlueRefusedCut);
+            Assert.Equal(ser.AutoGlueRefusedBent, par.AutoGlueRefusedBent);
+            Assert.Equal(ser.AutoGlueRefusedLongSide, par.AutoGlueRefusedLongSide);
+            Assert.Equal(ser.AutoGlueRefusedBoxArea, par.AutoGlueRefusedBoxArea);
+            Assert.Equal(ser.AutoGlueRefusedCache, par.AutoGlueRefusedCache);
+            Assert.Equal(ser.AutoSecondStartKept, par.AutoSecondStartKept);
+            Assert.Equal(AtlasHash(ser), AtlasHash(par));
+        }
+
+        [Fact]
+        public void Part2_Packers_SerialMatchesParallel_BitForBit()
+        {
+            // Build 80 separated L-shaped charts so UVPacker (> 64 charts) and UVOutlinePacker both run parallel paths.
+            var m = new DMesh3();
+            var uv = new List<Vector2d>();
+            for (int k = 0; k < 80; ++k) {
+                double ox = (k % 10) * 4.0, oy = (k / 10) * 4.0;
+                int v0 = m.AppendVertex(new Vector3d(ox, oy, 0)); uv.Add(new Vector2d(ox, oy));
+                int v1 = m.AppendVertex(new Vector3d(ox + 2, oy, 0)); uv.Add(new Vector2d(ox + 2, oy));
+                int v2 = m.AppendVertex(new Vector3d(ox + 2, oy + 0.5, 0)); uv.Add(new Vector2d(ox + 2, oy + 0.5));
+                int v3 = m.AppendVertex(new Vector3d(ox + 0.5, oy + 0.5, 0)); uv.Add(new Vector2d(ox + 0.5, oy + 0.5));
+                int v4 = m.AppendVertex(new Vector3d(ox + 0.5, oy + 2, 0)); uv.Add(new Vector2d(ox + 0.5, oy + 2));
+                int v5 = m.AppendVertex(new Vector3d(ox, oy + 2, 0)); uv.Add(new Vector2d(ox, oy + 2));
+                m.AppendTriangle(v0, v1, v2);
+                m.AppendTriangle(v0, v2, v3);
+                m.AppendTriangle(v0, v3, v4);
+                m.AppendTriangle(v0, v4, v5);
+            }
+            var pSer = new UVPacker(m) { UV = uv, Padding = 0.005, ScaleChartsToSurfaceArea = true, Serial = true };
+            var pPar = new UVPacker(m) { UV = uv, Padding = 0.005, ScaleChartsToSurfaceArea = true, Serial = false };
+            var rSer = pSer.Compute();
+            var rPar = pPar.Compute();
+            Assert.True(rSer.Succeeded && rPar.Succeeded);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(pSer.Coverage), BitConverter.DoubleToInt64Bits(pPar.Coverage));
+            for (int i = 0; i < rSer.UV.Length; ++i) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(rSer.UV[i].x), BitConverter.DoubleToInt64Bits(rPar.UV[i].x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(rSer.UV[i].y), BitConverter.DoubleToInt64Bits(rPar.UV[i].y));
+            }
+
+            foreach (double useful in new[] { 0.0, pSer.Coverage * 1.10 }) {
+                var oSer = new UVOutlinePacker(m) { UV = uv, Padding = 0.005, ScaleChartsToSurfaceArea = true, Serial = true, UsefulCoverage = useful };
+                var oPar = new UVOutlinePacker(m) { UV = uv, Padding = 0.005, ScaleChartsToSurfaceArea = true, Serial = false, UsefulCoverage = useful };
+                var orSer = oSer.ComputeWithBaseline(pSer, rSer, false);
+                var orPar = oPar.ComputeWithBaseline(pPar, rPar, false);
+                Assert.True(orSer.Succeeded && orPar.Succeeded);
+                Assert.Equal(oSer.BinarySearchSteps, oPar.BinarySearchSteps);
+                Assert.Equal(oSer.PlacementChecks, oPar.PlacementChecks);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(oSer.Coverage), BitConverter.DoubleToInt64Bits(oPar.Coverage));
+                for (int i = 0; i < orSer.UV.Length; ++i) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(orSer.UV[i].x), BitConverter.DoubleToInt64Bits(orPar.UV[i].x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(orSer.UV[i].y), BitConverter.DoubleToInt64Bits(orPar.UV[i].y));
+                }
+            }
+        }
+
+        [Fact]
+        public void Part2_UVOverlap_StopAtFirst_MatchesFullValidity()
+        {
+            // Clean 64x64 grid (8,192 tris, >= ParallelTriangleThreshold)
+            var m = new DMesh3();
+            const int n = 64;
+            var ids = new int[n + 1, n + 1];
+            var uv = new Vector2d[(n + 1) * (n + 1)];
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j) {
+                    int id = m.AppendVertex(new Vector3d(i, j, 0));
+                    ids[i, j] = id;
+                    uv[id] = new Vector2d(i, j);
+                }
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    m.AppendTriangle(ids[i, j], ids[i + 1, j], ids[i + 1, j + 1]);
+                    m.AppendTriangle(ids[i, j], ids[i + 1, j + 1], ids[i, j + 1]);
+                }
+
+            var cFull = UVOverlap.Compute(m, uv, 64, false);
+            var cFast = UVOverlap.Compute(m, uv, 64, true);
+            Assert.Equal(0, cFull.OverlappingPairs + cFull.InvertedTriangles);
+            Assert.Equal(0, cFast.OverlappingPairs + cFast.InvertedTriangles);
+
+            // Fold one vertex across an interior triangle -> overlap without inversion or with inversion.
+            var uvInv = (Vector2d[])uv.Clone();
+            uvInv[ids[10, 10]] = new Vector2d(12.2, 10.1);
+            var iFull = UVOverlap.Compute(m, uvInv, 64, false);
+            var iFast = UVOverlap.Compute(m, uvInv, 64, true);
+            Assert.True(iFull.InvertedTriangles > 0 || iFull.OverlappingPairs > 0);
+            Assert.True(iFast.InvertedTriangles > 0 || iFast.OverlappingPairs > 0);
+            Assert.Equal(iFull.DegenerateTriangleIds, iFast.DegenerateTriangleIds);
+
+            // Two disjoint overlapping quads -> pure overlapping pair, zero inversions.
+            var ov = new DMesh3();
+            var ovUv = new Vector2d[8];
+            for (int q = 0; q < 2; ++q) {
+                double dx = q * 0.5;
+                int a = ov.AppendVertex(new Vector3d(q * 2, 0, 0)); ovUv[a] = new Vector2d(dx, 0);
+                int b = ov.AppendVertex(new Vector3d(q * 2 + 1, 0, 0)); ovUv[b] = new Vector2d(dx + 1, 0);
+                int c = ov.AppendVertex(new Vector3d(q * 2 + 1, 1, 0)); ovUv[c] = new Vector2d(dx + 1, 1);
+                int d = ov.AppendVertex(new Vector3d(q * 2, 1, 0)); ovUv[d] = new Vector2d(dx, 1);
+                ov.AppendTriangle(a, b, c);
+                ov.AppendTriangle(a, c, d);
+            }
+            var pFull = UVOverlap.Compute(ov, ovUv, 64, false);
+            var pFast = UVOverlap.Compute(ov, ovUv, 64, true);
+            Assert.True(pFull.OverlappingPairs > 0 && pFull.InvertedTriangles == 0);
+            Assert.True(pFast.OverlappingPairs > 0 && pFast.InvertedTriangles == 0);
+        }
+
+        [Fact]
+        public void Part2_PR4789_MeshDiscCut_AlreadyDisc_PreservesSplitAlongEdgesNumbering()
+        {
+            // A non-compact already-disc mesh (deleted dummy triangle leaves ID gaps) must take the SplitAlongEdges
+            // fast path and produce compact IDs/edge numbering matching SplitAlongEdges(m, null, ...), NOT raw new DMesh3(m).
+            var m = new DMesh3();
+            int d0 = m.AppendVertex(new Vector3d(10, 10, 0));
+            int d1 = m.AppendVertex(new Vector3d(11, 10, 0));
+            int d2 = m.AppendVertex(new Vector3d(10, 11, 0));
+            int dt = m.AppendTriangle(d0, d1, d2);
+            int v0 = m.AppendVertex(new Vector3d(0, 0, 0));
+            int v1 = m.AppendVertex(new Vector3d(1, 0, 0));
+            int v2 = m.AppendVertex(new Vector3d(1, 1, 0));
+            int v3 = m.AppendVertex(new Vector3d(0, 1, 0));
+            m.AppendTriangle(v0, v1, v2);
+            m.AppendTriangle(v0, v2, v3);
+            m.RemoveTriangle(dt, true);
+            Assert.False(m.IsCompact);
+
+            var cut = new MeshDiscCut(m);
+            Assert.True(cut.Compute(), cut.Error);
+            int[] toV, toT;
+            DMesh3 split = MeshDiscCut.SplitAlongEdges(m, null, out toV, out toT);
+            Assert.NotNull(split);
+            Assert.True(cut.CutMesh.IsCompact);
+            Assert.Equal(split.MaxVertexID, cut.CutMesh.MaxVertexID);
+            Assert.Equal(split.MaxTriangleID, cut.CutMesh.MaxTriangleID);
+            Assert.Equal(split.MaxEdgeID, cut.CutMesh.MaxEdgeID);
+            Assert.Equal(toV, cut.CutToInputVertex);
+            Assert.Equal(toT, cut.CutToInputTriangle);
+            foreach (int eid in split.EdgeIndices()) {
+                Assert.True(cut.CutMesh.IsEdge(eid));
+                Assert.Equal(split.GetEdgeV(eid), cut.CutMesh.GetEdgeV(eid));
+            }
+        }
+
+        [Fact]
+        public void Part2_PR4789_ParallelNullAndShortUV_ThrowsDirectly()
+        {
+            // 64x64 grid has 8,192 triangles (>= ParallelTriangleThreshold = 4096).
+            var m = new DMesh3();
+            const int n = 64;
+            var ids = new int[n + 1, n + 1];
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    ids[i, j] = m.AppendVertex(new Vector3d(i, j, 0));
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    m.AppendTriangle(ids[i, j], ids[i + 1, j], ids[i + 1, j + 1]);
+                    m.AppendTriangle(ids[i, j], ids[i + 1, j + 1], ids[i, j + 1]);
+                }
+            var shortUv = new Vector2d[1];
+
+            // Confirm serial path (< 4096 tris) throws the exact same exception types.
+            var small = new DMesh3();
+            int a = small.AppendVertex(new Vector3d(0, 0, 0));
+            int b = small.AppendVertex(new Vector3d(1, 0, 0));
+            int c = small.AppendVertex(new Vector3d(0, 1, 0));
+            small.AppendTriangle(a, b, c);
+            Assert.Throws<NullReferenceException>(() => UVOverlap.Compute(small, null));
+            Assert.Throws<ArgumentOutOfRangeException>(() => UVOverlap.Compute(small, shortUv));
+            Assert.Throws<NullReferenceException>(() => ParameterizationDistortion.Compute(small, null));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ParameterizationDistortion.Compute(small, shortUv));
+
+            // Parallel path (>= 4096 tris) must throw directly, NOT wrapped in AggregateException.
+            Assert.Throws<NullReferenceException>(() => UVOverlap.Compute(m, null));
+            Assert.Throws<ArgumentOutOfRangeException>(() => UVOverlap.Compute(m, shortUv));
+            Assert.Throws<NullReferenceException>(() => ParameterizationDistortion.Compute(m, null));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ParameterizationDistortion.Compute(m, shortUv));
         }
     }
 }
