@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ['master 4817', '4817 master', 'reject']
+        job: ['replay']
     steps:
       - uses: actions/checkout@v4
         with: { path: tools, persist-credentials: false }
@@ -40,16 +40,14 @@ jobs:
           ls -l /tmp/0358.glb
       - name: Run ${{ matrix.job }}
         run: |
-          if [ "${{ matrix.job }}" = reject ]; then
-            for v in 4817 master; do echo "== $v reject"; UVK_REJECT=1 timeout 700 dotnet /tmp/b/$v/UV4795.dll atlas /tmp/0358.glb || echo FAILED; done
-          else
-            for v in ${{ matrix.job }}; do echo "== $v"; UVK_DUMP=/tmp/dump_$v timeout 900 dotnet /tmp/b/$v/UV4795.dll atlas /tmp/0358.glb || echo FAILED; done
-            ls -l /tmp/dump_*
-            echo "== replay: the same inputs through both packers, alternated"
-            for round in 1 2; do
-              for d in /tmp/dump_*; do
-                for v in ${{ matrix.job }}; do echo "== replay $v $(basename $d)"; timeout 900 dotnet /tmp/b/$v/UV4795.dll pack $d || echo FAILED; done
+          UVK_DUMP=/tmp/dump timeout 900 dotnet /tmp/b/master/UV4795.dll atlas /tmp/0358.glb || echo FAILED
+          ls -l /tmp/dump.*
+          for round in 1 2; do
+            for d in /tmp/dump.1 /tmp/dump.2; do
+              for v in 4817 master; do
+                echo "== replay $v $(basename $d) round $round"
+                UVK_TRACE=$([ $round = 1 ] && echo 1 || echo 0) timeout 300 dotnet /tmp/b/$v/UV4795.dll pack $d || echo FAILED
               done
-              [ $SECONDS -gt 600 ] && break
             done
-          fi
+            [ $SECONDS -gt 500 ] && break
+          done

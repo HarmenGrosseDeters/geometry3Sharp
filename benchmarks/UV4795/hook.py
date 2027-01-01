@@ -12,6 +12,8 @@ sub(P, """        double packBest(List<Chart> charts, double pad, int grid)
             double r = packBestInner(charts, pad, grid);
             System.Threading.Interlocked.Add(ref KSkyTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             System.Threading.Interlocked.Increment(ref KSteps);
+            if (charts.Count > 1000 && Environment.GetEnvironmentVariable("UVK_TRACE") == "1")
+                Console.WriteLine("STEP {0} pad={1:R} side={2:R} pad_over_side={3:F7} ms={4:F0}", KSteps, pad, r, pad / r, (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
             return r;
         }
         double packBestInner(List<Chart> charts, double pad, int grid)
