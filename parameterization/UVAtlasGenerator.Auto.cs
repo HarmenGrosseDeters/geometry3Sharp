@@ -932,6 +932,8 @@ namespace g3
             public AutoRefitRefusal Refusal;
         }
 
+        static readonly int AsyncWindow = int.Parse(Environment.GetEnvironmentVariable("UVT_ASYNC") ?? "0");
+
         static void countRefit(long t0, bool ok, AutoRefitRefusal r)
         {
             string k = ok ? "ok" : r.ToString();
@@ -1027,6 +1029,7 @@ namespace g3
                 }
 
                 var ahead = useAhead ? new Dictionary<(int, int), AheadEntry>() : null;
+                var flight = new Dictionary<(int, int), System.Threading.Tasks.Task<AheadEntry>>();
                 var rejBig = new HashSet<(int, int)>();
                 var lin = new Dictionary<int, int>();
                 Func<int, int> li = id => { int r; return lin.TryGetValue(id, out r) ? r : id; };
@@ -1047,7 +1050,51 @@ namespace g3
 
                     double visLen = sharedEdgeLength(bord, visCos);
                     AheadEntry got = null;
-                    if (useAhead) {
+                    if (useAhead && AsyncWindow > 0) {
+                        // throwaway trial: speculative tasks without a barrier; same pure evaluation, consumed in queue order
+                        var busy = new HashSet<int> { a, b };
+                        var dead = new List<(int, int)>();
+                        foreach (var kv in flight) {
+                            if (!active.ContainsKey(kv.Key.Item1) || !active.ContainsKey(kv.Key.Item2)) dead.Add(kv.Key);
+                            else { busy.Add(kv.Key.Item1); busy.Add(kv.Key.Item2); }
+                        }
+                        foreach (var d0 in dead) flight.Remove(d0);
+                        string _ps2 = UVProf.CurrentStage;
+                        Func<(int, int), System.Threading.Tasks.Task<AheadEntry>> launch = pq => {
+                            Chart P = active[pq.Item1], Q = active[pq.Item2];
+                            List<int> bd = pairEdges[pq];
+                            bool skipRefit = rejBig.Contains(autoPairKey(li(pq.Item1), li(pq.Item2)));
+                            UVProf.Count("aheadEval");
+                            return System.Threading.Tasks.Task.Run(() => {
+                                using var _es = UVProf.In(_ps2, _pstart);
+                                var entry = new AheadEntry();
+                                entry.M = tryRigidGlue(P, Q, bd, tol, visCos);
+                                entry.Rigid = entry.M != null;
+                                if (!entry.Rigid && !skipRefit) {
+                                    entry.RefitAttempted = true;
+                                    entry.M = tryRefitGlue(P, Q, bd, out entry.Refusal);
+                                }
+                                return entry;
+                            });
+                        };
+                        System.Threading.Tasks.Task<AheadEntry> mine;
+                        if (!flight.TryGetValue(pk, out mine)) flight[pk] = mine = launch(pk);
+                        int look = 0, window = AsyncWindow * Environment.ProcessorCount;
+                        foreach (var t in queue) {
+                            if (flight.Count >= window || ++look > 16 * window) break;
+                            int x = t.Item2, y = t.Item3;
+                            if (!active.ContainsKey(x) || !active.ContainsKey(y)) continue;
+                            var xy = autoPairKey(x, y);
+                            if (busy.Contains(x) || busy.Contains(y)) { busy.Add(x); busy.Add(y); continue; }
+                            busy.Add(x); busy.Add(y);
+                            Chart cx = active[x], cy = active[y];
+                            if (!cx.Injective || !cy.Injective || cx.UV == null || cy.UV == null) continue;
+                            flight[xy] = launch(xy);
+                        }
+                        got = mine.GetAwaiter().GetResult();
+                        flight.Remove(pk);
+                        UVProf.Count("aheadUsed");
+                    } else if (useAhead) {
                         if (!ahead.TryGetValue(pk, out got)) {
                             var todo = new List<(int, int)> { pk };
                             var busy = new HashSet<int> { a, b };
@@ -1185,6 +1232,7 @@ namespace g3
                     nbrs.Remove(a);
                     nbrs.Remove(b);
                 }
+                foreach (var f0 in flight.Values) f0.Wait();
             }
 
             var result = new List<Chart>(active.Count);

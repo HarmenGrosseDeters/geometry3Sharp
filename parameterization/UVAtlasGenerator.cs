@@ -800,6 +800,9 @@ namespace g3
             using (UVProf.Op(disc.VertexCount < 1000 ? "bffSmall" : "bffLarge"))
                 r = new BoundaryFirstFlattening(disc) { ScaleToSurfaceArea = true }.Compute();
             string method = "bff";
+            if (Environment.GetEnvironmentVariable("UVT_LSCM") == "1") {
+                using (UVProf.Op(disc.VertexCount < 1000 ? "lscmSmall" : "lscmLarge")) new LSCMParameterization(disc).Compute();
+            }
             bool mapped = hasMap(r);        // a folded BFF map is kept: the overlap test judges it
             if (!mapped) {
                 using (UVProf.Op("lscm")) r = new LSCMParameterization(disc).Compute();
