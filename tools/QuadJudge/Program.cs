@@ -66,7 +66,8 @@ namespace QuadJudging
                 success = read.code == IOCode.Ok && result != null;
                 row["q_status"] = success ? "Success" : "ReadFailed";
             } else {
-                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false };   // (the check is this tool's; the arms stay those of run 50935841871)
+                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.RefuseFolded };   // MEASUREMENT ONLY: plain defaults
+                QuadRemesher.FbAll = true; QuadRemesher.FbClock.Restart();
                 if (mode == "retries") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;   // the ladder of run 49402455027
                 var sw = Stopwatch.StartNew();
                 success = qr.Compute() == QuadRemeshStatus.Success;
@@ -74,6 +75,8 @@ namespace QuadJudging
                 row["q_status"] = qr.Status.ToString();
                 row["q_error"] = qr.Error == null ? "" : qr.Error.Substring(0, Math.Min(160, qr.Error.Length));
                 row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
+                row["reason"] = qr.NotCleanReason ?? ""; row["fb"] = string.Join(" ", QuadRemesher.FbLog);
+                if (QuadRemesher.FbLog.Count > 0) { row["before"] = QuadRemesher.FbBeforeStatus.ToString(); row["before_reason"] = QuadRemesher.FbBeforeReason ?? ""; }
                 result = qr.Result;
             }
             if (!success) return;   // a refusal is not judged

@@ -445,6 +445,7 @@ namespace gs
             }
             if (!(Status == QuadRemeshStatus.Success && NotCleanReason == null)) {
                 try {
+                    FbBefore = Result; FbBeforeStatus = Status; FbBeforeReason = NotCleanReason; FbNote("fallback");
                     TryCreaseAlignedCopyClean();
                     if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
                 } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
