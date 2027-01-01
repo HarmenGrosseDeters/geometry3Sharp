@@ -27,7 +27,7 @@ public partial class UVAtlasGenerator {
             else { // smooth parts are started in two ways, on two cores; the shorter seams stay
                 var other = (UVAtlasGenerator)MemberwiseClone(); other.charts = new List<Chart>(); other.second = true; other.useCone = 0; if (env("UVC_S2B", 0) > 0) other.MaxCharts = (int)env("UVC_S2B", 0); if (st[0] == 'k') other.useCone = double.Parse(st.Substring(1), System.Globalization.CultureInfo.InvariantCulture); else if (st != "dc") other.MaxNormalAngle = double.Parse(st, System.Globalization.CultureInfo.InvariantCulture); else other.useDC = true;
                 var both = new[] { this, other }; System.Threading.Tasks.Parallel.For(0, 2, k => both[k].conceptBuild(totalArea));
-                if (hadRest && other.charts.Count > 0) { double s0 = seamScore(charts), s1 = seamScore(other.charts); if (s1 < s0 * (1 - BEST2)) { charts = other.charts; cnt("second start kept"); } MaxCharts = Math.Max(MaxCharts, other.MaxCharts); }
+                if (hadRest && other.charts.Count > 0) { double s0 = seamScore(charts), s1 = seamScore(other.charts); if (s1 < s0 * (1 - BEST2) && overArea(other.charts) <= overArea(charts)) { charts = other.charts; cnt("second start kept"); } MaxCharts = Math.Max(MaxCharts, other.MaxCharts); }
             }
         }
         if (copt("cut2")) { tick("before cut", sw); sw.Restart(); int n0 = charts.Count; charts = cutLong(charts, totalArea); lock (CT) { CT["cut2"] = charts.Count - n0; } tick("cutlong", sw); }
@@ -260,6 +260,7 @@ public partial class UVAtlasGenerator {
     }
     static double BEST2 = env("UVC_BEST2", 0), BW = env("UVC_BW", .2); bool hadRest, second, useDC;
     double seamScore(List<Chart> L) { double c30 = Math.Cos(30 * MathUtil.Deg2Rad), s = 0; foreach (var c in L) foreach (int e in c.Disc.BoundaryEdgeIndices()) { Index2i ev = c.Disc.GetEdgeV(e); int w = work.FindEdge(c.ToWorkV[ev.a], c.ToWorkV[ev.b]); if (w < 0) continue; Index2i et = work.GetEdgeT(w); if (et.b < 0) continue; bool hid = cArea[et.a] > 0 && cArea[et.b] > 0 && cN[et.a].Dot(cN[et.b]) < c30; s += .5 * edgeLen(work, w) * (hid ? BW : 1); } return s; }
+    double overArea(List<Chart> L) { double a = 0; foreach (var c in L) if (!c.Info.WithinLimits) foreach (int t in c.ToWorkT) a += cArea[t]; return a; }
     double useCone; static double CK = env("UVC_CK", .1);
     // neighbouring triangles joined pair by pair while all normals stay within a cone: the narrowest cone and the roundest outline first
     int coneCharts(List<int> comp, double angle, double totalArea) {

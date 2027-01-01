@@ -66,6 +66,7 @@ def atlas(g,f):
     a=v2[F2];u=vt[FT];e1=a[:,1]-a[:,0];e2=a[:,2]-a[:,0];l=np.linalg.norm(e1,axis=1);l[l==0]=1;x=e1/l[:,None];N=np.cross(e1,e2);h=np.linalg.norm(N,axis=1);h[h==0]=1;y=np.cross(N/h[:,None],x)
     M=np.stack([np.stack([l,(e2*x).sum(1)],1),np.stack([0*l,(e2*y).sum(1)],1)],1);U=np.stack([u[:,1]-u[:,0],u[:,2]-u[:,0]],2)
     k=rig[reg]&(A>1e-7*A.sum())
+    k&=np.abs(np.linalg.det(M))>1e-300
     if k.any(): s=np.linalg.svd(U[k]@np.linalg.inv(M[k]),compute_uv=False); w=A[k]; r['bent']=float(100*w[s[:,0]>1.02*s[:,1]].sum()/A.sum())
     else: r['bent']=0.
     return r
