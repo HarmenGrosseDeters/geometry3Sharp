@@ -1,0 +1,39 @@
+using System; using System.Collections.Generic; using System.Reflection; using g3; using Xunit;
+namespace geometry3Sharp.Tests {
+public class TriangleHashGridGapTests {
+        static AxisAlignedBox3d UnitCellBox(int i) { var c = new Vector3d(i + 0.25, 0.25, 0.25); return new AxisAlignedBox3d(c, c + new Vector3d(0.5, 0.5, 0.5)); }
+
+        [Fact]
+        public void Query_OverExactlyAsManyCellsAsAreOccupied_GoesThroughItsOwnCells()
+        {
+            // 3 occupied cells, filled in the order 2, 0, 1; the query overlaps exactly 3 cells: their order counts, not the order of filling
+            var g = new TriangleHashGrid(Vector3d.Zero, 1);
+            g.Insert(2, UnitCellBox(2)); g.Insert(0, UnitCellBox(0)); g.Insert(1, UnitCellBox(1));
+            var got = new List<int>(); var buf = new TriangleHashGrid.QueryBuffer();
+            var q = new AxisAlignedBox3d(new Vector3d(0.1, 0.1, 0.1), new Vector3d(2.9, 0.9, 0.9));
+            g.Query(q, got.Add); g.QueryReadOnly(q, buf);
+            Assert.Equal(new[] { 0, 1, 2 }, got); Assert.Equal(got, buf.Results);
+        }
+
+        [Fact]
+        public void Query_WhenTheStampRunsOut_StillReturnsEveryTriangle()
+        {
+            var g = new TriangleHashGrid(Vector3d.Zero, 1);
+            g.Insert(0, UnitCellBox(0));
+            int n = 0; g.Query(UnitCellBox(0), t => n++);      // (triangle 0 was seen by query 1)
+            typeof(TriangleHashGrid).GetField("stamp", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(g, int.MaxValue - 1);
+            g.Query(UnitCellBox(0), t => n++);                 // (the stamp starts again at 1)
+            g.Query(UnitCellBox(0), t => n++);
+            Assert.Equal(3, n);
+        }
+
+        [Fact]
+        public void CellThatGoesBetweenOneAndManyTriangles_ReusesItsChunks()
+        {
+            var g = new TriangleHashGrid(Vector3d.Zero, 1);
+            void Churn(int rounds) { for (int k = 0; k < rounds; ++k) { for (int t = 0; t < 20; ++t) g.Insert(t, UnitCellBox(0)); for (int t = 0; t < 20; ++t) g.Remove(t); } }
+            Churn(10);
+            long a = GC.GetAllocatedBytesForCurrentThread(); Churn(2000); a = GC.GetAllocatedBytesForCurrentThread() - a;
+            Assert.Equal(0, a);
+        }
+} }
