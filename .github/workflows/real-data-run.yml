@@ -60,6 +60,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  # (branch claude/project-thread-m2kma9 only, not for master: old against new TriangleHashGrid, #4171, PR 4823)
   plan:
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
@@ -80,101 +81,43 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_FULL_REASON: ${{ inputs.full_reason }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          G_MODELS: '6'
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ inputs.ref }}
-          KIND: ${{ inputs.kind }}
-          TARGET: ${{ inputs.target }}
-          ARGS: ${{ inputs.args }}
-          USGS: ${{ inputs.usgs }}
-          THINGI: ${{ inputs.thingi }}
-          SEED: ${{ inputs.seed }}
-          WINDOW: ${{ inputs.window }}
-          MAX_TRIS: ${{ inputs.max_tris }}
-        run: |
-          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "ref must be a full commit id"; exit 1; }
-          [[ "$KIND" =~ ^(bench|test)$ ]] || { echo "kind must be bench or test"; exit 1; }
-          [[ "$TARGET" =~ ^[A-Za-z][A-Za-z0-9_-]{0,60}$ ]] || { echo "target must be a folder or class name"; exit 1; }
-          [[ "$ARGS" =~ ^[A-Za-z0-9_./=,:+\ -]*$ && "$ARGS" != *..* ]] || { echo "args has a character that is not allowed"; exit 1; }
-          [[ "$USGS" =~ ^([0-9]|[1-9][0-9]|100)$ ]] || { echo "usgs must be 0 to 100"; exit 1; }
-          [[ "$THINGI" =~ ^([0-9]|[1-9][0-9]|100)$ ]] || { echo "thingi must be 0 to 100"; exit 1; }
-          [[ "$SEED" =~ ^[0-9]{1,9}$ && "$WINDOW" =~ ^[0-9]{1,3}$ && "$MAX_TRIS" =~ ^[0-9]{3,7}$ ]] || { echo "seed, window or max_tris is not a number in range"; exit 1; }
-          export G_MODELS=$((USGS + THINGI))
-          [ "$G_MODELS" -ge 1 ] || { echo "no case asked for"; exit 1; }
-          python3 -I guard/tools/dispatch_guard.py
+        run: python3 -I guard/tools/dispatch_guard.py
 
   measure:
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    env:
-      KIND: ${{ inputs.kind }}
-      TARGET: ${{ inputs.target }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        group: [big-red, big-dev, big-remesh, small-reduce, small-other]
+        threads: ['4', '1']
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
+        with: {path: harness, persist-credentials: false}
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          sparse-checkout: |
-            tools/real_sample.py
-            benchmarks/BooleanComparison/data/thingi_pairs.py
-          sparse-checkout-cone-mode: false
-          path: harness
-          persist-credentials: false
-      # outside the checkout: the library project compiles every .cs file below the root
-      - name: Move the sampler out of the checkout
-        run: mv harness "$RUNNER_TEMP/harness"
+        with: {ref: 21d9d04f935151071b9689696e197ce1ee5892c4, path: lib_old, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ inputs.ref }}', path: lib_new, persist-credentials: false}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
       - name: Build
         run: |
-          git rev-parse HEAD; nproc; dotnet --version
-          if [ "$KIND" = bench ]; then dotnet build "benchmarks/$TARGET" -c Release
-          else dotnet build tests/geometry3Sharp.Tests -c Release -f net10.0; fi
-      - name: Fetch the sample (outside the repository, never committed)
-        env:
-          USGS: ${{ inputs.usgs }}
-          THINGI: ${{ inputs.thingi }}
-          SEED: ${{ inputs.seed }}
-          WINDOW: ${{ inputs.window }}
-          MAX_TRIS: ${{ inputs.max_tris }}
-        run: |
-          set -o pipefail
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet Pillow==12.3.0
-          "$RUNNER_TEMP/venv/bin/python" -I "$RUNNER_TEMP/harness/tools/real_sample.py" --out "$RUNNER_TEMP/data" \
-            --usgs "$USGS" --thingi "$THINGI" --seed "$SEED" --window "$WINDOW" --max-tris "$MAX_TRIS" | tee sample.log
+          set -e
+          for s in old new; do
+            echo "commit $s $(git -C lib_$s rev-parse HEAD)"
+            dotnet build lib_$s/geometry3Sharp_netstandard.csproj -c Release -f net10.0 -p:RunAnalyzers=false -o "$RUNNER_TEMP/dll_$s" | tail -3
+            mkdir "$RUNNER_TEMP/p_$s"; cp harness/benchmarks/TriangleGridTimes/P.* "$RUNNER_TEMP/p_$s/"
+            dotnet build "$RUNNER_TEMP/p_$s/P.csproj" -c Release "-p:LibDir=$RUNNER_TEMP/dll_$s" -o "$RUNNER_TEMP/out_$s" | tail -3
+            cmp "$RUNNER_TEMP/dll_$s/geometry3Sharp.dll" "$RUNNER_TEMP/out_$s/geometry3Sharp.dll"
+          done
+          nproc; lscpu | grep 'Model name'; dotnet --version
       - name: Run
-        env:
-          ARGS: ${{ inputs.args }}
-          USGS: ${{ inputs.usgs }}
-          THINGI: ${{ inputs.thingi }}
-        run: |
-          set -o pipefail
-          data="$RUNNER_TEMP/data"
-          { echo "commit $(git rev-parse HEAD)"; echo "$KIND $TARGET"; } | tee run.log
-          if [ "$KIND" = bench ]; then
-            read -r -a extra <<< "$ARGS"
-            dotnet run --project "benchmarks/$TARGET" -c Release --no-build -- "${extra[@]}" "$data" 2>&1 | sed -u "s|$data|<data>|g" | tee -a run.log
-          else
-            G3_REAL_DATA="$data" dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build \
-              --filter "FullyQualifiedName~.$TARGET." --logger "console;verbosity=detailed" 2>&1 | sed -u "s|$data|<data>|g" | tee -a run.log
-          fi
-          # a program that prints a failure and exits with 0 must not pass
-          if grep -F "CANARY FAIL" run.log > /dev/null || ! grep -E "CANARY PASS([^A-Za-z]|\$)" run.log > /dev/null; then echo "the canary did not pass or did not run"; exit 1; fi
-          n=$((USGS + THINGI))
-          summary=$(grep -oE "REAL-DATA SUMMARY:.*" run.log | sort -u)
-          [[ "$summary" != *$'\n'* && "$summary" =~ ^REAL-DATA\ SUMMARY:\ cases=$n\ passed=$n([[:space:]]|$) ]] || { echo "not all $n cases passed, or summaries that differ"; exit 1; }
-      - name: Delete the data
+        run: python3 harness/benchmarks/TriangleGridTimes/run.py "$RUNNER_TEMP/out_old" "$RUNNER_TEMP/out_new" "$RUNNER_TEMP/models" ${{ matrix.group }} ${{ matrix.threads }} 1260
+      - name: Delete the models
         if: always()
-        run: rm -rf "$RUNNER_TEMP/data" "$RUNNER_TEMP/data_meta"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: real-data-log
-          path: |
-            sample.log
-            run.log
+        run: rm -rf "$RUNNER_TEMP/models"
