@@ -21,6 +21,7 @@ static class Program
     static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "to-obj") return ToObj(args);
+        if (args.Length > 0 && args[0] == "crossings") return Crossings(args);
         if (args.Length > 0 && args[0] == "atlas") return Atlas(args);
         if (args.Length > 0 && args[0] == "evaluate") return Evaluate(args);
         if (args.Length > 0 && args[0] == "measures") return Measures(args);
@@ -136,6 +137,19 @@ static class Program
         }
         UvEvaluation.WriteInput(args[2], mesh);
         return 0;
+    }
+
+    // crossings mesh: does a connected part cross itself, or do only different parts cross
+    static int Crossings(string[] args)
+    {
+        var r = new Dictionary<string, object>(); DMesh3 mesh = LoadMesh(args[1], out string error);
+        if (mesh == null) { r["crossings"] = "load_failed"; Emit(r); return 0; }
+        var parts = new MeshConnectedComponents(mesh); parts.FindConnectedT(); r["parts"] = parts.Count; string c = "none";
+        if (gs.MeshRepairMetrics.SelfIntersectionsAtMost(mesh, 0) > 0) {
+            c = "parts";
+            foreach (var p in parts) if (p.Indices.Length > 1 && gs.MeshRepairMetrics.SelfIntersectionsAtMost(new DSubmesh3(mesh, p.Indices).SubMesh, 0) > 0) { c = "self"; break; }
+        }
+        r["crossings"] = c; Emit(r); return 0;
     }
 
     // cone attempts (also the discarded ones): the trace is [cones, max |log scale factor|] per solve of the cone placement

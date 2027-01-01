@@ -5,7 +5,9 @@ WB="https://huggingface.co/datasets/allenai/objaverse/resolve/main/"
 T=list(csv.DictReader(open(G+'demos/PrintPrep/data/random_order.csv')));W=list(csv.DictReader(open(G+'demos/PrintPrep/data/web_random_order.csv')))
 ex={l.strip() for f in('thingi','web') for l in open(G+f'benchmarks/UVAtlasBenchmark/exclude_{f}.txt')}
 os.makedirs('/tmp/m/raw',exist_ok=True);os.makedirs('/tmp/m/in',exist_ok=True)
+LAST=None   # the joined triangles of the last model
 def weld(raw,out):
+    global LAST
     o=out+'.r.obj'; subprocess.run(['dotnet','/tmp/b/new/UVAtlasBenchmark.dll','to-obj',raw,o],capture_output=True,timeout=100)
     v=[];f=[]
     for l in open(o):
@@ -14,6 +16,7 @@ def weld(raw,out):
         elif p and p[0]=='f': f.append([int(x.split('/')[0])-1 for x in p[1:4]])
     m={};ix=[m.setdefault(x,len(m)) for x in v]
     f=[[ix[a] for a in t] for t in f]; f=[t for t in f if len(set(t))==3]
+    LAST=f
     with open(o,'w') as h:
         for x in m: h.write('v '+' '.join(x)+'\n')
         for t in f: h.write('f %d %d %d\n'%tuple(a+1 for a in t))

@@ -2,6 +2,13 @@ name: UV concept against xatlas (issue 4727, measurement only)
 
 on:
   workflow_dispatch:
+    inputs:
+      stage: { description: 'pilot, 1 or 2', required: true }
+      pr: { description: 'full SHA of the reviewed head', required: true }
+      base: { description: 'full SHA of master to compare with', required: true }
+      shards: { description: 'JSON list, for example [0,1,2]', required: true }
+      count: { description: 'number of shards the sample is split into', required: true }
+      parallel: { description: 'jobs at once: 4 while a full build runs, else at most 12', default: '4' }
 
 permissions:
   contents: read
@@ -11,21 +18,21 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
-  compare:
+  wide:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: ${{ fromJSON(inputs.parallel) }}
       matrix:
-        shard: ['thingi 7620 7700 14', 'thingi 7920 8000 14', 'web 1576 1655 14', 'web 1655 1700 14', 'web 1790 1850 14', 'othingi 5000 5400 12', 'othingi 5400 5800 12', 'othingi 5800 6200 12']
+        shard: ${{ fromJSON(inputs.shards) }}
     steps:
       - uses: actions/checkout@v4
         with: { path: new_repo, persist-credentials: false }
       - uses: actions/checkout@v4
-        with: { ref: fb4c3d8737df4aac258df446ba42a7de9167c381, path: master_repo, persist-credentials: false }
+        with: { ref: '${{ inputs.base }}', path: master_repo, persist-credentials: false }
       - uses: actions/checkout@v4
-        with: { ref: d0f1d640cbe0ab8b266e6db12e78fb6529ed576a, path: old_repo, persist-credentials: false }
+        with: { ref: '${{ inputs.pr }}', path: pr_repo, persist-credentials: false }
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '10.0.x' }
       - uses: actions/setup-python@v5
@@ -33,19 +40,17 @@ jobs:
       - name: Build
         run: |
           pip install -q numpy
-          git -C new_repo log -1 --format=%H; git -C master_repo log -1 --format=%H
-          for f in Program.cs UvQualityMeasures.cs UVAtlasBenchmark.csproj; do cp new_repo/benchmarks/UVAtlasBenchmark/$f master_repo/benchmarks/UVAtlasBenchmark/; done
-          cp new_repo/benchmarks/UVAtlasBenchmark/Program.cs old_repo/benchmarks/UVAtlasBenchmark/
-          sed -i 's/ r\["ct"\] = UVAtlasGenerator.CT; r\["maperr"\] = gen.Error;//' master_repo/benchmarks/UVAtlasBenchmark/Program.cs
-          mkdir -p /tmp/b
-          dotnet build master_repo/benchmarks/UVAtlasBenchmark -c Release -v q -o /tmp/b/master
-          dotnet build new_repo/benchmarks/UVAtlasBenchmark -c Release -v q -p:RunAnalyzers=false -o /tmp/b/exp
-          dotnet build old_repo/benchmarks/UVAtlasBenchmark -c Release -v q -p:RunAnalyzers=false -o /tmp/b/old
-          cp -r /tmp/b/exp /tmp/b/new
+          for r in new_repo master_repo pr_repo; do echo "$r $(git -C $r rev-parse HEAD)"; done
+          B=benchmarks/UVAtlasBenchmark; mkdir -p /tmp/b
+          for r in master pr; do
+            cp new_repo/$B/UvQualityMeasures.cs new_repo/$B/UVAtlasBenchmark.csproj ${r}_repo/$B/
+            grep -v 'UVAtlasGenerator.CT; r\["maperr"\]' new_repo/$B/Program.cs > ${r}_repo/$B/Program.cs
+            dotnet build ${r}_repo/$B -c Release -v q -p:RunAnalyzers=false -o /tmp/b/$r
+          done
+          dotnet build new_repo/$B -c Release -v q -p:RunAnalyzers=false -o /tmp/b/new
           git clone -q https://github.com/jpcy/xatlas.git x && git -C x checkout -q f700c7790aaa030e794b52ba7791a05c085faf0c
           S=$(find x -name xatlas.cpp -not -path '*/example*' | head -n 1)
-          g++ -std=c++17 -O2 -pthread -I "$(dirname "$S")" new_repo/benchmarks/UVAtlasBenchmark/xatlas/xatlas_driver.cpp "$S" -o /tmp/b/xatlas_driver
-      - name: Run ${{ matrix.shard }}
-        run: |
-          set -- ${{ matrix.shard }}
-          G3=$GITHUB_WORKSPACE/new_repo python3 new_repo/benchmarks/UVAtlasBenchmark/concept/shard.py $1 $2 $3 $4 /tmp/out.jsonl
+          g++ -std=c++17 -O2 -pthread -I "$(dirname "$S")" new_repo/$B/xatlas/xatlas_driver.cpp "$S" -o /tmp/b/xatlas_driver
+      - name: Run
+        env: { STAGE: '${{ inputs.stage }}', COUNT: '${{ inputs.count }}' }
+        run: G3=$GITHUB_WORKSPACE/new_repo python3 new_repo/benchmarks/UVAtlasBenchmark/concept/wide.py "$STAGE" ${{ matrix.shard }} "$COUNT" /tmp/out.jsonl

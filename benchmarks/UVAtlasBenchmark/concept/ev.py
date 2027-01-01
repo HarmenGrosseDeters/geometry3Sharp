@@ -85,7 +85,7 @@ def run(m,t):
     elif t=='xatlas': pr=lj(sh(['/tmp/b/xatlas_driver',i,o,'--res','1024','--pad','4']))
     else:
         env={}; b=t
-        if t not in('master','new'):
+        if t not in('master','new','pr'):
             b=os.environ.get('EXP','exp'); u=t.split('@'); b=u[0] if len(u)>1 else b; q=u[-1].split(':'); env['UVC']=q[0].replace('+',',')
             for z in q[1:]:
                 if '=' in z: env['UVC_'+z.split('=')[0]]=z.split('=')[1]
