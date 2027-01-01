@@ -339,7 +339,7 @@ namespace geometry3Sharp.Tests
             // (the scene above as a whole, without the repair by clusters: everything the caller sees is that without the option)
             MeshRobustRepair Run(bool on)
             {
-                var r = new MeshRobustRepair(FigureEightAndSheet()) { ResolveOpenInputs = on, SolidifyResolution = 16, WrapRelativeAlpha = 10, NoClusterRepair = true };
+                var r = new MeshRobustRepair(FigureEightAndSheet()) { WrapInput = MeshRobustRepair.InputWraps.None, ResolveOpenInputs = on, SolidifyResolution = 16, WrapRelativeAlpha = 10, NoClusterRepair = true };
                 r.Apply();
                 return r;
             }
@@ -397,7 +397,7 @@ namespace geometry3Sharp.Tests
             foreach (bool resolve in new[] { false, true }) {
                 MeshRobustRepair Run(bool on)
                 {
-                    var r = new MeshRobustRepair(FigureEight()) { ResolveOpenInputs = on, ExactResolve = resolve, MinVolumeIoU = resolve ? 0 : 0.99, SolidifyResolution = 16 };
+                    var r = new MeshRobustRepair(FigureEight()) { WrapInput = MeshRobustRepair.InputWraps.None, ResolveOpenInputs = on, ExactResolve = resolve, MinVolumeIoU = resolve ? 0 : 0.99, SolidifyResolution = 16 };
                     r.Apply();
                     return r;
                 }
@@ -699,7 +699,7 @@ namespace geometry3Sharp.Tests
                 loose.AppendTriangle(a, b, c);
             }
             foreach (bool asGiven in new[] { false, true }) {
-                var r = new MeshRobustRepair(new DMesh3(loose)) { ResolveOpenInputs = true, RawInputReference = asGiven, SolidifyResolution = 16, WrapRelativeAlpha = 10 };
+                var r = new MeshRobustRepair(new DMesh3(loose)) { WrapInput = MeshRobustRepair.InputWraps.None, ResolveOpenInputs = true, RawInputReference = asGiven, SolidifyResolution = 16, WrapRelativeAlpha = 10 };
                 r.Apply();
                 Assert.Equal(asGiven == false, r.ResolvedOpenInput);
             }

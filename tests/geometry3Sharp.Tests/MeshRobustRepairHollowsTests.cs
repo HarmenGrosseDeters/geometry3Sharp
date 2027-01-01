@@ -484,7 +484,7 @@ namespace geometry3Sharp.Tests
             AssertClean(r.Mesh);
             Assert.Equal(volume, Invariance.Volume(r.Mesh), 6);
             foreach (bool wrap in new[] { false, true }) {
-                r = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = false, SolidifyResolution = 32, SkipSolidifyForTests = wrap, WrapRelativeAlpha = 15 };
+                r = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, ExactResolve = false, SolidifyResolution = 32, SkipSolidifyForTests = wrap, WrapRelativeAlpha = 15 };
                 r.RepairF = m => new DMesh3();      // (no result of its own: the fallbacks)
                 r.Apply();
                 Assert.Equal(0, r.HollowSpacesFilled);

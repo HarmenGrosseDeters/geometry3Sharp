@@ -152,12 +152,12 @@ namespace geometry3Sharp.Tests
         public void Off_ByDefault_NothingIsMeasured_AndNoOtherOutputChanges()
         {
             foreach (Func<DMesh3> make in new Func<DMesh3>[] { UnitBox, BoxWithWall, () => BoxWithFin(), () => Holed(Sphere(1, Vector3d.Zero, 12), 0.97), () => OverlappingSpheres(8) }) {
-                var off = new MeshRobustRepair(make());
+                var off = new MeshRobustRepair(make()) { WrapInput = MeshRobustRepair.InputWraps.None };
                 Assert.False(off.MeasureLostArea);
                 bool okOff = off.Apply();
                 Assert.True(double.IsNaN(off.LostArea) && double.IsNaN(off.LostAreaShare) && double.IsNaN(off.LostAreaMaxDistance) && double.IsNaN(off.UsedLostAreaTolerance));
                 Assert.Empty(off.LostTriangleIds);
-                var on = new MeshRobustRepair(make()) { MeasureLostArea = true };
+                var on = new MeshRobustRepair(make()) { WrapInput = MeshRobustRepair.InputWraps.None, MeasureLostArea = true };
                 bool okOn = on.Apply();
                 Assert.False(double.IsNaN(on.LostArea));
                 Assert.Equal(Fingerprint(off, okOff), Fingerprint(on, okOn));
