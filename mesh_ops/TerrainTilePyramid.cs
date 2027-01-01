@@ -178,8 +178,10 @@ namespace gs
         HeightGrid _computedGrid;
         double[] _computedZ;
         bool _computedWallLocked;
-        int _computedNX, _computedNY, _computedTileSize, _computedLevelCount;
-        double _computedX0, _computedY0, _computedCellSize, _computedHeightError;
+        internal int _computedNX, _computedNY;
+        int _computedTileSize, _computedLevelCount;
+        internal double _computedX0, _computedY0, _computedCellSize;
+        double _computedHeightError;
         readonly List<GridBox> _pendingBoxes = new List<GridBox>();
 
         struct GridBox

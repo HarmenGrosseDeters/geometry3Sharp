@@ -2822,6 +2822,15 @@ namespace geometry3Sharp.Tests
             TerrainTileUpdateResult update = TerrainTilePyramidExample.DigAndUpdate(pyramid);
             Assert.Equal(TerrainTilePyramidStatus.Ok, update.Status);
             Assert.Equal(3, update.RebuiltTiles);
+            string dir = Path.Combine(Path.GetTempPath(), "g3_tiles_doc_" + Guid.NewGuid().ToString("N"));
+            try {
+                TerrainTile3DTilesResult export = TerrainTilePyramidExample.Export3DTiles(pyramid, dir);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, export.Status);
+                Assert.True(File.Exists(export.TilesetPath));
+                Assert.Equal(48, export.TileFileCount);
+            } finally {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
 #pragma warning restore G3EXP006
         }
 
