@@ -305,66 +305,53 @@ namespace gs
             }
 
             // are the two rims two openings in surfaces one behind the other, that a fill each would close? (a thin plate or shell, flat or curved, that lacks a patch on both sides; a window
-            // without its side walls looks the same, and the two cannot be told apart. Two rims of one seam differ along their surface, not out of it, and at the mouth of a tube
-            // or of a pocket the walls leave the opening upright)
+            // without its side walls looks the same, and the two cannot be told apart. Two rims of one seam leave it to opposite sides, and the walls of a pocket or a tube leave the opening
+            // upright)
             public bool Faces(Rim other)
             {
-                return behind(other) && other.behind(this) || beside(other) && other.beside(this);
+                return goes_on(other) && other.goes_on(this);
             }
 
-            // does the surface go on beside this rim, much as the opening lies, and is the other rim always on the same side of it?
-            // (a patch at the edge of a plate still has a face beside a quarter of its rim)
-            bool behind(Rim other)
+            // does the surface beside a part of this rim lead away from the opening, and that beside the other rim the same way? (a patch at the edge of a plate still has a face beside a
+            // quarter of its rim)
+            bool goes_on(Rim other)
             {
-                Vector3d n = AreaVector();
-                if (n.Length == 0)
-                    return false;
-                n = n.Normalized;
-                double along = 0, side = 0, off = 0, apart = 0;
-                for (int i = 0; i < Points.Length; ++i) {
-                    Vector3d mid = (Points[i] + Points[(i + 1) % Points.Length]) * 0.5;
-                    double length = Points[i].Distance(Points[(i + 1) % Points.Length]);
-                    // (a hole runs the other way round than the edge of a sheet: against its normal)
-                    if (normal[i].Dot(n) > -0.6)
-                        continue;
-                    Vector3d d = other.nearest(mid) - mid;
-                    along += length;
-                    side += length * d.Dot(normal[i]);
-                    off += length * Math.Abs(d.Dot(normal[i]));
-                    apart += length * d.Length;
-                }
-                return along > 0.2 * Length && Math.Abs(side) > 0.8 * off && off > 0.1 * apart;
-            }
-
-            Vector3d nearest(Vector3d p)
-            {
-                Vector3d best = Points[0];
-                for (int i = 0; i < Points.Length; ++i) {
-                    Vector3d a = Points[i], d = Points[(i + 1) % Points.Length] - a;
-                    double len = d.LengthSquared;
-                    Vector3d q = a + d * (len > 0 ? MathUtil.Clamp((p - a).Dot(d) / len, 0, 1) : 0);
-                    if (p.DistanceSquared(q) < p.DistanceSquared(best))
-                        best = q;
-                }
-                return best;
-            }
-
-            // does the surface beside this rim go on around the opening, and that beside the other rim leave its own the same way? (the two sides of a seam leave it to opposite sides,
-            // and the walls of a pocket or a tube do not go on around the mouth. A patch at the edge of a plate still has a face beside a quarter of its rim)
-            bool beside(Rim other)
-            {
-                int n = Points.Length;
                 Vector3d centre = Vector3d.Zero;
                 foreach (Vector3d p in Points)
                     centre += p;
-                centre /= n;
-                double along = 0;
-                for (int i = 0; i < n; ++i) {
-                    Vector3d mid = (Points[i] + Points[(i + 1) % n]) * 0.5;
-                    if (inward[i].Dot((mid - centre).Normalized) > 0.2 && inward[i].Dot(other.inward[other.nearest_edge(mid)]) > 0.8)
-                        along += Points[i].Distance(Points[(i + 1) % n]);
+                centre /= Points.Length;
+                double along = 0, enough = 0.2 * Length;
+                for (int i = 0; i < Points.Length && along <= enough; ++i) {
+                    Vector3d mid = (Points[i] + Points[(i + 1) % Points.Length]) * 0.5;
+                    bool away = inward[i].Dot((mid - across(i, mid)).Normalized) > 0.2 || inward[i].Dot((mid - centre).Normalized) > 0.2;
+                    if (away && inward[i].Dot(other.inward[other.nearest_edge(mid)]) > 0.8)
+                        along += Points[i].Distance(Points[(i + 1) % Points.Length]);
                 }
-                return along > 0.2 * Length;
+                return along > enough;
+            }
+
+            // the point of this rim on the other side of the opening, seen from the middle of edge i: the nearest one for the way along the rim to it. (The centre of the rim alone does not
+            // do: beside a long slit, or in the arm of an L, it lies along the rim. This point alone does not do either: across a sharp fold it lies on the other flank, below the surface)
+            Vector3d across(int i, Vector3d mid)
+            {
+                int n = Points.Length;
+                Vector3d found = mid;
+                double best = double.MaxValue, way = 0;
+                for (int k = 1; k < n; ++k) {
+                    int j = (i + k) % n;
+                    Vector3d a = Points[j], d = Points[(j + 1) % n] - a;
+                    double len = d.Length;
+                    // (from the middle of edge i to the middle of edge j)
+                    way += 0.5 * (Points[(j + n - 1) % n].Distance(a) + len);
+                    double t = len > 0 ? MathUtil.Clamp((mid - a).Dot(d) / (len * len), 0, 1) : 0;
+                    Vector3d q = a + d * t;
+                    double at = way + (t - 0.5) * len, ratio = mid.Distance(q) / Math.Min(at, Length - at);
+                    if (ratio < best) {
+                        best = ratio;
+                        found = q;
+                    }
+                }
+                return found;
             }
 
             int nearest_edge(Vector3d p)

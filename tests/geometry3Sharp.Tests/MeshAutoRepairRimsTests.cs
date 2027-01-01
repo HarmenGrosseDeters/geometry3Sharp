@@ -771,6 +771,256 @@ namespace geometry3Sharp.Tests
             Assert.False(ok && repair.ResultLosses == MeshRobustRepair.Losses.None);
         }
 
+        // a thin plate in zigzag folds along x (flat with fold = 0), and a narrow slit across some of the folds is missing on both sides
+        static DMesh3 SlitPlate(double fold, double width, bool slit)
+        {
+            const int n = 24;
+            double thickness = 0.04 * width;
+            var m = new DMesh3();
+            double[] rows = { 0, 0.5, 0.5 + width, 1 };
+            var id = new int[n + 1, 4, 2];
+            for (int x = 0; x <= n; ++x)
+                for (int y = 0; y < 4; ++y)
+                    for (int k = 0; k < 2; ++k)
+                        id[x, y, k] = m.AppendVertex(new Vector3d(x / 24.0, rows[y], (x % 4 < 2 ? x % 4 : 4 - x % 4) * fold + k * thickness));
+            void Quad(int a, int b, int c, int d)
+            {
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            for (int x = 0; x < n; ++x) {
+                for (int y = 0; y < 3; ++y) {
+                    if (slit && y == 1 && x >= 4 && x < 16)
+                        continue;
+                    Quad(id[x, y, 0], id[x, y + 1, 0], id[x + 1, y + 1, 0], id[x + 1, y, 0]);
+                    Quad(id[x, y, 1], id[x + 1, y, 1], id[x + 1, y + 1, 1], id[x, y + 1, 1]);
+                }
+                Quad(id[x, 0, 0], id[x + 1, 0, 0], id[x + 1, 0, 1], id[x, 0, 1]);
+                Quad(id[x, 3, 0], id[x, 3, 1], id[x + 1, 3, 1], id[x + 1, 3, 0]);
+            }
+            for (int y = 0; y < 3; ++y) {
+                Quad(id[0, y, 0], id[0, y, 1], id[0, y + 1, 1], id[0, y + 1, 0]);
+                Quad(id[n, y, 0], id[n, y + 1, 0], id[n, y + 1, 1], id[n, y, 1]);
+            }
+            return m;
+        }
+
+        // beside a long slit the surface leads away from the other side of the slit, not from the middle of it, and across steep folds it has no one direction
+        [Theory]
+        [InlineData(0, 0.01)]
+        [InlineData(0.1, 0.01)]
+        [InlineData(0.08, 0.01)]
+        public void TheSameSlitMissingOnBothSides_IsNoWindow(double fold, double width)
+        {
+            double whole = Volume(SlitPlate(fold, width, false));
+            var repair = new MeshAutoRepair(SlitPlate(fold, width, true));
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            // (a window would lack half of the width of the slit)
+            Assert.InRange(Volume(repair.Mesh) / whole, 1 - 0.1 * width, 1 + 0.1 * width);
+        }
+
+        // a slit round a part of a thin pipe wall: the nearest point of the rim, without the way along the rim to it, is the next edge of the same side
+        [Theory]
+        [InlineData(22, 0.026)]
+        [InlineData(22, 0.05)]
+        [InlineData(30, 0.05)]
+        public void ASlitRoundAThinPipeWall_IsNoWindow(int around, double width)
+        {
+            const int n = 40;
+            const double radius = 0.35, thickness = 0.0012;
+            double[] rows = { 0, 0.5, 0.5 + width, 1 };
+            DMesh3 pipe(bool open)
+            {
+                var m = new DMesh3();
+                var id = new int[n, 4, 2];
+                for (int x = 0; x < n; ++x)
+                    for (int y = 0; y < 4; ++y)
+                        for (int k = 0; k < 2; ++k) {
+                            double t = 2 * Math.PI * x / n, r = radius + k * thickness;
+                            id[x, y, k] = m.AppendVertex(new Vector3d(r * Math.Cos(t), r * Math.Sin(t), rows[y]));
+                        }
+                void Quad(int a, int b, int c, int d)
+                {
+                    m.AppendTriangle(a, b, c);
+                    m.AppendTriangle(a, c, d);
+                }
+                for (int x = 0; x < n; ++x) {
+                    int w = (x + 1) % n;
+                    for (int y = 0; y < 3; ++y) {
+                        if (open && y == 1 && x < around)
+                            continue;
+                        Quad(id[x, y, 0], id[x, y + 1, 0], id[w, y + 1, 0], id[w, y, 0]);
+                        Quad(id[x, y, 1], id[w, y, 1], id[w, y + 1, 1], id[x, y + 1, 1]);
+                    }
+                    Quad(id[x, 0, 0], id[w, 0, 0], id[w, 0, 1], id[x, 0, 1]);
+                    Quad(id[x, 3, 0], id[x, 3, 1], id[w, 3, 1], id[w, 3, 0]);
+                }
+                return m;
+            }
+            var repair = new MeshAutoRepair(pipe(true));
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            // (a pipe without a hole in its wall)
+            Assert.Equal(0, repair.Mesh.VertexCount - repair.Mesh.EdgeCount + repair.Mesh.TriangleCount);
+            Assert.InRange(Volume(repair.Mesh) / Volume(pipe(false)), 0.99, 1.01);
+        }
+
+        // an opening on a slope of a thin wavy plate: the surface goes on the same way beside only a part of its rim
+        [Theory]
+        [InlineData(0.1, 2, 7, 2)]
+        [InlineData(0.1, 2, 9, 2)]
+        [InlineData(0.31, 0.3, 7, 1)]
+        public void TheSameOpeningMissingInAWave_IsNoWindow(double depth, double height, int from, int wide)
+        {
+            const int n = 24;
+            const double thickness = 0.0004;
+            DMesh3 plate(bool open)
+            {
+                var m = new DMesh3();
+                var id = new int[n + 1, 4, 2];
+                for (int x = 0; x <= n; ++x) {
+                    double t = 2 * Math.PI * 4 * x / n;
+                    var p = new Vector3d(x / (double)n, 0, depth * Math.Sin(t));
+                    Vector3d up = new Vector3d(-depth * 8 * Math.PI * Math.Cos(t), 0, 1).Normalized;
+                    for (int y = 0; y < 4; ++y)
+                        for (int k = 0; k < 2; ++k)
+                            id[x, y, k] = m.AppendVertex(p + new Vector3d(0, height * y / 3, 0) + k * thickness * up);
+                }
+                void Quad(int a, int b, int c, int d)
+                {
+                    m.AppendTriangle(a, b, c);
+                    m.AppendTriangle(a, c, d);
+                }
+                for (int x = 0; x < n; ++x) {
+                    for (int y = 0; y < 3; ++y) {
+                        if (open && y == 1 && x >= from && x < from + wide)
+                            continue;
+                        Quad(id[x, y, 0], id[x, y + 1, 0], id[x + 1, y + 1, 0], id[x + 1, y, 0]);
+                        Quad(id[x, y, 1], id[x + 1, y, 1], id[x + 1, y + 1, 1], id[x, y + 1, 1]);
+                    }
+                    Quad(id[x, 0, 0], id[x + 1, 0, 0], id[x + 1, 0, 1], id[x, 0, 1]);
+                    Quad(id[x, 3, 0], id[x, 3, 1], id[x + 1, 3, 1], id[x + 1, 3, 0]);
+                }
+                for (int y = 0; y < 3; ++y) {
+                    Quad(id[0, y, 0], id[0, y, 1], id[0, y + 1, 1], id[0, y + 1, 0]);
+                    Quad(id[n, y, 0], id[n, y + 1, 0], id[n, y + 1, 1], id[n, y, 1]);
+                }
+                return m;
+            }
+            var repair = new MeshAutoRepair(plate(true));
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.Equal(2, repair.Mesh.VertexCount - repair.Mesh.EdgeCount + repair.Mesh.TriangleCount);
+            Assert.InRange(Volume(repair.Mesh) / Volume(plate(false)), 0.9, 1.1);
+        }
+
+        // a thin plate bent sharply over one line, with the same opening missing on both sides across the bend: seen from one flank, the nearest point across the opening lies on the other
+        // flank, below the surface
+        [Theory]
+        [InlineData(120)]
+        [InlineData(160)]
+        [InlineData(168)]
+        public void TheSameOpeningMissingAcrossASharpFold_IsNoWindow(double degrees)
+        {
+            const int n = 6;
+            const double thickness = 0.002;
+            double bend = degrees * Math.PI / 180;
+            DMesh3 plate(bool open)
+            {
+                var m = new DMesh3();
+                var id = new int[n + 1, 4, 2];
+                var flank = new Vector3d(Math.Cos(bend), 0, -Math.Sin(bend));
+                Vector3d n0 = Vector3d.AxisZ, n1 = new Vector3d(Math.Sin(bend), 0, Math.Cos(bend));
+                for (int x = 0; x <= n; ++x) {
+                    double s = x / (double)n - 0.5;
+                    Vector3d p = s < 0 ? new Vector3d(s, 0, 0) : s * flank, up = x == n / 2 ? (n0 + n1).Normalized : s < 0 ? n0 : n1;
+                    for (int y = 0; y < 4; ++y)
+                        for (int k = 0; k < 2; ++k)
+                            id[x, y, k] = m.AppendVertex(p + new Vector3d(0, y / 3.0, 0) - (1 - k) * thickness * up);
+                }
+                void Quad(int a, int b, int c, int d)
+                {
+                    m.AppendTriangle(a, b, c);
+                    m.AppendTriangle(a, c, d);
+                }
+                for (int x = 0; x < n; ++x) {
+                    for (int y = 0; y < 3; ++y) {
+                        if (open && y == 1 && x >= 1 && x < n - 1)
+                            continue;
+                        Quad(id[x, y, 0], id[x, y + 1, 0], id[x + 1, y + 1, 0], id[x + 1, y, 0]);
+                        Quad(id[x, y, 1], id[x + 1, y, 1], id[x + 1, y + 1, 1], id[x, y + 1, 1]);
+                    }
+                    Quad(id[x, 0, 0], id[x + 1, 0, 0], id[x + 1, 0, 1], id[x, 0, 1]);
+                    Quad(id[x, 3, 0], id[x, 3, 1], id[x + 1, 3, 1], id[x + 1, 3, 0]);
+                }
+                for (int y = 0; y < 3; ++y) {
+                    Quad(id[0, y, 0], id[0, y, 1], id[0, y + 1, 1], id[0, y + 1, 0]);
+                    Quad(id[n, y, 0], id[n, y + 1, 0], id[n, y + 1, 1], id[n, y, 1]);
+                }
+                return m;
+            }
+            var repair = new MeshAutoRepair(plate(true));
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            // (one body without a hole through it)
+            Assert.Equal(2, repair.Mesh.VertexCount - repair.Mesh.EdgeCount + repair.Mesh.TriangleCount);
+            Assert.InRange(Volume(repair.Mesh) / Volume(plate(false)), 0.9, 1.1);
+        }
+
+        // a pocket that leans: at its low side the walls leave the rim partly the way the top does, but it is a pocket
+        [Theory]
+        [InlineData(0.3)]
+        [InlineData(0.6)]
+        public void ALeaningPocket_StaysOpen(double lean)
+        {
+            const int n = 8;
+            var m = new DMesh3();
+            int[] o0 = Ring(m, 2, 0, n), o1 = Ring(m, 2, 2, n), rim = Ring(m, 1.2, 2, n), w1 = Ring(m, 1.19, 2, n), w0 = Ring(m, 1.19, 0.8, n);
+            foreach (int v in w0)
+                m.SetVertex(v, m.GetVertex(v) + new Vector3d(-lean, 0, 0));
+            Disc(m, o0, 0, false);
+            Band(m, o0, o1);
+            Band(m, o1, rim);
+            Band(m, w1, w0);
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            var tree = new DMeshAABBTree3(repair.Mesh, true);
+            var middle = new Vector3d(-0.5 * lean + 0.03, 0.05, 1.4);
+            Assert.False(tree.IsInside(middle), "the pocket is filled");
+            // (open to the outside, not a closed space under two lids)
+            Assert.Equal(DMesh3.InvalidID, tree.FindNearestHitTriangle(new Ray3d(middle, new Vector3d(0.01, 0.02, 1).Normalized)));
+        }
+
+        // a crack all round one arm of a ring: the two rims belong to one part, but no narrow wall runs between them
+        [Fact]
+        public void ACrackRoundARing_IsJoined()
+        {
+            const int turns = 24, coarse = 20, fine = 60;
+            var m = new DMesh3();
+            int[] Section(double t, int n)
+            {
+                double a = 2 * Math.PI * t;
+                return Enumerable.Range(0, n).Select(i => {
+                    double b = 2 * Math.PI * i / n, r = 4 + Math.Cos(b);
+                    return m.AppendVertex(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), Math.Sin(b)));
+                }).ToArray();
+            }
+            int[] last = Section(0.0005, coarse);
+            for (int k = 1; k <= turns; ++k) {
+                int[] next = Section(k == turns ? 1 : (double)k / turns, k == turns ? fine : coarse);
+                Band(m, next, last);
+                last = next;
+            }
+            Assert.Equal(2, new MeshBoundaryLoops(m).Loops.Count);
+            var repair = new MeshAutoRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            // (a ring, and not a bent bar with two ends)
+            Assert.Equal(0, repair.Mesh.VertexCount - repair.Mesh.EdgeCount + repair.Mesh.TriangleCount);
+        }
+
         // two loose sheets back to back are the two faces of a thin plate: their rims are the outer edges of the sheets, not holes in them
         [Theory]
         [InlineData(0)]
