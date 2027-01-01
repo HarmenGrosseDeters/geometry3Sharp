@@ -60,7 +60,7 @@ namespace g3
 
         /// <summary>
         /// True where <see cref="Value"/> is a rough shell around the surfaces of the input and not its repair: <see cref="SolidOps.Repair"/> and <see cref="MeshOps.Repair"/> return it, as a success with a warning that says why,
-        /// for a file that they cannot repair. It is closed and clean, but not the solid of the file: narrow gaps are closed, surfaces have some thickness, hollow space may be solid. False for every other operation.
+        /// for a file that they cannot repair, or whose repair would fill a large open space. It is closed and clean, but not the solid of the file: narrow gaps are closed, surfaces have some thickness, hollow space may be solid. False for every other operation.
         /// </summary>
         public bool IsRoughShell { get; private set; }
 

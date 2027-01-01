@@ -228,6 +228,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.HollowSpacesFilled);
         }
 
+        // (torn, with a sheet through both walls: only the file without its sheets shows it, not the refused result, which is asked after it; without two of its sides: only the file itself does)
+        [Theory]
+        [InlineData("torn")] [InlineData("sides")]
+        public void AFilledDoubleWallIsUnclear_ByOneReadingOfTheFile(string how)
+        {
+            DMesh3 inner = how == "torn" ? Torn(Box(0.1 * Vector3d.One, 0.9 * Vector3d.One, true, 6), 0.05, 1) : Cube(0.1);
+            if (how == "sides")
+                foreach (int t in inner.TriangleIndices().ToArray())
+                    if (inner.GetTriCentroid(t).z > 0.9 - 1e-9 || inner.GetTriCentroid(t).x > 0.9 - 1e-9) inner.RemoveTriangle(t);
+            MeshRobustRepair r = Repair(Joined(Cube(0), inner, how == "torn" ? Through() : Beside()), alpha: 0.03);
+            Shell(r);
+            Assert.True((r.ResultLosses & Unclear) != 0, r.ResultLosses.ToString());
+        }
+
         [Fact]
         public void SurfaceFilesAndFailuresNamesADoubleWall()
         {
@@ -485,6 +499,10 @@ namespace geometry3Sharp.Tests
             GeometryResult<DMesh3> repaired = SolidOps.Repair(Torn(Cube(0), 0.05, 1));
             Assert.True(repaired.IsSuccess && repaired.IsRoughShell == false);
             Assert.False(SolidOps.Repair(new DMesh3()).IsRoughShell);
+            // (nor is a repair with warnings)
+            GeometryResult<DMesh3> warned = SolidOps.Repair(Joined(Cube(0), Beside()), new SolidRepairFacadeOptions { WrapRelativeAlpha = 20 });
+            Assert.Equal(GeometryStatus.SuccessWithWarnings, warned.Status);
+            Assert.False(warned.IsRoughShell, string.Join(" | ", warned.Warnings));
         }
     }
 }
