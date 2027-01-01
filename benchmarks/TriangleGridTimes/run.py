@@ -7,7 +7,8 @@ LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "RealDataM
 HF = "https://huggingface.co/datasets/allenai/objaverse/resolve/556637099bf4fa79ea7b239d0d9c328b8a2e9ac8/glbs/"
 BIG = "df190a8d50424803add11f30156835c4"
 SMALL = ["dad165d903634ef49a5a3a2fdcae4d73", "2954682bf87c46678834a4f30cad058d", "3f3ff54b367b4b8e8cdafc4f58be6ad2", "3f5b6b21f22f4850bc524d8d78066f5d", "36f359ae121e47109ec78b76b4914757"]
-GROUPS = {"steady-mix": [(m, o, 11) for o in ("remesh", "wrapfit") for m in (SMALL[0], SMALL[3], SMALL[4])],
+GROUPS = {"first-wrap": [(m, "wrapfit", 1) for m in (SMALL[4], SMALL[3])],
+          "steady-mix": [(m, o, 11) for o in ("remesh", "wrapfit") for m in (SMALL[0], SMALL[3], SMALL[4])],
           "big-red": [(BIG, "red", 1)], "big-dev": [(BIG, "reddev", 1)], "big-remesh": [(BIG, "remesh3", 1)],
           "small-reduce": [(m, o, 3) for o in ("red", "reddev") for m in SMALL], "steady-red": [(m, "red", 15) for m in SMALL], "steady-dev": [(m, "reddev", 15) for m in SMALL], "steady-remesh": [(m, "remesh", 13) for m in SMALL], "steady-wrap": [(m, "wrapfit", 13) for m in SMALL],
           "try": [(SMALL[3], "red", 2)], "small-other": [(m, o, 3) for o in ("remesh", "wrapfit") for m in SMALL]}
