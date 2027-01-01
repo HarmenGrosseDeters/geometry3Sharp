@@ -60,6 +60,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Share(Blocks, Join(Blocks, Wall(4, 0.02, 3.01))));
         }
 
+        // one wall of two large triangles, whose other side is near for x below 2, 4 and 6 of 8 only: the places inside a triangle are spread evenly, whichever corner comes first
+        [Theory]
+        [InlineData(2, false)] [InlineData(4, false)] [InlineData(6, false)] [InlineData(2, true)] [InlineData(4, true)] [InlineData(6, true)]
+        public void ThePlacesInALargeTriangleAreSpreadEvenly(double near, bool turned)
+        {
+            var result = new DMesh3(Blocks);
+            int at(double x, double y, double z) => result.AppendVertex(new Vector3d(x, y, z));
+            int a = at(1, 1, 5), b = at(9, 1, 5), c = at(9, 9, 5), d = at(1, 9, 5), e = at(1, 1, 5.02), f = at(1 + near, 1, 5.02), g = at(1 + near, 9, 5.02), h = at(1, 9, 5.02);
+            if (turned) { result.AppendTriangle(c, b, a); result.AppendTriangle(a, d, c); }
+            else { result.AppendTriangle(a, c, b); result.AppendTriangle(a, d, c); }
+            result.AppendTriangle(e, f, g); result.AppendTriangle(e, g, h);
+            double expected = 2 * 8 * near / Area(result);
+            Assert.InRange(Share(Blocks, result), expected - 1e-3, expected + 1e-3);
+        }
+
+        // (its bounds would make everything near)
+        [Fact]
+        public void AnUnusedVertexFarAway_ChangesNothing()
+        {
+            var given = new DMesh3(Blocks);
+            given.AppendVertex(new Vector3d(1e5, 0, 0));
+            var r = new MeshRobustRepair(Join(Blocks, Wall(4, 0.02)));
+            r.mark_thin_new_walls(given);
+            Assert.Equal((Share(Blocks, Join(Blocks, Wall(4, 0.02))), Thin), (r.ThinNewWallShare, r.ResultLosses));
+        }
+
         [Theory]
         [InlineData(0.9, false)] [InlineData(1.1, true)]        // (0.25 and 0.38 % of the area)
         public void TheMarkIsSetAboveThreeThousandths(double size, bool marked)
@@ -127,6 +153,28 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(r.AddedSurfaceShare > 0.03);
             Assert.Equal((MeshRobustRepair.Losses.None, 0.0), (r.ResultLosses, r.ThinNewWallShare));
+        }
+
+        // the surface of the grid step is new and has thin edges everywhere
+        [Fact]
+        public void AResultOfTheGridStep_IsNotAsked()
+        {
+            var r = new MeshRobustRepair(Join(Blocks, Brick(new Vector3d(5, 5, 2), new Vector3d(12, 12, 8)))) { ExactResolve = false, AlphaWrapFallback = false, SolidifyResolution = 32 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal((MeshRobustRepair.ResultPaths.Solidify, double.NaN), (r.ResultPath, r.ThinNewWallShare));
+        }
+
+        [Fact]
+        public void ARefusedResult_IsNotAsked()
+        {
+            DMesh3 repaired(DMesh3 m) => Join(Brick(Vector3d.Zero, new Vector3d(10, 10, 3)), Wall(4, 0.02));
+            var r = new MeshRobustRepair(new DMesh3(Blocks)) { RepairF = repaired, PassThroughCleanParts = false, ExactResolve = false, CheckLostComponents = false, MinVolumeIoU = 0, WrapInput = MeshRobustRepair.InputWraps.None, MaxLostSurfaceShare = 1 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.ThinNewWallShare > 0.05 && r.ResultLosses.HasFlag(Thin));
+            r.Mesh.Copy(Blocks);
+            r.MaxLostSurfaceShare = 0.1;
+            Assert.False(r.Apply());
+            Assert.Equal((MeshRobustRepair.SurfaceLost, double.NaN), (r.ResultReason, r.ThinNewWallShare));
         }
 
         [Fact]

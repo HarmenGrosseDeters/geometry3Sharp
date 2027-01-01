@@ -9,7 +9,9 @@ namespace gs
     {
         /// <summary>
         /// MarkLostSurface: the share (0 to 1; sampled) of the result's area that is a thin wall made by the repair: it lies farther than AddedSurfaceTolerance from every triangle of the input, and the other side of
-        /// the result is nearer than that behind it. Above 0.3 %, ResultLosses has ThinNewWall. A lid on a thick body is new surface too, but not thin. NaN if not measured: for a wrap of the file as given (InputWrapReason), or if cancelled
+        /// the result is nearer than that behind it. Above 0.3 %, ResultLosses has ThinNewWall. A lid on a thick body is new surface too, but not thin. NaN if not measured: for a result of the grid step (ResultPaths.Solidify),
+        /// whose new surface has thin edges everywhere, for a wrap of the file as given (InputWrapReason), for a file passed through as it is, or if cancelled. The diagonal is that of the axis-parallel box, as for
+        /// AddedSurfaceTolerance: it changes when the model is turned, and so can the share and the mark
         /// </summary>
         public double ThinNewWallShare { get; private set; } = double.NaN;
 
