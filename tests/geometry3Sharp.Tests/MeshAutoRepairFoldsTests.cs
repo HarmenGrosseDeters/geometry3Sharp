@@ -36,7 +36,7 @@ namespace geometry3Sharp.Tests
         }
 
         // #4785, the thread of a screw jar: a tube whose inner wall has a narrow slit that climbs around it like a thread. One hole with a rim of about 2 n turns edges; a slit of width 0 is no slit
-        static DMesh3 ThreadSlit(int n, int rows, double turns, double width)
+        internal static DMesh3 ThreadSlit(int n, int rows, double turns, double width)
         {
             const double Outer = 1.2, Height = 1.5;
             var m = new DMesh3();

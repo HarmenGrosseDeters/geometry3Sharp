@@ -47,6 +47,9 @@ namespace geometry3Sharp.Tests
             { typeof(TerrainTile), "G3EXP006" },
             { typeof(TerrainTilePyramidStatus), "G3EXP006" },
             { typeof(TerrainTileUpdateResult), "G3EXP006" },
+            { typeof(TerrainTileNormals), "G3EXP006" },
+            { typeof(TerrainTile3DTilesWriter), "G3EXP006" },
+            { typeof(TerrainTile3DTilesResult), "G3EXP006" },
 
             // G3EXP007: PBR texture baking input types (#4634)
 #pragma warning disable G3EXP007

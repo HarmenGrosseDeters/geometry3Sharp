@@ -415,6 +415,34 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void LossWarning_NamesAThinNewWall()
+        {
+            const string text = "the repair made a thin wall that the input does not have, eg a sheet across a bore or a window";
+            var losses = new Commands.RepairLosses(MeshRobustRepair.Losses.ThinNewWall, 0, 0, double.NaN, double.NaN, double.NaN, 0, 0, 0, 0, 0, 0, 0, 0.0123);
+            Assert.Equal(text + ": 1.2 % of the result's area. It may be wrong: look at it", Commands.LossWarning(losses));
+            Assert.Equal(text + ". It may be wrong: look at it", Commands.LossWarning(losses with { ThinNew = double.NaN }));
+            var o = new JsonObject();
+            Commands.AddLosses(o, losses);
+            Assert.Equal("thin_new_wall", S(o["result_losses"].AsArray().Single()));
+            // a repair that puts a thin plate above the box
+            DMesh3 withPlate(DMesh3 m)
+            {
+                DMesh3 box = TestMeshes.CubeMesh(Vector3d.Zero), plate = TestMeshes.CubeMesh(Vector3d.Zero);
+                MeshTransforms.Scale(plate, 1, 1, 0.002);
+                MeshTransforms.Translate(plate, 0, 0, 1.08);
+                new MeshEditor(box).AppendMesh(plate);
+                return box;
+            }
+            var repair = new MeshRobustRepair(TestMeshes.CubeMesh(Vector3d.Zero)) { RepairF = withPlate, PassThroughCleanParts = false, ExactResolve = false, CheckLostComponents = false, MinVolumeIoU = 0 };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Contains("thin_new_wall", o["result_losses"].AsArray().Select(S));
+            Assert.InRange(D(o["thin_new_wall_share"]), 0.24, 0.26);       // (2 of 8 sides)
+            Assert.Contains(text + ": 25", Commands.LossWarning(repair));
+        }
+
+        [Fact]
         public void LossWarning_NamesEnclosedSpaceThatIsEmpty()
         {
             // a box of side 1 with an opening in its top, and a closed box beside it: a wrap with a small alpha goes in and leaves a skin of the first

@@ -174,7 +174,7 @@ The classes whose results are not reliable yet (and did not exist in upstream 1.
 - `G3EXP003` — skin weights (`MeshSkinWeights`)
 - `G3EXP004` — quad remeshing (`QuadRemesher`, `QuadRemeshStatus`, `QuadResultCheckMode`, `SizeAdaptationMode`, `PureQuadStatus`, `PositionField`, `PositionFieldStatus`, `IntegrableFrames`, `IntegrableFramesStatus`)
 - `G3EXP005` — mitered offset (`MeshMiteredOffset`, including its nested `OffsetModes` and `OffsetStatus`)
-- `G3EXP006` — tiled multi-LOD terrain (`TerrainTilePyramid`, `TerrainTile`, `TerrainTilePyramidStatus`, `TerrainTileUpdateResult`)
+- `G3EXP006` — tiled multi-LOD terrain (`TerrainTilePyramid`, `TerrainTile`, `TerrainTilePyramidStatus`, `TerrainTileUpdateResult`, `TerrainTileNormals`, `TerrainTile3DTilesWriter`, `TerrainTile3DTilesResult`, `GodotTerrainTileInterop`)
 - `G3EXP007` — PBR texture baking (`TextureWrapMode`, `BakeTexture`, `BakeMaterial`)
 - `G3EXP008` — balanced building pads (`TerrainBuildingPad`, `TerrainBuildingPadStatus`)
 

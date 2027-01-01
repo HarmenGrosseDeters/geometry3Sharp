@@ -178,8 +178,10 @@ namespace gs
         HeightGrid _computedGrid;
         double[] _computedZ;
         bool _computedWallLocked;
-        int _computedNX, _computedNY, _computedTileSize, _computedLevelCount;
-        double _computedX0, _computedY0, _computedCellSize, _computedHeightError;
+        internal int _computedNX, _computedNY;
+        int _computedTileSize, _computedLevelCount;
+        internal double _computedX0, _computedY0, _computedCellSize;
+        double _computedHeightError;
         readonly List<GridBox> _pendingBoxes = new List<GridBox>();
 
         struct GridBox
@@ -190,6 +192,21 @@ namespace gs
                 MinI = minI; MinJ = minJ; MaxI = maxI; MaxJ = maxJ;
             }
             public long NodeArea => (long)(MaxI - MinI + 1) * (MaxJ - MinJ + 1);
+        }
+
+        // Z range of the computed data from the per-tile ranges (kept current by UpdateRegion): O(tiles), not O(vertices).
+        internal void GetDataZRange(bool includeWalls, out double minZ, out double maxZ)
+        {
+            minZ = double.PositiveInfinity;
+            maxZ = double.NegativeInfinity;
+            for (int ty = 0; ty < _tileMinZ.GetLength(1); ++ty) {
+                for (int tx = 0; tx < _tileMinZ.GetLength(0); ++tx) {
+                    if (_tileMinZ[tx, ty] < minZ) minZ = _tileMinZ[tx, ty];
+                    if (_tileMaxZ[tx, ty] > maxZ) maxZ = _tileMaxZ[tx, ty];
+                }
+            }
+            if (includeWalls)
+                minZ -= _wallDrop;
         }
 
         /// <summary>
