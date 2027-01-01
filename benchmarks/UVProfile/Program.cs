@@ -15,10 +15,14 @@ Type prof = typeof(UVAtlasGenerator).Assembly.GetType("g3.UVProf");
 bool serial = Environment.GetEnvironmentVariable("UVS") == "1";
 
 foreach (string path in args.Skip(3)) {
-    var builder = new DMesh3Builder();
-    if (StandardMeshReader.ReadFile(path, new ReadOptions(), builder).code != IOCode.Ok) { Console.WriteLine("load failed " + path); continue; }
-    DMesh3 mesh = builder.Meshes[0];
-    for (int i = 1; i < builder.Meshes.Count; ++i) MeshEditor.Append(mesh, builder.Meshes[i]);
+    DMesh3 mesh;
+    if (path.StartsWith("bumpy")) mesh = Bumpy(int.Parse(path.Substring(5)), 0.15);   // review of PR 4817, finding 5
+    else {
+        var builder = new DMesh3Builder();
+        if (StandardMeshReader.ReadFile(path, new ReadOptions(), builder).code != IOCode.Ok) { Console.WriteLine("load failed " + path); continue; }
+        mesh = builder.Meshes[0];
+        for (int i = 1; i < builder.Meshes.Count; ++i) MeshEditor.Append(mesh, builder.Meshes[i]);
+    }
 
     var results = new List<Dictionary<string, object>>();
     for (int run = -1; run < runs; ++run) {
@@ -39,7 +43,7 @@ foreach (string path in args.Skip(3)) {
         if (run < 0) continue;
         var r = new Dictionary<string, object> {
             ["m"] = Path.GetFileNameWithoutExtension(path), ["label"] = label, ["faces"] = mesh.TriangleCount,
-            ["st"] = gen.Status.ToString(), ["charts"] = gen.ChartCount, ["ms"] = sw.Elapsed.TotalMilliseconds,
+            ["st"] = gen.Status.ToString(), ["charts"] = gen.ChartCount, ["cov"] = gen.Coverage, ["ms"] = sw.Elapsed.TotalMilliseconds,
             ["cpu"] = (p.TotalProcessorTime - cpu0).TotalMilliseconds, ["gcPause"] = (GC.GetTotalPauseDuration() - pause0).TotalMilliseconds,
             ["allocMB"] = (GC.GetTotalAllocatedBytes(true) - alloc0) / 1e6, ["gc0"] = GC.CollectionCount(0) - g0, ["gc2"] = GC.CollectionCount(2) - g2,
             ["hash"] = Hash(gen), ["cores"] = Environment.ProcessorCount
@@ -61,6 +65,13 @@ foreach (string path in args.Skip(3)) {
     string line = JsonSerializer.Serialize(med);
     File.AppendAllText(outPath, line + "\n");
     Console.WriteLine("ROW " + line);
+}
+
+static DMesh3 Bumpy(int ev, double amp)
+{
+    var m = new Sphere3Generator_NormalizedCube { EdgeVertices = ev, Radius = 1 }.Generate().MakeDMesh();
+    foreach (int v in m.VertexIndices().ToList()) { var p = m.GetVertex(v); m.SetVertex(v, p * (1 + amp * Math.Sin(6 * p.x + 1) * Math.Cos(5 * p.y) * Math.Sin(7 * p.z + 2))); }
+    return m;
 }
 
 static string Hash(UVAtlasGenerator g)

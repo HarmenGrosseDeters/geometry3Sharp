@@ -11,43 +11,34 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
-  pack4795:
+  big:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        job: ['replay']
     steps:
       - uses: actions/checkout@v4
         with: { path: tools, persist-credentials: false }
       - uses: actions/checkout@v4
-        with: { ref: 55d4ffc22c07cd4b4ba269f09d5d5a85de24c39a, fetch-depth: 1, path: master, persist-credentials: false }
+        with: { ref: 55d4ffc22c07cd4b4ba269f09d5d5a85de24c39a, path: master, persist-credentials: false }
       - uses: actions/checkout@v4
         with: { ref: 5e8e78c62fb7521ee0077c257fd655afbabe0efb, path: 4817, persist-credentials: false }
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: '10.0.x' }
-      - name: Build
+      - name: Build and fetch
         run: |
-          lscpu | grep -E "Model name|^CPU\(s\)"
+          lscpu | grep -E "Model name|^CPU\(s\)|Thread|Core"
           for v in master 4817; do
             git -C $v log -1 --format="$v %H"
-            python3 tools/benchmarks/UV4795/hook.py $v
-            cp -r tools/benchmarks/UV4795 $v/benchmarks/
-            dotnet build $v/benchmarks/UV4795 -c Release -v q -p:RunAnalyzers=false -o /tmp/b/$v
+            cp -r tools/benchmarks/UVProfile $v/benchmarks/
+            dotnet build $v/benchmarks/UVProfile -c Release -v q -p:RunAnalyzers=false -o /tmp/b/$v
           done
-          curl -sSfL -o /tmp/0358.glb https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-095/0046a2d109b14c2ca73aa213fc74b625.glb
-          ls -l /tmp/0358.glb
-      - name: Run ${{ matrix.job }}
+          (cd /tmp && G3=$GITHUB_WORKSPACE/tools python3 -I $GITHUB_WORKSPACE/tools/benchmarks/UVProfile/canary.py)
+          cd /tmp && G3=$GITHUB_WORKSPACE/tools python3 $GITHUB_WORKSPACE/tools/benchmarks/UVProfile/fetch.py w1810_b7371d95
+      - name: Run
         run: |
-          UVK_DUMP=/tmp/dump timeout 900 dotnet /tmp/b/master/UV4795.dll atlas /tmp/0358.glb || echo FAILED
-          ls -l /tmp/dump.*
+          M="/tmp/m/in/cube.obj bumpy40 bumpy70 /tmp/m/in/w1810_b7371d95.obj"
           for round in 1 2; do
-            for d in /tmp/dump.1 /tmp/dump.2; do
-              for v in 4817 master; do
-                echo "== replay $v $(basename $d) round $round"
-                UVK_TRACE=$([ $round = 1 ] && echo 1 || echo 0) timeout 300 dotnet /tmp/b/$v/UV4795.dll pack $d || echo FAILED
-              done
+            for v in master 4817; do
+              echo "== $v round $round"
+              timeout 400 dotnet /tmp/b/$v/UVProfile.dll 3 /tmp/rows.jsonl $v-$round $M || echo FAILED
             done
-            [ $SECONDS -gt 500 ] && break
           done
