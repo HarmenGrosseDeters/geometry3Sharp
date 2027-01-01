@@ -17,7 +17,7 @@ namespace g3
         InvalidInput = 1,
         /// <summary>Baking was stopped via <see cref="MeshAttributeBaker.Cancel"/>.</summary>
         Cancelled = 2,
-        /// <summary>Baking completed and output buffers are populated, but at least 5% of the rasterized texels had no first-search source match (PBR channels: unmatched plus filled by the second search) or no ray hit (geometric channels); see <see cref="MeshAttributeBaker.Error"/>, <see cref="MeshAttributeBaker.UnmatchedMask"/>, and <see cref="MeshAttributeBaker.FilledMask"/>.</summary>
+        /// <summary>Baking completed and output buffers are populated, but at least 5% of the rasterized texels had no first-search source match (PBR channels: unmatched plus filled by the second search) or no ray hit (geometric channels); see <see cref="MeshAttributeBaker.Error"/>, <see cref="MeshAttributeBaker.UnmatchedMask"/>, and <see cref="MeshAttributeBaker.FilledMask"/>. These masks describe the colours if PBR and geometric channels are baked together; misses of the geometric channels are then reported in <see cref="MeshAttributeBaker.Error"/> only, and gutter dilation fills them from their neighbours.</summary>
         PartialSuccess = 3
     }
 

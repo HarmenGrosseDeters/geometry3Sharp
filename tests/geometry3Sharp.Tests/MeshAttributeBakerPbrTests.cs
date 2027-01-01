@@ -2519,6 +2519,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal(string.Empty, mixed.Error);
         }
 
+        [Theory]
+        [InlineData(0.001)]     // both miss the last 10 of 100 rows
+        [InlineData(0.0)]       // the colours of those rows come from the second search: uncertain, not unmatched
+        public void PartialSuccess_MixedBake_ReportsBothKindsOfMisses(double maxRayDistance)
+        {
+            DMesh3 hi = new DMesh3(MeshComponents.VertexNormals | MeshComponents.VertexUVs), lo = new DMesh3(MeshComponents.VertexNormals | MeshComponents.VertexUVs);
+            for (int iy = 0; iy < 10; ++iy) {
+                for (int ix = 0; ix < 10; ++ix) {
+                    double x0 = ix / 10.0, y0 = iy / 10.0, x1 = (ix + 1) / 10.0, y1 = (iy + 1) / 10.0;
+                    if (iy < 9)
+                        AppendSecondSearchQuad(hi, null, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, x0, y0, x1, y1);
+                    AppendSecondSearchQuad(lo, null, 0, Vector3f.AxisZ, x0, y0, x1, y1, 0.0, x0, y0, x1, y1);
+                }
+            }
+            var baker = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor | BakeChannels.TangentSpaceNormal, Width = 100, Height = 100, DilationPixels = 8, MaxRayDistance = maxRayDistance,
+                SourceMaterials = new[] { new BakeMaterial { BaseColorFactor = new Vector4f(1.0f, 0.0f, 0.0f, 1.0f) } }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(MeshAttributeBakerStatus.PartialSuccess, baker.Status);
+            Assert.Equal(
+                "1000 of 10000 rasterized texels (10.0%) had no first-search source match "
+                + (maxRayDistance > 0.0 ? "(1000 unmatched, 0 filled by second search)." : "(0 unmatched, 1000 filled by second search).")
+                + " 1000 of 10000 rasterized texels (10.0%) had no ray hit in the geometric channels.", baker.Error);
+        }
+
         [Fact]
         public void Pbr_PartialSuccess_ExactLimit_ReturnsPartialSuccess()
         {
