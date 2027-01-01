@@ -18,6 +18,9 @@ namespace g3
         /// Subtracts <paramref name="originOffset"/> (defaults to <see cref="TerrainTile.TileOrigin"/>) in <c>double</c>
         /// precision before narrowing to <c>float</c>, keeping precision at large (e.g. UTM) coordinates.
         /// Uses Godot's CW front-face winding (<c>FlipWinding = true</c>) and never mutates <paramref name="pyramid"/>.
+        /// After an incremental <see cref="TerrainTilePyramid.UpdateRegion(int, int, int, int)"/>, refresh every tile
+        /// returned by <see cref="TerrainTileNormals.GetTilesToRefresh"/> (not only <c>RebuiltTileCoords</c>) so
+        /// neighbouring tiles along edited seams and corners keep matching normals.
         /// </summary>
         /// <param name="pyramid">A successfully computed <see cref="TerrainTilePyramid"/> (<c>Status == Ok</c>).</param>
         /// <param name="tileX">Zero-based tile index along X.</param>
@@ -26,6 +29,10 @@ namespace g3
         /// <param name="includeWalls">Include per-seam crack-closure walls when <c>true</c>.</param>
         /// <param name="originOffset">Optional world-space offset subtracted in double precision; defaults to <see cref="TerrainTile.TileOrigin"/>.</param>
         /// <returns>Headless-testable <see cref="GodotMeshData"/> with CW winding and matched vertex normals.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="pyramid"/> is <c>null</c>.</exception>
+        /// <exception cref="InvalidOperationException"><paramref name="pyramid"/> has not succeeded (<c>Status != Ok</c>) or the requested tile is unavailable.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="tileX"/>, <paramref name="tileY"/>, or <paramref name="level"/> is outside the pyramid bounds.</exception>
+        /// <exception cref="ArgumentException"><paramref name="originOffset"/> (or the tile's <see cref="TerrainTile.TileOrigin"/>) is non-finite, or exported vertex coordinates/normals are non-finite after offset subtraction.</exception>
         public static GodotMeshData ToGodotMeshData(
             this TerrainTilePyramid pyramid,
             int tileX,

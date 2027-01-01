@@ -14,12 +14,71 @@ namespace gs
     public static class TerrainTileNormals
     {
         /// <summary>
+        /// Returns the deduplicated list of <c>(tileX, tileY, level)</c> coordinates whose shared-normal render meshes
+        /// should be refreshed after <see cref="TerrainTilePyramid.UpdateRegion(int, int, int, int)"/>: every entry in
+        /// <see cref="TerrainTileUpdateResult.RebuiltTileCoords"/>, its up to 8 same-level neighbours (whose shared edge
+        /// or corner normals depend on the rebuilt surface triangles), and every entry in
+        /// <see cref="TerrainTileUpdateResult.RebuiltWallTileCoords"/>. Sorted deterministically by
+        /// <c>(level, tileY, tileX)</c>. Returns an empty list if <paramref name="update"/> did not succeed.
+        /// Note: if <see cref="TerrainTileUpdateResult.SharedDatumChanged"/> is <c>true</c>, untouched tiles outside this
+        /// list keep their existing normals and only need their <see cref="TerrainTile.TileOrigin"/> Z updated.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="pyramid"/> or <paramref name="update"/> is <c>null</c>.</exception>
+        /// <exception cref="InvalidOperationException"><paramref name="pyramid"/> has not succeeded (<c>Status != Ok</c>).</exception>
+        public static IReadOnlyList<Index3i> GetTilesToRefresh(
+            TerrainTilePyramid pyramid, TerrainTileUpdateResult update)
+        {
+            if (pyramid == null)
+                throw new ArgumentNullException(nameof(pyramid));
+            if (update == null)
+                throw new ArgumentNullException(nameof(update));
+            if (pyramid.Status != TerrainTilePyramidStatus.Ok || pyramid.TilesX <= 0 || pyramid.TilesY <= 0)
+                throw new InvalidOperationException("TerrainTilePyramid must succeed (Status == Ok) before computing tiles to refresh.");
+            if (update.Status != TerrainTilePyramidStatus.Ok)
+                return new Index3i[0];
+
+            int tilesX = pyramid.TilesX, tilesY = pyramid.TilesY;
+            int levelCount = pyramid.LevelErrors != null ? pyramid.LevelErrors.Count : 0;
+            var set = new SortedSet<(int level, int ty, int tx)>();
+
+            IReadOnlyList<Index3i> rebuilt = update.RebuiltTileCoords;
+            for (int i = 0; i < rebuilt.Count; ++i) {
+                Index3i c = rebuilt[i];
+                int tx = c.a, ty = c.b, l = c.c;
+                if (l < 0 || l >= levelCount || tx < 0 || tx >= tilesX || ty < 0 || ty >= tilesY)
+                    continue;
+                int minNx = Math.Max(0, tx - 1), maxNx = Math.Min(tilesX - 1, tx + 1);
+                int minNy = Math.Max(0, ty - 1), maxNy = Math.Min(tilesY - 1, ty + 1);
+                for (int ny = minNy; ny <= maxNy; ++ny)
+                    for (int nx = minNx; nx <= maxNx; ++nx)
+                        set.Add((l, ny, nx));
+            }
+
+            IReadOnlyList<Index3i> rebuiltWalls = update.RebuiltWallTileCoords;
+            for (int i = 0; i < rebuiltWalls.Count; ++i) {
+                Index3i c = rebuiltWalls[i];
+                int tx = c.a, ty = c.b, l = c.c;
+                if (l < 0 || l >= levelCount || tx < 0 || tx >= tilesX || ty < 0 || ty >= tilesY)
+                    continue;
+                set.Add((l, ty, tx));
+            }
+
+            var result = new List<Index3i>(set.Count);
+            foreach (var item in set)
+                result.Add(new Index3i(item.tx, item.ty, item.level));
+            return result.AsReadOnly();
+        }
+
+        /// <summary>
         /// Returns a fresh copy of tile <c>(tileX, tileY, level)</c> with vertex normals populated so every shared
         /// interior seam and corner vertex matches adjacent same-level tiles bit-for-bit. Never mutates
         /// <paramref name="pyramid"/>. On <paramref name="includeWalls"/> = <c>true</c>, top surface vertices keep
         /// their stitched terrain normals while bottom wall vertices receive outward horizontal wall normals.
         /// Uses the grid dimensions/origin/cell size captured at <see cref="TerrainTilePyramid.Compute"/> time and
-        /// a single level-wide power-of-two scale factor so normals remain finite and scale-invariant across extreme ranges.
+        /// a level-wide power-of-two scale factor computed on demand so normals remain finite and scale-invariant across
+        /// extreme ranges and after incremental <see cref="TerrainTilePyramid.UpdateRegion(int, int, int, int)"/> calls.
+        /// After an incremental update, refresh every tile returned by <see cref="GetTilesToRefresh"/> so neighbouring
+        /// tiles along edited seams and corners stay free of shading seams.
         /// Extreme single-tile height spikes spanning more than ~150 orders of magnitude above <c>CellSize</c> can
         /// underflow surface cross products on ordinary neighbor tiles to <c>(0, 0, 1)</c>.
         /// </summary>
@@ -36,7 +95,7 @@ namespace gs
             if (!tile.HasData)
                 return new DMesh3(MeshComponents.VertexNormals);
 
-            double invScale = includeWalls ? pyramid.LevelNormalInvScaleWalls[level] : pyramid.LevelNormalInvScaleSurface[level];
+            double invScale = ComputeLevelNormalInvScale(pyramid, level, includeWalls);
             var boundaryCache = new Dictionary<(int tx, int ty), Dictionary<(int gi, int gj), Vector3d>>();
             return BuildTileMeshCore(pyramid, tile, includeWalls, invScale, boundaryCache);
         }
@@ -57,7 +116,7 @@ namespace gs
                 }
             }
             double zHalfSpan = minZ <= maxZ ? Math.Abs(0.5 * maxZ - 0.5 * minZ) : 0.0;
-            double maxSpan = Math.Max(zHalfSpan, Math.Abs(pyramid.ComputedCellSize));
+            double maxSpan = Math.Max(zHalfSpan, Math.Abs(pyramid._computedCellSize));
             if (!(maxSpan > 0.0) || double.IsInfinity(maxSpan) || double.IsNaN(maxSpan))
                 return 1.0;
             int exp = (int)((BitConverter.DoubleToInt64Bits(maxSpan) >> 52) & 0x7FF) - 1023;
@@ -79,7 +138,7 @@ namespace gs
             TerrainTilePyramid pyramid, TerrainTile tile, bool includeWalls, double invScale,
             Dictionary<(int tx, int ty), Dictionary<(int gi, int gj), Vector3d>> boundaryCache)
         {
-            double x0 = pyramid.ComputedX0, y0 = pyramid.ComputedY0, cellSize = pyramid.ComputedCellSize;
+            double x0 = pyramid._computedX0, y0 = pyramid._computedY0, cellSize = pyramid._computedCellSize;
             DMesh3 surf = tile.SurfaceMesh;
             DMesh3 src = includeWalls ? tile.MeshWithWalls : surf;
             var outMesh = new DMesh3(src, false, false, false, false);

@@ -295,7 +295,10 @@ namespace geometry3Sharp.Tests
 
                 // Count non-empty tiles (tile (0,0) is completely empty NoData across all 3 levels -> 8 * 3 = 24).
                 Assert.Equal(24, r1.TileFileCount);
-                Assert.DoesNotContain("L0_0_0.glb", r1.WrittenFiles);
+                Assert.DoesNotContain(r1.WrittenFiles, f => f.StartsWith("L0_0_0.", StringComparison.Ordinal));
+                foreach (string rel in r1.WrittenFiles)
+                    if (rel != "tileset.json")
+                        Assert.True(TerrainTile3DTilesWriter.IsWriterGlbFileName(rel), $"Unexpected GLB filename: {rel}");
 
                 // Byte-for-byte determinism across every written file.
                 foreach (string rel in r1.WrittenFiles)
@@ -374,7 +377,8 @@ namespace geometry3Sharp.Tests
                         for (int tx = 0; tx < p.TilesX; ++tx) {
                             TerrainTile t = p.GetTile(tx, ty, l);
                             if (!t.HasData) continue;
-                            string glbPath = Path.Combine(dir1, $"L{l}_{tx}_{ty}.glb");
+                            string glbName = r1.WrittenFiles.Single(f => f.StartsWith($"L{l}_{tx}_{ty}.", StringComparison.Ordinal));
+                            string glbPath = Path.Combine(dir1, glbName);
                             var builder = new DMesh3Builder();
                             var reader = new GLTFReader { ApplyNodeTransforms = true };
                             IOReadResult rr;
@@ -457,8 +461,9 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(TerrainTilePyramidStatus.Ok, rOld.Status);
                 string unrelatedPath = Path.Combine(dir, "unrelated.txt");
                 File.WriteAllText(unrelatedPath, "keep-me");
-                string firstGlbPath = Path.Combine(dir, "L1_0_0.glb");
-                byte[] oldGlbBytes = File.ReadAllBytes(firstGlbPath);
+                string oldFirstGlbName = rOld.WrittenFiles.Single(f => f.StartsWith("L1_0_0.", StringComparison.Ordinal));
+                string oldFirstGlbPath = Path.Combine(dir, oldFirstGlbName);
+                byte[] oldGlbBytes = File.ReadAllBytes(oldFirstGlbPath);
                 byte[] oldJsonBytes = File.ReadAllBytes(rOld.TilesetPath);
 
                 var gNew = new HeightGrid(new double[33 * 33], 33, 33, 0, 0, 1.0);
@@ -470,16 +475,20 @@ namespace geometry3Sharp.Tests
                 int owCalls = 0;
                 writer.CancelF = () => Interlocked.Increment(ref owCalls) >= 3;
                 Assert.Equal(TerrainTilePyramidStatus.Cancelled, writer.Write(pNew, dir).Status);
-                Assert.Equal(oldGlbBytes, File.ReadAllBytes(firstGlbPath));
+                Assert.Equal(oldGlbBytes, File.ReadAllBytes(oldFirstGlbPath));
                 Assert.Equal(oldJsonBytes, File.ReadAllBytes(rOld.TilesetPath));
                 Assert.Equal("keep-me", File.ReadAllText(unrelatedPath));
                 Assert.Empty(Directory.GetFiles(dir, "*.g3tmp.*"));
+                Assert.Equal(rOld.TileFileCount, Directory.GetFiles(dir, "*.glb").Length);
 
-                // Completing the overwrite replaces target files cleanly with zero leftover temp files.
+                // Completing the overwrite switches tileset.json and removes unreferenced old GLBs with zero temp files.
                 writer.CancelF = null;
                 TerrainTile3DTilesResult rNew = writer.Write(pNew, dir);
                 Assert.Equal(TerrainTilePyramidStatus.Ok, rNew.Status);
-                Assert.NotEqual(oldGlbBytes, File.ReadAllBytes(firstGlbPath));
+                string newFirstGlbName = rNew.WrittenFiles.Single(f => f.StartsWith("L1_0_0.", StringComparison.Ordinal));
+                Assert.NotEqual(oldFirstGlbName, newFirstGlbName);
+                Assert.False(File.Exists(oldFirstGlbPath));
+                Assert.True(File.Exists(Path.Combine(dir, newFirstGlbName)));
                 Assert.NotEqual(oldJsonBytes, File.ReadAllBytes(rNew.TilesetPath));
                 Assert.Equal("keep-me", File.ReadAllText(unrelatedPath));
                 Assert.Empty(Directory.GetFiles(dir, "*.g3tmp.*"));
@@ -514,7 +523,8 @@ namespace geometry3Sharp.Tests
                         TerrainTile t = p.GetTile(tx, ty, 0);
                         var builder = new DMesh3Builder();
                         var reader = new GLTFReader { ApplyNodeTransforms = true };
-                        using (var fs = File.OpenRead(Path.Combine(dir, $"L0_{tx}_{ty}.glb")))
+                        string glbName = r.WrittenFiles.Single(f => f.StartsWith($"L0_{tx}_{ty}.", StringComparison.Ordinal));
+                        using (var fs = File.OpenRead(Path.Combine(dir, glbName)))
                             Assert.Equal(IOCode.Ok, reader.Read(fs, ReadOptions.Defaults, builder).code);
                         DMesh3 glb = builder.Meshes[0];
                         Assert.Equal(t.SurfaceMesh.TriangleCount, glb.TriangleCount);
@@ -538,7 +548,8 @@ namespace geometry3Sharp.Tests
                     var l1Box = ((List<object>)((Dictionary<string, object>)l1Node["boundingVolume"])["box"]).Select(Convert.ToDouble).ToArray();
                     double l1GlbMaxZ = double.NegativeInfinity;
                     var l1Builder = new DMesh3Builder();
-                    using (var fs = File.OpenRead(Path.Combine(peakDir, "L1_0_0.glb")))
+                    string l1GlbName = rp.WrittenFiles.Single(f => f.StartsWith("L1_0_0.", StringComparison.Ordinal));
+                    using (var fs = File.OpenRead(Path.Combine(peakDir, l1GlbName)))
                         Assert.Equal(IOCode.Ok, new GLTFReader { ApplyNodeTransforms = true }.Read(fs, ReadOptions.Defaults, l1Builder).code);
                     foreach (int vid in l1Builder.Meshes[0].VertexIndices())
                         l1GlbMaxZ = Math.Max(l1GlbMaxZ, rp.RootOrigin.z + l1Builder.Meshes[0].GetVertex(vid).y);
@@ -550,6 +561,214 @@ namespace geometry3Sharp.Tests
                 }
             } finally {
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void GetTilesToRefresh_AfterSeamAndCornerDigs_MatchesFreshComputeBitForBit()
+        {
+            Assert.Throws<ArgumentNullException>(() => TerrainTileNormals.GetTilesToRefresh(null, null));
+            HeightGrid g = HillsAndCliffs(49, 49);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.15);
+            Assert.Throws<ArgumentNullException>(() => TerrainTileNormals.GetTilesToRefresh(p, null));
+            Assert.Throws<InvalidOperationException>(() => TerrainTileNormals.GetTilesToRefresh(new TerrainTilePyramid(), p.UpdateRegion(-5, -5, -1, -1)));
+
+            // Non-Ok update returns an empty refresh list.
+            Assert.Empty(TerrainTileNormals.GetTilesToRefresh(p, p.UpdateRegion(5, 0, 4, 5)));
+
+            // Cache initial shared-normal meshes across all tiles and levels.
+            var cached = new DMesh3[p.TilesX, p.TilesY, p.LevelCount];
+            for (int l = 0; l < p.LevelCount; ++l)
+                for (int ty = 0; ty < p.TilesY; ++ty)
+                    for (int tx = 0; tx < p.TilesX; ++tx)
+                        cached[tx, ty, l] = TerrainTileNormals.BuildTileMeshWithSharedNormals(p, tx, ty, l, includeWalls: true);
+
+            void AssertMeshBitIdentical(DMesh3 expected, DMesh3 actual, string label)
+            {
+                Assert.Equal(expected.VertexCount, actual.VertexCount);
+                Assert.Equal(expected.TriangleCount, actual.TriangleCount);
+                Assert.Equal(expected.MaxVertexID, actual.MaxVertexID);
+                for (int vid = 0; vid < expected.MaxVertexID; ++vid) {
+                    Assert.Equal(expected.IsVertex(vid), actual.IsVertex(vid));
+                    if (!expected.IsVertex(vid)) continue;
+                    Vector3d pe = expected.GetVertex(vid), pa = actual.GetVertex(vid);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(pe.x), BitConverter.DoubleToInt64Bits(pa.x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(pe.y), BitConverter.DoubleToInt64Bits(pa.y));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(pe.z), BitConverter.DoubleToInt64Bits(pa.z));
+                    Assert.True(ExactNormalEqual(expected.GetVertexNormal(vid), actual.GetVertexNormal(vid)),
+                        $"Normal mismatch at {label} vid={vid}: expected={expected.GetVertexNormal(vid)} actual={actual.GetVertexNormal(vid)}");
+                }
+            }
+
+            bool AnyNormalDiffers(DMesh3 a, DMesh3 b)
+            {
+                if (a.VertexCount != b.VertexCount || a.MaxVertexID != b.MaxVertexID) return true;
+                for (int vid = 0; vid < a.MaxVertexID; ++vid) {
+                    if (a.IsVertex(vid) != b.IsVertex(vid)) return true;
+                    if (a.IsVertex(vid) && !ExactNormalEqual(a.GetVertexNormal(vid), b.GetVertexNormal(vid)))
+                        return true;
+                }
+                return false;
+            }
+
+            // Perform digs on a vertical seam border (i=15) and a 4-tile corner (15,15) so neighbour tiles keep their
+            // SurfaceMesh unchanged while their shared seam/corner normals change.
+            var digs = new (int i0, int j0, int i1, int j1, double dz)[] {
+                (15, 6, 15, 10, -4.0),   // adjacent to vertical seam x=16 (tile (0,0), affects neighbour (1,0))
+                (15, 15, 15, 15, 6.0),   // adjacent to 4-tile corner (16,16) (tile (0,0), affects (1,0), (0,1), (1,1))
+            };
+
+            bool observedStaleNeighbourWithoutExpansion = false;
+            foreach (var (i0, j0, i1, j1, dz) in digs) {
+                for (int j = j0; j <= j1; ++j)
+                    for (int i = i0; i <= i1; ++i)
+                        g[i, j] += dz;
+
+                TerrainTileUpdateResult upd = p.UpdateRegion(i0, j0, i1, j1);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, upd.Status);
+                IReadOnlyList<Index3i> toRefresh = TerrainTileNormals.GetTilesToRefresh(p, upd);
+                Assert.Equal(toRefresh.Count, toRefresh.Distinct().Count());
+                for (int k = 1; k < toRefresh.Count; ++k) {
+                    Index3i a = toRefresh[k - 1], b = toRefresh[k];
+                    int cmp = a.c != b.c ? a.c.CompareTo(b.c) : (a.b != b.b ? a.b.CompareTo(b.b) : a.a.CompareTo(b.a));
+                    Assert.True(cmp < 0, "GetTilesToRefresh must be sorted strictly by (level, tileY, tileX)");
+                }
+
+                // Fresh Compute() ground truth.
+                TerrainTilePyramid fresh = Run(g, tileSize: 16, levels: 2, eps: 0.15);
+
+                // Verify that refreshing ONLY RebuiltTileCoords U RebuiltWallTileCoords leaves at least one stale neighbour normal.
+                var namedOnly = new HashSet<Index3i>(upd.RebuiltTileCoords);
+                foreach (Index3i c in upd.RebuiltWallTileCoords) namedOnly.Add(c);
+                foreach (Index3i c in toRefresh) {
+                    if (namedOnly.Contains(c)) continue;
+                    DMesh3 freshMesh = TerrainTileNormals.BuildTileMeshWithSharedNormals(fresh, c.a, c.b, c.c, includeWalls: true);
+                    if (AnyNormalDiffers(cached[c.a, c.b, c.c], freshMesh))
+                        observedStaleNeighbourWithoutExpansion = true;
+                }
+
+                // Refresh ONLY tiles returned by GetTilesToRefresh and assert ALL tiles equal fresh Compute() bit-for-bit.
+                foreach (Index3i c in toRefresh)
+                    cached[c.a, c.b, c.c] = TerrainTileNormals.BuildTileMeshWithSharedNormals(p, c.a, c.b, c.c, includeWalls: true);
+
+                for (int l = 0; l < p.LevelCount; ++l)
+                    for (int ty = 0; ty < p.TilesY; ++ty)
+                        for (int tx = 0; tx < p.TilesX; ++tx) {
+                            DMesh3 freshMesh = TerrainTileNormals.BuildTileMeshWithSharedNormals(fresh, tx, ty, l, includeWalls: true);
+                            AssertMeshBitIdentical(freshMesh, cached[tx, ty, l], $"({tx},{ty}) L{l}");
+                        }
+            }
+            Assert.True(observedStaleNeighbourWithoutExpansion,
+                "Expected at least one unnamed neighbour tile's shared normal to change (without neighbours the test must fail)");
+        }
+
+        [Fact]
+        public void ThreeDTilesWriter_AtomicSwitchBlockedTargetOrphanCleanupAndThrowingCancel()
+        {
+            string rootTmp = Path.Combine(Path.GetTempPath(), "g3_3dt_atom_" + Guid.NewGuid().ToString("N"));
+            string dir = Path.Combine(rootTmp, "out");
+            string dirProbe = Path.Combine(rootTmp, "probe");
+            try {
+                Directory.CreateDirectory(rootTmp);
+                HeightGrid gV1 = HillsAndCliffs(33, 33);
+                TerrainTilePyramid pV1 = Run(gV1, tileSize: 16, levels: 2, eps: 0.2);
+
+                var gV2 = new HeightGrid(new double[33 * 33], 33, 33, 0, 0, 1.0);
+                for (int j = 0; j < 33; ++j)
+                    for (int i = 0; i < 33; ++i)
+                        gV2[i, j] = 40.0 + 0.5 * i - 0.25 * j + 2.0 * Math.Sin(i * 0.2);
+                TerrainTilePyramid pV2 = Run(gV2, tileSize: 16, levels: 2, eps: 0.2);
+
+                var writer = new TerrainTile3DTilesWriter { IncludeWalls = true };
+                TerrainTile3DTilesResult rV1 = writer.Write(pV1, dir);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, rV1.Status);
+                byte[] v1Json = File.ReadAllBytes(rV1.TilesetPath);
+                var v1Glbs = rV1.WrittenFiles.Where(f => f != "tileset.json").OrderBy(f => f, StringComparer.Ordinal).ToArray();
+                Assert.Equal(8, v1Glbs.Length);
+
+                // Learn v2's content-hashed filenames in a probe directory.
+                TerrainTile3DTilesResult rProbe = writer.Write(pV2, dirProbe);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, rProbe.Status);
+                var v2Glbs = rProbe.WrittenFiles.Where(f => f != "tileset.json").ToArray();
+                Assert.Equal(8, v2Glbs.Length);
+
+                void AssertV1IntactAndLoadable()
+                {
+                    Assert.Equal(v1Json, File.ReadAllBytes(rV1.TilesetPath));
+                    Assert.Empty(Directory.GetFiles(dir, "*.g3tmp.*"));
+                    var glbsNow = Directory.GetFiles(dir, "*.glb").Select(Path.GetFileName).OrderBy(f => f, StringComparer.Ordinal).ToArray();
+                    Assert.Equal(v1Glbs, glbsNow);
+                    foreach (string name in v1Glbs) {
+                        var b = new DMesh3Builder();
+                        using (var fs = File.OpenRead(Path.Combine(dir, name)))
+                            Assert.Equal(IOCode.Ok, new GLTFReader().Read(fs, ReadOptions.Defaults, b).code);
+                        Assert.True(b.Meshes.Count > 0 && b.Meshes[0].TriangleCount > 0);
+                    }
+                }
+
+                // 1. Blocked .glb target (cross-platform: pre-create a directory at the 3rd v2 GLB path so 2 v2 GLBs are written first).
+                string blockedGlbDir = Path.Combine(dir, v2Glbs[2]);
+                Directory.CreateDirectory(blockedGlbDir);
+                TerrainTile3DTilesResult rBlocked = writer.Write(pV2, dir);
+                Assert.Equal(TerrainTilePyramidStatus.Failed, rBlocked.Status);
+                Directory.Delete(blockedGlbDir, false);
+                AssertV1IntactAndLoadable();
+
+                // 2. On Windows, also block tileset.json itself via an exclusive file handle.
+                if (Path.DirectorySeparatorChar == '\\') {
+                    using (var lockStream = new FileStream(rV1.TilesetPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+                        TerrainTile3DTilesResult rLocked = writer.Write(pV2, dir);
+                        Assert.Equal(TerrainTilePyramidStatus.Failed, rLocked.Status);
+                    }
+                    AssertV1IntactAndLoadable();
+                }
+
+                // 3. Throwing CancelF mid-write leaves zero temp files and zero newly created v2 GLBs, keeping v1 intact.
+                int throwCalls = 0;
+                writer.CancelF = () => {
+                    if (Interlocked.Increment(ref throwCalls) >= 4)
+                        throw new InvalidOperationException("cancel-boom");
+                    return false;
+                };
+                Assert.Throws<InvalidOperationException>(() => writer.Write(pV2, dir));
+                writer.CancelF = null;
+                AssertV1IntactAndLoadable();
+
+                // 4. Cancelling while re-exporting pV1 (identical pre-existing GLBs) must NEVER delete pre-existing GLBs.
+                int sameCalls = 0;
+                writer.CancelF = () => Interlocked.Increment(ref sameCalls) >= 4;
+                Assert.Equal(TerrainTilePyramidStatus.Cancelled, writer.Write(pV1, dir).Status);
+                writer.CancelF = null;
+                AssertV1IntactAndLoadable();
+
+                // 5. Smaller re-export leaves zero orphans, while unrelated files AND an unreferenced matching-pattern GLB survive.
+                string notesPath = Path.Combine(dir, "notes.txt");
+                string otherGlbPath = Path.Combine(dir, "custom_mesh.glb");
+                string unrefMatchPath = Path.Combine(dir, "L0_9_9.0123456789abcdef.glb");
+                File.WriteAllText(notesPath, "keep-notes");
+                File.WriteAllText(otherGlbPath, "keep-other-glb");
+                File.WriteAllText(unrefMatchPath, "keep-unreferenced-matching-glb");
+
+                HeightGrid gSmall = HillsAndCliffs(17, 17);
+                TerrainTilePyramid pSmall = Run(gSmall, tileSize: 16, levels: 1, eps: 0.2);
+                TerrainTile3DTilesResult rSmall = writer.Write(pSmall, dir);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, rSmall.Status);
+                Assert.Equal(1, rSmall.TileFileCount);
+                foreach (string oldV1 in v1Glbs)
+                    Assert.False(File.Exists(Path.Combine(dir, oldV1)), $"Orphan old GLB left behind: {oldV1}");
+                Assert.Equal("keep-notes", File.ReadAllText(notesPath));
+                Assert.Equal("keep-other-glb", File.ReadAllText(otherGlbPath));
+                Assert.Equal("keep-unreferenced-matching-glb", File.ReadAllText(unrefMatchPath));
+                Assert.Empty(Directory.GetFiles(dir, "*.g3tmp.*"));
+
+                // 6. Path-traversal URI in a tampered tileset.json must never delete a file outside outputDirectory.
+                string outsideSentinel = Path.Combine(rootTmp, "L0_0_0.0123456789abcdef.glb");
+                File.WriteAllText(outsideSentinel, "do-not-delete");
+                File.WriteAllText(rSmall.TilesetPath, "{ \"root\": { \"content\": { \"uri\": \"../L0_0_0.0123456789abcdef.glb\" } } }");
+                Assert.Equal(TerrainTilePyramidStatus.Ok, writer.Write(pSmall, dir).Status);
+                Assert.True(File.Exists(outsideSentinel));
+            } finally {
+                if (Directory.Exists(rootTmp)) Directory.Delete(rootTmp, true);
             }
         }
 
