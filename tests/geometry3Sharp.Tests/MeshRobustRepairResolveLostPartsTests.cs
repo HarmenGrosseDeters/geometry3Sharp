@@ -67,7 +67,7 @@ namespace geometry3Sharp.Tests
             Assert.False(off.ResolvedOpenInput);
             Assert.True((off.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0, off.ResultPath + " " + off.ResultLosses);
             Assert.InRange(Winding(off.Mesh, InSmall), -0.01, 0.01);
-            var refuses = new MeshRobustRepair(new DMesh3(input)) { ResolveLostParts = false };
+            var refuses = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, ResolveLostParts = false };
             Assert.False(refuses.Apply());
             Assert.Equal(MeshRobustRepair.SurfaceLost, refuses.ResultReason);
             Assert.Equal("", Invariance.Difference(off.Mesh, refuses.Mesh));

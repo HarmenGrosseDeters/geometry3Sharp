@@ -831,11 +831,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Volume(big) + Volume(small), Volume(r.Mesh), 6);
             // without the check (the default): accepted by the volume check as before, but the final lost-part check reports the
             // separate small sphere (F1, 2026-11-17: no Apply() true without a part); MinVolumeIoU = 0 turns off all volume checks
-            var off = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => new DMesh3(big), NoCompletion = true };
+            var off = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, RepairF = (m) => new DMesh3(big), NoCompletion = true };
             Assert.False(off.Apply());
             Assert.Equal(MeshRobustRepair.LostSeparatePart, off.ResultReason);
             Assert.Equal("", off.FallbackReason);
-            var noVolume = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => new DMesh3(big), MinVolumeIoU = 0, CheckLostComponents = true };
+            var noVolume = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, RepairF = (m) => new DMesh3(big), MinVolumeIoU = 0, CheckLostComponents = true };
             Assert.True(noVolume.Apply());
             Assert.Equal("", noVolume.FallbackReason);
         }
@@ -849,14 +849,14 @@ namespace geometry3Sharp.Tests
             DMesh3 withSpeck = new DMesh3(big);
             MeshEditor.Append(withSpeck, Box(3, 0, 0, 3.0001, 0.0001, 0.0001));
             Assert.Equal(0, MeshRepairMetrics.LostComponents(withSpeck, big));
-            var r = new MeshRobustRepair(new DMesh3(withSpeck)) { RepairF = (m) => new DMesh3(big), CheckLostComponents = true, NoCompletion = true };
+            var r = new MeshRobustRepair(new DMesh3(withSpeck)) { WrapInput = MeshRobustRepair.InputWraps.None, RepairF = (m) => new DMesh3(big), CheckLostComponents = true, NoCompletion = true };
             // (the volume and LostComponents checks accept it; the final lost-part check judges the speck against its own size and
             // reports it: F1, 2026-11-17, the owner's rule of 2026-11-10, no silent loss of a part)
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.LostSeparatePart, r.ResultReason);
             Assert.Equal("", r.FallbackReason);
             // with MinVolumeIoU = 0 (no checks against the input) accepted as before
-            var unchecked_ = new MeshRobustRepair(new DMesh3(withSpeck)) { RepairF = (m) => new DMesh3(big), MinVolumeIoU = 0 };
+            var unchecked_ = new MeshRobustRepair(new DMesh3(withSpeck)) { WrapInput = MeshRobustRepair.InputWraps.None, RepairF = (m) => new DMesh3(big), MinVolumeIoU = 0 };
             Assert.True(unchecked_.Apply());
             DMesh3 withPart = new DMesh3(big);
             MeshEditor.Append(withPart, Box(3, 0, 0, 3.01, 0.01, 0.01));
@@ -1385,7 +1385,7 @@ namespace geometry3Sharp.Tests
             // alpha), the solidify result is post-processed (the same mesh as without the wrap) and kept in Mesh,
             // while Apply() returns false because the finished solidify is still unclean (#2733)
             Func<bool, MeshRobustRepair> run = (wrap) => {
-                var r = new MeshRobustRepair(ThinPlates(6)) {
+                var r = new MeshRobustRepair(ThinPlates(6)) { WrapInput = MeshRobustRepair.InputWraps.None,
                     RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = SolidifyResolution692,
                     AlphaWrapFallback = wrap, WrapRelativeAlpha = -1
                 };
@@ -1432,7 +1432,7 @@ namespace geometry3Sharp.Tests
         {
             // the wrap fails (alpha 0: invalid parameters): the unclean solidify result stays in Mesh with Apply() false (#2733),
             // and both WrapReason and ResultReason are reported
-            var r = new MeshRobustRepair(ThinPlates(6)) { RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = 16, WrapRelativeAlpha = 0 };
+            var r = new MeshRobustRepair(ThinPlates(6)) { WrapInput = MeshRobustRepair.InputWraps.None, RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = 16, WrapRelativeAlpha = 0 };
             Assert.False(WithUnrepairedContour(() => r.Apply()));
             Assert.True(r.UsedSolidify);
             Assert.False(r.UsedAlphaWrap);

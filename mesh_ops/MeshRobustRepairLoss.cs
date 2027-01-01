@@ -206,7 +206,7 @@ namespace gs
         }
 
         // each triangle once: the winding number in a hollow space whose wall is stored twice is about -1, as in a part that is inside out.
-        static DMesh3 without_repeats(DMesh3 given)
+        internal static DMesh3 without_repeats(DMesh3 given)
         {
             if (MeshRobustRepairRepeats.HasRepeats(given) == false)
                 return given;

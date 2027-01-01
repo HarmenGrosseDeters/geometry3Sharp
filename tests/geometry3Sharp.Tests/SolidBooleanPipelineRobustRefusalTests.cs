@@ -43,7 +43,7 @@ namespace geometry3Sharp.Tests
 
         static bool RobustApply(DMesh3 m, out string reason, out bool closed, Action<MeshRobustRepair> setup = null)
         {
-            var r = new MeshRobustRepair(new DMesh3(m));
+            var r = new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.None };
             (setup ?? CheapWrap)(r);
             bool ok = r.Apply();
             reason = r.ResultReason;

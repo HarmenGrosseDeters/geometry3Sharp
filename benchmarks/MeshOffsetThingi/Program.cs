@@ -81,7 +81,7 @@ static class Program
         if (optRepairFirst) {
             try {
                 var rsw = Stopwatch.StartNew();
-                var repair = new MeshRobustRepair(new DMesh3(mesh)) { CheckSelfIntersections = true };
+                var repair = new MeshRobustRepair(new DMesh3(mesh)) { CheckSelfIntersections = true, WrapInput = MeshRobustRepair.InputWraps.None };
                 bool rok = repair.Apply();
                 row["rep_repair_ms"] = rsw.ElapsedMilliseconds;
                 row["rep_repair_ok"] = rok;
@@ -127,7 +127,7 @@ static class Program
                 // second column: repair, then offset
                 try {
                     var sw = Stopwatch.StartNew();
-                    var repair = new MeshRobustRepair(new DMesh3(mesh));
+                    var repair = new MeshRobustRepair(new DMesh3(mesh)) { WrapInput = MeshRobustRepair.InputWraps.None };
                     bool rok = repair.Apply();
                     row["rep_repair_ms"] = sw.ElapsedMilliseconds;
                     row["rep_repair_ok"] = rok;

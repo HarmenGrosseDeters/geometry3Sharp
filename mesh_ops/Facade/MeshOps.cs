@@ -75,7 +75,7 @@ namespace g3
 
         /// <summary>
         /// Repairs a general or open mesh copy by delegating to <see cref="SolidOps.Repair"/> (<see cref="MeshRobustRepair"/>),
-        /// which closes open meshes into watertight solids without mutating the input.
+        /// which closes open meshes into watertight solids without mutating the input. A file that cannot be repaired comes back as a rough shell, with <see cref="GeometryResult{T}.IsRoughShell"/> true.
         /// Surfaces any non-zero <see cref="MeshRobustRepair.ResultLosses"/> flags and fallback paths as warnings.
         /// </summary>
         public static GeometryResult<DMesh3> Repair(

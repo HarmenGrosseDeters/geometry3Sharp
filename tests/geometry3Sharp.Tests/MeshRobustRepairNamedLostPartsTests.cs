@@ -43,7 +43,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = BoxWithTwoDiscs();
             double area = MeshMeasurements.AreaT(input, input.TriangleIndices());
-            var r = new MeshRobustRepair(new DMesh3(input));
+            var r = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.LostFarOpenPart, r.ResultReason);
             Assert.Equal(2, r.LostParts.Count);
@@ -61,7 +61,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ASuccess_AndACancel_NameNothing_AndAReusedInstanceResets()
         {
-            var r = new MeshRobustRepair(BoxWithTwoDiscs());
+            var r = new MeshRobustRepair(BoxWithTwoDiscs()) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(r.Apply());
             int[][] first = r.LostParts.Select(p => p.TriangleIds.ToArray()).ToArray();
             r.Mesh = BoxWithTwoDiscs();
@@ -105,7 +105,7 @@ namespace geometry3Sharp.Tests
             double size = input.GetBounds().MaxDim, middle = input.GetBounds().Max.x + size;
             MeshEditor.Append(input, OpenBox(new Vector3d(middle + size, 0, 0), 0));
             double end = input.GetBounds().Max.x;
-            var r = new MeshRobustRepair(new DMesh3(input)) { NoCompletion = true,
+            var r = new MeshRobustRepair(new DMesh3(input)) { WrapInput = MeshRobustRepair.InputWraps.None, NoCompletion = true,
                 AfterApplyCoreTestHook = result => {
                     double cut = result.GetBounds().Max.x * (middle / end);         // (in the working frame)
                     if (result.GetBounds().Min.x < cut)
@@ -337,7 +337,7 @@ namespace geometry3Sharp.Tests
             input.AppendVertex(new Vector3d(9, 0, 0.1));
             input.AppendTriangle(v, v + 1, v + 2);
             input.AppendTriangle(v, v + 2, v + 3);
-            var r = new MeshRobustRepair(input);
+            var r = new MeshRobustRepair(input) { WrapInput = MeshRobustRepair.InputWraps.None };
             Assert.False(r.Apply());
             Assert.Equal(new[] { 12, 8 }, r.LostParts.Select(p => p.TriangleIds.Count));
             Assert.True(r.LostPartsSearched);
@@ -349,7 +349,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AnEmptyResult_LacksEveryPart_AndNoResultNamesNone()
         {
-            var empty = new MeshRobustRepair(BoxWithTwoDiscs()) { NoCompletion = true,
+            var empty = new MeshRobustRepair(BoxWithTwoDiscs()) { WrapInput = MeshRobustRepair.InputWraps.None, NoCompletion = true,
                 AfterApplyCoreTestHook = result => {
                     foreach (int t in result.TriangleIndices().ToList())
                         result.RemoveTriangle(t, true, false);
@@ -358,7 +358,7 @@ namespace geometry3Sharp.Tests
             Assert.False(empty.Apply());
             Assert.Equal(new[] { 10, 12, 8 }, empty.LostParts.Select(p => p.TriangleIds.Count));
             // (no stage has a result)
-            var none = new MeshRobustRepair(BoxWithTwoDiscs()) { RepairF = m => new DMesh3(), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, SkipSolidifyForTests = true };
+            var none = new MeshRobustRepair(BoxWithTwoDiscs()) { WrapInput = MeshRobustRepair.InputWraps.None, RepairF = m => new DMesh3(), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, SkipSolidifyForTests = true };
             Assert.False(none.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.None, none.ResultPath);
             Assert.Empty(none.LostParts);
@@ -391,7 +391,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = BoxWithTwoDiscs();
             foreach (Similarity s in Similarity.All()) {
-                var r = new MeshRobustRepair(Invariance.Transformed(input, s));
+                var r = new MeshRobustRepair(Invariance.Transformed(input, s)) { WrapInput = MeshRobustRepair.InputWraps.None };
                 Assert.False(r.Apply(), s.ToString());
                 Assert.True(r.LostParts.Count == 2, s + ": " + r.ResultReason);
                 Assert.Equal(Enumerable.Range(10, 12), r.LostParts[0].TriangleIds);
