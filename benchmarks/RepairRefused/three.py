@@ -106,7 +106,7 @@ def one(c, data, td):
             return {**row, "state": "load_failed" if p.returncode else "no_triangles"}
         d, _, late, crashed, _ = probe("master", "damage", src, seconds=60)
         d = d if d and not late and not crashed else {}
-        return {**row, "state": "", "tris": int(p.stdout), "group": group(d), "lid": d.get("dmg_largest_lid"), "parts": d.get("dmg_parts"), **arms(src, td, c["id"])}
+        return {**row, "state": "", "tris": int(p.stdout), "group": group(d), "lid": d.get("dmg_largest_lid"), "parts": d.get("dmg_parts"), "new": repair("new", src, td)}      # (the rows of the other versions are those of the runs before)
     except subprocess.TimeoutExpired:
         return {**row, "state": "load_timeout"}
     finally:
@@ -164,6 +164,9 @@ def summary(a):
     good = [r for r in rows.values() if not r["state"]]
     print(f"canary right in {sum(c['canary'] for c in can)} of {a.shards or len(can)} jobs, libraries {sorted({c['commits'] for c in can})}")
     print(f"{len(rows)} files of {a.planned or '?'}, {len(good)} repaired; the others: {dict(Counter(r['state'] for r in rows.values() if r['state']))}\n")
+    if good and "beta" not in good[0]:
+        print("new version only:", dict(Counter(r["new"]["state"] for r in good)), dict(Counter(r["new"].get("marks") for r in good)))
+        return 0 if can and all(c["canary"] for c in can) and (not a.planned or len(rows) == a.planned) and (not a.shards or len(can) == a.shards) else 3
     for g in (*GROUPS, "all"):
         sub = [r for r in good if g in ("all", r["group"])]
         if sub:
