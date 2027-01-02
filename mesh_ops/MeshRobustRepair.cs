@@ -1547,7 +1547,7 @@ namespace gs
         internal bool SecondReadingSkipped { get; private set; }
 
         // WeldedOriented by this instance's reading; compares it with the other reading
-        DMesh3 welded_reading(DMesh3 input, Func<bool> cancelF, bool repeats, out bool touching)
+        internal DMesh3 welded_reading(DMesh3 input, Func<bool> cancelF, bool repeats, out bool touching)
         {
             DMesh3 m = WeldedOriented(input, cancelF, FullReading, repeats, out touching);
             if (touching && readings != null && readings.Differ == false) {
@@ -1558,7 +1558,7 @@ namespace gs
         }
 
         // the reading for the hollow spaces of an input whose walls touch along edges, or null: welded (see welded_reading) shows them all
-        DMesh3 hollow_reading(DMesh3 input, DMesh3 welded)
+        internal DMesh3 hollow_reading(DMesh3 input, DMesh3 welded)
         {
             DMesh3 full = FullReading ? welded : WeldedOriented(input, CancelF, true, RepeatedTrianglesDropped > 0, out _);
             DMesh3 apart = full == null || welded == null ? null : MeshRobustRepairTouchingWalls.Separated(full, welded);
@@ -1566,7 +1566,7 @@ namespace gs
         }
 
         // the hollow spaces of result by the reading for them. Where that is givenHollows, givenWelded has a say too: walls can hang together there otherwise, and what one of the two shows as filled is
-        MeshRobustRepairHollows.Counts hollow_counts(DMesh3 reading, DMesh3 input, DMesh3 result)
+        internal MeshRobustRepairHollows.Counts hollow_counts(DMesh3 reading, DMesh3 input, DMesh3 result)
         {
             MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, result, true, CancelF, Cancellation);
             if (counts.Cancelled || ReferenceEquals(reading, givenHollows) == false || counts.Filled > counts.Thin)
@@ -1578,7 +1578,7 @@ namespace gs
         }
 
         // result with the walls of the hollow spaces that it fills, null if none is put back; counted: the hollow spaces of the returned mesh (or result if null), or null to ask again
-        DMesh3 with_hollow_walls(DMesh3 reading, DMesh3 input, DMesh3 result, bool ofAWall, out MeshRobustRepairHollows.Counts? counted, out bool cancelled)
+        internal DMesh3 with_hollow_walls(DMesh3 reading, DMesh3 input, DMesh3 result, bool ofAWall, out MeshRobustRepairHollows.Counts? counted, out bool cancelled)
         {
             DMesh3 with(DMesh3 by, DMesh3 m, bool closedOnly, out MeshRobustRepairHollows.Counts counts, out bool stepCancelled, bool needProbes = true) { return MeshRobustRepairHollows.WithWalls(by, input, m, CheckSelfIntersections, CancelF, out counts, ofAWall, resolves, closedOnly, Cancellation, out stepCancelled, needProbes); }
             counted = null;
@@ -2687,8 +2687,8 @@ namespace gs
         /// (MeshRepairOrientation.OrientComponents, the step of MeshAutoRepair), then the whole (WindingContouring.OrientedCopy). A
         /// welded, consistently oriented input gets null, and so the unchanged behaviour
         /// </summary>
-        DMesh3 givenWelded;
-        DMesh3 givenHollows;        // (what givenWelded does not show of the hollow spaces: see hollow_reading; null: it shows them)
+        internal DMesh3 givenWelded;
+        internal DMesh3 givenHollows;        // (what givenWelded does not show of the hollow spaces: see hollow_reading; null: it shows them)
         internal DMesh3 givenFor;
         internal bool coreInputWasGiven;      // (the first apply_core ran on the mesh that givenWelded was taken from: a retry must give its reference the same way)
         int givenStamp;

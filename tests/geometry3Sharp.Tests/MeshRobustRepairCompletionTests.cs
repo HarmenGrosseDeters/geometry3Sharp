@@ -575,5 +575,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.LostPartsPutBack);
             Same(before.Mesh, r.Mesh);
         }
+
+        // after completion puts a lost nested outward box back, UnclearShellsFilled belongs to the completed mesh (1), not the refused one before completion (0 on master; kills mutant 11)
+        [Fact]
+        public void PutBackLostPart_WithNestedOutwardBox_ReportsUnclearShellsFilled()
+        {
+            DMesh3 input = Join(Ball(0, 1), Box(3, 0.6), Box(3, 0.3));
+            MeshRobustRepair r = Losing(input);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(1, r.LostPartsPutBack);
+            Assert.Equal(1, r.UnclearShellsFilled);
+        }
     }
 }
