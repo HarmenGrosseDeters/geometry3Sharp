@@ -171,6 +171,7 @@ namespace gs
             var mesh = new TetMesh3();
             var tetRefs = new List<int>();
             var triRefs = new List<int>();
+            var skippedCounts = new Dictionary<string, long>(StringComparer.Ordinal);
 
             string pending = null; // the line behind a skipped section
             while (true) {
@@ -221,7 +222,7 @@ namespace gs
                     }
                 } else if (kw == "Triangles") {
                     if (!sawVertices) return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "Triangles section before Vertices", fmt);
-                    if (!TryReadMeditCount(r, opt.MaxLineLength, tok, opt.MaxBoundaryTriangles, "Triangles", out int nb, out TetMeshReadStatus st, out err))
+                    if (!TryReadMeditCount(r, opt.MaxLineLength, tok, mesh.BoundaryTriangles.Count, opt.MaxBoundaryTriangles, "Triangles", out int nb, out TetMeshReadStatus st, out err))
                         return TetMeshReadResult.Fail(st, err, fmt);
                     int nv = mesh.Vertices.Count;
                     for (int i = 0; i < nb; ++i) {
@@ -242,7 +243,7 @@ namespace gs
                     }
                 } else if (kw == "Tetrahedra") {
                     if (!sawVertices) return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "Tetrahedra section before Vertices", fmt);
-                    if (!TryReadMeditCount(r, opt.MaxLineLength, tok, opt.MaxTets, "Tetrahedra", out int nt, out TetMeshReadStatus st, out err))
+                    if (!TryReadMeditCount(r, opt.MaxLineLength, tok, mesh.Tets.Count, opt.MaxTets, "Tetrahedra", out int nt, out TetMeshReadStatus st, out err))
                         return TetMeshReadResult.Fail(st, err, fmt);
                     int nv = mesh.Vertices.Count;
                     for (int i = 0; i < nt; ++i) {
@@ -262,8 +263,10 @@ namespace gs
                         tetRefs.Add(refId);
                     }
                 } else if (IsSkippedMeditSection(kw, out int minValues, out int maxValues)) {
-                    if (!TryReadMeditCount(r, opt.MaxLineLength, tok, Math.Max(opt.MaxVertices, opt.MaxTets), kw, out int skip, out TetMeshReadStatus st, out err))
+                    skippedCounts.TryGetValue(kw, out long seenSkip);
+                    if (!TryReadMeditCount(r, opt.MaxLineLength, tok, seenSkip, Math.Max(opt.MaxVertices, opt.MaxTets), kw, out int skip, out TetMeshReadStatus st, out err))
                         return TetMeshReadResult.Fail(st, err, fmt);
+                    skippedCounts[kw] = seenSkip + skip;
                     // the entries may share lines, so the section goes on to the next keyword
                     long values = 0;
                     while (true) {
@@ -368,13 +371,18 @@ namespace gs
         /// <summary>The count of a section: on the line of the keyword (<paramref name="tok"/>) or on the next one.</summary>
         static bool TryReadMeditCount(TextReader r, int maxLen, string[] tok, int limit, string label, out int count, out TetMeshReadStatus st, out string err)
         {
+            return TryReadMeditCount(r, maxLen, tok, 0, limit, label, out count, out st, out err);
+        }
+
+        static bool TryReadMeditCount(TextReader r, int maxLen, string[] tok, long existing, long limit, string label, out int count, out TetMeshReadStatus st, out string err)
+        {
             if (tok.Length == 1)
-                return TryReadCount(r, maxLen, true, limit, label, out count, out st, out err);
+                return TryReadCount(r, maxLen, true, existing, limit, label, out count, out st, out err);
             if (tok.Length > 2) {
                 count = 0; st = TetMeshReadStatus.BadValue; err = "more than a count on the line of " + label;
                 return false;
             }
-            return TryParseCount(tok[1], limit, label, out count, out st, out err);
+            return TryParseCount(tok[1], existing, limit, label, out count, out st, out err);
         }
 
         // ---------------------------------------------------------------- Gmsh 2.2 (ASCII)
@@ -387,6 +395,7 @@ namespace gs
             var nodeMap = new Dictionary<long, int>(PairKeys.Comparer);
             var tetRefs = new List<int>();
             var triRefs = new List<int>();
+            long totalElems = 0;
 
             while (true) {
                 if (!TryNextContentLine(r, opt.MaxLineLength, false, out string line, out bool eof, out string err))
@@ -408,7 +417,7 @@ namespace gs
                     sawFormat = true;
                 } else if (sec == "$Nodes") {
                     if (!sawFormat) return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "$Nodes before $MeshFormat", fmt);
-                    if (!TryReadCount(r, opt.MaxLineLength, false, opt.MaxVertices, "$Nodes", out int nv, out TetMeshReadStatus st, out err))
+                    if (!TryReadCount(r, opt.MaxLineLength, false, mesh.Vertices.Count, opt.MaxVertices, "$Nodes", out int nv, out TetMeshReadStatus st, out err))
                         return TetMeshReadResult.Fail(st, err, fmt);
                     for (int i = 0; i < nv; ++i) {
                         if (!TryNextContentLine(r, opt.MaxLineLength, false, out string nl, out bool neof, out err))
@@ -428,8 +437,9 @@ namespace gs
                 } else if (sec == "$Elements") {
                     if (!sawNodes) return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "$Elements before $Nodes", fmt);
                     long maxElems = (long)opt.MaxTets + opt.MaxBoundaryTriangles;
-                    if (!TryReadCount(r, opt.MaxLineLength, false, (int)Math.Min(maxElems, int.MaxValue), "$Elements", out int ne, out TetMeshReadStatus st, out err))
+                    if (!TryReadCount(r, opt.MaxLineLength, false, totalElems, maxElems, "$Elements", out int ne, out TetMeshReadStatus st, out err))
                         return TetMeshReadResult.Fail(st, err, fmt);
+                    totalElems += ne;
                     string[] kept = null; // the last element read
                     for (int i = 0; i < ne; ++i) {
                         if (!TryNextContentLine(r, opt.MaxLineLength, false, out string el, out bool eeof, out err))
@@ -555,6 +565,7 @@ namespace gs
             var volEntityToPhys = new Dictionary<long, int>(PairKeys.Comparer);
             var tetRefs = new List<int>();
             var triRefs = new List<int>();
+            long totalElems = 0;
 
             while (true) {
                 if (!TryNextContentLine(r, opt.MaxLineLength, false, out string line, out bool eof, out string err))
@@ -630,7 +641,7 @@ namespace gs
                     string[] ht = SplitTokens(hl);
                     if (ht.Length < 4 || !TryParseInt(ht[0], out int numBlocks) || !TryParseInt(ht[1], out int numNodes) || numBlocks < 0 || numNodes < 0)
                         return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "invalid $Nodes header", fmt);
-                    if (numNodes > opt.MaxVertices)
+                    if ((long)mesh.Vertices.Count + numNodes > opt.MaxVertices)
                         return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "$Nodes count exceeds MaxVertices", fmt);
                     int nodesRead = 0;
                     for (int bi = 0; bi < numBlocks; ++bi) {
@@ -642,7 +653,7 @@ namespace gs
                             return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "invalid $Nodes block header", fmt);
                         if (parametric != 0)
                             return TetMeshReadResult.Fail(TetMeshReadStatus.UnsupportedFormat, "parametric Gmsh 4.1 nodes are not supported", fmt);
-                        if (nodesRead + (long)countInBlock > numNodes || nodesRead + (long)countInBlock > opt.MaxVertices)
+                        if (nodesRead + (long)countInBlock > numNodes || (long)mesh.Vertices.Count + countInBlock > opt.MaxVertices)
                             return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "$Nodes block exceeds declared node count", fmt);
 
                         var tags = new List<long>(Math.Min(countInBlock, 4096));
@@ -682,7 +693,7 @@ namespace gs
                     if (ht.Length < 4 || !TryParseInt(ht[0], out int numBlocks) || !TryParseInt(ht[1], out int numElems) || numBlocks < 0 || numElems < 0)
                         return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "invalid $Elements header", fmt);
                     long maxElems = (long)opt.MaxTets + opt.MaxBoundaryTriangles;
-                    if (numElems > maxElems)
+                    if (totalElems + numElems > maxElems)
                         return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "$Elements count exceeds limits", fmt);
                     long elemsRead = 0;
 
@@ -733,6 +744,8 @@ namespace gs
                         } else if (!IsGmshPointOrLine(elemType) && countInBlock > 0) {
                             return TetMeshReadResult.Fail(TetMeshReadStatus.UnsupportedFormat, UnsupportedGmshElement(elemType) + " (block of dimension " + entDim + ")", fmt);
                         } else {
+                            if (totalElems + elemsRead > maxElems)
+                                return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "$Elements count exceeds limits", fmt);
                             for (int i = 0; i < countInBlock; ++i) {
                                 if (!TryNextContentLine(r, opt.MaxLineLength, false, out _, out bool eeof, out err))
                                     return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
@@ -742,6 +755,7 @@ namespace gs
                     }
                     if (elemsRead != numElems)
                         return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "$Elements declares " + numElems + " elements, its blocks hold " + elemsRead, fmt);
+                    totalElems += elemsRead;
                     if (!ExpectSectionEnd(r, opt.MaxLineLength, "$EndElements", out err))
                         return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, err, fmt);
                     sawElements = true;
@@ -1496,19 +1510,25 @@ namespace gs
 
         static bool TryReadCount(TextReader r, int maxLen, bool hashComments, int limit, string label, out int count, out TetMeshReadStatus st, out string err)
         {
+            return TryReadCount(r, maxLen, hashComments, 0, limit, label, out count, out st, out err);
+        }
+
+        static bool TryReadCount(TextReader r, int maxLen, bool hashComments, long existing, long limit, string label, out int count, out TetMeshReadStatus st, out string err)
+        {
             count = 0;
             if (!TryNextContentLine(r, maxLen, hashComments, out string line, out bool eof, out err)) {
                 st = TetMeshReadStatus.TooLarge;
                 return false;
             }
             if (eof) { st = TetMeshReadStatus.Truncated; err = "missing count for " + label; return false; }
-            return TryParseCount(line, limit, label, out count, out st, out err);
+            return TryParseCount(line, existing, limit, label, out count, out st, out err);
         }
 
-        static bool TryParseCount(string token, int limit, string label, out int count, out TetMeshReadStatus st, out string err)
+        static bool TryParseCount(string token, long existing, long limit, string label, out int count, out TetMeshReadStatus st, out string err)
         {
             if (!TryParseInt(token, out count) || count < 0) { st = TetMeshReadStatus.BadValue; err = "invalid count for " + label; return false; }
-            if (count > limit) { st = TetMeshReadStatus.TooLarge; err = label + " count " + count + " exceeds limit " + limit; return false; }
+            long total = existing + count;
+            if (total > limit) { st = TetMeshReadStatus.TooLarge; err = label + " count " + total + " exceeds limit " + limit; return false; }
             st = TetMeshReadStatus.Ok;
             err = null;
             return true;

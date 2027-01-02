@@ -147,10 +147,14 @@ Use `ReadMeshes` or `ReadMergedMesh` for a refused file. Up to 1.0.324, `ReadMes
 ## Bounded I/O & Diagnostics (`BoundedMeshIO`)
 
 - **Direct reader limits (`ReadOptions.Limits`):** Pass a `MeshReadLimits` instance (`MaxFileBytes`, `MaxDecompressedBytes`, `MaxEntries`, `MaxVertices`, `MaxTriangles`, `MaxElements`, `Cancel`; values `<= 0` mean unlimited) on `ReadOptions.Limits` to `StandardMeshReader` or any individual reader. Leaving `Limits` `null` (the default) adds no checks or overhead. Limit errors return `IOCode.FileParsingError` naming the violated limit and set `LimitExceeded = true`; cancellation sets `Cancelled = true`. For `.g3mesh` files, `MaxVertices` and `MaxTriangles` count stored buffer slots (including gaps left by deleted vertices or triangles) to bound allocation before restoring the mesh.
+
+  `PolyMeshIO` (`ReadOBJ`, `ReadPLY`, `ReadFile`) and `MaterialComplexIO` (`ReadPLY`, `ReadFile`) honour the same `ReadOptions.Limits` caps and cancellation token, returning `IOCode.FileParsingError` (`LimitExceeded = true`) on limit violations and `IOCode.GenericReaderError` (`Cancelled = true`) when cancelled.
 - **Unified `ThreeMFReader` fields:** `ThreeMFReader` keeps `MaxElements` (default 50,000,000) and adds `MaxVertices`, `MaxTriangles`, `MaxBeams`, `MaxDecompressedBytes`, `MaxEntries` (all default `0`, unlimited) and `Cancel` (`CancellationToken.None`). When `ReadOptions.Limits` is also set, the stricter positive cap wins and both cancellation tokens are checked. `MaxDecompressedBytes` covers `_rels/.rels`, `*.rels` (capped at 4 MiB when active), and `*.model`. 3MF vertex, triangle, and element limits also count objects stored in the file that no build item references.
 - **Thin wrapper & leave-open streams (`BoundedMeshIO`):** `BoundedMeshIO` supports `.obj`, `.stl`, `.off`, `.ply`, `.g3mesh`, `.3mf`, `.glb`, `.gltf`, and `.xyz`. `ReadMeshesWithDiagnostics`, `ReadMergedMeshWithDiagnostics`, and `WriteMeshToStream` delegate to `StandardMeshReader` / `StandardMeshWriter` without closing or disposing caller streams (`CanRead`/`CanWrite`/`CanSeek` remain unchanged).
 - **Single-stream writes:** `WriteMeshToStream` accepts only single-stream output; options requiring secondary files on disk (such as `WriteOptions.bWriteMaterials = true`) are refused with `IOCode.WriterError`.
 - **Strict caps & external files:** `BoundedIOOptions` defaults are `MaxFileBytes = 256 MiB`, `MaxDecompressedBytes = 256 MiB`, `MaxEntries = 10,000`, `MaxVertices = 50M`, and `MaxTriangles = 100M` (0 allows zero). Seekable re-reads cap at `max(4 * MaxFileBytes, MaxFileBytes + 65536)`. Path-mode glTF `.bin` and OBJ `mtllib` references are confined to the input directory (rooted paths and `../` are never opened; glTF returns `IOCode.FileAccessError`, while OBJ emits a warning and keeps the mesh, matching unlimited reads), read incrementally, and charged on every occurrence. Symbolic links inside that directory are not resolved.
+
+  When `BoundedIOOptions.ReadOptions.Limits` is also set, the stricter limit applies everywhere (stream, early size check, and builder) for file bytes, decompressed bytes, entries, vertices, triangles, and elements, and both cancellation tokens are checked. Zero keeps its existing meaning on each type (`0` on `BoundedIOOptions` allows zero; `<= 0` on `ReadOptions.Limits` means unlimited).
 - **Structured diagnostics:** `MeshReadDiagnostics` exposes `Result`, `Meshes`, `Warnings` (capped at `BoundedMeshIO.MaxWarnings` = 1000), `Cancelled`, `LimitExceeded`, `BytesRead`, and `Error` without throwing on corrupt or truncated inputs.
 - **Example:** [BoundedMeshIOExample.cs](../examples/BoundedMeshIOExample.cs)
 
@@ -190,6 +194,8 @@ volume element (quadrilateral, prism, pyramid, hexahedron, second-order element)
 would have a hole without it. A section that it does not know in a Medit or VTK file fails with `BadHeader`; unknown Gmsh sections
 are skipped, as the Gmsh manual describes. An element in several Gmsh physical groups gets the first of their tags.
 VTK region tags are read from an integer array named `ref`, `CellEntityIds`, `gmsh:physical` or `medit:ref`; without one they are 0.
+
+Vertex, triangle, tetrahedron, and skipped-section limits (`TetMeshReadOptions`) are counted cumulatively across repeated sections in Medit and Gmsh (2.2, 4.1, and 4.2) files; repeated sections within the limits read as usual.
 
 ### Height grids
 

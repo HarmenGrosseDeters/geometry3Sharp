@@ -1944,6 +1944,152 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshAttributeBakerStatus.InvalidInput, badBaker.Status);
         }
 
+        [Fact]
+        public void MeshTangents_ReorderedAndSparseCompactBuffers_MatchMeshAndCornerOverrides()
+        {
+            // 1. Reordered buffers (CompactToMeshTriangleId[t] != t) via MeshLayoutOptimizer.Optimize:
+            //    BuildRenderReadyLayout must index corner UVs, normals and tangents by buffer slot t,
+            //    while keeping SourceTriangleIds[t] == CompactToMeshTriangleId[t] and Parallel == Serial.
+            DMesh3 sphere = MakeAtlasCubeSphere(3, 1.5);
+            var mtMesh = new MeshTangents(sphere);
+            Assert.True(mtMesh.Compute(), mtMesh.Error);
+
+            CompactMeshBuffersDouble rawD = DMesh3Buffers.ToCompactBuffersDouble(sphere, new MeshBufferExportOptions { IncludeIdMaps = true });
+            CompactMeshBuffersFloat rawF = DMesh3Buffers.ToCompactBuffersFloat(sphere, new MeshBufferExportOptions { IncludeIdMaps = true });
+            CompactMeshBuffersDouble optD = MeshLayoutOptimizer.Optimize(rawD, out var stD, out _, out _, cacheSize: 32);
+            CompactMeshBuffersFloat optF = MeshLayoutOptimizer.Optimize(rawF, out var stF, out _, out _, cacheSize: 32);
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, stD);
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, stF);
+            Assert.True(Enumerable.Range(0, optD.TriangleCount).Any(t => optD.CompactToMeshTriangleId[t] != t),
+                "expected optimizer to reorder triangles so CompactToMeshTriangleId[t] != t");
+
+            var mtOptD = new MeshTangents(optD);
+            var mtOptDSerial = new MeshTangents(optD) { Parallel = false };
+            var mtOptF = new MeshTangents(optF);
+            Assert.True(mtOptD.Compute(), mtOptD.Error);
+            Assert.True(mtOptDSerial.Compute(), mtOptDSerial.Error);
+            Assert.True(mtOptF.Compute(), mtOptF.Error);
+            Assert.Equal(mtOptD.CornerTangents, mtOptDSerial.CornerTangents);
+
+            MeshRenderLayout layoutD = mtOptD.BuildRenderReadyLayout();
+            MeshRenderLayout layoutF = mtOptF.BuildRenderReadyLayout();
+            Assert.Equal(optD.TriangleCount, layoutD.TriangleCount);
+            Assert.Equal(optF.TriangleCount, layoutF.TriangleCount);
+            for (int t = 0; t < optD.TriangleCount; ++t) {
+                int srcTid = optD.CompactToMeshTriangleId[t];
+                Assert.Equal(srcTid, layoutD.SourceTriangleIds[t]);
+                Assert.Equal(srcTid, layoutF.SourceTriangleIds[t]);
+                Index3i meshTri = sphere.GetTriangle(srcTid);
+                for (int k = 0; k < 3; ++k) {
+                    int outV = layoutD.Indices[3 * t + k];
+                    int srcV = meshTri[k];
+                    Assert.Equal(sphere.GetVertex(srcV), layoutD.Positions[outV]);
+                    Vector2f expectedUv = sphere.GetVertexUV(srcV);
+                    Assert.InRange(Math.Abs(layoutD.UVs[outV].x - expectedUv.x), 0.0f, 1e-6f);
+                    Assert.InRange(Math.Abs(layoutD.UVs[outV].y - expectedUv.y), 0.0f, 1e-6f);
+                    Vector3f expectedN = sphere.GetVertexNormal(srcV);
+                    Assert.InRange(Math.Abs(layoutD.Normals[outV].x - expectedN.x), 0.0f, 1e-5f);
+                    Assert.InRange(Math.Abs(layoutD.Normals[outV].y - expectedN.y), 0.0f, 1e-5f);
+                    Assert.InRange(Math.Abs(layoutD.Normals[outV].z - expectedN.z), 0.0f, 1e-5f);
+                    Vector4f expectedTan = mtMesh.GetCornerTangent(srcTid, k);
+                    Assert.Equal(expectedTan.w, layoutD.Tangents[4 * outV + 3]);
+                    double dotD = expectedTan.x * layoutD.Tangents[4 * outV]
+                        + expectedTan.y * layoutD.Tangents[4 * outV + 1]
+                        + expectedTan.z * layoutD.Tangents[4 * outV + 2];
+                    Assert.True(dotD > 0.99999, $"double tri {t} (src {srcTid}) corner {k}: dot={dotD}");
+
+                    int outVF = layoutF.Indices[3 * t + k];
+                    Assert.InRange(Math.Abs(layoutF.UVs[outVF].x - expectedUv.x), 0.0f, 1e-5f);
+                    Assert.InRange(Math.Abs(layoutF.UVs[outVF].y - expectedUv.y), 0.0f, 1e-5f);
+                    Assert.Equal(expectedTan.w, layoutF.Tangents[4 * outVF + 3]);
+                    double dotF = expectedTan.x * layoutF.Tangents[4 * outVF]
+                        + expectedTan.y * layoutF.Tangents[4 * outVF + 1]
+                        + expectedTan.z * layoutF.Tangents[4 * outVF + 2];
+                    Assert.True(dotF > 0.9999, $"float tri {t} (src {srcTid}) corner {k}: dot={dotF}");
+                }
+            }
+
+            // 2. Sparse CompactToMeshTriangleId (from deleted triangles) with explicit CornerUVs and CornerNormals:
+            //    buffer input indexes CornerUVs/CornerNormals by compact triangle slot 0..TriangleCount-1 even when
+            //    CompactToMeshTriangleId[t] >= TriangleCount, while DMesh3 input still indexes by sparse mesh tid.
+            DMesh3 sparse = new DMesh3(sphere);
+            for (int tid = 0; tid < 10; ++tid)
+                if (sparse.IsTriangle(tid))
+                    sparse.RemoveTriangle(tid, bRemoveIsolatedVertices: false, bPreserveManifold: false);
+            Assert.True(sparse.MaxTriangleID > sparse.TriangleCount);
+
+            var meshCornerUvs = new Vector2d[3 * sparse.MaxTriangleID];
+            var meshCornerNormals = new Vector3d[3 * sparse.MaxTriangleID];
+            foreach (int tid in sparse.TriangleIndices()) {
+                Index3i tri = sparse.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) {
+                    Vector2f uv = sparse.GetVertexUV(tri[k]);
+                    Vector3f n = sparse.GetVertexNormal(tri[k]);
+                    meshCornerUvs[3 * tid + k] = new Vector2d(uv.x, uv.y);
+                    meshCornerNormals[3 * tid + k] = new Vector3d(n.x, n.y, n.z);
+                }
+            }
+            var mtSparseMesh = new MeshTangents(sparse) { CornerUVs = meshCornerUvs, CornerNormals = meshCornerNormals };
+            Assert.True(mtSparseMesh.Compute(), mtSparseMesh.Error);
+            MeshRenderLayout layoutSparseMesh = mtSparseMesh.BuildRenderReadyLayout();
+            Assert.Equal(sparse.TriangleCount, layoutSparseMesh.TriangleCount);
+
+            CompactMeshBuffersDouble sparseD = DMesh3Buffers.ToCompactBuffersDouble(sparse, new MeshBufferExportOptions { IncludeIdMaps = true });
+            CompactMeshBuffersFloat sparseF = DMesh3Buffers.ToCompactBuffersFloat(sparse, new MeshBufferExportOptions { IncludeIdMaps = true });
+            CompactMeshBuffersDouble sparseOptD = MeshLayoutOptimizer.Optimize(sparseD, out var stSD, out _, out _, cacheSize: 32);
+            CompactMeshBuffersFloat sparseOptF = MeshLayoutOptimizer.Optimize(sparseF, out var stSF, out _, out _, cacheSize: 32);
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, stSD);
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, stSF);
+            Assert.True(sparseOptD.CompactToMeshTriangleId.Any(id => id >= sparseOptD.TriangleCount));
+
+            var bufCornerUvs = new Vector2d[3 * sparseOptD.TriangleCount];
+            var bufCornerNormals = new Vector3d[3 * sparseOptD.TriangleCount];
+            for (int t = 0; t < sparseOptD.TriangleCount; ++t) {
+                int srcTid = sparseOptD.CompactToMeshTriangleId[t];
+                for (int k = 0; k < 3; ++k) {
+                    bufCornerUvs[3 * t + k] = meshCornerUvs[3 * srcTid + k];
+                    bufCornerNormals[3 * t + k] = meshCornerNormals[3 * srcTid + k];
+                }
+            }
+
+            var mtSparseD = new MeshTangents(sparseOptD) { CornerUVs = bufCornerUvs, CornerNormals = bufCornerNormals };
+            var mtSparseF = new MeshTangents(sparseOptF) { CornerUVs = bufCornerUvs, CornerNormals = bufCornerNormals };
+            Assert.True(mtSparseD.Compute(), mtSparseD.Error);
+            Assert.True(mtSparseF.Compute(), mtSparseF.Error);
+            MeshRenderLayout layoutSparseD = mtSparseD.BuildRenderReadyLayout();
+            MeshRenderLayout layoutSparseF = mtSparseF.BuildRenderReadyLayout();
+            Assert.Equal(sparseOptD.TriangleCount, layoutSparseD.TriangleCount);
+            Assert.Equal(sparseOptF.TriangleCount, layoutSparseF.TriangleCount);
+            for (int t = 0; t < sparseOptD.TriangleCount; ++t) {
+                int srcTid = sparseOptD.CompactToMeshTriangleId[t];
+                Assert.Equal(srcTid, layoutSparseD.SourceTriangleIds[t]);
+                Assert.Equal(srcTid, layoutSparseF.SourceTriangleIds[t]);
+                for (int k = 0; k < 3; ++k) {
+                    Vector4f expectedTan = mtSparseMesh.GetCornerTangent(srcTid, k);
+                    int outV = layoutSparseD.Indices[3 * t + k];
+                    Assert.Equal(expectedTan.w, layoutSparseD.Tangents[4 * outV + 3]);
+                    Assert.InRange(Math.Abs(layoutSparseD.UVs[outV].x - (float)bufCornerUvs[3 * t + k].x), 0.0f, 1e-6f);
+                    Assert.InRange(Math.Abs(layoutSparseD.UVs[outV].y - (float)bufCornerUvs[3 * t + k].y), 0.0f, 1e-6f);
+                    double dot = expectedTan.x * layoutSparseD.Tangents[4 * outV]
+                        + expectedTan.y * layoutSparseD.Tangents[4 * outV + 1]
+                        + expectedTan.z * layoutSparseD.Tangents[4 * outV + 2];
+                    Assert.True(dot > 0.99999, $"sparse double tri {t} (src {srcTid}) corner {k}: dot={dot}");
+
+                    int outVF = layoutSparseF.Indices[3 * t + k];
+                    Assert.Equal(expectedTan.w, layoutSparseF.Tangents[4 * outVF + 3]);
+                    Assert.InRange(Math.Abs(layoutSparseF.UVs[outVF].x - (float)bufCornerUvs[3 * t + k].x), 0.0f, 1e-5f);
+                }
+            }
+
+            // 3. Clean reuse switching back to sparse DMesh3 stays bit-identical to fresh DMesh3 compute.
+            mtSparseD.SetMesh(sparse);
+            mtSparseD.CornerUVs = meshCornerUvs;
+            mtSparseD.CornerNormals = meshCornerNormals;
+            Assert.True(mtSparseD.Compute(), mtSparseD.Error);
+            Assert.Equal(mtSparseMesh.CornerTangents, mtSparseD.CornerTangents);
+            Assert.Equal(layoutSparseMesh.Tangents, mtSparseD.BuildRenderReadyLayout().Tangents);
+        }
+
         static double MeanCoveredChannel(float[] rgb, bool[] mask, int channel)
         {
             double sum = 0.0;

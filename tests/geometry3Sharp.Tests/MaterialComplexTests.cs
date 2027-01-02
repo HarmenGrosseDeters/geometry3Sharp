@@ -395,5 +395,93 @@ namespace geometry3Sharp.Tests
                 Assert.Contains("triangle 6", Assert.Throws<ArgumentException>(() => new MaterialComplex(c.Mesh, pairs)).Message);
             }
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void MaterialComplexIO_ReadFileAndReadPLY_HonourLimitsAndCancel(bool binary)
+        {
+            MaterialComplex src = TwoTetrahedra(); // 5 vertices, 7 triangles
+            string dir = Path.Combine(Path.GetTempPath(), "g3_matcomplex_limits_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try {
+                string path = Path.Combine(dir, binary ? "two_tets_bin.ply" : "two_tets_ascii.ply");
+                Assert.Equal(IOCode.Ok, MaterialComplexIO.WriteFile(path, src, binary).code);
+                long fileLen = new FileInfo(path).Length;
+
+                // 1. ReadFile enforces MaxFileBytes, MaxVertices, MaxTriangles, MaxElements, and Cancel.
+                var limBytes = new MeshReadLimits { MaxFileBytes = 32 };
+                IOReadResult rb = MaterialComplexIO.ReadFile(path, new ReadOptions { Limits = limBytes }, out MaterialComplex cb);
+                Assert.Equal(IOCode.FileParsingError, rb.code);
+                Assert.True(limBytes.LimitExceeded);
+                Assert.Contains("MaxFileBytes", rb.message);
+                Assert.Null(cb);
+
+                var limV = new MeshReadLimits { MaxVertices = src.Mesh.VertexCount - 1 };
+                IOReadResult rv = MaterialComplexIO.ReadFile(path, new ReadOptions { Limits = limV }, out MaterialComplex cv);
+                Assert.Equal(IOCode.FileParsingError, rv.code);
+                Assert.True(limV.LimitExceeded);
+                Assert.Null(cv);
+
+                var limT = new MeshReadLimits { MaxTriangles = src.Mesh.TriangleCount - 1 };
+                IOReadResult rt = MaterialComplexIO.ReadFile(path, new ReadOptions { Limits = limT }, out MaterialComplex ct);
+                Assert.Equal(IOCode.FileParsingError, rt.code);
+                Assert.True(limT.LimitExceeded);
+                Assert.Null(ct);
+
+                var limE = new MeshReadLimits { MaxElements = src.Mesh.VertexCount + src.Mesh.TriangleCount - 1 };
+                IOReadResult re = MaterialComplexIO.ReadFile(path, new ReadOptions { Limits = limE }, out MaterialComplex ce);
+                Assert.Equal(IOCode.FileParsingError, re.code);
+                Assert.True(limE.LimitExceeded);
+                Assert.Null(ce);
+
+                using (var cts = new System.Threading.CancellationTokenSource()) {
+                    cts.Cancel();
+                    var limC = new MeshReadLimits { Cancel = cts.Token };
+                    IOReadResult rc = MaterialComplexIO.ReadFile(path, new ReadOptions { Limits = limC }, out MaterialComplex cc);
+                    Assert.Equal(IOCode.GenericReaderError, rc.code);
+                    Assert.True(limC.Cancelled);
+                    Assert.Null(cc);
+                }
+
+                // Exact-boundary limits read cleanly.
+                var limOk = new MeshReadLimits {
+                    MaxFileBytes = fileLen,
+                    MaxVertices = src.Mesh.VertexCount,
+                    MaxTriangles = src.Mesh.TriangleCount,
+                    MaxElements = src.Mesh.VertexCount + src.Mesh.TriangleCount
+                };
+                IOReadResult rok = MaterialComplexIO.ReadFile(path, new ReadOptions { Limits = limOk }, out MaterialComplex cok);
+                Assert.Equal(IOCode.Ok, rok.code);
+                Assert.False(limOk.LimitExceeded);
+                Assert.False(limOk.Cancelled);
+                Assert.NotNull(cok);
+                Assert.Equal(src.Mesh.VertexCount, cok.Mesh.VertexCount);
+                Assert.Equal(src.Mesh.TriangleCount, cok.Mesh.TriangleCount);
+
+                // 2. ReadPLY stream enforces vertex/triangle limits and pre-cancellation.
+                byte[] raw = File.ReadAllBytes(path);
+                var limStreamV = new MeshReadLimits { MaxVertices = 3 };
+                using (var ms = new MemoryStream(raw, false))
+                using (var br = new BinaryReader(ms)) {
+                    IOReadResult rsv = MaterialComplexIO.ReadPLY(br, new ReadOptions { Limits = limStreamV }, out MaterialComplex csv);
+                    Assert.Equal(IOCode.FileParsingError, rsv.code);
+                    Assert.True(limStreamV.LimitExceeded);
+                    Assert.Null(csv);
+                }
+                using (var cts = new System.Threading.CancellationTokenSource())
+                using (var ms = new MemoryStream(raw, false))
+                using (var br = new BinaryReader(ms)) {
+                    cts.Cancel();
+                    var limStreamC = new MeshReadLimits { Cancel = cts.Token };
+                    IOReadResult rsc = MaterialComplexIO.ReadPLY(br, new ReadOptions { Limits = limStreamC }, out MaterialComplex csc);
+                    Assert.Equal(IOCode.GenericReaderError, rsc.code);
+                    Assert.True(limStreamC.Cancelled);
+                    Assert.Null(csc);
+                }
+            } finally {
+                Directory.Delete(dir, true);
+            }
+        }
     }
 }

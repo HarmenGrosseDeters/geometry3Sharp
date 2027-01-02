@@ -543,8 +543,8 @@ namespace g3
 
 
         // extrude the loop straight to the plane and cap it with a constrained triangulation of the outline there. Returns
-        // false, with the mesh unchanged, unless the plane is beyond the whole mesh, the outline does not cross itself and
-        // no wall crosses or folds onto the mesh
+        // false, with the mesh unchanged, unless the plane is beyond the whole mesh (or beyond the loop if beyond is true),
+        // the outline does not cross itself and no wall or cap triangle crosses or folds onto the mesh
         internal bool CloseStraight(int rows = 1, double capSpacing = 0, EdgeLoop border = null, bool beyond = false)
         {
             border = border ?? InitialBorderLoop;
@@ -751,8 +751,11 @@ namespace g3
                     return false;
             }
 
-            // only walls can cross: the cap lies in the plane, and the rest of the mesh is strictly on one side of it
-            return !any_crossing(new List<int>(walls), eps);
+            // check both walls and cap against the whole mesh (when beyond is true, another part of the mesh may reach onto or across the plane)
+            var added = new List<int>(walls.Length + cap.Length);
+            added.AddRange(walls);
+            added.AddRange(cap);
+            return !any_crossing(added, eps);
         }
 
 

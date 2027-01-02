@@ -122,6 +122,8 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 - **A given `Field`:** it must be computed successfully (else `FieldFailed`, with `FieldStatus` its status and an error that says so) and its mesh must have the vertex ids and the triangles (ids and vertex indices) of `Mesh` (else `InvalidInput`; a copy of `Mesh` passes, also with moved vertices; positions are not compared).
 - **Options:** `MaxFaceSides` below 3, negative `Sweeps`, `MiddleRegularization` below 1e-6, NaN or negative `MismatchLimit` or `CollapseLength`, and a NaN `SizeAdaptationMinGain` are `InvalidInput` naming the option (they failed later with another cause, or changed the result silently). `CrossField` returns its new `InvalidInput` for no mesh, `ConstraintWeight` not positive and finite (0 or NaN dropped the boundary and crease alignment), `CurvatureAlignment` or `Tolerance` not non-negative and finite, or `CreaseAngleDegrees` outside [0, 180].
 
+  Small positive alignment weights in `CrossField` are scaled before solving so they stay in normal floating-point range; if the normalized field is still non-finite (for example, exact cancelling constraints), `Compute()` returns `CrossFieldStatus.SolverFailed`.
+
 ### Size Adaptation, User Sizing, Sharp Features & Pure-Quad Mode
 
 - **`SizeAdaptation` (opt-in: `Off`, `Scale`, `ScaleAndRotation`):** Solves `IntegrableFrames` for a smooth spacing field (and optional small cross-field rotation) that lowers lattice curl and cuts irregular vertices on curved surfaces. On open meshes, boundary rotations are eliminated from the normal equations and `IntegrableFrames.BoundarySpacingWeight` (default `0.05`) keeps boundary spacing bounded without changing closed meshes.

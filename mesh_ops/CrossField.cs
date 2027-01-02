@@ -14,7 +14,7 @@ namespace gs
         InvalidMesh = 1,
         /// <summary> a bowtie (non-manifold) vertex; split it first (the input is not modified) </summary>
         NotManifold = 2,
-        /// <summary> the linear system could not be factorized (degenerate input) </summary>
+        /// <summary> the linear system could not be factorized, or the computed field is not finite (degenerate or cancelling constraints) </summary>
         SolverFailed = 3,
         /// <summary> Compute() has not run (the initial value; also left by a Compute() that threw). The accessors are not valid. </summary>
         NotComputed = 4,
@@ -366,12 +366,24 @@ namespace gs
             // omega |z_i - t b|^2 = omega (|z_i|^2 - 2 t Re(conj(b) z_i) + t^2) in mode 1: the diagonal, and t is eliminated (t = (g, z) / d,
             // d = sum of the omega): the matrix is the sparse one minus the rank one matrix g g^T / d, which the solves handle by the
             // Sherman-Morrison formula (a coupling row of t in the matrix would make the ordering quadratic)
+            // Mode 2 is a linear system followed by unit-RMS normalization in Gauge(), so scaling its RHS up by a power of two when
+            // all alignment weights on a component are tiny (< 1e-100) keeps the solve in normal double range without changing normal inputs bit-for-bit.
+            var compMaxW = new double[Components];
+            for (int k = 0; k < termV.Count; ++k) {
+                int c = comp[termV[k]];
+                if (termW[k] > compMaxW[c]) compMaxW[c] = termW[k];
+            }
+            var rhsShift = new int[Components];
+            for (int c = 0; c < Components; ++c)
+                if (mode[c] == 2 && compMaxW[c] > 0 && compMaxW[c] < 1e-100)
+                    rhsShift[c] = -MathUtil.FloorLog2(compMaxW[c]);
             var dataRhs = new double[2 * N]; var tDiag = new double[Components];
             for (int k = 0; k < termV.Count; ++k) {
                 int i = termV[k]; int c = comp[i]; int a = loc[i]; double om = termW[k];
                 SparseHermitianCholesky ch = chol[c];
                 ch.Add(a, a, om, 0);
-                dataRhs[2 * i] += om * termRe[k]; dataRhs[2 * i + 1] += om * termIm[k];
+                double omRhs = rhsShift[c] != 0 ? MeshTangents.ScalePow2(om, rhsShift[c]) : om;
+                dataRhs[2 * i] += omRhs * termRe[k]; dataRhs[2 * i + 1] += omRhs * termIm[k];
                 tDiag[c] += om;
             }
             for (int c = 0; c < Components; ++c)
@@ -417,6 +429,8 @@ namespace gs
             for (int k = 0; k < x.Length; ++k)
                 if (double.IsNaN(x[k]) || double.IsInfinity(x[k])) return Fail(CrossFieldStatus.SolverFailed, "the field is not finite");
             Gauge(x, comp, mass, mode, sign, pm);
+            for (int k = 0; k < x.Length; ++k)
+                if (double.IsNaN(x[k]) || double.IsInfinity(x[k])) return Fail(CrossFieldStatus.SolverFailed, "the field is not finite after normalization");
             // the smoothness energy per unit mass of each component
             var energy = new double[Components]; var norm = new double[Components];
             for (int e = 0; e < E; ++e) {
@@ -427,16 +441,27 @@ namespace gs
             }
             for (int i = 0; i < N; ++i) norm[comp[i]] += mass[i] * (x[2 * i] * x[2 * i] + x[2 * i + 1] * x[2 * i + 1]);
             Eigenvalue = 0;
-            for (int c = 0; c < Components; ++c) Eigenvalue = Math.Max(Eigenvalue, energy[c] / norm[c]);
+            for (int c = 0; c < Components; ++c) {
+                if (!(norm[c] > 0) || double.IsNaN(energy[c]) || double.IsNaN(norm[c]))
+                    return Fail(CrossFieldStatus.SolverFailed, "the field energy is not finite");
+                double ev = energy[c] / norm[c];
+                if (double.IsNaN(ev))
+                    return Fail(CrossFieldStatus.SolverFailed, "the field energy is not finite");
+                Eigenvalue = Math.Max(Eigenvalue, ev);
+            }
 
             // per vertex results (vertex ids of the mesh)
             int nv = Mesh.MaxVertexID;
-            vAngle = new double[nv]; vMag = new double[nv]; vN = new Vector3d[nv]; vE = new Vector3d[nv]; vHas = new bool[nv];
             var phi = new double[N]; var mag = new double[N];
             for (int i = 0; i < N; ++i) {
-                int v = pm.ToVertex[i];
                 phi[i] = CoreMath.Atan2(x[2 * i + 1], x[2 * i]) / Symmetry;
                 mag[i] = Math.Sqrt(x[2 * i] * x[2 * i] + x[2 * i + 1] * x[2 * i + 1]);
+                if (!MathUtil.IsFinite(phi[i]) || !MathUtil.IsFinite(mag[i]))
+                    return Fail(CrossFieldStatus.SolverFailed, "the field is not finite");
+            }
+            vAngle = new double[nv]; vMag = new double[nv]; vN = new Vector3d[nv]; vE = new Vector3d[nv]; vHas = new bool[nv];
+            for (int i = 0; i < N; ++i) {
+                int v = pm.ToVertex[i];
                 vAngle[v] = phi[i]; vMag[v] = mag[i]; vN[v] = nrm[i]; vE[v] = vE_[i]; vHas[v] = true;
             }
             // note: vN and vE are in the (center-shifted) coordinates of ParamMesh, which are the mesh's own up to a translation: vectors are the same
@@ -556,6 +581,8 @@ namespace gs
         {
             Status = s; Error = error;
             Converged = false;      // (a SolverFailed after the iterations left it true)
+            Eigenvalue = double.NaN;
+            vAngle = null; vMag = null; vN = null; vE = null; vHas = null; fIndex = null; fDir = null;
             return s;
         }
 
@@ -585,12 +612,42 @@ namespace gs
         static void Gauge(double[] x, int[] comp, double[] mass, int[] mode, double[] sign, ParamMesh pm)
         {
             int N = comp.Length, C = mode.Length;
+            // Pre-scale extreme field or mass magnitudes by exact powers of two so m*m and mass*m*m do not
+            // underflow to zero or overflow to infinity. Normal inputs stay untouched (shift == 0, bit-identical).
+            var maxX = new double[C]; var maxMass = new double[C];
+            for (int i = 0; i < N; ++i) {
+                int c = comp[i];
+                double ax = Math.Max(Math.Abs(x[2 * i]), Math.Abs(x[2 * i + 1]));
+                if (ax > maxX[c]) maxX[c] = ax;
+                if (mass[i] > maxMass[c]) maxMass[c] = mass[i];
+            }
+            var xShift = new int[C]; var mShift = new int[C];
+            bool anyXShift = false;
+            for (int c = 0; c < C; ++c) {
+                if (maxX[c] > 0 && (maxX[c] < 1e-100 || maxX[c] > 1e100)) {
+                    xShift[c] = -MathUtil.FloorLog2(maxX[c]);
+                    anyXShift = true;
+                }
+                if (maxMass[c] > 0 && (maxMass[c] < 1e-250 || maxMass[c] > 1e250))
+                    mShift[c] = -MathUtil.FloorLog2(maxMass[c]);
+            }
+            if (anyXShift) {
+                for (int i = 0; i < N; ++i) {
+                    int s = xShift[comp[i]];
+                    if (s != 0) {
+                        x[2 * i] = MeshTangents.ScalePow2(x[2 * i], s);
+                        x[2 * i + 1] = MeshTangents.ScalePow2(x[2 * i + 1], s);
+                    }
+                }
+            }
+
             var sx = new double[C]; var sy = new double[C]; var sa = new double[C]; var sq = new double[C]; var tot = new double[C];
             var maxMag = new double[C];
             for (int i = 0; i < N; ++i) {
                 int c = comp[i];
+                double mi = mShift[c] != 0 ? MeshTangents.ScalePow2(mass[i], mShift[c]) : mass[i];
                 double m = Math.Sqrt(x[2 * i] * x[2 * i] + x[2 * i + 1] * x[2 * i + 1]);
-                sx[c] += mass[i] * x[2 * i]; sy[c] += mass[i] * x[2 * i + 1]; sa[c] += mass[i] * m; sq[c] += mass[i] * m * m; tot[c] += mass[i];
+                sx[c] += mi * x[2 * i]; sy[c] += mi * x[2 * i + 1]; sa[c] += mi * m; sq[c] += mi * m * m; tot[c] += mi;
                 maxMag[c] = Math.Max(maxMag[c], m);
             }
             // for the fallback: the vertex with the lowest id among those with at least half the largest magnitude
@@ -603,13 +660,16 @@ namespace gs
             }
             var cr = new double[C]; var ci = new double[C];      // the factor (cr + i ci) that multiplies z of the component
             for (int c = 0; c < C; ++c) {
+                if (!(sq[c] > 0) || !(tot[c] > 0)) { cr[c] = double.NaN; ci[c] = 0; continue; }
                 double scale = 1 / Math.Sqrt(sq[c] / tot[c]);
                 if (mode[c] == 2) { cr[c] = scale; ci[c] = 0; continue; }
                 if (mode[c] == 1) { cr[c] = sign[c] * scale; ci[c] = 0; continue; }
                 double g = Math.Sqrt(sx[c] * sx[c] + sy[c] * sy[c]);
                 if (g > 1e-3 * sa[c]) { cr[c] = scale * sx[c] / g; ci[c] = -scale * sy[c] / g; continue; }
                 int f = fbIdx[c];
+                if (f < 0) { cr[c] = double.NaN; ci[c] = 0; continue; }
                 double m = Math.Sqrt(x[2 * f] * x[2 * f] + x[2 * f + 1] * x[2 * f + 1]);
+                if (!(m > 0)) { cr[c] = double.NaN; ci[c] = 0; continue; }
                 cr[c] = scale * x[2 * f] / m; ci[c] = -scale * x[2 * f + 1] / m;
             }
             for (int i = 0; i < N; ++i) {

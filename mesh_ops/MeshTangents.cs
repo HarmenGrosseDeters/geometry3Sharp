@@ -460,7 +460,7 @@ namespace g3
             for (int t = 0; t < nt; ++t) {
                 if ((t & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
                     return Fail(MeshTangentsStatus.Cancelled, "Operation cancelled.");
-                int origTid = cToSrcTri[t];
+                int cornerTid = mesh != null ? cToSrcTri[t] : t;
                 int ib = 3 * t;
                 for (int k = 0; k < 3; ++k) {
                     int cv = cIdx[ib + k];
@@ -472,7 +472,7 @@ namespace g3
 
                     Vector2d uv;
                     if (useCornerUv) {
-                        uv = srcCornerUv![3 * origTid + k];
+                        uv = srcCornerUv![3 * cornerTid + k];
                     } else {
                         int p2 = 2 * cv;
                         uv = new Vector2d(cUv![p2], cUv[p2 + 1]);
@@ -482,7 +482,7 @@ namespace g3
                     cResolvedUVs[ib + k] = uv;
 
                     if (useCornerNorm) {
-                        if (!IsFinite(srcCornerNorm![3 * origTid + k]))
+                        if (!IsFinite(srcCornerNorm![3 * cornerTid + k]))
                             return Fail(MeshTangentsStatus.InvalidInput, "CornerNormals contains non-finite values.");
                     } else if (hasVertNorm) {
                         if (!MathUtil.IsFinite(cNrm![p3]) || !MathUtil.IsFinite(cNrm[p3 + 1]) || !MathUtil.IsFinite(cNrm[p3 + 2]))
@@ -700,14 +700,14 @@ namespace g3
             for (int t = 0; t < nt; ++t) {
                 if ((t & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
                     return Fail(MeshTangentsStatus.Cancelled, "Operation cancelled.");
-                int origTid = cToSrcTri[t];
+                int cornerTid = mesh != null ? cToSrcTri[t] : t;
                 int ib = 3 * t;
                 Vector3d fn = faceNormals[t];
                 for (int k = 0; k < 3; ++k) {
                     int cv = cIdx[ib + k];
                     Vector3d n;
                     if (useCornerNorm) {
-                        n = NormalizeSafe(srcCornerNorm![3 * origTid + k]);
+                        n = NormalizeSafe(srcCornerNorm![3 * cornerTid + k]);
                     } else if (hasVertNorm) {
                         int p3 = 3 * cv;
                         n = NormalizeSafe(new Vector3d(cNrm![p3], cNrm[p3 + 1], cNrm[p3 + 2]));
@@ -1105,6 +1105,7 @@ namespace g3
             var tangents = new List<float>(nv * 4);
             var sourceVertexIds = new List<int>(nv);
 
+            bool useMeshTriIds = computedMesh != null;
             for (int cv = 0; cv < nv; ++cv) {
                 List<int>? slots = incidentByCv[cv];
                 if (slots == null || slots.Count == 0)
@@ -1115,7 +1116,7 @@ namespace g3
                 var clusters = new List<List<int>>();
                 for (int i = 0; i < slots.Count; ++i) {
                     int cSlotA = slots[i];
-                    int oSlotA = 3 * cToSrcTri[cSlotA / 3] + (cSlotA % 3);
+                    int oSlotA = useMeshTriIds ? 3 * cToSrcTri[cSlotA / 3] + (cSlotA % 3) : cSlotA;
                     Vector2d uvA = ResolvedCornerUVs[oSlotA];
                     Vector3d nA = ResolvedCornerNormals[oSlotA];
                     Vector4f tA = CornerTangents[oSlotA];
@@ -1127,7 +1128,7 @@ namespace g3
                         bool compat = true;
                         for (int j = 0; j < cl.Count; ++j) {
                             int cSlotB = cl[j];
-                            int oSlotB = 3 * cToSrcTri[cSlotB / 3] + (cSlotB % 3);
+                            int oSlotB = useMeshTriIds ? 3 * cToSrcTri[cSlotB / 3] + (cSlotB % 3) : cSlotB;
                             Vector4f tB = CornerTangents[oSlotB];
                             if (tA.w != tB.w) {
                                 compat = false;
@@ -1169,12 +1170,12 @@ namespace g3
                     Vector2d sumUv = Vector2d.Zero;
                     Vector3d sumN = Vector3d.Zero;
                     Vector3d sumT = Vector3d.Zero;
-                    int firstOSlot = 3 * cToSrcTri[cl[0] / 3] + (cl[0] % 3);
+                    int firstOSlot = useMeshTriIds ? 3 * cToSrcTri[cl[0] / 3] + (cl[0] % 3) : cl[0];
                     float sign = CornerTangents[firstOSlot].w >= 0.0f ? 1.0f : -1.0f;
 
                     for (int j = 0; j < cl.Count; ++j) {
                         int cSlot = cl[j];
-                        int oSlot = 3 * cToSrcTri[cSlot / 3] + (cSlot % 3);
+                        int oSlot = useMeshTriIds ? 3 * cToSrcTri[cSlot / 3] + (cSlot % 3) : cSlot;
                         compactSlotToOutVert[cSlot] = outVid;
                         sumUv += ResolvedCornerUVs[oSlot];
                         sumN += ResolvedCornerNormals[oSlot];

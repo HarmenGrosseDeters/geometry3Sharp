@@ -712,5 +712,139 @@ namespace geometry3Sharp.Tests
             Assert.Equal("ply\nformat ascii 1.0\ncomment written by geometry3Sharp\nelement vertex 3\nproperty double x\nproperty double y\nproperty double z\n"
                 + "element face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n", sw.ToString().Replace("\r\n", "\n"));
         }
+
+        [Fact]
+        public void PolyMeshIO_ReadOBJAndReadFile_HonourLimitsAndCancel()
+        {
+            DPolyMesh src = PolyMeshTestUtil.QuadsAndNgons(); // 30 vertices, 12 faces
+            var objWriter = new StringWriter();
+            Assert.Equal(IOCode.Ok, PolyMeshIO.WriteOBJ(objWriter, src).code);
+            string objText = objWriter.ToString();
+
+            // 1. PolyMeshIO.ReadOBJ enforces MaxVertices, MaxTriangles (faces), MaxElements, and Cancel.
+            {
+                var limV = new MeshReadLimits { MaxVertices = src.VertexCount - 1 };
+                IOReadResult rv = PolyMeshIO.ReadOBJ(new StringReader(objText), new ReadOptions { Limits = limV }, out DPolyMesh mv);
+                Assert.Equal(IOCode.FileParsingError, rv.code);
+                Assert.True(limV.LimitExceeded);
+                Assert.Contains("MaxVertices", rv.message);
+                Assert.Null(mv);
+
+                var limF = new MeshReadLimits { MaxTriangles = src.FaceCount - 1 };
+                IOReadResult rf = PolyMeshIO.ReadOBJ(new StringReader(objText), new ReadOptions { Limits = limF }, out DPolyMesh mf);
+                Assert.Equal(IOCode.FileParsingError, rf.code);
+                Assert.True(limF.LimitExceeded);
+                Assert.Contains("MaxTriangles", rf.message);
+                Assert.Null(mf);
+
+                var limE = new MeshReadLimits { MaxElements = src.VertexCount + src.FaceCount - 1 };
+                IOReadResult re = PolyMeshIO.ReadOBJ(new StringReader(objText), new ReadOptions { Limits = limE }, out DPolyMesh me);
+                Assert.Equal(IOCode.FileParsingError, re.code);
+                Assert.True(limE.LimitExceeded);
+                Assert.Contains("MaxElements", re.message);
+                Assert.Null(me);
+
+                using (var cts = new System.Threading.CancellationTokenSource()) {
+                    cts.Cancel();
+                    var limC = new MeshReadLimits { Cancel = cts.Token };
+                    IOReadResult rc = PolyMeshIO.ReadOBJ(new StringReader(objText), new ReadOptions { Limits = limC }, out DPolyMesh mc);
+                    Assert.Equal(IOCode.GenericReaderError, rc.code);
+                    Assert.True(limC.Cancelled);
+                    Assert.Null(mc);
+                }
+
+                // Mid-read cancellation during ReadOBJ.
+                using (var cts = new System.Threading.CancellationTokenSource()) {
+                    var limMid = new MeshReadLimits { Cancel = cts.Token };
+                    using (var cr = new CancellingTextReader(objText, cts, cancelAfterLines: 4)) {
+                        IOReadResult rmid = PolyMeshIO.ReadOBJ(cr, new ReadOptions { Limits = limMid }, out DPolyMesh mmid);
+                        Assert.Equal(IOCode.GenericReaderError, rmid.code);
+                        Assert.True(limMid.Cancelled);
+                        Assert.Null(mmid);
+                    }
+                }
+
+                // Exact-boundary limits read cleanly.
+                var limOk = new MeshReadLimits { MaxVertices = src.VertexCount, MaxTriangles = src.FaceCount, MaxElements = src.VertexCount + src.FaceCount };
+                IOReadResult rok = PolyMeshIO.ReadOBJ(new StringReader(objText), new ReadOptions { Limits = limOk }, out DPolyMesh mok);
+                Assert.Equal(IOCode.Ok, rok.code);
+                Assert.False(limOk.LimitExceeded);
+                Assert.Equal(src.VertexCount, mok.VertexCount);
+                Assert.Equal(src.FaceCount, mok.FaceCount);
+            }
+
+            // 2. PolyMeshIO.ReadFile honours MaxFileBytes, MaxVertices, MaxTriangles, MaxElements, and Cancel for .obj and .ply.
+            string dir = Path.Combine(Path.GetTempPath(), "g3_polymesh_limits_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try {
+                string objPath = Path.Combine(dir, "quads.obj");
+                string plyPath = Path.Combine(dir, "quads.ply");
+                Assert.Equal(IOCode.Ok, PolyMeshIO.WriteFile(objPath, src).code);
+                Assert.Equal(IOCode.Ok, PolyMeshIO.WriteFile(plyPath, src).code);
+
+                foreach (string path in new[] { objPath, plyPath }) {
+                    long len = new FileInfo(path).Length;
+
+                    var limBytes = new MeshReadLimits { MaxFileBytes = 32 };
+                    IOReadResult rb = PolyMeshIO.ReadFile(path, new ReadOptions { Limits = limBytes }, out DPolyMesh mb);
+                    Assert.Equal(IOCode.FileParsingError, rb.code);
+                    Assert.True(limBytes.LimitExceeded);
+                    Assert.Contains("MaxFileBytes", rb.message);
+                    Assert.Null(mb);
+
+                    var limV = new MeshReadLimits { MaxVertices = src.VertexCount - 1 };
+                    IOReadResult rv = PolyMeshIO.ReadFile(path, new ReadOptions { Limits = limV }, out DPolyMesh mv);
+                    Assert.Equal(IOCode.FileParsingError, rv.code);
+                    Assert.True(limV.LimitExceeded);
+                    Assert.Null(mv);
+
+                    var limF = new MeshReadLimits { MaxTriangles = src.FaceCount - 1 };
+                    IOReadResult rf = PolyMeshIO.ReadFile(path, new ReadOptions { Limits = limF }, out DPolyMesh mf);
+                    Assert.Equal(IOCode.FileParsingError, rf.code);
+                    Assert.True(limF.LimitExceeded);
+                    Assert.Null(mf);
+
+                    using (var cts = new System.Threading.CancellationTokenSource()) {
+                        cts.Cancel();
+                        var limC = new MeshReadLimits { Cancel = cts.Token };
+                        IOReadResult rc = PolyMeshIO.ReadFile(path, new ReadOptions { Limits = limC }, out DPolyMesh mc);
+                        Assert.Equal(IOCode.GenericReaderError, rc.code);
+                        Assert.True(limC.Cancelled);
+                        Assert.Null(mc);
+                    }
+
+                    var limOk = new MeshReadLimits {
+                        MaxFileBytes = len,
+                        MaxVertices = src.VertexCount,
+                        MaxTriangles = src.FaceCount,
+                        MaxElements = src.VertexCount + src.FaceCount
+                    };
+                    IOReadResult rok = PolyMeshIO.ReadFile(path, new ReadOptions { Limits = limOk }, out DPolyMesh mok);
+                    Assert.Equal(IOCode.Ok, rok.code);
+                    Assert.False(limOk.LimitExceeded);
+                    Assert.False(limOk.Cancelled);
+                    Assert.Equal(src.VertexCount, mok.VertexCount);
+                    Assert.Equal(src.FaceCount, mok.FaceCount);
+                }
+            } finally {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        sealed class CancellingTextReader : StringReader
+        {
+            readonly System.Threading.CancellationTokenSource cts;
+            int remaining;
+            public CancellingTextReader(string s, System.Threading.CancellationTokenSource cts, int cancelAfterLines) : base(s)
+            {
+                this.cts = cts;
+                remaining = cancelAfterLines;
+            }
+            public override string ReadLine()
+            {
+                if (remaining-- <= 0) cts.Cancel();
+                return base.ReadLine();
+            }
+        }
     }
 }

@@ -55,8 +55,8 @@ namespace gs
     ///     true, also with RequireCertified, with Certified true, no lines and MinLineDistance double.MaxValue. It
     ///     means that no line exists and nothing was certified: check Lines.
     ///
-    /// DistanceGuaranteed says in one flag whether Success comes with the distance guarantee of the mode: true for Horizontal, for Guaranteed
-    /// if Certified, never for AlongSurface.
+    /// DistanceGuaranteed says in one flag whether Success comes with the distance guarantee of the mode: true for Horizontal
+    /// (which returns NotCertified if unsplit edges prevent keeping the distance), for Guaranteed if Certified, never for AlongSurface.
     ///
     /// NoData and outliers: an edge near the sources (within the reach of the mode) with an end at NoDataValue, or
     /// steeper than MaxTerrainSlope, makes Compute fail with Status NoDataVertex or OutlierVertex and the vertices in
@@ -100,7 +100,8 @@ namespace gs
             TooLarge,
             /// <summary>
             /// Guaranteed with RequireCertified: a line point is not certified. Also, whatever RequireCertified says, a line inside SafetyDistance
-            /// (MinLineDistance below it, an internal error: the refinement rules it out); the lines are kept for inspection
+            /// (MinLineDistance below it) or an unsplit terrain edge that prevents keeping the distance (Horizontal or Guaranteed);
+            /// the lines are kept for inspection and DistanceGuaranteed is false
             /// </summary>
             NotCertified,
             /// <summary> AlongSurface: the geodesic distance failed; also after an exception in Compute </summary>
@@ -358,7 +359,7 @@ namespace gs
 
         void clear_outputs()
         {
-            Lines.Clear(); Excess.Clear(); OutlierVertices.Clear();
+            Lines.Clear(); Excess.Clear(); OutlierVertices.Clear(); unsplitEdges.Clear();
             segments = null;
             MaxExcess = 0; UncertifiedSegments = 0; MinLineDistance = 0; Certified = false; DistanceGuaranteed = false; UsedSteinerPoints = 0;
             CertificateLatticeCandidates = 0;
@@ -587,9 +588,218 @@ namespace gs
         // waits for a split. This is the longest-edge order of Rivara (1984) without its angle bound: an edge outside the reach is never
         // split, so a triangle at the border of the refined zone can be split at an edge that is not its longest (and its new median can
         // be longer than the split edge); the bound is not claimed, the gain is measured (benchmarks/TerrainSafetySlope)
+        struct UnsplitEdge
+        {
+            public int EdgeId;
+            public MeshResult Reason;
+            public UnsplitEdge(int edgeId, MeshResult reason) { EdgeId = edgeId; Reason = reason; }
+        }
+        readonly List<UnsplitEdge> unsplitEdges = new List<UnsplitEdge>();
+
+        static int opposite_vertex(Index3i tri, int va, int vb)
+        {
+            if (tri.a != va && tri.a != vb) return tri.a;
+            if (tri.b != va && tri.b != vb) return tri.b;
+            return tri.c;
+        }
+
+        static double edge_length(DMesh3 mesh, int eid)
+        {
+            Index2i ev = mesh.GetEdgeV(eid);
+            return mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b));
+        }
+
+        // Split eid, and if SplitEdge fails, inspect why and try splitting another edge of an incident triangle
+        // to unblock it (e.g. Failed_HitValenceLimit on an opposite vertex is resolved by splitting one of that
+        // triangle's other edges, replacing the high-valence opposite vertex with the new midpoint).
+        static bool try_split_edge(DMesh3 mesh, int eid, Action<int> push, out DMesh3.EdgeSplitInfo info, out MeshResult lastResult)
+        {
+            lastResult = mesh.SplitEdge(eid, out info);
+            if (lastResult == MeshResult.Ok)
+                return true;
+            var triedEdges = new HashSet<int> { eid };
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                if (!mesh.IsEdge(eid))
+                    return false;
+                Index2i et = mesh.GetEdgeT(eid);
+                Index2i ev = mesh.GetEdgeV(eid);
+                int t0 = et.a, t1 = et.b;
+                if (t0 < 0)
+                    return false;
+                if (t1 >= 0 && lastResult == MeshResult.Failed_HitValenceLimit) {
+                    int c0 = opposite_vertex(mesh.GetTriangle(t0), ev.a, ev.b);
+                    int c1 = opposite_vertex(mesh.GetTriangle(t1), ev.a, ev.b);
+                    int v0 = c0 >= 0 ? mesh.GetVtxTriangleCount(c0) : -1;
+                    int v1 = c1 >= 0 ? mesh.GetVtxTriangleCount(c1) : -1;
+                    if (v1 > v0) { int tmp = t0; t0 = t1; t1 = tmp; }
+                }
+                bool splitAnyAlt = false;
+                for (int ti = 0; ti < 2 && !splitAnyAlt; ++ti) {
+                    int t = (ti == 0) ? t0 : t1;
+                    if (t < 0) continue;
+                    Index3i te = mesh.GetTriEdges(t);
+                    int e1 = -1, e2 = -1;
+                    for (int k = 0; k < 3; ++k) {
+                        int e = te[k];
+                        if (e == eid || triedEdges.Contains(e)) continue;
+                        if (e1 < 0) e1 = e; else e2 = e;
+                    }
+                    if (e1 >= 0 && e2 >= 0) {
+                        double l1 = edge_length(mesh, e1), l2 = edge_length(mesh, e2);
+                        if (l2 > l1 || (l2 == l1 && e2 < e1)) { int tmp = e1; e1 = e2; e2 = tmp; }
+                    }
+                    for (int k = 0; k < 2; ++k) {
+                        int alt = (k == 0) ? e1 : e2;
+                        if (alt < 0) continue;
+                        triedEdges.Add(alt);
+                        DMesh3.EdgeSplitInfo altInfo;
+                        if (mesh.SplitEdge(alt, out altInfo) == MeshResult.Ok) {
+                            push(alt); push(altInfo.eNewBN); push(altInfo.eNewCN);
+                            if (altInfo.eNewDN >= 0) push(altInfo.eNewDN);
+                            splitAnyAlt = true;
+                            break;
+                        }
+                    }
+                }
+                if (!splitAnyAlt)
+                    return false;
+                lastResult = mesh.SplitEdge(eid, out info);
+                if (lastResult == MeshResult.Ok)
+                    return true;
+            }
+            return false;
+        }
+
+        string format_unsplit_reasons()
+        {
+            var seen = new List<MeshResult>();
+            for (int i = 0; i < unsplitEdges.Count; ++i)
+                if (!seen.Contains(unsplitEdges[i].Reason))
+                    seen.Add(unsplitEdges[i].Reason);
+            return string.Join(", ", seen);
+        }
+
+        double min_source_distance(Vector2d center, double queryRadius, Func<int, double> distF)
+        {
+            double cellSize = SafetyDistance + 0.5 * maxSegLength + MathUtil.Epsilon;
+            if (segments.Count <= 256 || queryRadius > 16.0 * cellSize) {
+                double best = double.MaxValue;
+                for (int k = 0; k < segments.Count; ++k) {
+                    double d = distF(k);
+                    if (d < best) best = d;
+                }
+                return best;
+            }
+            var near = segmentGrid.FindNearestInRadius(center, queryRadius, distF);
+            return (near.Key >= 0) ? near.Value : double.MaxValue;
+        }
+
+        double segment_distance_2d(Vector2d p, Vector2d q, double radius)
+        {
+            Vector2d m = 0.5 * (p + q);
+            double half = 0.5 * p.Distance(q);
+            Vector3d p3 = new Vector3d(p.x, p.y, 0), q3 = new Vector3d(q.x, q.y, 0);
+            return min_source_distance(m, radius + half + 0.5 * maxSegLength + MathUtil.Epsilon,
+                (k) => segment_segment_distance(p3, q3, new Vector3d(segments[k].P0.x, segments[k].P0.y, 0), new Vector3d(segments[k].P1.x, segments[k].P1.y, 0)));
+        }
+
+        static bool point_in_triangle_2d(Vector2d p, Vector2d a, Vector2d b, Vector2d c)
+        {
+            double s1 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            double s2 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
+            double s3 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
+            return (s1 <= 0 && s2 <= 0 && s3 <= 0) || (s1 >= 0 && s2 >= 0 && s3 >= 0);
+        }
+
+        double triangle_distance_2d(Vector2d a, Vector2d b, Vector2d c, double radius)
+        {
+            Vector2d m = (a + b + c) / 3.0;
+            double rad = Math.Max(m.Distance(a), Math.Max(m.Distance(b), m.Distance(c)));
+            Vector3d a3 = new Vector3d(a.x, a.y, 0), b3 = new Vector3d(b.x, b.y, 0), c3 = new Vector3d(c.x, c.y, 0);
+            return min_source_distance(m, radius + rad + 0.5 * maxSegLength + MathUtil.Epsilon,
+                (k) => {
+                    Vector2d p0 = segments[k].P0, p1 = segments[k].P1;
+                    if (point_in_triangle_2d(p0, a, b, c) || point_in_triangle_2d(p1, a, b, c))
+                        return 0.0;
+                    Vector3d s0 = new Vector3d(p0.x, p0.y, 0), s1 = new Vector3d(p1.x, p1.y, 0);
+                    double d0 = segment_segment_distance(a3, b3, s0, s1);
+                    double d1 = segment_segment_distance(b3, c3, s0, s1);
+                    double d2 = segment_segment_distance(c3, a3, s0, s1);
+                    return Math.Min(d0, Math.Min(d1, d2));
+                });
+        }
+
+        double triangle_distance_3d(Vector3d a, Vector3d b, Vector3d c, double radius)
+        {
+            Vector3d m = (a + b + c) / 3.0;
+            double rad = Math.Max(m.Distance(a), Math.Max(m.Distance(b), m.Distance(c)));
+            return min_source_distance(m.xy, radius + rad + 0.5 * maxSegLength + MathUtil.Epsilon,
+                (k) => {
+                    Vector3d p0 = segments3[k].P0, p1 = segments3[k].P1;
+                    var tri = new Triangle3d(a - p0, b - p0, c - p0);
+                    if (p0 == p1) {
+                        var dq = new DistPoint3Triangle3(Vector3d.Zero, tri);
+                        dq.GetSquared();
+                        return dq.TriangleClosest.Length;
+                    }
+                    return new DistSegment3Triangle3(new Segment3d(Vector3d.Zero, p1 - p0), tri).Get();
+                });
+        }
+
+        bool has_missed_contour_2d(DMesh3 mesh, double D, double maxLength)
+        {
+            for (int i = 0; i < unsplitEdges.Count; ++i) {
+                int eid = unsplitEdges[i].EdgeId;
+                if (!mesh.IsEdge(eid)) continue;
+                Index2i ev = mesh.GetEdgeV(eid);
+                Vector3d a = mesh.GetVertex(ev.a), b = mesh.GetVertex(ev.b);
+                if (a.Distance(b) <= maxLength) continue;
+                if (horizontal_distance(a.xy, 2 * D) >= D && horizontal_distance(b.xy, 2 * D) >= D
+                    && segment_distance_2d(a.xy, b.xy, D) < D)
+                    return true;
+                Index2i et = mesh.GetEdgeT(eid);
+                for (int ti = 0; ti < 2; ++ti) {
+                    int t = (ti == 0) ? et.a : et.b;
+                    if (t < 0) continue;
+                    Vector3d ta = Vector3d.Zero, tb = Vector3d.Zero, tc = Vector3d.Zero;
+                    mesh.GetTriVertices(t, ref ta, ref tb, ref tc);
+                    if (horizontal_distance(ta.xy, 2 * D) >= D && horizontal_distance(tb.xy, 2 * D) >= D && horizontal_distance(tc.xy, 2 * D) >= D
+                        && triangle_distance_2d(ta.xy, tb.xy, tc.xy, D) < D)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        bool has_missed_contour_3d(DMesh3 mesh, double level, double maxLength)
+        {
+            for (int i = 0; i < unsplitEdges.Count; ++i) {
+                int eid = unsplitEdges[i].EdgeId;
+                if (!mesh.IsEdge(eid)) continue;
+                Index2i ev = mesh.GetEdgeV(eid);
+                Vector3d a = mesh.GetVertex(ev.a), b = mesh.GetVertex(ev.b);
+                if (a.Distance(b) <= maxLength) continue;
+                if (distance_3d(a, 2 * level) >= level && distance_3d(b, 2 * level) >= level
+                    && segment_distance_3d(a, b, level) < level)
+                    return true;
+                Index2i et = mesh.GetEdgeT(eid);
+                for (int ti = 0; ti < 2; ++ti) {
+                    int t = (ti == 0) ? et.a : et.b;
+                    if (t < 0) continue;
+                    Vector3d ta = Vector3d.Zero, tb = Vector3d.Zero, tc = Vector3d.Zero;
+                    mesh.GetTriVertices(t, ref ta, ref tb, ref tc);
+                    if (distance_3d(ta, 2 * level) >= level && distance_3d(tb, 2 * level) >= level && distance_3d(tc, 2 * level) >= level
+                        && triangle_distance_3d(ta, tb, tc, level) < level)
+                        return true;
+                }
+            }
+            return false;
+        }
+
         DMesh3 refine_near_sources(double maxLength, double reach, bool reach3d = false, bool marginRule = false, bool longestFirst = false)
         {
             MarginRuleSplits = 0;
+            unsplitEdges.Clear();
             DMesh3 mesh = new DMesh3(Terrain);
             var queue = longestFirst ? null : new Queue<int>();
             var heap = longestFirst ? new MinHeap() : null;
@@ -600,14 +810,14 @@ namespace gs
             };
             foreach (int e in mesh.EdgeIndices()) push(e);
             while (longestFirst ? heap.Count > 0 : queue.Count > 0) {
-                // (every entry is current: an edge is split only when its own entry is taken, and the edges a split makes or shortens are pushed with
-                // their new lengths)
-                int eid; double key;
+                // (every entry is current unless an alternate-edge split shortened it early; stale heap entries are skipped below)
+                int eid; double key = 0;
                 if (longestFirst) heap.TryDequeue(out eid, out key); else eid = queue.Dequeue();
                 if (mesh.IsEdge(eid) == false) continue;
                 Index2i ev = mesh.GetEdgeV(eid);
                 Vector3d a = mesh.GetVertex(ev.a), b = mesh.GetVertex(ev.b);
                 double len = a.Distance(b);
+                if (longestFirst && -key != len) continue;
                 if (len <= maxLength) continue;
                 // lower bound of the edge's distance: midpoint distance minus half the length
                 bool in3d = reach3d && ReachHorizontalInGuaranteed == false;
@@ -627,7 +837,11 @@ namespace gs
                 }
                 if (!split) continue;
                 DMesh3.EdgeSplitInfo info;
-                if (mesh.SplitEdge(eid, out info) != MeshResult.Ok) continue;
+                MeshResult sr;
+                if (!try_split_edge(mesh, eid, push, out info, out sr)) {
+                    unsplitEdges.Add(new UnsplitEdge(eid, sr));
+                    continue;
+                }
                 push(eid); push(info.eNewBN); push(info.eNewCN);
                 if (info.eNewDN >= 0) push(info.eNewDN);
             }
@@ -651,8 +865,9 @@ namespace gs
             // if AB is longer and not split, the margins of A and B beyond the distance add up to more than |AB| (the refinement
             // splits it otherwise, refine_near_sources), and the distance to any set of sources is 1-Lipschitz, so |PA| >= the margin
             // of A, |QB| >= that of B: |PQ| <= |VA| + |VB| - |PA| - |QB| < 2 maxLength - |AB| < maxLength. The sagitta bound holds
-            // for the distance to any union of convex sources. An edge whose split fails (SplitEdge) stays long, outside this
-            // argument (Guaranteed mode refuses a line inside the distance). The edges are split to that length, and at most to
+            // for the distance to any union of convex sources. An edge whose split fails (SplitEdge) is first retried after splitting
+            // another edge of an incident triangle; if it still stays long and the distance cannot be kept, Horizontal and Guaranteed
+            // modes refuse with NotCertified (DistanceGuaranteed = false). The edges are split to that length, and at most to
             // SafetyDistance (a chord of SafetyDistance has a sagitta of 0.134 SafetyDistance, below a Tolerance from SafetyDistance on)
             double maxLength = MaxChordLength(SafetyDistance, tol);
             if (has_outliers(SafetyDistance) || refinement_too_large(SafetyDistance, maxLength))
@@ -666,6 +881,24 @@ namespace gs
             iso.Compute();
             drop_touching_edges(iso, field);
             chain_graph(iso.Graph);
+            if (unsplitEdges.Count > 0) {
+                double minLineDist2d = double.MaxValue;
+                foreach (var line in Lines)
+                    for (int i = 0; i + 1 < line.Count; ++i)
+                        minLineDist2d = Math.Min(minLineDist2d, segment_distance_2d(line[i].xy, line[i + 1].xy, 2 * D));
+                double minAllowed = double.IsInfinity(tol) ? 0.5 * Math.Sqrt(3) * D : Math.Max(0.0, D - tol);
+                bool chordTooClose = minLineDist2d < minAllowed - 1e-12 * D;
+                bool missedContour = !chordTooClose && has_missed_contour_2d(RefinedTerrain, D, maxLength);
+                if (chordTooClose || missedContour) {
+                    string reasons = format_unsplit_reasons();
+                    if (chordTooClose)
+                        return fail(Statuses.NotCertified, "the horizontal safety distance cannot be kept (min line distance "
+                            + minLineDist2d.ToString("R", CultureInfo.InvariantCulture) + " < " + minAllowed.ToString("R", CultureInfo.InvariantCulture)
+                            + "): " + unsplitEdges.Count + " terrain edge(s) near the sources could not be split (" + reasons + ")");
+                    return fail(Statuses.NotCertified, "the horizontal safety distance cannot be kept (a contour near the sources may be missed): "
+                        + unsplitEdges.Count + " terrain edge(s) near the sources could not be split (" + reasons + ")");
+                }
+            }
             return true;
         }
 

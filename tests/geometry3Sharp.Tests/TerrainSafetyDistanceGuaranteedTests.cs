@@ -139,5 +139,117 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(mode != TerrainSafetyLines.Modes.AlongSurface, b.DistanceGuaranteed);
             }
         }
+
+        [Fact]
+        public void UnsplitEdge_TwoTrianglePouch_RefusesWithNotCertifiedAndReason()
+        {
+            // A closed two-triangle pouch where SplitEdge always returns Failed_InvalidNeighbourhood:
+            // Horizontal mode previously ignored the failed splits and returned Success + DistanceGuaranteed = true
+            // with chords cutting well inside SafetyDistance - Tolerance (#4691).
+            var pouch = new DMesh3();
+            pouch.AppendVertex(new Vector3d(0, 0, 0));
+            pouch.AppendVertex(new Vector3d(20, 0, 0));
+            pouch.AppendVertex(new Vector3d(0, 20, 0));
+            pouch.AppendTriangle(0, 1, 2);
+            pouch.AppendTriangle(0, 2, 1);
+
+            // 1. Horizontal mode: chord cuts to distance ~0.707 < 1.0 - 0.01 -> NotCertified, DistanceGuaranteed = false.
+            var sl = new TerrainSafetyLines(pouch, new[] { new List<Vector3d> { new Vector3d(0, 0, 0) } }, 1.0) {
+                Mode = TerrainSafetyLines.Modes.Horizontal,
+                Tolerance = 0.01
+            };
+            Assert.False(sl.Compute());
+            Assert.Equal(TerrainSafetyLines.Statuses.NotCertified, sl.Status);
+            Assert.False(sl.DistanceGuaranteed);
+            Assert.NotEmpty(sl.Lines); // kept for inspection
+            Assert.Contains("Failed_InvalidNeighbourhood", sl.Error);
+
+            // 2. Horizontal mode: source strictly inside the unsplit pouch (all 3 vertices > 1.0 away -> missed contour).
+            var slMissed = new TerrainSafetyLines(pouch, new[] { new List<Vector3d> { new Vector3d(5, 5, 0) } }, 1.0) {
+                Mode = TerrainSafetyLines.Modes.Horizontal,
+                Tolerance = 0.01
+            };
+            Assert.False(slMissed.Compute());
+            Assert.Equal(TerrainSafetyLines.Statuses.NotCertified, slMissed.Status);
+            Assert.False(slMissed.DistanceGuaranteed);
+            Assert.Contains("Failed_InvalidNeighbourhood", slMissed.Error);
+
+            // 3. Guaranteed mode: cites Failed_InvalidNeighbourhood (not "internal error") and refuses missed contours.
+            var slG = new TerrainSafetyLines(pouch, new[] { new List<Vector3d> { new Vector3d(0, 0, 0) } }, 1.0) {
+                Mode = TerrainSafetyLines.Modes.Guaranteed,
+                Tolerance = 0.01
+            };
+            Assert.False(slG.Compute());
+            Assert.Equal(TerrainSafetyLines.Statuses.NotCertified, slG.Status);
+            Assert.False(slG.DistanceGuaranteed);
+            Assert.Contains("Failed_InvalidNeighbourhood", slG.Error);
+            Assert.DoesNotContain("internal error", slG.Error);
+
+            var slGMissed = new TerrainSafetyLines(pouch, new[] { new List<Vector3d> { new Vector3d(5, 5, 0) } }, 1.0) {
+                Mode = TerrainSafetyLines.Modes.Guaranteed,
+                Tolerance = 0.01
+            };
+            Assert.False(slGMissed.Compute());
+            Assert.Equal(TerrainSafetyLines.Statuses.NotCertified, slGMissed.Status);
+            Assert.False(slGMissed.DistanceGuaranteed);
+            Assert.Contains("Failed_InvalidNeighbourhood", slGMissed.Error);
+
+            // 4. Reuse on a valid terrain clears unsplit-edge state and succeeds cleanly on the same instance.
+            DMesh3 flat = Flat(21, out _);
+            sl.Terrain = flat;
+            Assert.True(sl.Compute(), sl.Error);
+            Assert.Equal(TerrainSafetyLines.Statuses.Success, sl.Status);
+            Assert.True(sl.DistanceGuaranteed);
+            Assert.Null(sl.Error);
+        }
+
+        [Fact]
+        public void HighValenceHub_AlternateEdgeSplitUnblocksRefinement_KeepsHorizontalDistance()
+        {
+            // Hub vertex 0 has 32,765 incident triangles (rawRefCount == 32,766 > 32,764), so SplitEdge on the long
+            // rim edge (a, b) opposite vertex 0 initially fails with Failed_HitValenceLimit. Splitting another edge of
+            // triangle (0, a, b) replaces vertex 0 with a low-valence midpoint, unblocking (a, b) so the safety distance holds.
+            var mesh = new DMesh3();
+            int hub = mesh.AppendVertex(new Vector3d(0, 0, 0));
+            int va = mesh.AppendVertex(new Vector3d(2, -5, 0));
+            int vb = mesh.AppendVertex(new Vector3d(2, 5, 0));
+            mesh.AppendTriangle(hub, va, vb);
+
+            const int fanTris = 32764; // total triangles on hub = 32765 (rawRefCount = 32766)
+            int prev = vb;
+            for (int i = 1; i < fanTris; ++i) {
+                double ang = 0.5 * Math.PI + Math.PI * i / fanTris;
+                int v = mesh.AppendVertex(new Vector3d(2.0 * Math.Cos(ang), 5.0 * Math.Sin(ang), 0));
+                mesh.AppendTriangle(hub, prev, v);
+                prev = v;
+            }
+            mesh.AppendTriangle(hub, prev, va);
+
+            int rimEdge = mesh.FindEdge(va, vb);
+            Assert.True(rimEdge >= 0);
+            Assert.Equal(MeshResult.Failed_HitValenceLimit, new DMesh3(mesh).SplitEdge(rimEdge, out _));
+
+            Vector3d source = new Vector3d(2, 0, 0);
+            const double D = 0.5;
+            const double tol = 0.01;
+            var sl = new TerrainSafetyLines(mesh, new[] { new List<Vector3d> { source } }, D) {
+                Mode = TerrainSafetyLines.Modes.Horizontal,
+                Tolerance = tol
+            };
+            Assert.True(sl.Compute(), sl.Error);
+            Assert.Equal(TerrainSafetyLines.Statuses.Success, sl.Status);
+            Assert.True(sl.DistanceGuaranteed);
+            Assert.NotEmpty(sl.Lines);
+
+            // Verify every line point lies on radius D and every chord stays >= D - tol from the source.
+            foreach (var line in sl.Lines) {
+                for (int i = 0; i < line.Count; ++i)
+                    Assert.InRange(Math.Abs(line[i].xy.Distance(source.xy) - D), 0.0, 1e-6);
+                for (int i = 0; i + 1 < line.Count; ++i) {
+                    double segDist = Math.Sqrt(new Segment2d(line[i].xy, line[i + 1].xy).DistanceSquared(source.xy));
+                    Assert.True(segDist >= D - tol - 1e-9, $"chord too close: {segDist} < {D - tol}");
+                }
+            }
+        }
     }
 }

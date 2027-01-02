@@ -213,8 +213,16 @@ namespace gs
             // stay, for inspection
             if (!(MinLineDistance >= SafetyDistance)) {
                 set_nothing_bounded();
+                string cause = unsplitEdges.Count > 0
+                    ? ": " + unsplitEdges.Count + " terrain edge(s) near the sources could not be split (" + format_unsplit_reasons() + ")"
+                    : ": the safe side of Guaranteed mode does not hold (an internal error)";
                 return fail(Statuses.NotCertified, "a line lies inside SafetyDistance (MinLineDistance " + MinLineDistance.ToString("R", CultureInfo.InvariantCulture)
-                    + " < " + SafetyDistance.ToString("R", CultureInfo.InvariantCulture) + "): the safe side of Guaranteed mode does not hold (an internal error)");
+                    + " < " + SafetyDistance.ToString("R", CultureInfo.InvariantCulture) + ")" + cause);
+            }
+            if (unsplitEdges.Count > 0 && has_missed_contour_3d(RefinedTerrain, level, maxLength)) {
+                set_nothing_bounded();
+                return fail(Statuses.NotCertified, "the safety distance cannot be kept (a contour near the sources may be missed): "
+                    + unsplitEdges.Count + " terrain edge(s) near the sources could not be split (" + format_unsplit_reasons() + ")");
             }
             // excess: upper bounds of the distance along the terrain, for the whole lines. The graph paths
             // zigzag (eg 0.4 m too long on flat ground with 3 points per edge, where the line lies 0.01 m
