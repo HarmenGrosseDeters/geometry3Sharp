@@ -1,0 +1,31 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Security.Cryptography;
+using g3;
+using gs;
+
+var builder = new DMesh3Builder();
+IOReadResult rr = StandardMeshReader.ReadFile(args[0], ReadOptions.Defaults, builder);
+if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) { Console.Error.WriteLine("load failed"); return 2; }
+DMesh3 mesh = builder.Meshes[0];
+for (int i = 1; i < builder.Meshes.Count; ++i) MeshEditor.Append(mesh, builder.Meshes[i]);
+int trisIn = mesh.TriangleCount;
+var repair = new MeshRobustRepair(mesh);   // plain defaults
+var sw = System.Diagnostics.Stopwatch.StartNew();
+bool ok = repair.Apply();
+double s = sw.Elapsed.TotalSeconds;
+DMesh3 result = repair.Mesh;
+var ms = new MemoryStream();
+var bw = new BinaryWriter(ms);
+int tris = 0;
+if (result != null) {
+    tris = result.TriangleCount;
+    foreach (int v in result.VertexIndices()) { Vector3d p = result.GetVertex(v); bw.Write(v); bw.Write(p.x); bw.Write(p.y); bw.Write(p.z); }
+    foreach (int t in result.TriangleIndices()) { Index3i f = result.GetTriangle(t); bw.Write(t); bw.Write(f.a); bw.Write(f.b); bw.Write(f.c); }
+}
+bw.Flush();
+string hash = Convert.ToHexString(SHA256.HashData(ms.ToArray()))[..16];
+if (args.Length > 1 && result != null) StandardMeshWriter.WriteMesh(args[1], result, WriteOptions.Defaults);
+Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"R|{ok}|{repair.ResultPath}|{repair.ResultLosses}|{repair.FilledPieceLength:R}|{repair.LostPieceLength:R}|{trisIn}|{tris}|{hash}|{s:R}"));
+return 0;
