@@ -89,12 +89,13 @@ namespace gs
             DMesh3 bodies = without_sheets(reading), refused = Mesh.TriangleCount > 0 && ResultPath != ResultPaths.None ? Mesh : null;
             double solid = Math.Abs(MeshMeasurements.VolumeArea(wrap, wrap.TriangleIndices(), wrap.GetVertex).x), filled = 0;
             foreach (DMesh3 m in new[] { reading, bodies, refused }) {
-                if (m == null || CancelF() || MeshRobustRepairHollows.HasInnerShell(m) == false)
+                if (m == null || CancelF())
                     continue;
                 double volume = MeshRobustRepairHollows.FilledVolume(m, m == reading ? given : m, wrap, out int count, out int unclear, CancelF);
                 faults.Filled = Math.Max(faults.Filled, count);
                 faults.Unclear = Math.Max(faults.Unclear, unclear);
-                filled = Math.Max(filled, volume / solid);
+                if (volume != 0 || double.IsNaN(volume))
+                    filled = Math.Max(filled, volume / solid);
             }
             end_phase("surface.hollows");
             if (CancelF())

@@ -450,8 +450,11 @@ namespace gs
             if (latched != null && latched()) return "cancelled";
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(mesh) > 0) return "inconsistent orientation";
             if (latched != null && latched()) return "cancelled";
-            if (MeshPostRepairCleanup.OrientationFlips(mesh, cache).Count > 0) return "inside-out components";
+            bool flips = cache == null
+                ? MeshPostRepairCleanup.HasOrientationFlips(mesh, latched)
+                : MeshPostRepairCleanup.OrientationFlips(mesh, cache).Count > 0;
             if (latched != null && latched()) return "cancelled";
+            if (flips) return "inside-out components";
             if (checkSelfIntersections) {
                 if (latched == null) {
                     if (MeshRepairMetrics.HasSelfIntersections(mesh)) return "self-intersections";
@@ -505,7 +508,7 @@ namespace gs
             if (any_bowtie_vertex(mesh)) d |= Defects.Bowties;
             if (has_degenerate_triangles(mesh)) d |= Defects.DegenerateTriangles;
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(mesh) > 0) d |= Defects.InconsistentOrientation;
-            if (MeshPostRepairCleanup.OrientationFlips(mesh, null).Count > 0) d |= Defects.InsideOutComponents;
+            if (MeshPostRepairCleanup.HasOrientationFlips(mesh)) d |= Defects.InsideOutComponents;
             if (checkSelfIntersections && MeshRepairMetrics.HasSelfIntersections(mesh)) d |= Defects.SelfIntersections;
             return d;
         }
@@ -581,7 +584,7 @@ namespace gs
             double areaEps = 1e-12 * scale * scale;
             if (mesh.TriangleIndices().Any(t => mesh.GetTriArea(t) < areaEps)) return "degenerate triangles";
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(mesh) > 0) return "inconsistent orientation";
-            if (MeshPostRepairCleanup.OrientationFlips(mesh, cache).Count > 0) return "inside-out components";
+            if (cache == null ? MeshPostRepairCleanup.HasOrientationFlips(mesh) : MeshPostRepairCleanup.OrientationFlips(mesh, cache).Count > 0) return "inside-out components";
             return "";
         }
 

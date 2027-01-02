@@ -133,12 +133,15 @@ namespace gs
             return shells == null || didCancel() ? new Counts { Cancelled = true } : count(shells);
         }
 
+        /// <summary> tests: number of judge() calls executed on the calling thread </summary>
+        [ThreadStatic] internal static int JudgeCallsOnThisThread;
+
         /// <summary> the volume of the hollow spaces of the input that result fills (without the thin ones, see Counts), and their number. Of a wall with an open edge about the volume, as seen from the middle of its box. Unclear: as in Counts </summary>
         internal static double FilledVolume(DMesh3 reading, DMesh3 given, DMesh3 result, out int filled, out int unclear, Func<bool> cancelF)
         {
             filled = unclear = 0;
             Func<bool> latched = latch_cancel(cancelF, default(System.Threading.CancellationToken), out Func<bool> didCancel);
-            Shell[] shells = judge(reading, given, result, true, latched, default(System.Threading.CancellationToken));
+            Shell[] shells = judge(reading, given, result, true, latched, default(System.Threading.CancellationToken), needProbes: false);
             if (shells == null || didCancel())
                 return double.NaN;
             double volume = 0;
@@ -163,10 +166,10 @@ namespace gs
         public static bool FillsAnother(DMesh3 reading, DMesh3 given, DMesh3 result, DMesh3 other)
         {
             // (the shells are those of the reading, in the same order for both)
-            Shell[] byResult = judge(reading, given, result, true);
+            Shell[] byResult = judge(reading, given, result, true, needProbes: false);
             if (Array.Exists(byResult, s => s.Kind == Kinds.HollowFilled && s.Thin == false) == false)
                 return false;
-            Shell[] byOther = judge(reading, given, other, true);
+            Shell[] byOther = judge(reading, given, other, true, needProbes: false);
             for (int k = 0; k < byResult.Length; ++k)
                 if (byResult[k].Kind == Kinds.HollowFilled && byResult[k].Thin == false
                     && (k >= byOther.Length || byOther[k].Kind != Kinds.HollowFilled || byOther[k].Thin))
@@ -240,8 +243,9 @@ namespace gs
             return false;
         }
 
-        static Shell[] judge(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel, Func<bool> cancelF = null, System.Threading.CancellationToken cancellation = default(System.Threading.CancellationToken))
+        static Shell[] judge(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel, Func<bool> cancelF = null, System.Threading.CancellationToken cancellation = default(System.Threading.CancellationToken), bool needProbes = true)
         {
+            ++JudgeCallsOnThisThread;
             if (reading.TriangleCount == 0 || result.TriangleCount == 0)
                 return new Shell[0];
             Func<bool> latched = latch_cancel(cancelF, cancellation, out Func<bool> didCancel);
@@ -373,7 +377,7 @@ namespace gs
                 else if (outside >= MinPoints && hollow + same < outside)
                     shells[k].Kind = Kinds.Apart;
                 // (of every other shell too, whatever kind it is or gets below: several walls of a hollow space that lie a little apart are none of these kinds)
-                if (shells[k].Kind != Kinds.SameFilled) {
+                if (needProbes && shells[k].Kind != Kinds.SameFilled) {
                     var filled = new ShellPoints { Box = box };
                     filled.Inside.AddRange(enclosed.FindAll(p => solid(p)));
                     // (a body that nearly fills a hollow space leaves a gap at the wall: the random points miss it, those just inside the wall do not. A speck, as real files have them, does not matter)
@@ -653,11 +657,11 @@ namespace gs
         {
             return WithWalls(reading, given, result, checkSelfIntersections, cancelF, out counts, ofAWall, keep, closedOnly, cancellation, out _);
         }
-        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall, MeshRobustRepairResolves keep, bool closedOnly, System.Threading.CancellationToken cancellation, out bool cancelled)
+        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall, MeshRobustRepairResolves keep, bool closedOnly, System.Threading.CancellationToken cancellation, out bool cancelled, bool needProbes = true)
         {
             cancelled = false;
             Func<bool> latched = latch_cancel(cancelF, cancellation, out Func<bool> didCancel);
-            Shell[] shells = judge(reading, given, result, true, latched, cancellation);
+            Shell[] shells = judge(reading, given, result, true, latched, cancellation, needProbes);
             if (shells == null || didCancel()) {
                 counts = new Counts { Cancelled = true };
                 cancelled = true;
@@ -1112,7 +1116,9 @@ namespace gs
             // its holes are closed is a guess, and the result is asked again whether the space is empty)
             // (it puts back the walls in the wall, but the repairs of those put back none: with its loose pieces a wall can be the whole input again, and each repair would
             // start the next one without an end, #3248)
-            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, Cancellation = cancellation, RepairsAWall = true, ResolveLostParts = false, NoHollowsPutBack = ofAWall, MaxLostSurfaceShare = 1 };
+            // (repaired returns only repair.Mesh and discards the MeshRobustRepair instance; with AlphaWrapFallback = false, RepairLostSurface = false,
+            // RefuseOpenSurfaces = false and MaxLostSurfaceShare = 1, neither MarkLostSurface nor WrapInput affects Apply() or Mesh)
+            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, Cancellation = cancellation, RepairsAWall = true, ResolveLostParts = false, NoHollowsPutBack = ofAWall, MaxLostSurfaceShare = 1, MarkLostSurface = false, WrapInput = MeshRobustRepair.InputWraps.None };
             return part.TriangleCount > 0 && repair.Apply() ? repair.Mesh : null;
         }
 
