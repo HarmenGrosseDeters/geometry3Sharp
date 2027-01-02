@@ -530,7 +530,7 @@ namespace gs
             double offsetTol = 1e-3 * refScale;
             double stepSize = 0.05 * refScale;
 
-            var raw = new List<(Vector3d Normal, double Offset, double Weight, sbyte VoidSide)>();
+            var table = new ConcavePlaneTable(cos2Deg, offsetTol);
             foreach (int eid in mesh.EdgeIndices()) {
                 Index2i et = mesh.GetEdgeT(eid);
                 if (et.b == DMesh3.InvalidID)
@@ -559,18 +559,19 @@ namespace gs
                 double edgeLen = a.Distance(b);
                 if (edgeLen <= 0.0) continue;
 
-                AddCandidate(raw, n0, n0.Dot(a), edgeLen, cos2Deg, offsetTol, voidSide: 1);
-                AddCandidate(raw, n1, n1.Dot(a), edgeLen, cos2Deg, offsetTol, voidSide: 1);
+                table.Add(n0, n0.Dot(a), edgeLen, voidSide: 1);
+                table.Add(n1, n1.Dot(a), edgeLen, voidSide: 1);
                 // Bisector plane through edge tangent and n0 + n1
                 Vector3d edgeDir = NormalizeSafe(b - a, Vector3d.AxisX);
                 Vector3d avgN = NormalizeSafe(n0 + n1, Vector3d.Zero);
                 if (avgN != Vector3d.Zero) {
                     Vector3d bisectorN = NormalizeSafe(edgeDir.Cross(avgN), Vector3d.Zero);
                     if (bisectorN != Vector3d.Zero)
-                        AddCandidate(raw, bisectorN, bisectorN.Dot(a), edgeLen, cos2Deg, offsetTol, voidSide: 0);
+                        table.Add(bisectorN, bisectorN.Dot(a), edgeLen, voidSide: 0);
                 }
             }
 
+            var raw = table.Entries;
             raw.Sort((x, y) => {
                 int c = y.Weight.CompareTo(x.Weight);
                 if (c != 0) return c;
@@ -587,34 +588,134 @@ namespace gs
             return result;
         }
 
-        static void AddCandidate(
-            List<(Vector3d Normal, double Offset, double Weight, sbyte VoidSide)> list,
-            Vector3d n, double offset, double weight, double cosTol, double offsetTol, sbyte voidSide)
+        /// <summary>
+        /// Offset-bucketed plane deduplicator that is bit-identical to a linear first-match scan:
+        /// always merges into the lowest matching index across neighboring positive and mirrored
+        /// offset buckets (plus overflow), preserving insertion order, weights, and void-side flags.
+        /// </summary>
+        internal sealed class ConcavePlaneTable
         {
-            // Canonicalize sign of n (largest-magnitude component positive)
-            double ax = Math.Abs(n.x), ay = Math.Abs(n.y), az = Math.Abs(n.z);
-            if ((ax >= ay && ax >= az && n.x < 0) ||
-                (ay > ax && ay >= az && n.y < 0) ||
-                (az > ax && az > ay && n.z < 0)) {
-                n = -n;
-                offset = -offset;
-                voidSide = (sbyte)(-voidSide);
+            private readonly double _cosTol;
+            private readonly double _offsetTol;
+            private readonly double _bucketWidth;
+            private readonly bool _useBuckets;
+            private readonly Dictionary<int, List<int>> _buckets;
+            private readonly List<int> _overflow;
+            private readonly List<(Vector3d Normal, double Offset, double Weight, sbyte VoidSide)> _list;
+
+            public List<(Vector3d Normal, double Offset, double Weight, sbyte VoidSide)> Entries => _list;
+
+            public ConcavePlaneTable(double cosTol, double offsetTol)
+            {
+                _cosTol = cosTol;
+                _offsetTol = offsetTol;
+                // 0.1% wider than offsetTol guarantees |a - b| <= offsetTol => |floor(a/h) - floor(b/h)| <= 1
+                // for all finite a, b with |x/h| < 1e9, including IEEE-754 rounding.
+                double h = offsetTol * 1.001;
+                _useBuckets = offsetTol > 0.0 && !double.IsInfinity(h) && !double.IsNaN(h) && h > offsetTol;
+                _bucketWidth = h;
+                _buckets = _useBuckets ? new Dictionary<int, List<int>>() : null;
+                _overflow = new List<int>();
+                _list = new List<(Vector3d Normal, double Offset, double Weight, sbyte VoidSide)>();
             }
-            for (int i = 0; i < list.Count; ++i) {
-                var item = list[i];
-                double dot = item.Normal.Dot(n);
-                if (dot >= cosTol && Math.Abs(item.Offset - offset) <= offsetTol) {
-                    sbyte vs = item.VoidSide != 0 ? item.VoidSide : voidSide;
-                    list[i] = (item.Normal, item.Offset, item.Weight + weight, vs);
+
+            public void Add(Vector3d n, double offset, double weight, sbyte voidSide)
+            {
+                // Canonicalize sign of n (largest-magnitude component positive)
+                double ax = Math.Abs(n.x), ay = Math.Abs(n.y), az = Math.Abs(n.z);
+                if ((ax >= ay && ax >= az && n.x < 0) ||
+                    (ay > ax && ay >= az && n.y < 0) ||
+                    (az > ax && az > ay && n.z < 0)) {
+                    n = -n;
+                    offset = -offset;
+                    voidSide = (sbyte)(-voidSide);
+                }
+
+                double qPos = _useBuckets ? offset / _bucketWidth : double.NaN;
+                bool inRange = _useBuckets && Math.Abs(qPos) < 1e9;
+
+                if (!inRange) {
+                    for (int i = 0; i < _list.Count; ++i) {
+                        var item = _list[i];
+                        double dot = item.Normal.Dot(n);
+                        if (dot >= _cosTol && Math.Abs(item.Offset - offset) <= _offsetTol) {
+                            sbyte vs = item.VoidSide != 0 ? item.VoidSide : voidSide;
+                            _list[i] = (item.Normal, item.Offset, item.Weight + weight, vs);
+                            return;
+                        }
+                        if (dot <= -_cosTol && Math.Abs(item.Offset + offset) <= _offsetTol) {
+                            sbyte vs = item.VoidSide != 0 ? item.VoidSide : (sbyte)(-voidSide);
+                            _list[i] = (item.Normal, item.Offset, item.Weight + weight, vs);
+                            return;
+                        }
+                    }
+                    int newIdx = _list.Count;
+                    _list.Add((n, offset, weight, voidSide));
+                    if (_useBuckets)
+                        _overflow.Add(newIdx);
                     return;
                 }
-                if (dot <= -cosTol && Math.Abs(item.Offset + offset) <= offsetTol) {
-                    sbyte vs = item.VoidSide != 0 ? item.VoidSide : (sbyte)(-voidSide);
-                    list[i] = (item.Normal, item.Offset, item.Weight + weight, vs);
+
+                int bPos = (int)Math.Floor(qPos);
+                int bNeg = (int)Math.Floor(-qPos);
+
+                int bestIdx = int.MaxValue;
+                bool bestMirrored = false;
+
+                SearchBucket(bPos - 1, n, offset, ref bestIdx, ref bestMirrored);
+                SearchBucket(bPos, n, offset, ref bestIdx, ref bestMirrored);
+                SearchBucket(bPos + 1, n, offset, ref bestIdx, ref bestMirrored);
+
+                for (int k = bNeg - 1; k <= bNeg + 1; ++k) {
+                    if (k < bPos - 1 || k > bPos + 1)
+                        SearchBucket(k, n, offset, ref bestIdx, ref bestMirrored);
+                }
+
+                if (_overflow.Count > 0)
+                    SearchIndices(_overflow, n, offset, ref bestIdx, ref bestMirrored);
+
+                if (bestIdx < _list.Count) {
+                    var item = _list[bestIdx];
+                    sbyte vs = item.VoidSide != 0 ? item.VoidSide : (bestMirrored ? (sbyte)(-voidSide) : voidSide);
+                    _list[bestIdx] = (item.Normal, item.Offset, item.Weight + weight, vs);
                     return;
                 }
+
+                int idx = _list.Count;
+                _list.Add((n, offset, weight, voidSide));
+                if (!_buckets.TryGetValue(bPos, out List<int> bucket)) {
+                    bucket = new List<int>();
+                    _buckets[bPos] = bucket;
+                }
+                bucket.Add(idx);
             }
-            list.Add((n, offset, weight, voidSide));
+
+            private void SearchBucket(int key, Vector3d n, double offset, ref int bestIdx, ref bool bestMirrored)
+            {
+                if (_buckets.TryGetValue(key, out List<int> indices))
+                    SearchIndices(indices, n, offset, ref bestIdx, ref bestMirrored);
+            }
+
+            private void SearchIndices(List<int> indices, Vector3d n, double offset, ref int bestIdx, ref bool bestMirrored)
+            {
+                for (int k = 0; k < indices.Count; ++k) {
+                    int i = indices[k];
+                    if (i >= bestIdx)
+                        break;
+                    var item = _list[i];
+                    double dot = item.Normal.Dot(n);
+                    if (dot >= _cosTol && Math.Abs(item.Offset - offset) <= _offsetTol) {
+                        bestIdx = i;
+                        bestMirrored = false;
+                        break;
+                    }
+                    if (dot <= -_cosTol && Math.Abs(item.Offset + offset) <= _offsetTol) {
+                        bestIdx = i;
+                        bestMirrored = true;
+                        break;
+                    }
+                }
+            }
         }
 
         static List<int> UsedVertexIdsSorted(DMesh3 mesh)
