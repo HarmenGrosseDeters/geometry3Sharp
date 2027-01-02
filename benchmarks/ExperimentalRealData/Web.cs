@@ -131,6 +131,8 @@ static partial class Program
              .Append("; alpha ").Append(P(m, "alphaMode")?.GetString() ?? "OPAQUE");
             if (P(m, "alphaMode")?.GetString() == "MASK") s.Append(' ').Append(D(m, "alphaCutoff", 0.5).ToString("0.####"));
             s.Append("; two-sided ").Append(P(m, "doubleSided")?.GetBoolean() ?? false);
+            if (P(m, "extensions") is JsonElement extensions)
+                foreach (var e in extensions.EnumerateObject().Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal)) s.Append("; ").Append(e);
             foreach (var (owner, slot, extra) in new[] { (pbr, "baseColorTexture", ""), (pbr, "metallicRoughnessTexture", ""), ((JsonElement?)m, "normalTexture", "scale"), ((JsonElement?)m, "occlusionTexture", "strength"), ((JsonElement?)m, "emissiveTexture", "") }) {
                 if (owner is not JsonElement o || P(o, slot) is not JsonElement t) continue;
                 var tex = A(root, "textures").ElementAt(t.GetProperty("index").GetInt32());
@@ -174,6 +176,40 @@ static partial class Program
             return r;
         }
 
+        /// <summary>The texture coordinates that the corners of each material's triangles use.</summary>
+        public Dictionary<string, HashSet<(double, double)>> UvsByMaterial()
+        {
+            var r = new Dictionary<string, HashSet<(double, double)>>();
+            foreach (var p in Primitives()) {
+                if (p.Uv == null) continue;
+                string s = Signature(p.Material);
+                if (!r.TryGetValue(s, out var set)) r[s] = set = new HashSet<(double, double)>();
+                (double, double, double) Q(int i) => (p.Pos[3 * i], p.Pos[3 * i + 1], p.Pos[3 * i + 2]);
+                for (int k = 0; k + 2 < p.Idx.Length; k += 3) {
+                    var (a, b, c) = (Q(p.Idx[k]), Q(p.Idx[k + 1]), Q(p.Idx[k + 2]));
+                    if (a == b || b == c || a == c) continue;
+                    for (int j = 0; j < 3; j++) set.Add((Math.Round(p.Uv[2 * p.Idx[k + j]], 4), Math.Round(p.Uv[2 * p.Idx[k + j] + 1], 4)));
+                }
+            }
+            return r;
+        }
+
+        /// <summary>The same file with a material extension on every material (a planted loss).</summary>
+        public static byte[] WithMaterialExtension(byte[] b)
+        {
+            int jl = BitConverter.ToInt32(b, 12);
+            var json = System.Text.Json.Nodes.JsonNode.Parse(Encoding.UTF8.GetString(b, 20, jl));
+            foreach (var m in json["materials"].AsArray())
+                m["extensions"] = System.Text.Json.Nodes.JsonNode.Parse("{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":3}}");
+            var text = Encoding.UTF8.GetBytes(json.ToJsonString()).ToList();
+            while (text.Count % 4 != 0) text.Add((byte)' ');
+            var r = new MemoryStream();
+            var w = new BinaryWriter(r);
+            w.Write(0x46546C67); w.Write(2); w.Write(20 + text.Count + b.Length - 20 - jl);
+            w.Write(text.Count); w.Write(0x4E4F534A); w.Write(text.ToArray()); w.Write(b, 20 + jl, b.Length - 20 - jl);
+            return r.ToArray();
+        }
+
         /// <summary>Meshes used by several nodes count once per node for a writer that applies the transforms.</summary>
         public bool Instanced => A(root, "nodes").Where(n => P(n, "mesh") != null).GroupBy(n => I(n, "mesh", -1)).Any(g => g.Count() > 1)
                                  || A(root, "nodes").Count(n => P(n, "mesh") != null) != A(root, "meshes").Count();
@@ -184,6 +220,7 @@ static partial class Program
     static Verdict Materials(string path, int plant)
     {
         byte[] input = File.ReadAllBytes(path);
+        if (plant == 3) input = Glb.WithMaterialExtension(input);
         var source = new Glb(input);
         var warnings = new List<string>();
         var builder = new DMesh3Builder();
@@ -198,6 +235,8 @@ static partial class Program
             int mat = builder.MaterialAssignment[i];
             if (mat >= 0) w.Materials = new List<GenericMaterial> { builder.Materials[mat] };
             if (plant == 1 && mat >= 0) w.Materials = null;
+            if (plant == 2)
+                foreach (int v in builder.Meshes[i].VertexIndices()) builder.Meshes[i].SetVertexUV(v, Vector2f.Zero);
             if (builder.Meshes[i].TriangleCount > 0) meshes.Add(w);
         }
         var options = WriteOptions.Defaults;
@@ -220,6 +259,12 @@ static partial class Program
             problem = $"{lost.Count} of {a.Count} materials changed; was [{string.Join("; ", x.Except(y))}] is [{string.Join("; ", y.Except(x))}]";
         } else if (!source.Instanced && a.Sum(k => Math.Abs(k.Value - b[k.Key])) > 0.01 * a.Values.Sum())
             problem = "triangles moved between materials or were lost";
+        if (problem == null && !source.Instanced) {
+            var ua = source.UvsByMaterial();
+            var ub = written.UvsByMaterial();
+            foreach (var (key, set) in ua)
+                if (!ub.TryGetValue(key, out var other) || !set.SetEquals(other)) { problem = $"texture coordinates of a material changed ({set.Count} distinct in, {(ub.TryGetValue(key, out var o) ? o.Count : 0)} out)"; break; }
+        }
         if (problem == null) return Verdict.Right(time, $"{a.Count} materials" + (warn == "" ? "" : ", " + warn));
         return warn != "" ? Verdict.Refused(time, problem + "; warned: " + warn) : Verdict.Wrong(time, problem);
     }

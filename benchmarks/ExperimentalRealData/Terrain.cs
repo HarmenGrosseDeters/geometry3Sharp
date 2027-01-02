@@ -72,6 +72,25 @@ static partial class Program
                     if (err > t.SurfaceError + 1e-6 * Math.Max(1, t.SurfaceError)) return Verdict.Wrong(ms, $"tile {tx},{ty} level {l}: error {err:g4} above the stated {t.SurfaceError:g4}");
                     worst = Math.Max(worst, err / t.GuaranteedError);
                 }
+        // walls stand on the tile's sides and face away from it (planted fault 4: turned inwards)
+        foreach (var key in seamHeights.Keys) {
+            var t = pyr.GetTile(key.Item1, key.Item2, key.Item3);
+            var full = t.MeshWithWalls;
+            double x0 = g.X(t.CellX0), x1 = g.X(t.CellX1), y0 = g.Y(t.CellY0), y1 = g.Y(t.CellY1), tol = 1e-6 * cs;
+            int inward = 0;
+            foreach (int id in full.TriangleIndices()) {
+                var x = full.GetTriangle(id);
+                Vector3d a = full.GetVertex(x.a), b = full.GetVertex(x.b), c = full.GetVertex(x.c), n = (b - a).Cross(c - a);
+                if (n.Length == 0 || Math.Abs(n.z) > 1e-6 * n.Length) continue;   // surface triangle
+                if (plant == 4) n = -n;
+                bool On(double u, double v, double w) => Math.Abs(u - w) <= tol && Math.Abs(v - w) <= tol;
+                bool west = On(a.x, b.x, x0) && Math.Abs(c.x - x0) <= tol, east = On(a.x, b.x, x1) && Math.Abs(c.x - x1) <= tol;
+                bool south = On(a.y, b.y, y0) && Math.Abs(c.y - y0) <= tol, north = On(a.y, b.y, y1) && Math.Abs(c.y - y1) <= tol;
+                if (!(west || east || south || north)) return Verdict.Wrong(ms, $"tile {key}: a vertical triangle is not on a side of the tile");
+                if (west && n.x >= 0 || east && n.x <= 0 || south && n.y >= 0 || north && n.y <= 0) inward++;
+            }
+            if (inward > 0) return Verdict.Wrong(ms, $"tile {key}: {inward} wall triangles face into the tile");
+        }
         // cracks: along every shared side, each level against each level of the neighbour
         var walls = new Dictionary<(int, int, int), List<(Vector3d, Vector3d)>>();
         foreach (var key in seamHeights.Keys) {
@@ -242,6 +261,10 @@ static partial class Program
             double half = (3 + rnd.Next(6)) * g.CellSize;
             double cx = g.X0 + (0.35 + 0.3 * rnd.NextDouble()) * (g.X1 - g.X0), cy = g.Y0 + (0.35 + 0.3 * rnd.NextDouble()) * (g.Y1 - g.Y0);
             var poly = new Polygon2d(new[] { new Vector2d(cx - half, cy - half * 0.7), new Vector2d(cx + half, cy - half * 0.7), new Vector2d(cx + half, cy + half * 0.7), new Vector2d(cx - half, cy + half * 0.7) });
+            if (plant == 3) {   // the library gets an outline one cell larger than the judge's
+                double w = half + g.CellSize, d = half * 0.7 + g.CellSize;
+                poly = new Polygon2d(new[] { new Vector2d(cx - w, cy - d), new Vector2d(cx + w, cy - d), new Vector2d(cx + w, cy + d), new Vector2d(cx - w, cy + d) });
+            }
             var pad = new TerrainBuildingPad { Grid = g, Polygon = poly, SwellFactor = 1.0 };
             var sw = Stopwatch.StartNew();
             bool ok = pad.Compute();
@@ -300,8 +323,6 @@ static partial class Program
                     if (Math.Abs(m[i, j] - h) > eps) return $"a node under the outline is {Math.Abs(m[i, j] - h):g3} off level";
                     core.Add((i, j));
                 }
-                // the outline may also fix the corners of edges it crosses: nodes at pad level right next to it
-                else if (Math.Abs(m[i, j] - h) <= eps && Math.Abs(g[i, j] - h) > eps && g.X(i) > x0 - 2 * cs && g.X(i) < x1 + 2 * cs && g.Y(j) > y0 - 2 * cs && g.Y(j) < y1 + 2 * cs) core.Add((i, j));
             }
         var isCore = new HashSet<(int, int)>(core);
         double Clamped(int i, int j)

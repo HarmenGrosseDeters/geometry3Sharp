@@ -92,7 +92,12 @@ static partial class Program
         var bad = new HashSet<string>(rows.Where(r => r.Status is "wrong" or "crash" or "timeout" or "notrun").SelectMany(r => r.Files));
         int files = usgs.Length + thingi.Length;
         int failed = usgs.Concat(thingi).Count(p => bad.Contains(Id(p)));
-        Console.WriteLine($"REAL-DATA SUMMARY: cases={files} passed={files - failed}");
+        // the workflow counts data files only (cases = usgs + thingi), so a failed or missing web model takes one pass away
+        bool webRun = features.Intersect(WebFeatures).Any();
+        var webBad = rows.Where(r => WebFeatures.Contains(r.Feature) && r.Status is "wrong" or "crash" or "timeout" or "notrun").Select(r => r.Case).Distinct().Count();
+        int missing = webRun ? Math.Max(0, thingi.Length - web.Length) : 0;
+        if (webBad + missing > 0) Console.WriteLine($"web models failed: {webBad}, not fetched: {missing}");
+        Console.WriteLine($"REAL-DATA SUMMARY: cases={files} passed={Math.Max(0, files - failed - webBad - missing)}");
         return 0;
     }
 
@@ -174,7 +179,7 @@ static partial class Program
         _ => throw new ArgumentException(feature),
     };
 
-    static int Faults(string feature) => feature switch { "tiles" => 3, "pad" => 2, "loop" or "catmull" or "layout" or "nesting" => 2, _ => 1 };
+    static int Faults(string feature) => feature switch { "tiles" => 4, "pad" => 3, "materials" => 3, "loop" or "catmull" or "layout" or "nesting" => 2, _ => 1 };
 
     static bool Canary(string feature, out string why)
     {
