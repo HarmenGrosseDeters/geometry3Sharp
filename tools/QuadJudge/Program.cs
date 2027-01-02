@@ -58,6 +58,12 @@ namespace QuadJudging
             double edge = rel * mesh.GetBounds().DiagonalLength;
             row["in_tris"] = mesh.TriangleCount;
             row["in_euler"] = mesh.VertexCount - mesh.EdgeCount + mesh.TriangleCount;
+            if (mode == "plain") {
+                Measures.Classify(mesh, edge, row);
+                row["q_status"] = "NotFinished";   // if the remeshing is killed, the row keeps the class of the model
+                Console.WriteLine(JsonSerializer.Serialize(row));
+                Console.Out.Flush();
+            }
 
             DPolyMesh result;
             bool success;
@@ -83,6 +89,7 @@ namespace QuadJudging
                 result = qr.Result;
             }
             if (!success) return;   // a refusal is not judged
+            Measures.Result(mesh, result, edge, row);
 
             // the row without a verdict first: if the judge fails or runs out of time, the result still counts as closed and as not judged
             row["judge_status"] = "NotFinished";
