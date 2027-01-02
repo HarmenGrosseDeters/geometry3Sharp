@@ -102,9 +102,9 @@ namespace geometry3Sharp.Tests
             Assert.True(serial >= 1 && (ahead > serial || Environment.ProcessorCount < 2), serial + " " + ahead);
         }
 
-        /// <summary> the opt-in runs with another edge length or another alignment take nothing from the others: RetryFinerScales (45; 36, where all of them fail), RetryAdaptedEdge (37, 41, 372; 659 after RetryFinerScales), RetryAlignCreases (518, 801) </summary>
+        /// <summary> the opt-in runs with another edge length or another alignment take nothing from the others: RetryFinerScales (32; 36, where all of them fail), RetryAdaptedEdge (37, 41, 372; 659 after RetryFinerScales), RetryAlignCreases (518, 801) </summary>
         [Theory]
-        [InlineData(45)] [InlineData(36)] [InlineData(659)] [InlineData(37)] [InlineData(41)] [InlineData(372)] [InlineData(518)] [InlineData(801)]
+        [InlineData(32)] [InlineData(36)] [InlineData(659)] [InlineData(37)] [InlineData(41)] [InlineData(372)] [InlineData(518)] [InlineData(801)]
         public void OptInRuns_AreNotTakenFromOthers(int seed)
         {
             QuadRemesher separate = Random(seed, false, false);
@@ -135,7 +135,7 @@ namespace geometry3Sharp.Tests
             q.MaxResultDistance = 10; q.TargetEdgeLength *= 1.2; q.Compute(); q.TargetEdgeLength = first.TargetEdgeLength; q.MaxResultDistance = limit;
             q.Compute();
             AssertSame(first, q, "again");
-            foreach (int seed in new[] { 177, 426 }) {      // (the result is one of a remeshed copy that was made ahead)
+            foreach (int seed in new[] { 177, 103 }) {      // (the result is one of a remeshed copy that was made ahead)
                 q = Random(seed, true, true);
                 Assert.True(q.FinerScale != 1 && q.RemeshedRun && q.SharedSteps > 1);
                 q.Compute();

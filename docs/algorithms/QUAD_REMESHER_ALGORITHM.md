@@ -484,6 +484,13 @@ Q6 guard & retry ladder (ComputeCore, after first ComputeStages): # mesh_ops/Qua
            4 PositionField variants (coarsenDot 0.0 plain; 0.5, 0.0, 0.7 with parallel transport & safe midpoint)
            AcceptIfClean accepts only RemeshedRefusal == null && NotCleanReason == null && SelfIntersections == 0 && !(VolumeRatio < 0.75)
            if all fail, cross, or lose too much volume, earlier result stays bit for bit
+       if Status == Success && NotCleanReason == null && VolumeRatio < 0.90 && RemeshedCopyKeepsWalls && RetryNotClean && ClosedOutputGuard && !PureQuads:
+         TryVolumeCopyClean: evaluates all TryCreaseAlignedCopyClean variants on one shared wall-keeping copy
+           checks volume ratio before MeasureResult (ties still proceed to distance for tie-break)
+           picks candidate closest to VolumeRatio == 1.0 (tie-break: smaller ResultDistance, then variant order)
+           accepted iff clean (NotCleanReason == null, FoldedFaces == 0), manifold with identical per-component Euler/count,
+             SelfIntersections == 0, VolumeRatio in [0.75, 1.10], >= 0.02 closer to 1.0, ResultDistance <= MaxResultDistance,
+             and FaceCount in [0.5, 2.0] * targetFaces (from SizeFunction on copy when set); otherwise earlier result stays bit for bit
 ```
 
 [code (read)] Underneath `OpenReason`, `DPolyMesh.ToDMesh3` (`mesh/SimpleQuadMesh.cs`) ear-clips faces of `4..MaxEarClipVertices` (`256`) in the Newell-normal plane and passes over any ear cut that already exists as a mesh edge or earlier cut (`avoid`) so a closed manifold polygon mesh does not lose triangles to non-manifold cuts in `DMesh3`. Larger faces get a fan or, with an inward corner, `ConstrainedDelaunayMesh2`, without that rule.

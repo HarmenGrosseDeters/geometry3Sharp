@@ -391,7 +391,8 @@ namespace gs
         /// <summary>
         /// On by default, used unless ResultCheck is Off (not with a given Field or Frames): a closed input whose result is not clean is run again at 0.85 and then 0.75 times the target edge (and SizeFunction); the first clean
         /// result (against TargetEdgeLength as asked) is taken, with <see cref="FinerScale"/> its factor and about 1.4 or 1.8 times the faces. A pure-quad first result (PureQuads) is replaced by a pure-quad one only, and one with degenerate faces only by a nearer one (except with Refuse). If neither is clean, with RefuseFolded a folded first result is replaced by the nearer one of the runs without folds.
-        /// When the result is still not clean and <see cref="RemeshedCopyKeepsWalls"/> is true (and not a pure-quad Success), a wall-keeping remeshed copy (feature-preserving at 45 degrees when creases exist) is tried at TargetEdgeLength with AlignCreases and CurvatureAlignment = 1.0, including guarded extraction and coarsening/transport variants unless PureQuads is true; a candidate of those new fallbacks is taken only if it is clean, has <see cref="SelfIntersections"/> == 0, and keeps at least 0.75 of the input's volume (a candidate that crosses or has less than 0.75 of the input's volume is refused and the next variant is tried), and an earlier Success gives way to a copy fallback only if the new result is nearer (except with Refuse). If every variant fails, crosses, loses too much volume, or is not nearer, the earlier result stays bit for bit. Results of the older paths are never refused for crossings or volume loss, only counted in <see cref="SelfIntersections"/> and <see cref="VolumeRatio"/>. A clean first result starts no run. On Thingi10K models (edge 0.04 of the diagonal) the finer runs alone make 53 of 111 unclean results clean (417 models the two scales were not chosen on; #2535, run 50971268092). Costs up to two finer runs (plus plain-copy comparisons) and the wall-keeping copy fallback.
+        /// When the result is still not clean and <see cref="RemeshedCopyKeepsWalls"/> is true (and not a pure-quad Success), a wall-keeping remeshed copy (feature-preserving at 45 degrees when creases exist) is tried at TargetEdgeLength with AlignCreases and CurvatureAlignment = 1.0, including guarded extraction and coarsening/transport variants unless PureQuads is true; a candidate of those fallbacks is taken only if it is clean, has <see cref="SelfIntersections"/> == 0, and keeps at least 0.75 of the input's volume (a candidate that crosses or has less than 0.75 of the input's volume is refused and the next variant is tried), and an earlier Success gives way to a copy fallback only if the new result is nearer (except with Refuse). If every variant fails, crosses, loses too much volume, or is not nearer, the earlier result stays bit for bit.
+        /// When a closed input's result is a clean Success (including one rescued by the fallback above) with <see cref="VolumeRatio"/> below 0.90 (and <see cref="RemeshedCopyKeepsWalls"/> and <see cref="ClosedOutputGuard"/> are true, and <see cref="PureQuads"/> is false), all of those wall-keeping copy variants are run on one shared copy and the candidate whose volume is closest to 1.0 (tie-break: smaller <see cref="ResultDistance"/>, then variant order) replaces it if clean, manifold with identical per-component topology, <see cref="SelfIntersections"/> == 0, volume in [0.75, 1.10] and at least 0.02 closer to 1.0, <see cref="ResultDistance"/> at most <see cref="MaxResultDistance"/>, and face count in [0.5, 2.0] times the target count (computed from <see cref="SizeFunction"/> when set); otherwise the earlier result stays bit for bit. Results of the older paths are never refused as NotClean for crossings or volume loss, only counted in <see cref="SelfIntersections"/> and <see cref="VolumeRatio"/>. A clean first result with <see cref="VolumeRatio"/> &gt;= 0.90 (or NaN) starts no run. On Thingi10K models (edge 0.04 of the diagonal) the finer runs alone make 53 of 111 unclean results clean (417 models the two scales were not chosen on; #2535, run 50971268092). Costs up to two finer runs (plus plain-copy comparisons) and the wall-keeping copy fallback.
         /// </summary>
         public bool RetryNotClean = true;
         /// <summary> of the last Compute() with ResultCheck: the number of folded faces of Result (PolyRemeshCheck.FoldedFaces); -1 if not checked (Off, or no result to check, or the check could not run: NotCleanReason) </summary>
@@ -403,9 +404,9 @@ namespace gs
         /// </summary>
         public int SelfIntersections { get; private set; } = -1;
         /// <summary>
-        /// of the last Compute() with ResultCheck: the volume of Result (as triangles) divided by that of Mesh, eg 0.8 if a fifth of the volume is lost; NaN if not checked
+        /// of the last Compute() with ResultCheck: the volume of the final Result (as triangles) divided by that of Mesh, eg 0.8 if a fifth of the volume is lost; NaN if not checked
         /// (ResultCheck is Off, no result to check, the check could not run), or if Mesh or Result is not closed or Mesh has no volume to speak of.
-        /// Walls and rods about as thin as TargetEdgeLength get slimmer, although ResultDistance stays below 1. Not part of NotCleanReason: a Success can have lost volume; read this property.
+        /// Walls and rods about as thin as TargetEdgeLength can still get slimmer although ResultDistance stays below 1; when a clean closed result (including one rescued by the unclean fallback) falls below 0.90, <see cref="RetryNotClean"/> runs the wall-keeping volume fallback and this property reports the final result. Not part of NotCleanReason: a Success can still have lost volume if no fallback variant is accepted; read this property.
         /// Only the sum over the whole mesh: a thin rib that is lost on a large body hardly changes it, and parts that are inside out beside others that are not count as negative.
         /// </summary>
         public double VolumeRatio { get; private set; } = double.NaN;
@@ -460,6 +461,18 @@ namespace gs
             if (!(Status == QuadRemeshStatus.Success && NotCleanReason == null)) {
                 try {
                     TryCreaseAlignedCopyClean();
+                    if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
+                    ResetResults();
+                    return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                } catch {
+                    ResetResults();   // (no result after a throw, #1786)
+                    throw;
+                }
+            }
+            if (Status == QuadRemeshStatus.Success && NotCleanReason == null && VolumeRatio < MinCleanVolumeRatio) {
+                try {
+                    TryVolumeCopyClean();
                     if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
                 } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
                     ResetResults();
@@ -620,7 +633,7 @@ namespace gs
         /// Finally, at the closed-input backstop, a closed result that covers less than MinOpenCoverage of the input's area or does not match
         /// the input's Euler characteristic or connected-component count (owner-decision output change from silent wrong-genus or split/dropped-component
         /// Success to refusal, not retried) is refused as NoFaces with that mesh in Result. A result that closed with the input's topology and coverage before is not
-        /// touched by these steps, bit for bit. It is then checked (ResultCheck, RetryNotClean): a clean result stays, an unclean one can be replaced by a finer run, by the wall-keeping crease/curvature copy fallbacks (when RemeshedCopyKeepsWalls is true; candidates that cross themselves are refused and if all fail or cross, the earlier result stays bit for bit), or refused as NotClean. A Success from the older paths can still cross itself; read <see cref="SelfIntersections"/>. Positions and the pure-quad repair then refer to the remeshed copy when that tier was taken.
+        /// touched by these steps, bit for bit. It is then checked (ResultCheck, RetryNotClean): a clean result with VolumeRatio &gt;= 0.90 (or NaN) stays bit for bit; an unclean one can be replaced by a finer run, by the wall-keeping crease/curvature copy fallbacks (when RemeshedCopyKeepsWalls is true; candidates that cross themselves or drop below 0.75 volume are refused and if all fail, the earlier result stays bit for bit), or refused as NotClean; if the result after those steps is a clean closed Success with VolumeRatio below 0.90 (when RemeshedCopyKeepsWalls, RetryNotClean and ClosedOutputGuard are true and PureQuads is false), the wall-keeping copy variants run to pick a volume-closest clean crossing-free replacement within [0.75, 1.10] volume, MaxResultDistance and [0.5, 2.0] times the target face count (or it stays bit for bit if none qualifies). A Success from the older paths can still cross itself or lose volume if no fallback variant qualifies; read <see cref="SelfIntersections"/> and <see cref="VolumeRatio"/>. Positions and the pure-quad repair then refer to the remeshed copy when that tier was taken.
         /// An open input is guarded by the area its faces cover (Coverage: per connected component of the input, the area of the faces
         /// nearest to it over its area, the least over the components; a ratio, so the same at every scale): a run that gives NoFaces or a
         /// coverage below OpenRetryCoverage (0.9) is run once more on the refined copy, under the same conditions (RefinedCopy makes no copy
