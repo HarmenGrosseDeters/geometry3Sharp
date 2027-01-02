@@ -1913,7 +1913,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async System.Threading.Tasks.Task Rule3_StopLosingStart2_StopsBehind_KeepsAhead_AndNeverDeadlocksOnFailure()
+        public void Rule3_StopLosingStart2_StopsBehind_KeepsAhead_AndNeverDeadlocksOnFailure()
         {
             // 1. Behind case: Sphere(10) where Start 1 wins and Start 2 (20-deg cones) is behind Start 1's finished
             // score when Start 2 crosses the lowered work threshold.
@@ -2004,7 +2004,7 @@ namespace geometry3Sharp.Tests
                 }
             };
             var task = System.Threading.Tasks.Task.Run(() => failingPar.Compute());
-            Assert.True(await System.Threading.Tasks.Task.WhenAny(task, System.Threading.Tasks.Task.Delay(60000)) == task,
+            Assert.True(System.Threading.Tasks.Task.WhenAny(task, System.Threading.Tasks.Task.Delay(60000)).GetAwaiter().GetResult() == task,
                 "Compute() deadlocked when Start 1 failed while Start 2 waited");
             Assert.True(task.IsFaulted);
             Assert.IsType<InvalidOperationException>(task.Exception.InnerException);

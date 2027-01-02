@@ -14,6 +14,7 @@ namespace geometry3Sharp.Tests
     /// Cure 1 (scale-only frame fallback when centering breaks cleanliness or caller-frame checks fail)
     /// and Cure 2 (offset-bucketed concave-edge plane dedup bit-identical to linear scan).
     /// </summary>
+    [Collection(WallClockCollection.Name)]   // (Cure1_PhaseMilliseconds_SumsBothRuns asserts on wall time)
     public class MeshConvexDecompositionWebCuresTests
     {
         sealed class StageRecorder : IProgress<OperationProgress>
