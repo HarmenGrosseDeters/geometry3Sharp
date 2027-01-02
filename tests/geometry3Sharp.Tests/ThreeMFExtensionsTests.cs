@@ -2459,5 +2459,49 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Assert.Single(b2.Meshes).VertexCount);
             Assert.Equal(0, b2.Meshes[0].TriangleCount);
         }
+
+        [Fact]
+        public void Reader_HybridMeshWithDegenerateTriangleOnBeamNodes_ExcludesBeamNodesFromMesh()
+        {
+            string xml = ModelXml(
+                "<object id=\"1\" type=\"model\"><mesh>" +
+                "<vertices>" +
+                "<vertex x=\"0\" y=\"0\" z=\"0\"/>" +
+                "<vertex x=\"1\" y=\"0\" z=\"0\"/>" +
+                "<vertex x=\"0\" y=\"1\" z=\"0\"/>" +
+                "<vertex x=\"0\" y=\"0\" z=\"1\"/>" +
+                "<vertex x=\"6\" y=\"0\" z=\"0\"/>" +
+                "<vertex x=\"10\" y=\"0\" z=\"0\"/>" +
+                "</vertices>" +
+                "<triangles>" +
+                "<triangle v1=\"0\" v2=\"2\" v3=\"1\"/>" +
+                "<triangle v1=\"0\" v2=\"1\" v3=\"3\"/>" +
+                "<triangle v1=\"0\" v2=\"3\" v3=\"2\"/>" +
+                "<triangle v1=\"1\" v2=\"2\" v3=\"3\"/>" +
+                "<triangle v1=\"4\" v2=\"4\" v3=\"5\"/>" +
+                "</triangles>" +
+                "<b:beamlattice radius=\"0.2\"><b:beams><b:beam v1=\"4\" v2=\"5\"/></b:beams></b:beamlattice>" +
+                "</mesh></object>",
+                "<item objectid=\"1\"/>");
+            byte[] pkg = MakePackage(xml);
+
+            var reader = new ThreeMFReader { ConvertToMillimeters = false, TessellateBeamLattices = false };
+            var builder = new DMesh3Builder();
+            IOReadResult r = reader.Read(new MemoryStream(pkg), ReadOptions.Defaults, builder);
+            Assert.Equal(IOCode.Ok, r.code);
+
+            DMesh3 m = Assert.Single(builder.Meshes);
+            Assert.Equal(4, m.VertexCount);
+            Assert.Equal(4, m.TriangleCount);
+            Assert.True(m.IsClosed());
+            Assert.True(m.CachedBounds.Max.x <= 1.0 + 1e-9,
+                $"Beam nodes 4 and 5 must not enter the mesh; got Max.x = {m.CachedBounds.Max.x}");
+
+            BeamLattice3 lat = Assert.Single(reader.Extensions.BeamLattices);
+            Assert.Equal(2, lat.Nodes.Count);
+            Assert.Single(lat.Beams);
+            Assert.Equal(new Vector3d(6, 0, 0), lat.Nodes[lat.Beams[0].V1]);
+            Assert.Equal(new Vector3d(10, 0, 0), lat.Nodes[lat.Beams[0].V2]);
+        }
     }
 }

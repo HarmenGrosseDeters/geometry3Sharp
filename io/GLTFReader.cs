@@ -15,8 +15,11 @@ namespace g3
     /// nodes are used; if there are no nodes, every glTF mesh is read once). Node transforms (matrix or TRS,
     /// including parents) are applied to positions and normals unless ApplyNodeTransforms is false.
     /// All primitives of a glTF mesh are combined; primitives that reference the exact same attribute accessors
-    /// share vertices after loading, while primitives with any different accessor keep separate vertices (nothing is
-    /// welded by position). If there is more than one primitive, the primitive index is stored as face group. The glTF
+    /// share vertices after loading when they meet the earlier primitives of that vertex set only in plain seams
+    /// (one triangle per side on each common edge, in opposite directions, and no triangle that is the back of an
+    /// earlier one). Primitives with any different accessor, or that share an edge or triangle in another way
+    /// (such as a back side, duplicate layer, or touching body), keep separate vertices; nothing is welded by
+    /// position. If there is more than one primitive, the primitive index is stored as face group. The glTF
     /// mesh name is stored as "name" metadata if the builder supports it. Reads POSITION, NORMAL, COLOR_0 (RGB) and
     /// TEXCOORD_0, including sparse and normalized-integer accessors. Triangle lists, strips and fans are read; point
     /// and line primitives are skipped.
@@ -270,8 +273,8 @@ namespace g3
 
             // every instance is read and checked before the first mesh is appended: a failure leaves nothing in the builder (it kept
             // the meshes before the failing instance, and a half-built one for a non-finite position, #1786)
-            Dictionary<int, List<Primitive>> cache = new Dictionary<int, List<Primitive>>();
-            var placed = new List<KeyValuePair<List<Primitive>, Affine3d>>(instances.Count);
+            Dictionary<int, (List<Primitive> Prims, bool[] OwnVertices)> cache = new Dictionary<int, (List<Primitive>, bool[])>();
+            var placed = new List<(List<Primitive> Prims, bool[] OwnVertices, Affine3d Xform)>(instances.Count);
             var skins = new SkinPose(this, nodes);
             int nUnposed = 0;
             long totalVerts = 0, totalTris = 0, totalElems = 0;
@@ -282,7 +285,11 @@ namespace g3
                 if (mi < 0 || mi >= meshes.Count)
                     return new IOReadResult(IOCode.FileParsingError, "glTF node references invalid mesh " + mi);
                 List<Primitive> prims;
-                if (cache.TryGetValue(mi, out prims) == false) {
+                bool[] ownVertices;
+                if (cache.TryGetValue(mi, out var cachedMesh)) {
+                    prims = cachedMesh.Prims;
+                    ownVertices = cachedMesh.OwnVertices;
+                } else {
                     try {
                         prims = read_mesh(meshes[mi] as Dictionary<string, object>);
                     } catch (GLTFLimitException) {
@@ -298,7 +305,8 @@ namespace g3
                         }
                         return new IOReadResult(IOCode.FileParsingError, "error reading glTF mesh " + mi + ": " + e.Message);
                     }
-                    cache[mi] = prims;
+                    ownVertices = resolve_own_vertices(prims);
+                    cache[mi] = (prims, ownVertices);
                 }
                 Affine3d xform = ApplyNodeTransforms ? instance.Value : Affine3d.Identity;
                 if (ApplyNodeTransforms && instanceNodes.Count > 0) {
@@ -313,6 +321,7 @@ namespace g3
                         }
                         if (posed != null) {
                             prims = posed;
+                            ownVertices = resolve_own_vertices(prims);
                             xform = Affine3d.Identity;
                         } else
                             nUnposed++;
@@ -321,8 +330,10 @@ namespace g3
                 if (limits != null) {
                     long instVerts = 0, instTris = 0;
                     HashSet<int> countedSets = null;
-                    foreach (Primitive p in prims) {
-                        bool countVerts = p.VertexSetId < 0;
+                    for (int pi = 0; pi < prims.Count; ++pi) {
+                        Primitive p = prims[pi];
+                        bool own = ownVertices != null && ownVertices[pi];
+                        bool countVerts = own || p.VertexSetId < 0;
                         if (!countVerts) {
                             if (countedSets == null)
                                 countedSets = new HashSet<int>();
@@ -343,7 +354,7 @@ namespace g3
                     totalTris += instTris;
                     totalElems += instVerts + instTris;
                 }
-                placed.Add(new KeyValuePair<List<Primitive>, Affine3d>(prims, xform));
+                placed.Add((prims, ownVertices, xform));
                 HashSet<int> checkedSets = null;
                 foreach (Primitive p in prims) {
                     if (p.VertexSetId >= 0) {
@@ -384,7 +395,7 @@ namespace g3
 
             for (int ii = 0; ii < instances.Count; ++ii) {
                 check_cancel();
-                append_mesh(placed[ii].Key, placed[ii].Value,
+                append_mesh(placed[ii].Prims, placed[ii].OwnVertices, placed[ii].Xform,
                     get_string(meshes[instances[ii].Key] as Dictionary<string, object>, "name", null), builder, builderMaterialIds);
             }
             return IOReadResult.Ok;
@@ -1225,7 +1236,105 @@ namespace g3
         }
 
 
-        void append_mesh(List<Primitive> prims, Affine3d xform, string name, IMeshBuilder builder, int[] builderMaterialIds)
+        static (int, int, int) canonical_tri(int a, int b, int c)
+        {
+            if (a > b) { int t = a; a = b; b = t; }
+            if (b > c) { int t = b; b = c; c = t; }
+            if (a > b) { int t = a; a = b; b = t; }
+            return (a, b, c);
+        }
+
+        // usedEdges: directed edges of the earlier primitives on this vertex set, with their counts.
+        // usedTris: canonical sorted vertex triples of valid triangles of earlier primitives on this vertex set.
+        // Returns true (and adds p's edges and triangles) only if p meets earlier primitives in plain seams:
+        // on every common edge there is exactly one earlier triangle and one of p's own, in opposite directions,
+        // and no triangle of p is the same as or the back of an earlier one.
+        bool take_edges(Primitive p, Dictionary<(int, int), int> usedEdges, HashSet<(int, int, int)> usedTris)
+        {
+            int nv = p.Positions.Length;
+            var own = new Dictionary<(int, int), int>();
+            var valid = new List<Index3i>(p.Triangles.Count);
+            for (int ti = 0; ti < p.Triangles.Count; ++ti) {
+                if (limits != null && (ti & 1023) == 0) check_cancel();
+                Index3i t = p.Triangles[ti];
+                if (t.a < 0 || t.b < 0 || t.c < 0 || t.a >= nv || t.b >= nv || t.c >= nv || t.a == t.b || t.b == t.c || t.a == t.c)
+                    continue;
+                valid.Add(t);
+                for (int k = 0; k < 3; ++k) {
+                    int a = t[k], b = t[(k + 1) % 3];
+                    own[(a, b)] = count_edge(own, a, b) + 1;
+                }
+            }
+            if (usedEdges.Count > 0) {
+                for (int vi = 0; vi < valid.Count; ++vi) {
+                    if (limits != null && (vi & 1023) == 0) check_cancel();
+                    Index3i t = valid[vi];
+                    int seams = 0;
+                    for (int k = 0; k < 3; ++k) {
+                        int a = t[k], b = t[(k + 1) % 3];
+                        int same = count_edge(usedEdges, a, b), opposite = count_edge(usedEdges, b, a);
+                        if (same + opposite == 0)
+                            continue;
+                        if (same != 0 || opposite != 1 || count_edge(own, a, b) + count_edge(own, b, a) != 1)
+                            return false;
+                        ++seams;
+                    }
+                    if (seams == 3 && usedTris.Contains(canonical_tri(t.a, t.b, t.c)))
+                        return false;
+                }
+            }
+            foreach (var e in own)
+                usedEdges[e.Key] = count_edge(usedEdges, e.Key.Item1, e.Key.Item2) + e.Value;
+            for (int vi = 0; vi < valid.Count; ++vi) {
+                Index3i t = valid[vi];
+                usedTris.Add(canonical_tri(t.a, t.b, t.c));
+            }
+            return true;
+        }
+        static int count_edge(Dictionary<(int, int), int> edges, int a, int b) { return edges.TryGetValue((a, b), out int n) ? n : 0; }
+
+        bool[] resolve_own_vertices(List<Primitive> prims)
+        {
+            if (prims.Count <= 1)
+                return null;
+            var setUses = new Dictionary<int, int>();
+            bool anyShared = false;
+            for (int pi = 0; pi < prims.Count; ++pi) {
+                int vsid = prims[pi].VertexSetId;
+                if (vsid >= 0) {
+                    int uses = setUses.TryGetValue(vsid, out int prev) ? prev + 1 : 1;
+                    setUses[vsid] = uses;
+                    if (uses > 1)
+                        anyShared = true;
+                }
+            }
+            if (!anyShared)
+                return null;
+            var usedEdges = new Dictionary<int, Dictionary<(int, int), int>>();
+            var usedTris = new Dictionary<int, HashSet<(int, int, int)>>();
+            bool[] ownVertices = null;
+            for (int pi = 0; pi < prims.Count; ++pi) {
+                Primitive p = prims[pi];
+                if (p.VertexSetId < 0 || setUses[p.VertexSetId] <= 1)
+                    continue;
+                if (!usedEdges.TryGetValue(p.VertexSetId, out Dictionary<(int, int), int> usedE)) {
+                    usedEdges[p.VertexSetId] = usedE = new Dictionary<(int, int), int>();
+                    usedTris[p.VertexSetId] = new HashSet<(int, int, int)>();
+                }
+                // A primitive that meets earlier primitives of this block in more than plain seams
+                // (a duplicate layer, a back side, or a body sharing an edge/wall) keeps its own vertices:
+                // on shared vertices DMesh3Builder would drop duplicate triangles or detach non-manifold ones.
+                if (!take_edges(p, usedE, usedTris[p.VertexSetId])) {
+                    if (ownVertices == null)
+                        ownVertices = new bool[prims.Count];
+                    ownVertices[pi] = true;
+                }
+            }
+            return ownVertices;
+        }
+
+
+        void append_mesh(List<Primitive> prims, bool[] ownVertices, Affine3d xform, string name, IMeshBuilder builder, int[] builderMaterialIds)
         {
             bool bNormals = false, bColors = false, bUVs = false;
             foreach (Primitive p in prims) {
@@ -1246,7 +1355,8 @@ namespace g3
                 HashSet<int> reservedSets = null;
                 for (int pi = 0; pi < prims.Count; ++pi) {
                     int vsid = prims[pi].VertexSetId;
-                    bool addV = vsid < 0;
+                    bool own = ownVertices != null && ownVertices[pi];
+                    bool addV = own || vsid < 0;
                     if (!addV) {
                         if (reservedSets == null)
                             reservedSets = new HashSet<int>();
@@ -1291,7 +1401,8 @@ namespace g3
             for (int pi = 0; pi < prims.Count; ++pi) {
                 Primitive p = prims[pi];
                 int[] map;
-                if (p.VertexSetId < 0 || !vertexMaps.TryGetValue(p.VertexSetId, out map)) {
+                bool own = ownVertices != null && ownVertices[pi];
+                if (own || p.VertexSetId < 0 || !vertexMaps.TryGetValue(p.VertexSetId, out map)) {
                     map = new int[p.Positions.Length];
                     for (int i = 0; i < p.Positions.Length; ++i) {
                         if (limits != null && (i & 1023) == 0) check_cancel();
@@ -1313,7 +1424,7 @@ namespace g3
                         }
                         map[i] = builder.AppendVertex(info);
                     }
-                    if (p.VertexSetId >= 0)
+                    if (p.VertexSetId >= 0 && !own)
                         vertexMaps[p.VertexSetId] = map;
                 }
                 for (int ti = 0; ti < p.Triangles.Count; ++ti) {

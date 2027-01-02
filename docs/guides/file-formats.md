@@ -63,7 +63,7 @@ else
 
 ### GLB meshes are often open
 
-glTF and GLB store a corner once per normal, texture coordinate or colour, so a box with sharp edges loads with 24 vertices and is not closed. Primitives of one glTF mesh that use the same accessors for position and all other attributes share their vertices (keeping multi-material solids without attribute splits closed), while different accessors stay separate and nothing is welded by position. `SolidPlaneCut`, `MeshOffset` (hollowing) and other solid operations refuse an open mesh. Repair each object before them:
+glTF and GLB store a corner once per normal, texture coordinate or colour, so a box with sharp edges loads with 24 vertices and is not closed. Primitives of one glTF mesh that use the same accessors for every attribute share their vertices when they meet earlier primitives of that block only in plain seams (one triangle per side, opposite directions, and no back-side triangle); different accessors or other overlaps keep separate vertices, and nothing is welded by position. `SolidPlaneCut`, `MeshOffset` (hollowing) and other solid operations refuse an open mesh. Repair each object before them:
 
 ```csharp
 var repair = new MeshRobustRepair(mesh);
