@@ -63,6 +63,9 @@ def one(uid,rigname,P,F,S,groups,quads,to,judge17,jany,names):
         if judge17 is not None:
             w17=np.zeros((len(w),17)); b=np.maximum(to,0)
             for k in range(len(b)): w17[:,b[k]]+=w[:,k]
+            E=np.eye(5)[figures.GROUP]; gp,gt=(w17@E)[judge17.first],(judge17.T@E)[judge17.first]
+            lost=(gt[:,1:]>.5)&(gp[:,1:]<.2); x['lost']=round(float(lost.any(1).mean()),5)  # the artist has it on a limb, here it hardly follows that limb
+            x['lost_limb']=round(max(float(lost[gt[:,k+1]>.5,k].mean()) if (gt[:,k+1]>.5).any() else 0 for k in range(4)),4)
             m=judge17.measure(w17); x.update({k:m[k] for k in ('unweighted','wrong','across','dist','dist_max','l1')})
         if jany is not None:
             tot=w.sum(1,keepdims=True); x.update(jany.measure(np.where(tot>1e-6,w/np.maximum(tot,1e-12),0))); x['unweighted']=round(float((tot<.5).mean()),5)
@@ -111,7 +114,7 @@ for r in rows[i::n]:
                 figures.ALL=every
                 if every: P,F,W,B,full=figures.load(data,True)
                 r='all' if every else 'full'; MAIN[uid,r]=[x is not None and x[0]!='Shoulder' for x in map(figures.label,full['names'])]; g,q=given(full)
-                one(uid,r,P,F,full['S'],g,q,full['b17'],judge.Figure(P,W,B),None,['old','new'] if every else ['oldgroups','newgroups'])
+                one(uid,r,P,F,full['S'],g,q,full['b17'],judge.Figure(P,W,B),None,['old','new'] if every else ['old','new','oldgiven','oldgroups','newgroups'])
         except Exception as e: row(uid=uid,v='harness',status=f'error {type(e).__name__}: {e}'[:200])
         figures.ALL=False
         for f in os.listdir(work):

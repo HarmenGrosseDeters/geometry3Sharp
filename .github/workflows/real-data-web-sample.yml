@@ -37,7 +37,7 @@ jobs:
         env:
           G_WORKFLOW: real-data-web-sample
           G_MODELS: '230'
-          G_SHARDS: '4'
+          G_SHARDS: '5'
           G_QUESTION: ${{ inputs.question }}
           G_FULL_REASON: ${{ inputs.full_reason }}
           GH_TOKEN: ${{ github.token }}
@@ -49,9 +49,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix:
-        part: ['human 0/4', 'human 1/4', 'human 2/4', 'human 3/4']
+        part: ['human 0/5', 'human 1/5', 'human 2/5', 'human 3/5', 'human 4/5']
     steps:
       - uses: actions/checkout@v4
         with:
