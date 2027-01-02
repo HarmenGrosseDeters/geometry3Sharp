@@ -148,11 +148,17 @@ def run_quadwild(src, dst, faces, timeout):
         # start at 1, then bracket and bisect (at most 7 runs, or the timeout) until the face count is within a factor 1.5 of the target
         tries = []   # (scale, rc, out, faces)
 
+        best_raw = {}   # smoothed output kept -> unsmoothed output kept
+
         def probe(sc):
             r, o = quads(sc)
             if o:   # quads() clears the previous outputs, so keep this one under a name its glob does not match
                 keep = os.path.join(tmp, "keep%d.obj" % len(tries))
                 shutil.copyfile(o, keep)
+                raw = o[:-len("_smooth.obj")] + ".obj"
+                if os.path.exists(raw):
+                    shutil.copyfile(raw, keep[:-4] + "_raw.obj")
+                    best_raw[keep] = keep[:-4] + "_raw.obj"
                 o = keep
             n = len(obj_faces(o) or []) if o else 0
             tries.append((sc, r, o, n))
@@ -161,21 +167,42 @@ def run_quadwild(src, dst, faces, timeout):
         def err(t):
             return abs(math.log(t[3] / float(faces))) if t[3] > 0 and faces > 0 else 1e9
 
+        def within(n):
+            return faces / 1.5 <= n <= faces * 1.5
+
         n = probe(1.0)
         extra["qw_faces_pass1"] = n
-        lo, hi = None, None   # lo: a scale that gave too many faces or failed (too fine); hi: one that gave too few (too coarse); lo < hi
-        sc = 1.0
-        for _ in range(6):
-            if faces <= 0 or (n > 0 and faces / 1.5 <= n <= faces * 1.5):
-                break
-            if n == 0 or n > faces:
-                lo = sc
-            else:
-                hi = sc
-            sc = math.sqrt(lo * hi) if lo and hi else (lo * 2.0 if lo else hi * 0.5)
-            if t_end - time.monotonic() <= 1:
-                break
-            n = probe(sc)
+        if faces > 0 and not within(n):
+            # step away from 1 by factors of 1.5 towards the target, going on past scales that fail; once the target is passed, bisect.
+            # If scale 1 itself fails, both directions are tried
+            signs = [1 if n > faces else -1] if n > 0 else [1, -1]
+            done = False
+            for sign in signs:
+                last_sc, last_n = 1.0, n
+                for k in range(1, 9):
+                    if done or t_end - time.monotonic() <= 1 or len(tries) >= 14:
+                        break
+                    sc = 1.5 ** (sign * k)
+                    m = probe(sc)
+                    if m > 0 and within(m):
+                        done = True
+                    elif m > 0 and last_n > 0 and (m - faces) * (last_n - faces) < 0:
+                        lo, hi = last_sc, sc
+                        for _ in range(3):
+                            if t_end - time.monotonic() <= 1:
+                                break
+                            mid = math.sqrt(lo * hi)
+                            q = probe(mid)
+                            if q <= 0 or within(q):
+                                break
+                            if (q - faces) * (last_n - faces) > 0:
+                                lo = mid
+                            else:
+                                hi = mid
+                        done = True
+                    if m > 0:
+                        last_sc, last_n = sc, m
+        extra["qw_probes"] = " ".join("%.3g:%s:%d" % (t[0], t[1], t[3]) for t in tries)
         good = [t for t in tries if t[2]]
         out, rc = (None, tries[-1][1])
         if good:
@@ -186,6 +213,9 @@ def run_quadwild(src, dst, faces, timeout):
         if not out:
             return rc if rc != 0 else "no_output", extra
         shutil.copyfile(out, dst)
+        raw = best_raw.get(out)
+        if raw:   # the result before QuadWild's own smoothing step, judged too
+            shutil.copyfile(raw, dst + ".raw.obj")
         return rc, extra
 
 
@@ -357,8 +387,9 @@ def cmd_run(args):
             src, dst = os.path.join(tmp, "in.obj"), os.path.join(tmp, "out.obj")
             prep = bench(mesh, {"BENCH_REPAIR": "quadprep", "BENCH_QUAD_OBJ": src}, timeout) if ext else {}
             for tool in ext:
-                if os.path.exists(dst):
-                    os.remove(dst)
+                for old in (dst, dst + ".raw.obj"):
+                    if os.path.exists(old):
+                        os.remove(old)
                 row = dict(prep, file=mid + ext_in, tool=tool)
                 if not prep.get("in_area"):
                     rows[tool] = dict(row, q_status="NoInput")
@@ -382,6 +413,10 @@ def cmd_run(args):
                 if judge and row.get("q_status") == "Success":
                     jr = run_judge("external", mesh, edge, timeout, dst)
                     row.update({k: v for k, v in jr.items() if k not in ("id", "tool", "q_status", "t_total_ms", "target_faces")}, judge_status=jr.get("judge_status", jr.get("q_status")))
+                raw = dst + ".raw.obj"
+                if judge and tool == "quadwild" and os.path.exists(raw):
+                    jr = run_judge("external", mesh, edge, timeout, raw)
+                    row.update({"raw_" + k: jr.get(k) for k in ("clean", "at_density", "faces", "folded", "self_int", "h", "vol", "sharp_follow", "manifold", "topo_ok", "tri_closed")})
                 rows[tool] = row
         for tool, row in rows.items():
             row["tool"] = tool
