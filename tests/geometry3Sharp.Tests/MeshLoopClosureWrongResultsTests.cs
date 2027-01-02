@@ -159,6 +159,78 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a spike pierces FlatClosePlane right inside the cap footprint without touching the walls: the straight closure
+        // previously checked only wall triangles against the mesh and returned true with a self-intersecting cap (#4691)
+        [Fact]
+        public void StraightClosureCapPiercedByMeshSpike_IsRefusedAndMeshUnchanged()
+        {
+            DMesh3 BuildTubeWithSpike(double planeY, double spikeX, Similarity s, out EdgeLoop openLoop)
+            {
+                var m = new DMesh3();
+                // Open square tube [0, 2] x [2, 4] x [0, 2], closed on top (y = 4), open on bottom (y = 2).
+                Vector3d[] pts = {
+                    new Vector3d(0, 2, 0), new Vector3d(2, 2, 0), new Vector3d(2, 2, 2), new Vector3d(0, 2, 2),
+                    new Vector3d(0, 4, 0), new Vector3d(2, 4, 0), new Vector3d(2, 4, 2), new Vector3d(0, 4, 2)
+                };
+                foreach (Vector3d p in pts) m.AppendVertex(s.Apply(p));
+                int[] tris = {
+                    0, 4, 1, 1, 4, 5,
+                    1, 5, 2, 2, 5, 6,
+                    2, 6, 3, 3, 6, 7,
+                    3, 7, 0, 0, 7, 4,
+                    4, 6, 5, 4, 7, 6
+                };
+                for (int i = 0; i < tris.Length; i += 3) m.AppendTriangle(tris[i], tris[i + 1], tris[i + 2]);
+                openLoop = EdgeLoop.FromVertices(m, new[] { 0, 1, 2, 3 });
+                // Detached triangular fin piercing y = planeY at (spikeX, planeY, 1.0), clear of the walls.
+                int s0 = m.AppendVertex(s.Apply(new Vector3d(spikeX - 0.2, planeY - 1.0, 1.0)));
+                int s1 = m.AppendVertex(s.Apply(new Vector3d(spikeX + 0.2, planeY - 1.0, 1.0)));
+                int s2 = m.AppendVertex(s.Apply(new Vector3d(spikeX, planeY + 1.0, 1.0)));
+                m.AppendTriangle(s0, s1, s2);
+                Assert.Empty(MeshRepairMetrics.SelfIntersectionPairs(m));
+                return m;
+            }
+
+            // 1. Normal-height closure + power-of-two scale invariance + reuse after refusal.
+            foreach (Similarity s in new[] { Similarity.Identity, Similarity.Pow2Small, Similarity.Pow2Large }) {
+                DMesh3 m = BuildTubeWithSpike(0.0, 1.0, s, out EdgeLoop loop);
+                DMesh3 before = new DMesh3(m);
+                var close = new MeshLoopClosure(m, loop) {
+                    FlatClosePlane = new Frame3f(Vector3f.Zero, Vector3f.AxisY, 1)
+                };
+                Assert.False(close.Close());
+                Assert.Equal("", Invariance.Difference(before, m));
+
+                // Moving the plane above the spike on the same MeshLoopClosure instance closes cleanly.
+                close.FlatClosePlane = new Frame3f(new Vector3f(0, (float)(1.5 * s.Scale), 0), Vector3f.AxisY, 1);
+                Assert.True(close.Close());
+                Assert.Empty(MeshRepairMetrics.SelfIntersectionPairs(m));
+                Assert.Equal(1, new MeshBoundaryLoops(m).Count); // only the detached fin remains open
+            }
+
+            // 2. Long-wall straight shortcut (TargetEdgeLen = 0, distance > LongWall * avglen): cap crossing still refused.
+            {
+                DMesh3 m = BuildTubeWithSpike(-1500.0, 1.0, Similarity.Identity, out EdgeLoop loop);
+                DMesh3 before = new DMesh3(m);
+                var close = new MeshLoopClosure(m, loop) {
+                    FlatClosePlane = new Frame3f(new Vector3f(0, -1500f, 0), Vector3f.AxisY, 1)
+                };
+                Assert.False(close.Close());
+                Assert.Equal("", Invariance.Difference(before, m));
+            }
+
+            // 3. Same spike placed beside the cap footprint (beyond the plane, not crossing): closes cleanly.
+            {
+                DMesh3 m = BuildTubeWithSpike(0.0, 10.0, Similarity.Identity, out EdgeLoop loop);
+                var close = new MeshLoopClosure(m, loop) {
+                    FlatClosePlane = new Frame3f(Vector3f.Zero, Vector3f.AxisY, 1)
+                };
+                Assert.True(close.Close());
+                Assert.Empty(MeshRepairMetrics.SelfIntersectionPairs(m));
+                Assert.Equal(1, new MeshBoundaryLoops(m).Count);
+            }
+        }
+
         // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
         // name of the outer one, so the name filters of the checks (`+MeshLoopClosureWrongResultsTests.`) still select them
         public class WallClock

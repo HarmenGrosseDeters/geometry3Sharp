@@ -245,7 +245,9 @@ Set `BandBoundaries` on a `TerrainCellVolumes` before `Compute()` to split every
 `TerrainSafetyLines.Status == Success` means that the lines were drawn; what they guarantee depends on the mode (#1833):
 
 - **Horizontal:** the line's vertices lie on `SafetyDistance`, and the line is at most `Tolerance` inside it (chords of arcs; up to the rounding of the coordinates; proven for any set of sources, points, crest polylines or several crests, #2037). It is not bounded outside: across the inner side of a crest corner the chords lie farther out, on the safe side (eg 0.09 at the default `Tolerance` of 0.01 on a right-angled corner at 8 m; it grows with the edge length near the sources).
-- **Guaranteed:** the lines lie on the safe side (`MinLineDistance >= SafetyDistance`, the straight 3D distance, exact; a run with a line inside it is `NotCertified`, also with `RequireCertified` false, and keeps the lines for inspection).
+
+  When a terrain edge near the sources cannot be split, another edge of the same triangle is tried first. If an edge still remains longer than the chord bound, its incident triangles are cut along the contour and the outside part is checked against the promised distance (`SafetyDistance - Tolerance`, or the chord bound when `Tolerance` is infinite); if a chord or that safe part comes closer (up to coordinate-relative rounding), `Compute()` returns `false` with `Status == NotCertified`, `DistanceGuaranteed == false`, and `Error` naming the cause, keeping `Lines` for inspection.
+- **Guaranteed:** the lines lie on the safe side (`MinLineDistance >= SafetyDistance`, the straight 3D distance, exact; a run with a line inside it, or where an unsplit edge leaves part of a triangle outside the contour closer than `SafetyDistance` up to coordinate-relative rounding, is `NotCertified`, also with `RequireCertified` false, and keeps the lines for inspection).
 
   That they lie at most `ExcessTolerance` beyond it holds only if `Certified` is true: with `RequireCertified` false (the default) an uncertified result is still `Success`, with `MaxExcess` possibly infinite. Check `Certified`, or set `RequireCertified` to get `NotCertified` instead. The certificate doubles `SteinerPoints` until it holds (up to `MaxSteinerPoints`); its time grows quickly on large steep terrain.
 
@@ -267,7 +269,7 @@ Set `BandBoundaries` on a `TerrainCellVolumes` before `Compute()` to split every
   `MeasureAlongSurface = true` measures it: `MinLineGeodesic` (the smallest distance of a line point, by `PolyhedralGeodesicDistance` on the band, refined and not remeshed, with the source points inserted) and `LinePointsBelowSafetyDistance`, valid only when `AlongSurfaceMeasured` is true (false if the measurement failed).
 
   A measurement, not a certificate (0.2 s of a 1.5 s run on an 81 x 81 grid); for a certified safe side use Guaranteed.
-- **`DistanceGuaranteed`** says it in one flag after a successful `Compute()`: `true` for Horizontal, for Guaranteed only if `Certified`, and always `false` for AlongSurface (a `MeasureAlongSurface` measurement is not a certificate, so it does not set it); `false` after a `Compute()` that returned false. With no lines (sources off the terrain, a distance beyond it) it is `true` in Horizontal and, as `Certified`, in Guaranteed: there is nothing that could be wrong.
+- **`DistanceGuaranteed`** says it in one flag after a successful `Compute()`: `true` for Horizontal (which refuses with `NotCertified` if unsplit edges prevent keeping the distance), for Guaranteed only if `Certified`, and always `false` for AlongSurface (a `MeasureAlongSurface` measurement is not a certificate, so it does not set it); `false` after a `Compute()` that returned false. With no lines (sources off the terrain, a distance beyond it) it is `true` in Horizontal and, as `Certified`, in Guaranteed: there is nothing that could be wrong.
 
 ### Data gaps in a point cloud (`TerrainDualContouring`)
 
