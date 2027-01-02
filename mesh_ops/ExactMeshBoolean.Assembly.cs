@@ -507,7 +507,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        void join_pieces(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative, bool keepNonRepStacks, long[] edgeKeys, int[] edgeTri, int[] parent, List<long> joins)
+        void join_pieces(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative, bool keepNonRepStacks, long[] edgeKeys, int[] edgeTri, int[] parent, List<long> joins, CompactPieceStacks cStack = null)
         {
             byte[] safeEdge = safeSurfaceEdges;
             int m = edgeKeys.Length;
@@ -546,9 +546,11 @@ namespace g3
                         // A dropped stack is null like "no stack", so the pair is skipped; nothing is lost, because equal stacks mean both pieces are representatives or neither is.
                         if (keepNonRepStacks == false && (representative[a] == false || representative[bb] == false))
                             continue;
-                        if (same_stack(stack[a], stack[bb]) == false)
+                        bool sameSt = cStack != null ? cStack.SameStack(a, bb) : same_stack(stack[a], stack[bb]);
+                        if (sameSt == false)
                             continue;
-                        if (stack[a] == null) {
+                        bool noSt = cStack != null ? !cStack.HasStack(a) : (stack[a] == null);
+                        if (noSt) {
                             if (joins != null) {
                                 if (myJoins == null)
                                     myJoins = new List<long>();

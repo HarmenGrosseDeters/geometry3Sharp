@@ -75,7 +75,9 @@ Equal points are then merged by exact comparison, crossings between segments on 
 
 ## 7. Classification (P5)
 
-Following Zhou et al. 2016, the winding vector is found for a few pieces by counting signed ray crossings and carried to the others across edges: passing a sheet changes it by a known step. Coplanar pieces that cover each other are treated as one stack, and only one of them can be kept. A piece is kept if the rule differs between its two sides. For closed inputs this is exact, and the kept pieces form a closed, oriented surface. Temporary classification tables (`ConstraintEdges`, coplanar walk scratch, `edgeKeys`/`edgeTri`, `cgPatch`, and deferred `keep`/`flip` arrays) are released as soon as their last consumer finishes unless a caller retains them (`RetainClassification`, `KeepArrangementTouch`, or `RecordCertificate`).
+Following Zhou et al. 2016, the winding vector is found for a few pieces by counting signed ray crossings and carried to the others across edges: passing a sheet changes it by a known step. Coplanar pieces that cover each other are treated as one stack, and only one of them can be kept. A piece is kept if the rule differs between its two sides. For closed inputs this is exact, and the kept pieces form a closed, oriented surface.
+
+Temporary classification tables (`ConstraintEdges`, coplanar walk scratch, `edgeKeys`/`edgeTri`, `cgPatch`, and deferred `keep`/`flip` arrays) are released as soon as their last consumer finishes unless a caller retains them (`RetainClassification`, `KeepArrangementTouch`, or `RecordCertificate`). On closed inputs without open meshes, sheets, or retained stacks, coplanar stacks and cell-graph wall deltas use flat primitive slabs (`CompactPieceStacks`, `CompactPieceDeltas`), while the cell graph compacts patch ids in-place, drops `beLen` via a sentinel `beStart`, clamps boundary vertex degrees in `byte[]`, and stores degree-4 chain flags in two `byte[]` arrays without per-edge patch-key arrays.
 
 ## 8. Assembly (P6)
 
