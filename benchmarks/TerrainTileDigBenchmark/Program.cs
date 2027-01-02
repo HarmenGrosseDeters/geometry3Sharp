@@ -1,4 +1,3 @@
-#pragma warning disable G3EXP006
 using System;
 using System.Diagnostics;
 using g3;
@@ -169,4 +168,3 @@ static class Program
         return 0;
     }
 }
-#pragma warning restore G3EXP006

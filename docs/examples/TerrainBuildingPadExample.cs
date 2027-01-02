@@ -5,7 +5,7 @@ using gs;
 namespace g3.Examples
 {
     /// <summary>
-    /// Balanced building pad grading (experimental G3EXP008) on a regular <see cref="HeightGrid"/>.
+    /// Balanced building pad grading on a regular <see cref="HeightGrid"/>.
     /// </summary>
     public static class TerrainBuildingPadExample
     {
@@ -13,7 +13,6 @@ namespace g3.Examples
         /// Solves for the level pad elevation where bank cut (scaled by <paramref name="swellFactor"/>) balances
         /// placed fill on a sloped synthetic terrain, returning the solved pad solver without mutating the input grid.
         /// </summary>
-#pragma warning disable G3EXP008
         public static TerrainBuildingPad SolveBalancedPad(double swellFactor = 1.0)
         {
             int n = 61;
@@ -40,6 +39,5 @@ namespace g3.Examples
             pad.Compute();
             return pad;
         }
-#pragma warning restore G3EXP008
     }
 }

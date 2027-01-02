@@ -1,7 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
 using g3;
@@ -11,7 +10,6 @@ namespace gs
     /// <summary>
     /// Status returned by <see cref="TerrainTilePyramid.Compute"/> and <see cref="TerrainTileUpdateResult.Status"/>.
     /// </summary>
-    [Experimental("G3EXP006")]
     public enum TerrainTilePyramidStatus
     {
         /// <summary> All valid tiles converged with <c>SurfaceError &lt;= GuaranteedError</c> and watertight shared seams. </summary>
@@ -29,7 +27,6 @@ namespace gs
     /// <summary>
     /// One tile of a <see cref="TerrainTilePyramid"/> at a given detail level.
     /// </summary>
-    [Experimental("G3EXP006")]
     public sealed class TerrainTile
     {
         /// <summary> Zero-based tile index along X. </summary>
@@ -120,7 +117,6 @@ namespace gs
     /// missing data, matching <see cref="HeightGrid"/>.
     /// </para>
     /// </summary>
-    [Experimental("G3EXP006")]
     public partial class TerrainTilePyramid
     {
         /// <summary> Input height grid (DGM/DTM) in consistent length units. </summary>

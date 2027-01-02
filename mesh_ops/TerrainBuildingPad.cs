@@ -1,14 +1,12 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using g3;
 
 namespace gs
 {
     /// <summary> Status returned by <see cref="TerrainBuildingPad.Compute"/>. </summary>
-    [Experimental("G3EXP008")]
     public enum TerrainBuildingPadStatus
     {
         /// <summary> Pad solved cleanly with all cut/fill slopes daylighting inside valid data. </summary>
@@ -75,7 +73,6 @@ namespace gs
     /// Deterministic and single-threaded; never mutates <see cref="Grid"/>.
     /// </para>
     /// </summary>
-    [Experimental("G3EXP008")]
     public sealed class TerrainBuildingPad
     {
         /// <summary> Source height grid (never mutated). </summary>

@@ -99,7 +99,7 @@ More: [point cloud processing](#point-cloud-processing).
 
 ## Tiled Multi-LOD Terrain (`TerrainTilePyramid`)
 
-- **Experimental:** needs `#pragma warning disable G3EXP006` (see the README).
+- **Experimental exports:** `TerrainTileNormals`, `TerrainTile3DTilesWriter` and `GodotTerrainTileInterop` need `#pragma warning disable G3EXP006` (see the README). `UpdateRegion` matched a full rebuild bit for bit after 40 local edits on 10 real elevation windows without missing data ([#4834](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4834)).
 - **Namespace & classes:** `gs.TerrainTilePyramid`, `gs.TerrainTile`, `gs.TerrainTilePyramidStatus`, `gs.TerrainTileUpdateResult`, `gs.TerrainTileNormals`, `gs.TerrainTile3DTilesWriter`, `gs.TerrainTile3DTilesResult` (and `g3.GodotTerrainTileInterop` in `addons/geometry3Sharp.Godot`)
 - **Example:** [TerrainTilePyramidExample.cs](../examples/TerrainTilePyramidExample.cs); minimal distance-LOD viewer assets in `demos/TerrainTilesViewer/` (`index.html` WebGL2 3D Tiles 1.1 viewer and Godot 4 `.tscn`/`.cs` scene script).
 - **Cross-edge normals & export:** `TerrainTileNormals.BuildTileMeshWithSharedNormals` yields bit-identical seam and corner normals (outward horizontal on wall bottoms) without mutating the pyramid; after `UpdateRegion`, call `TerrainTileNormals.GetTilesToRefresh(pyramid, updateResult)` to include the 8 same-level neighbours whose shared edge/corner normals can change. `GodotTerrainTileInterop.ToGodotMeshData` exports CW buffers with `OriginOffset`. `TerrainTile3DTilesWriter.Write` emits 3D Tiles 1.1 `tileset.json` and content-hashed Y-up `.glb` tiles via `GLTFWriter`, writing new `.glb` files first and switching `tileset.json` last before removing unreferenced old `.glb` tiles.
@@ -120,7 +120,6 @@ More: [point cloud processing](#point-cloud-processing).
 using g3;
 using gs;
 
-#pragma warning disable G3EXP006
 var pyramid = new TerrainTilePyramid {
     Grid = grid,
     TileSize = 128,
@@ -131,14 +130,13 @@ if (!pyramid.Compute())
     Console.WriteLine($"{pyramid.Status}: {pyramid.Message}");
 TerrainTile finest = pyramid.GetTile(0, 0, 0);
 // finest.SurfaceMesh (terrain only), finest.MeshWithWalls (crack-free render mesh)
-#pragma warning restore G3EXP006
 ```
 
 ---
 
 ## Balanced Building Pads (`TerrainBuildingPad`)
 
-- **Experimental:** needs `#pragma warning disable G3EXP008` (see the README).
+- **Measured:** 150 pads on 50 real elevation windows were right: rectangular outlines, balanced level, default slopes ([#4834](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4834)).
 - **Namespace & classes:** `gs.TerrainBuildingPad`, `gs.TerrainBuildingPadStatus`
 - **Example:** [TerrainBuildingPadExample.cs](../examples/TerrainBuildingPadExample.cs)
 - **Inputs:** `Grid` (`HeightGrid`, never mutated), `Polygon` (simple non-self-intersecting `Polygon2d`, >= 3 finite vertices, non-zero area), `CutSlope` / `FillSlope` (`SlopeSpec`, defaults `1:1` and `1:1.5`), optional `FixedElevation`, `SwellFactor` (bank cut to placed fill multiplier, default `1.0`), `ElevationTolerance` (default `1e-6`), and `CancelF`.

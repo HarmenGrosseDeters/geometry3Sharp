@@ -5,7 +5,7 @@ using gs;
 namespace g3.Examples
 {
     /// <summary>
-    /// Tiled multi-LOD terrain pyramid (experimental G3EXP006) with guaranteed vertical surface error
+    /// Tiled multi-LOD terrain pyramid (its exports are experimental, G3EXP006) with guaranteed vertical surface error
     /// and crack-free per-seam common-bottom walls.
     /// </summary>
     public static class TerrainTilePyramidExample

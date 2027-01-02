@@ -42,11 +42,7 @@ namespace geometry3Sharp.Tests
             // G3EXP005: mitered offset (nested OffsetModes and OffsetStatus inherit the mark)
             { typeof(MeshMiteredOffset), "G3EXP005" },
 
-            // G3EXP006: tiled multi-LOD terrain
-            { typeof(TerrainTilePyramid), "G3EXP006" },
-            { typeof(TerrainTile), "G3EXP006" },
-            { typeof(TerrainTilePyramidStatus), "G3EXP006" },
-            { typeof(TerrainTileUpdateResult), "G3EXP006" },
+            // G3EXP006: terrain tile exports
             { typeof(TerrainTileNormals), "G3EXP006" },
             { typeof(TerrainTile3DTilesWriter), "G3EXP006" },
             { typeof(TerrainTile3DTilesResult), "G3EXP006" },
@@ -57,12 +53,6 @@ namespace geometry3Sharp.Tests
             { typeof(BakeTexture), "G3EXP007" },
             { typeof(BakeMaterial), "G3EXP007" },
 #pragma warning restore G3EXP007
-
-            // G3EXP008: balanced building pads (#4635)
-#pragma warning disable G3EXP008
-            { typeof(TerrainBuildingPad), "G3EXP008" },
-            { typeof(TerrainBuildingPadStatus), "G3EXP008" },
-#pragma warning restore G3EXP008
         };
 
         static string GetExperimentalDiagnosticId(MemberInfo member)
@@ -107,6 +97,16 @@ namespace geometry3Sharp.Tests
             {
                 // Removed from previous draft: doc-only experimental labels.
                 typeof(Cylinder3Generator),
+                // Unmarked since they have a real-data rate (#4834).
+                typeof(TerrainTilePyramid),
+                typeof(TerrainTile),
+                typeof(TerrainTilePyramidStatus),
+                typeof(TerrainTileUpdateResult),
+                typeof(TerrainBuildingPad),
+                typeof(TerrainBuildingPadStatus),
+                typeof(LoopSubdivision),
+                typeof(CatmullClarkSubdivision),
+                typeof(MeshLayoutOptimizer),
                 typeof(ThreeMFTransform),
                 typeof(LasReader),
                 typeof(LasWriter),
