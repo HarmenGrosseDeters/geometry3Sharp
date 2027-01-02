@@ -713,6 +713,10 @@ namespace gs
 
         static bool point_in_triangle_2d(Vector2d p, Vector2d a, Vector2d b, Vector2d c)
         {
+            // the signs below are rounding noise for a triangle without plan area; a point outside its box is never inside
+            if (p.x < Math.Min(a.x, Math.Min(b.x, c.x)) || p.x > Math.Max(a.x, Math.Max(b.x, c.x))
+                || p.y < Math.Min(a.y, Math.Min(b.y, c.y)) || p.y > Math.Max(a.y, Math.Max(b.y, c.y)))
+                return false;
             double area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
             if (area2 == 0.0)
                 return false;
