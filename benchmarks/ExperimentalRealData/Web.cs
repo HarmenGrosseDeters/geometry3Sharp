@@ -181,7 +181,7 @@ static partial class Program
 
     // ---------------- materials round trip
 
-    static Verdict Materials(string path, bool plant)
+    static Verdict Materials(string path, int plant)
     {
         byte[] input = File.ReadAllBytes(path);
         var source = new Glb(input);
@@ -197,7 +197,7 @@ static partial class Program
             var w = new WriteMesh(builder.Meshes[i], "m" + i);
             int mat = builder.MaterialAssignment[i];
             if (mat >= 0) w.Materials = new List<GenericMaterial> { builder.Materials[mat] };
-            if (plant && mat >= 0) w.Materials = null;
+            if (plant == 1 && mat >= 0) w.Materials = null;
             if (builder.Meshes[i].TriangleCount > 0) meshes.Add(w);
         }
         var options = WriteOptions.Defaults;
@@ -226,7 +226,7 @@ static partial class Program
 
     // ---------------- tangents
 
-    static Verdict Tangents(Glb glb, bool plant)
+    static Verdict Tangents(Glb glb, int plant)
     {
         var prims = glb.Primitives().Where(p => p.Uv != null && p.Nrm != null).ToList();
         if (prims.Count == 0) return Verdict.Skip("no primitive with texture coordinates and normals");
@@ -257,7 +257,7 @@ static partial class Program
             ms += sw.ElapsedMilliseconds;
             if (!ok) return Verdict.Refused(ms, t.Status + " " + t.Error);
             var got = t.CornerTangents.ToArray();
-            if (plant) for (int i = 0; i < got.Length; i++) got[i] = new Vector4f(got[i].x, got[i].y, got[i].z, -got[i].w);
+            if (plant == 1) for (int i = 0; i < got.Length; i++) got[i] = new Vector4f(got[i].x, got[i].y, got[i].z, -got[i].w);
             for (int tri = 0; tri < mesh.TriangleCount; tri++) {
                 var v = mesh.GetTriangle(tri);
                 Vector3d e1 = mesh.GetVertex(v.b) - mesh.GetVertex(v.a), e2 = mesh.GetVertex(v.c) - mesh.GetVertex(v.a);

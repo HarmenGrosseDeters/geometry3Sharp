@@ -13,19 +13,19 @@ static partial class Program
         return r.Grid ?? throw new Exception("grid not read: " + r.Message);
     }
 
-    static HeightGrid CanaryGrid()
+    static HeightGrid CanaryGrid(double relief = 1)
     {
         const int n = 97;
         var z = new double[n * n];
         for (int j = 0; j < n; j++)
             for (int i = 0; i < n; i++)
-                z[i + n * j] = 100 + 0.3 * i + 3 * Math.Sin(i * 0.23) * Math.Cos(j * 0.19);
+                z[i + n * j] = 100 + relief * (0.3 * i + 3 * Math.Sin(i * 0.23) * Math.Cos(j * 0.19));
         return new HeightGrid(z, n, n, 500000, 5000000, 10);
     }
 
     // ---------------- tiles
 
-    static Verdict Tiles(HeightGrid g, bool plant)
+    static Verdict Tiles(HeightGrid g, int plant)
     {
         var sw = Stopwatch.StartNew();
         var pyr = new TerrainTilePyramid { Grid = g, TileSize = 32 * (g.NX > 200 ? 4 : 1), LevelCount = 4 };
@@ -34,6 +34,22 @@ static partial class Program
         if (!ok) return Verdict.Refused(ms, pyr.Status + ": " + pyr.Message);
         double cs = g.CellSize;
         var seamHeights = new Dictionary<(int, int, int), TileHeights>();
+        // the tiles must cover the whole grid without gap or overlap (planted fault 2: the last column is forgotten)
+        int tilesX = plant == 2 ? pyr.TilesX - 1 : pyr.TilesX;
+        for (int l = 0; l < 4; l++) {
+            int atY = 0;
+            for (int ty = 0; ty < pyr.TilesY; ty++) {
+                int atX = 0;
+                for (int tx = 0; tx < tilesX; tx++) {
+                    var t = pyr.GetTile(tx, ty, l);
+                    if (t.CellX0 != atX || t.CellY0 != atY) return Verdict.Wrong(ms, $"tile {tx},{ty} level {l} does not start where its neighbour ends");
+                    atX = t.CellX1;
+                    if (tx == tilesX - 1) { if (atX != g.NX - 1) return Verdict.Wrong(ms, $"the tiles end at column {atX} of {g.NX - 1}"); }
+                }
+                atY = pyr.GetTile(0, ty, l).CellY1;
+            }
+            if (atY != g.NY - 1) return Verdict.Wrong(ms, $"the tiles end at row {atY} of {g.NY - 1}");
+        }
         double worst = 0;
         for (int ty = 0; ty < pyr.TilesY; ty++)
             for (int tx = 0; tx < pyr.TilesX; tx++)
@@ -42,7 +58,11 @@ static partial class Program
                     var mesh = t.SurfaceMesh;
                     var verts = mesh.VertexIndices().ToDictionary(v => v, v => mesh.GetVertex(v));
                     // fault of the canary: one vertex of one tile far off
-                    if (plant && tx == 0 && ty == 0 && l == 0) { int v = verts.Keys.First(); var p = verts[v]; p.z += 2 * t.GuaranteedError + 1; verts[v] = p; }
+                    if (plant == 1 && tx == 0 && ty == 0 && l == 0) { int v = verts.Keys.First(); var p = verts[v]; p.z += 2 * t.GuaranteedError + 1; verts[v] = p; }
+                    double asked = pyr.HeightError * Math.Pow(4, l);
+                    if (Math.Abs(t.GuaranteedError - asked) > 1e-12 * asked) return Verdict.Wrong(ms, $"stated bound {t.GuaranteedError:g4} instead of {asked:g4}");
+                    int down = mesh.TriangleIndices().Count(i => { var x = mesh.GetTriangle(i); Vector3d a = verts[x.a], b = verts[x.b], c = verts[x.c]; return (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y) <= 0; });
+                    if (down > 0) return Verdict.Wrong(ms, $"tile {tx},{ty} level {l}: {down} triangles face down or are flat seen from above");
                     var h = new TileHeights(g, t, mesh.TriangleIndices().Select(mesh.GetTriangle).Select(x => (verts[x.a], verts[x.b], verts[x.c])).ToList());
                     seamHeights[(tx, ty, l)] = h;
                     double err = h.MaxError(out string cover);
@@ -56,6 +76,7 @@ static partial class Program
         var walls = new Dictionary<(int, int, int), List<(Vector3d, Vector3d)>>();
         foreach (var key in seamHeights.Keys) {
             var m = pyr.GetTile(key.Item1, key.Item2, key.Item3).MeshWithWalls;
+            if (plant == 3) { walls[key] = new List<(Vector3d, Vector3d)>(); continue; }   // the walls are gone
             walls[key] = m.EdgeIndices().Select(e => m.GetEdgeV(e)).Select(ev => (m.GetVertex(ev.a), m.GetVertex(ev.b))).ToList();
         }
         for (int ty = 0; ty < pyr.TilesY; ty++)
@@ -211,7 +232,7 @@ static partial class Program
 
     // ---------------- building pads
 
-    static Verdict Pads(HeightGrid g, string id, bool plant)
+    static Verdict Pads(HeightGrid g, string id, int plant)
     {
         var rnd = new Random(id.Aggregate(17, (h, c) => h * 31 + c));
         var notes = new List<string>();
@@ -229,7 +250,13 @@ static partial class Program
             okCount++;
             var m = pad.BuildModifiedGrid();
             double h = pad.PadElevation;
-            if (plant) { int i = (int)Math.Round((cx - g.X0) / g.CellSize), j = (int)Math.Round((cy - g.Y0) / g.CellSize); m[i, j] = h + 0.5; }
+            if (plant == 1) { int i = (int)Math.Round((cx - g.X0) / g.CellSize), j = (int)Math.Round((cy - g.Y0) / g.CellSize); m[i, j] = h + 0.5; }
+            if (plant == 2)   // vertical walls: every slope outside the level footprint is missing
+                for (int j = 0; j < g.NY; j++)
+                    for (int i = 0; i < g.NX; i++)
+                        if (Math.Abs(m[i, j] - h) > 1e-6) m[i, j] = g[i, j];
+            string why = PadSurface(g, m, h, cx - half, cx + half, cy - half * 0.7, cy + half * 0.7);
+            if (why != null) return Verdict.Wrong(ms, $"pad {k}: {why}");
             double cut = 0, fill = 0;
             for (int j = 0; j < g.NY - 1; j++)
                 for (int i = 0; i < g.NX - 1; i++) {
@@ -238,18 +265,6 @@ static partial class Program
                     Split(d00, d10, d11, g.CellSize, ref cut, ref fill);
                     Split(d00, d11, d01, g.CellSize, ref cut, ref fill);
                 }
-            for (int j = 0; j < g.NY; j++)
-                for (int i = 0; i < g.NX; i++) {
-                    double x = g.X(i), y = g.Y(j), z0 = g[i, j], z = m[i, j];
-                    if (!HeightGrid.IsData(z0)) continue;
-                    double dx = Math.Max(0, Math.Max(cx - half - x, x - cx - half)), dy = Math.Max(0, Math.Max(cy - half * 0.7 - y, y - cy - half * 0.7));
-                    double d = Math.Sqrt(dx * dx + dy * dy);
-                    if (d == 0 && z != h) return Verdict.Wrong(ms, $"pad {k}: a node inside the outline is {Math.Abs(z - h):g3} off level");
-                    if (z == z0) continue;
-                    double slope = z < z0 ? 1.0 : 1.0 / 1.5;
-                    if (z < z0 && z < h - 1e-6 || z > z0 && z > h + 1e-6) return Verdict.Wrong(ms, $"pad {k}: a changed node passed the pad level");
-                    if (Math.Abs(z - h) > slope * (d + 1.5 * g.CellSize) * 1.42 + 1e-6) return Verdict.Wrong(ms, $"pad {k}: a changed node is steeper than asked (rise {Math.Abs(z - h):g3} at distance {d:g3})");
-                }
             double scale = Math.Max(1, Math.Max(cut, fill));
             if (Math.Abs(cut - pad.CutVolume) > 1e-5 * scale || Math.Abs(fill - pad.FillVolume) > 1e-5 * scale)
                 return Verdict.Wrong(ms, $"pad {k}: stated cut/fill {pad.CutVolume:g6}/{pad.FillVolume:g6}, recomputed {cut:g6}/{fill:g6}");
@@ -257,6 +272,63 @@ static partial class Program
         }
         if (okCount == 0) return Verdict.Refused(ms, string.Join(" ", notes));
         return Verdict.Right(ms, $"{okCount} of 3 pads computed and right" + (refused > 0 ? ", refused: " + string.Join(" ", notes) : ""));
+    }
+
+    /// <summary>
+    /// The documented pad, node for node: every corner of a grid triangle under the rectangle is level; every other node is either
+    /// untouched or the ground clamped to the slope cones (cut 1:1, fill 1:1.5) of its distance to the level nodes; and no node
+    /// next to a graded one still needs a slope. Missing data never appears.
+    /// </summary>
+    static string PadSurface(HeightGrid g, HeightGrid m, double h, double x0, double x1, double y0, double y1)
+    {
+        int nx = g.NX, ny = g.NY;
+        double cs = g.CellSize, eps = 1e-6;
+        var level = new bool[nx * ny];
+        for (int j = 0; j < ny - 1; j++)
+            for (int i = 0; i < nx - 1; i++) {
+                double u0 = Math.Max(0, (x0 - g.X(i)) / cs), u1 = Math.Min(1, (x1 - g.X(i)) / cs), v0 = Math.Max(0, (y0 - g.Y(j)) / cs), v1 = Math.Min(1, (y1 - g.Y(j)) / cs);
+                if (u0 >= u1 || v0 >= v1) continue;
+                if (u1 > v0) level[i + nx * j] = level[i + 1 + nx * j] = level[i + 1 + nx * (j + 1)] = true;
+                if (v1 > u0) level[i + nx * j] = level[i + nx * (j + 1)] = level[i + 1 + nx * (j + 1)] = true;
+            }
+        var core = new List<(int, int)>();
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++) {
+                if (!HeightGrid.IsData(g[i, j])) continue;
+                if (!HeightGrid.IsData(m[i, j])) return "a node lost its height";
+                if (level[i + nx * j]) {
+                    if (Math.Abs(m[i, j] - h) > eps) return $"a node under the outline is {Math.Abs(m[i, j] - h):g3} off level";
+                    core.Add((i, j));
+                }
+                // the outline may also fix the corners of edges it crosses: nodes at pad level right next to it
+                else if (Math.Abs(m[i, j] - h) <= eps && Math.Abs(g[i, j] - h) > eps && g.X(i) > x0 - 2 * cs && g.X(i) < x1 + 2 * cs && g.Y(j) > y0 - 2 * cs && g.Y(j) < y1 + 2 * cs) core.Add((i, j));
+            }
+        var isCore = new HashSet<(int, int)>(core);
+        double Clamped(int i, int j)
+        {
+            double d = double.MaxValue;
+            foreach (var (a, b) in core) d = Math.Min(d, (double)(a - i) * (a - i) + (double)(b - j) * (b - j));
+            d = Math.Sqrt(d) * cs;
+            return Math.Max(h - d / 1.5, Math.Min(h + d, g[i, j]));
+        }
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++) {
+                if (isCore.Contains((i, j)) || !HeightGrid.IsData(g[i, j]) || m[i, j] == g[i, j]) continue;
+                double want = Clamped(i, j);
+                if (Math.Abs(m[i, j] - want) > eps) return $"a graded node is {Math.Abs(m[i, j] - want):g3} off the asked slope";
+            }
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++) {
+                if (!isCore.Contains((i, j)) && (!HeightGrid.IsData(g[i, j]) || m[i, j] == g[i, j])) continue;
+                for (int dj = -1; dj <= 1; dj++)
+                    for (int di = -1; di <= 1; di++) {
+                        int a = i + di, b = j + dj;
+                        if (a < 0 || b < 0 || a >= nx || b >= ny || isCore.Contains((a, b)) || !HeightGrid.IsData(g[a, b]) || m[a, b] != g[a, b]) continue;
+                        double off = Math.Abs(Clamped(a, b) - g[a, b]);
+                        if (off > eps) return $"the slope stops: an untouched node next to graded ground is {off:g3} outside it";
+                    }
+            }
+        return null;
     }
 
     /// <summary>Volumes of the positive and negative part of a linear function over half a cell.</summary>

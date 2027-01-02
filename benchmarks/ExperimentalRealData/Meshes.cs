@@ -119,7 +119,7 @@ static partial class Program
 
     // ---------------- overhang
 
-    static Verdict Overhang(Tris m, bool plant)
+    static Verdict Overhang(Tris m, int plant)
     {
         var mesh = m.Mesh();
         if (mesh == null) return Verdict.Skip("the reader's mesh cannot be rebuilt");
@@ -131,7 +131,7 @@ static partial class Program
         double minZ = m.T.SelectMany(t => new[] { m.V[t.a].z, m.V[t.b].z, m.V[t.c].z }).Min(), maxZ = m.V.Max(p => p.z);
         double tol = 1e-5 * (maxZ - minZ), cos = Math.Cos(45 * Math.PI / 180);
         var got = new HashSet<int>(a.OverhangTriangleIds);
-        if (plant) got.Remove(got.First());
+        if (plant == 1) got.Remove(got.First());
         int missed = 0, extra = 0;
         for (int i = 0; i < m.T.Count; i++) {
             var t = m.T[i];
@@ -218,7 +218,7 @@ static partial class Program
 
     static bool SameTriangles(IEnumerable<string> a, IEnumerable<string> b) => a.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(b.OrderBy(x => x, StringComparer.Ordinal));
 
-    static Verdict Layout(Tris m, bool plant)
+    static Verdict Layout(Tris m, int plant)
     {
         var mesh = m.Mesh();
         if (mesh == null) return Verdict.Skip("the reader's mesh cannot be rebuilt");
@@ -228,10 +228,14 @@ static partial class Program
         long ms = sw.ElapsedMilliseconds;
         if (!ok) return Verdict.Refused(ms, o.Status + " " + o.Error);
         var r = FromMesh(o.ResultMesh);
-        if (plant) r.V[0] += new Vector3d(1, 0, 0);
+        if (plant == 1) r.V[0] += new Vector3d(1, 0, 0);
         if (!SameTriangles(m.T.Select(t => TriKey(m.V[t.a], m.V[t.b], m.V[t.c])), r.T.Select(t => TriKey(r.V[t.a], r.V[t.b], r.V[t.c]))))
             return Verdict.Wrong(ms, "the triangles changed");
         var after = o.ResultIndices.ToList();
+        if (plant == 2) (after[1], after[2]) = (after[2], after[1]);
+        if (after.Count != 3 * m.T.Count || after.Any(i => i < 0 || i >= r.V.Count)) return Verdict.Wrong(ms, "the index buffer has the wrong size or range");
+        var fromBuffer = Enumerable.Range(0, m.T.Count).Select(k => TriKey(r.V[after[3 * k]], r.V[after[3 * k + 1]], r.V[after[3 * k + 2]]));
+        if (!SameTriangles(m.T.Select(t => TriKey(m.V[t.a], m.V[t.b], m.V[t.c])), fromBuffer)) return Verdict.Wrong(ms, "the index buffer does not draw the input triangles");
         double before = Acmr(m.T.SelectMany(t => new[] { t.a, t.b, t.c }).ToList()), now = Acmr(after);
         if (Math.Abs(now - o.AfterStats.AcmrLru) > 1e-9) return Verdict.Wrong(ms, $"stated cache misses {o.AfterStats.AcmrLru:f3}, recomputed {now:f3}");
         if (now > before + 0.02) return Verdict.Wrong(ms, $"cache misses per triangle rose from {before:f3} to {now:f3}");
@@ -263,7 +267,7 @@ static partial class Program
     }
 
     /// <summary>The standard rules on a polygon mesh: Loop for triangles, Catmull-Clark for any faces; boundary as a cubic B-spline.</summary>
-    static List<Vector3d> Refine(List<Vector3d> v, List<int[]> faces, bool loop, out int outFaces)
+    static List<Vector3d> Refine(List<Vector3d> v, List<int[]> faces, bool loop, out List<int[]> outFaces)
     {
         var edges = new Dictionary<(int, int), List<int>>();
         for (int f = 0; f < faces.Count; f++)
@@ -304,54 +308,102 @@ static partial class Program
                 r.Add((F + R * 2 + v[i] * (n - 3)) / n);
             }
         }
+        var edgeIndex = new Dictionary<(int, int), int>();
+        foreach (var key in edges.Keys) edgeIndex[key] = v.Count + edgeIndex.Count;
+        int Mid(int a, int b) => edgeIndex[a < b ? (a, b) : (b, a)];
         r.AddRange(edgePoints);
-        if (loop) outFaces = faces.Count * 4;
-        else { r.AddRange(facePoint); outFaces = faces.Sum(f => f.Length); }
+        outFaces = new List<int[]>();
+        if (loop)
+            foreach (var f in faces) {
+                int a = f[0], b = f[1], c = f[2], ab = Mid(a, b), bc = Mid(b, c), ca = Mid(c, a);
+                outFaces.Add(new[] { a, ab, ca }); outFaces.Add(new[] { b, bc, ab }); outFaces.Add(new[] { c, ca, bc }); outFaces.Add(new[] { ab, bc, ca });
+            }
+        else {
+            r.AddRange(facePoint);
+            for (int f = 0; f < faces.Count; f++)
+                for (int k = 0, n = faces[f].Length; k < n; k++)
+                    outFaces.Add(new[] { faces[f][k], Mid(faces[f][k], faces[f][(k + 1) % n]), v.Count + edges.Count + f, Mid(faces[f][(k + n - 1) % n], faces[f][k]) });
+        }
         return r;
     }
 
-    static Verdict Loop(Tris m, bool plant)
+    /// <summary>null, or how the result differs from the standard rules applied twice: every vertex, and every face with its orientation.</summary>
+    static string SameSurface(List<Vector3d> got, List<int[]> gotFaces, Tris m, bool loop, double tol)
+    {
+        var v = Refine(m.V, m.T.Select(t => new[] { t.a, t.b, t.c }).ToList(), loop, out var f);
+        var want = Refine(v, f, loop, out var wantFaces);
+        if (got.Count != want.Count) return $"{got.Count} vertices against {want.Count}";
+        if (gotFaces.Count != wantFaces.Count) return $"{gotFaces.Count} faces instead of {wantFaces.Count}";
+        (long, long, long) Cell(Vector3d p) => ((long)Math.Floor(p.x / (4 * tol)), (long)Math.Floor(p.y / (4 * tol)), (long)Math.Floor(p.z / (4 * tol)));
+        var grid = new Dictionary<(long, long, long), List<int>>();
+        for (int i = 0; i < want.Count; i++) { var c = Cell(want[i]); if (!grid.TryGetValue(c, out var l)) grid[c] = l = new List<int>(); l.Add(i); }
+        var map = new int[got.Count];
+        var taken = new bool[want.Count];
+        for (int n = 0; n < got.Count; n++) {
+            var (x, y, z) = Cell(got[n]);
+            int best = -1;
+            for (long i = x - 1; i <= x + 1 && best < 0; i++)
+                for (long j = y - 1; j <= y + 1 && best < 0; j++)
+                    for (long k = z - 1; k <= z + 1 && best < 0; k++)
+                        if (grid.TryGetValue((i, j, k), out var l))
+                            foreach (int w in l)
+                                if (!taken[w] && want[w].Distance(got[n]) <= tol) { best = w; break; }
+            if (best < 0) return "a vertex is not where the rules put it";
+            map[n] = best; taken[best] = true;
+        }
+        static string Key(int[] face)
+        {
+            int k = Array.IndexOf(face, face.Min());
+            return string.Join(",", face.Skip(k).Concat(face.Take(k)));
+        }
+        var a = gotFaces.Select(face => Key(face.Select(i => map[i]).ToArray())).OrderBy(s => s, StringComparer.Ordinal);
+        return a.SequenceEqual(wantFaces.Select(Key).OrderBy(s => s, StringComparer.Ordinal)) ? null : "the faces connect other vertices or turn the other way";
+    }
+
+    static Verdict Loop(Tris m, int plant)
     {
         var mesh = m.Mesh();
         if (mesh == null) return Verdict.Skip("the reader's mesh cannot be rebuilt");
         var sw = Stopwatch.StartNew();
-        var s = new LoopSubdivision(mesh);
+        var s = new LoopSubdivision(mesh) { Levels = 2 };
         bool ok = s.Compute();
         long ms = sw.ElapsedMilliseconds;
         if (!ok) return Verdict.Refused(ms, s.Status + " " + s.Error);
         if (!Topology(m).manifold || !VertexManifold(m)) return Verdict.Skip("non-manifold input accepted; no unique right answer");
         var r = FromMesh(s.Result);
-        if (plant) r.V[0] += new Vector3d(m.Diag() * 1e-3, 0, 0);
-        var want = Refine(m.V, m.T.Select(t => new[] { t.a, t.b, t.c }).ToList(), true, out int faces);
-        if (r.T.Count != faces) return Verdict.Wrong(ms, $"{r.T.Count} triangles instead of {faces}");
-        if (!SamePoints(r.V, want, 1e-9 * m.Diag(), out double worst)) return Verdict.Wrong(ms, $"{r.V.Count} vertices against {want.Count}; one is off by {worst / m.Diag():g3} of the diagonal");
+        if (plant == 1) r.V[0] += new Vector3d(m.Diag() * 1e-3, 0, 0);
+        var resultFaces = r.T.Select(t => new[] { t.a, t.b, t.c }).ToList();
+        if (plant == 2) resultFaces[0] = new[] { resultFaces[0][0], resultFaces[0][2], resultFaces[0][1] };
+        string why = SameSurface(r.V, resultFaces, m, true, 1e-9 * m.Diag());
+        if (why != null) return Verdict.Wrong(ms, why);
         var rt = Topology(r);
         if (!rt.manifold || rt.closed != Topology(m).closed) return Verdict.Wrong(ms, "topology changed");
         return Verdict.Right(ms, $"{m.T.Count} triangles");
     }
 
-    static Verdict Catmull(Tris m, bool plant)
+    static Verdict Catmull(Tris m, int plant)
     {
         var poly = new DPolyMesh();
         foreach (var p in m.V) poly.AppendVertex(p);
         foreach (var t in m.T) poly.AppendFace(new[] { t.a, t.b, t.c });
         var sw = Stopwatch.StartNew();
-        var s = new CatmullClarkSubdivision(poly);
+        var s = new CatmullClarkSubdivision(poly) { Levels = 2 };
         bool ok = s.Compute();
         long ms = sw.ElapsedMilliseconds;
         if (!ok) return Verdict.Refused(ms, s.Status + " " + s.Error);
         if (!Topology(m).manifold || !VertexManifold(m)) return Verdict.Skip("non-manifold input accepted; no unique right answer");
         var got = Enumerable.Range(0, s.Result.VertexCount).Select(s.Result.GetVertex).ToList();
-        if (plant) got[0] += new Vector3d(m.Diag() * 1e-3, 0, 0);
-        var want = Refine(m.V, m.T.Select(t => new[] { t.a, t.b, t.c }).ToList(), false, out int faces);
-        if (s.Result.FaceCount != faces) return Verdict.Wrong(ms, $"{s.Result.FaceCount} faces instead of {faces}");
-        if (!SamePoints(got, want, 1e-9 * m.Diag(), out double worst)) return Verdict.Wrong(ms, $"{got.Count} vertices against {want.Count}; one is off by {worst / m.Diag():g3} of the diagonal");
+        if (plant == 1) got[0] += new Vector3d(m.Diag() * 1e-3, 0, 0);
+        var resultFaces = Enumerable.Range(0, s.Result.FaceCount).Select(s.Result.GetFace).ToList();
+        if (plant == 2) Array.Reverse(resultFaces[0]);
+        string why = SameSurface(got, resultFaces, m, false, 1e-9 * m.Diag());
+        if (why != null) return Verdict.Wrong(ms, why);
         return Verdict.Right(ms, $"{m.T.Count} faces");
     }
 
     // ---------------- Godot mesh data (the part that runs without the engine)
 
-    static Verdict GodotData(Tris m, bool plant)
+    static Verdict GodotData(Tris m, int plant)
     {
         var mesh = m.Mesh();
         if (mesh == null) return Verdict.Skip("the reader's mesh cannot be rebuilt");
@@ -368,7 +420,7 @@ static partial class Program
         Vector3d F(Vector3d p) => new Vector3d((float)p.x, (float)p.y, (float)p.z);
         var want = m.T.Select(t => TriKey(F(m.V[t.a]), F(m.V[t.b]), F(m.V[t.c]))).ToList();
         var b = FromMesh(back);
-        if (plant) { var t = b.T[0]; b.T[0] = new Index3i(t.a, t.c, t.b); }
+        if (plant == 1) { var t = b.T[0]; b.T[0] = new Index3i(t.a, t.c, t.b); }
         if (!SameTriangles(want, b.T.Select(t => TriKey(b.V[t.a], b.V[t.b], b.V[t.c])))) return Verdict.Wrong(ms, "triangles differ after the round trip");
         // the buffers themselves must be clockwise, Godot's front face
         var cw = d.Surfaces.SelectMany(s => Enumerable.Range(0, s.Indices.Length / 3).Select(k => {
@@ -485,7 +537,7 @@ static partial class Program
 
     static double AreaOf(GeneralPolygon2d g) => Math.Abs(g.Outer.SignedArea) - g.Holes.Sum(h => Math.Abs(h.SignedArea));
 
-    static Verdict Nesting(List<Tris> meshes, bool plant)
+    static Verdict Nesting(List<Tris> meshes, int plant)
     {
         var parts = new List<GeneralPolygon2d>();
         var rnd = new Random(meshes.Sum(m => m.T.Count));
@@ -505,8 +557,18 @@ static partial class Program
         var res = new Nesting2d().Pack(parts, options);
         long ms = sw.ElapsedMilliseconds;
         if (!res.Ok && res.Placements.Count == 0) return Verdict.Refused(ms, res.Status + " " + res.Error);
+        foreach (var p in res.Placements) {
+            double a = p.RotationDegrees * Math.PI / 180, c = Math.Cos(a), q = Math.Sin(a);
+            Vector2d shift = p.Translation + (plant == 2 ? new Vector2d(1, 0) : Vector2d.Zero);
+            var moved = parts[p.PartIndex].Outer.Vertices.Select(v => new Vector2d(c * v.x - q * v.y, q * v.x + c * v.y) + shift).ToList();
+            var there = p.PlacedPolygon.Outer.Vertices.ToList();
+            // the placed outline may drop vertices in the middle of a straight edge: compare with the edges, not the corners
+            double Off(List<Vector2d> from, List<Vector2d> to) => from.Max(v => Enumerable.Range(0, to.Count).Min(k => PointSegment(v, to[k], to[(k + 1) % to.Count])));
+            double off = Math.Max(Off(moved, there), Off(there, moved));
+            if (off > 1e-3) return Verdict.Wrong(ms, $"rotation and translation do not give the placed outline (off by {off:g3})");
+        }
         var placed = res.Placements.Select(p => (p.PartIndex, p.SheetIndex, Poly: p.PlacedPolygon)).ToList();
-        if (plant) placed[1] = (placed[1].PartIndex, placed[0].SheetIndex, placed[0].Poly);
+        if (plant == 1) placed[1] = (placed[1].PartIndex, placed[0].SheetIndex, placed[0].Poly);
         var all = placed.Select(p => p.PartIndex).Concat(res.UnplacedPartIndices).OrderBy(x => x).ToList();
         if (!all.SequenceEqual(Enumerable.Range(0, parts.Count))) return Verdict.Wrong(ms, "a part is missing or placed twice");
         foreach (var p in placed) {

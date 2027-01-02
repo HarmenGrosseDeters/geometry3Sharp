@@ -7,11 +7,11 @@ using g3;
 static partial class Program
 {
     /// <summary>Known cases: procedural inputs whose right answer is certain; plant corrupts the result before the judge.</summary>
-    static Verdict RunCanary(string feature, bool plant)
+    static Verdict RunCanary(string feature, int plant)
     {
         switch (feature) {
             case "tiles": return Tiles(CanaryGrid(), plant);
-            case "pad": return Pads(CanaryGrid(), "canary", plant);
+            case "pad": return Pads(CanaryGrid(8), "canary", plant);
             case "overhang": return Overhang(CanaryHanging(), plant);
             case "layout": return Layout(CanarySphere(), plant);
             case "loop": return Loop(CanarySphere(), plant);

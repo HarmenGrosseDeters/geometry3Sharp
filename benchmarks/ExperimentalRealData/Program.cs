@@ -38,7 +38,7 @@ static partial class Program
         bool canaryOk = true;
         foreach (string f in features) {
             bool ok = Canary(f, out string why);
-            Console.WriteLine($"canary {f}: {(ok ? "ok (known case right, planted fault caught)" : "WRONG: " + why)}");
+            Console.WriteLine($"canary {f}: {(ok ? "ok (known case right, planted faults caught)" : "WRONG: " + why)}");
             canaryOk &= ok;
         }
         Console.WriteLine(canaryOk ? "CANARY PASS" : "CANARY FAIL");
@@ -155,12 +155,12 @@ static partial class Program
 
     static int Child(string feature, string[] files)
     {
-        Verdict v = Run(feature, files, false);
+        Verdict v = Run(feature, files, 0);
         Console.WriteLine($"RESULT\t{v.Status}\t{v.Ms}\t{Clean(v.Detail)}");
         return 0;
     }
 
-    static Verdict Run(string feature, string[] files, bool plant) => feature switch {
+    static Verdict Run(string feature, string[] files, int plant) => feature switch {
         "tiles" => Tiles(LoadGrid(files[0]), plant),
         "pad" => Pads(LoadGrid(files[0]), Id(files[0]), plant),
         "overhang" => Overhang(LoadTris(files[0]), plant),
@@ -174,13 +174,19 @@ static partial class Program
         _ => throw new ArgumentException(feature),
     };
 
+    static int Faults(string feature) => feature switch { "tiles" => 3, "pad" => 2, "loop" or "catmull" or "layout" or "nesting" => 2, _ => 1 };
+
     static bool Canary(string feature, out string why)
     {
         why = "";
         try {
-            Verdict good = RunCanary(feature, false), bad = RunCanary(feature, true);
+            Verdict good = RunCanary(feature, 0);
             if (good.Status != "right") { why = "known case judged " + good.Status + ": " + good.Detail; return false; }
-            if (bad.Status != "wrong") { why = "planted fault judged " + bad.Status + ": " + bad.Detail; return false; }
+            for (int plant = 1; plant <= Faults(feature); plant++) {
+                Verdict bad = RunCanary(feature, plant);
+                if (bad.Status != "wrong") { why = $"planted fault {plant} judged {bad.Status}: {bad.Detail}"; return false; }
+                Console.WriteLine($"  planted fault {plant} in {feature} caught: {bad.Detail}");
+            }
             return true;
         } catch (Exception e) {
             why = Clean(e.GetType().Name + ": " + e.Message + " " + e.StackTrace);
