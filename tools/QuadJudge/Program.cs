@@ -20,7 +20,7 @@ namespace QuadJudging
             string mode = args.Length > 0 ? args[0] : "";
             if (mode == "canary") return Canary();
             bool external = mode == "external";
-            if ((!external && mode != "default" && mode != "retries" && mode != "plain") || args.Length != (external ? 4 : 3)
+            if ((!external && mode != "default" && mode != "retries" && mode != "plain" && mode != "crease") || args.Length != (external ? 4 : 3)
                 || !double.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double rel) || !(rel > 0 && rel < 1)) {
                 Console.Error.WriteLine(Usage);
                 return 2;
@@ -58,7 +58,7 @@ namespace QuadJudging
             double edge = rel * mesh.GetBounds().DiagonalLength;
             row["in_tris"] = mesh.TriangleCount;
             row["in_euler"] = mesh.VertexCount - mesh.EdgeCount + mesh.TriangleCount;
-            if (mode == "plain") {
+            if (mode == "plain" || mode == "crease") {
                 Measures.Classify(mesh, edge, row);
                 row["q_status"] = "NotFinished";   // if the remeshing is killed, the row keeps the class of the model
                 Console.WriteLine(JsonSerializer.Serialize(row));
@@ -72,8 +72,8 @@ namespace QuadJudging
                 success = read.code == IOCode.Ok && result != null;
                 row["q_status"] = success ? "Success" : "ReadFailed";
             } else {
-                QuadRemesher qr = mode == "plain"
-                    ? new QuadRemesher(mesh) { TargetEdgeLength = edge }   // all defaults on
+                QuadRemesher qr = mode == "plain" || mode == "crease"
+                    ? new QuadRemesher(mesh) { TargetEdgeLength = edge, PreserveCreases = mode == "crease" }   // all defaults on
                     : new QuadRemesher(mesh) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false };   // (the check is this tool's; the arms stay those of run 50935841871)
                 if (mode == "retries") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;   // the ladder of run 49402455027
                 var sw = Stopwatch.StartNew();
@@ -82,14 +82,14 @@ namespace QuadJudging
                 row["q_status"] = qr.Status.ToString();
                 row["q_error"] = qr.Error == null ? "" : qr.Error.Substring(0, Math.Min(160, qr.Error.Length));
                 row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
-                if (mode == "plain") {
+                if (mode == "plain" || mode == "crease") {
                     row["q_self_int"] = qr.SelfIntersections;
                     row["q_volume_ratio"] = double.IsNaN(qr.VolumeRatio) ? (object)"" : qr.VolumeRatio;
                 }
                 result = qr.Result;
                 string keep = Environment.GetEnvironmentVariable("QUAD_JUDGE_KEEP");
                 if (keep != null && result != null) {
-                    using var w = new StreamWriter(Path.Combine(keep, Path.GetFileNameWithoutExtension(args[1]) + "_plain.obj"));
+                    using var w = new StreamWriter(Path.Combine(keep, Path.GetFileNameWithoutExtension(args[1]) + "_" + mode + ".obj"));
                     for (int v = 0; v < result.VertexCount; ++v) { var p = result.GetVertex(v); w.WriteLine(string.Format(CultureInfo.InvariantCulture, "v {0:R} {1:R} {2:R}", p.x, p.y, p.z)); }
                     for (int f = 0; f < result.FaceCount; ++f) w.WriteLine("f " + string.Join(" ", Array.ConvertAll(result.GetFace(f), i => i + 1)));
                 }

@@ -30,8 +30,8 @@ src, dst = sys.argv[1], sys.argv[2]
 os.makedirs(dst, exist_ok=True)
 for path in sorted(glob.glob(os.path.join(src, "*_in.obj"))):
     mid = os.path.basename(path)[:-7]
-    M = [load(path)] + [load(os.path.join(src, mid + s + ".obj")) for s in ("_plain", "_quadriflow", "_quadwild", "_quadwild_raw")]
-    names = ["input", "ours", "QuadriFlow", "QuadWild", "QuadWild unsmoothed"]
+    M = [load(path)] + [load(os.path.join(src, mid + s + ".obj")) for s in ("_plain", "_crease", "_quadwild", "_quadwild_raw")]
+    names = ["input", "ours, option off", "ours, sharp edges on", "QuadWild", "QuadWild unsmoothed"]
     lo, hi = M[0][0].min(0), M[0][0].max(0)
     ext = np.maximum(hi - lo, 1e-9)
     order = np.argsort(ext)

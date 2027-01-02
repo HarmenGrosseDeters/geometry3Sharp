@@ -97,7 +97,7 @@ jobs:
           TIMEOUT_S: ${{ inputs.timeout_s }}
         run: |
           [[ "$SHARDS" =~ ^[0-9]+$ ]] && [ "$SHARDS" -ge 1 ] && [ "$SHARDS" -le 32 ] || { echo "shards must be 1 to 32"; exit 1; }
-          [[ "$TOOLS" =~ ^(plain|quadwild|quadriflow)(,(plain|quadwild|quadriflow))*$ ]] || { echo "tools: plain, quadwild, quadriflow"; exit 1; }
+          [[ "$TOOLS" =~ ^(plain|crease|quadwild|quadriflow)(,(plain|crease|quadwild|quadriflow))*$ ]] || { echo "tools: plain, crease, quadwild, quadriflow"; exit 1; }
           [[ "$RANGE" =~ ^[0-9]*:[0-9]*$ ]] || { echo "mesh_range must be first:last"; exit 1; }
           [[ "$IDS" =~ ^([0-9]+( [0-9]+){0,159})?$ ]] || { echo "ids must be at most 160 numbers separated by single spaces"; exit 1; }
           [[ "$EDGE" =~ ^0\.[0-9]+$ ]] || { echo "edge must be a decimal below 1"; exit 1; }

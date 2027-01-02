@@ -374,8 +374,9 @@ def cmd_run(args):
             raise RuntimeError("cases/quad_ours_env.txt is not read with QUAD_JUDGE_DLL: the judge runs the default options or all retries")
         if "ours" in tools:
             rows["ours"] = run_judge("default", mesh, edge, timeout) if judge else bench(mesh, dict(ours_env(), BENCH_REPAIR="quad", BENCH_QUAD_EDGE=str(edge)), timeout)
-        if "plain" in tools:   # the remesher with all its defaults, judged like the external tools
-            rows["plain"] = run_judge("plain", mesh, edge, timeout)
+        for own in ("plain", "crease"):   # the remesher with its defaults, and with PreserveCreases, judged like the external tools
+            if own in tools:
+                rows[own] = run_judge(own, mesh, edge, timeout)
         if "retries" in tools:
             if not judge:
                 raise RuntimeError("the tool 'retries' needs QUAD_JUDGE_DLL")
@@ -383,7 +384,7 @@ def cmd_run(args):
                 rows["retries"] = dict(rows["ours"], same_as_default=True)
             else:
                 rows["retries"] = run_judge("retries", mesh, edge, timeout)
-        ext = [t for t in tools if t not in ("ours", "retries", "plain")]
+        ext = [t for t in tools if t not in ("ours", "retries", "plain", "crease")]
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = os.path.join(tmp, "in.obj"), os.path.join(tmp, "out.obj")
             prep = bench(mesh, {"BENCH_REPAIR": "quadprep", "BENCH_QUAD_OBJ": src}, timeout) if ext else {}
