@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -109,6 +109,7 @@ namespace g3
                 v2 += shiftOrigin;
                 return to3D(v2);
             });
+            HoleFillNormals.SetNewVertexNormals(FillMesh, FillMesh.VertexIndices(), FillMesh.TriangleIndices(), PlaneX.Cross(PlaneY));
 
 
             //Util.WriteDebugMesh(FillMesh, "c:\\scratch\\PLANAR_MESH_WITH_LOOPS.obj");

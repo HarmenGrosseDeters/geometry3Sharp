@@ -20,6 +20,8 @@ Settings and measured limits. Back to the [task page](repair-and-wrapping.md).
 | `g3.PlanarHoleFiller` | Planar holes (including nested holes, e.g., from a plane cut through a torus) |
 | `g3.SimpleHoleFiller` | Fast topological triangulation of a single `EdgeLoop` without shape smoothing |
 
+**Vertex normals:** if the input mesh has vertex normals (`HasVertexNormals`), all hole fillers assign the filled surface's normal to newly added vertices (never zero or an unrelated fixed direction) and leave existing vertex normals unchanged. Meshes without vertex normals stay without them.
+
 A filler that checks its result (`CheckFill`, `SmoothedHoleFill` inside the hole) does not bring the first triangle below the degenerate area of `MeshRobustRepair.NotCleanReason` (1e-12 of the squared diagonal of the mesh bounds) into a mesh; where every triangulation of the loop has one, `Apply()` returns false. A mesh that has such triangles already is filled without this rule. With a `TargetEdgeLength` below the loop's mean edge, `BiharmonicHoleFill` allows them among its refined triangles.
 
 With the default `Minimal`, `MeshAutoRepair` closes every hole it can, also where the minimal fill cuts through the surface. All minimal fills of a pass are then checked in one pass over the mesh, and one that meets another triangle is replaced by the `LiepaHoleFill` fill where there is one.

@@ -2293,5 +2293,215 @@ namespace geometry3Sharp.Tests
                 Assert.All(set.TriangleIndices, tid => Assert.True(tid >= 0 && mesh.IsTriangle(tid)));
             }
         }
+
+        static DMesh3 MakeUnitBox(double size)
+        {
+            return new TrivialBox3Generator {
+                Box = new Box3d(new Vector3d(size * 0.5, size * 0.5, size * 0.5), new Vector3d(size * 0.5, size * 0.5, size * 0.5)),
+                NoSharedVertices = false
+            }.Generate().MakeDMesh();
+        }
+
+        [Fact]
+        public void Reader_UntessellatedBeamLattice_DoesNotLeakNodesIntoMeshOrAlphaWrap()
+        {
+            DMesh3 enclosure = MakeUnitBox(2.0);
+            var lattice = new BeamLattice3(
+                new[] { new Vector3d(6, 0, 0), new Vector3d(10, 0, 0) },
+                new[] { new BeamLatticeBeam(0, 1, 0.15, 0.15) });
+
+            var writeMeshes = new List<WriteMesh> {
+                new WriteMesh(enclosure, "enclosure"),
+                new WriteMesh(null, "strut")
+            };
+            var ext = new ThreeMFWriteExtensions {
+                MeshExtensions = new List<ThreeMFMeshWriteExtensions> {
+                    null,
+                    new ThreeMFMeshWriteExtensions { BeamLattice = lattice }
+                }
+            };
+
+            byte[] pkg;
+            using (var ms = new MemoryStream()) {
+                IOWriteResult wr = new ThreeMFWriter().Write(ms, writeMeshes, null, WriteOptions.Defaults, ext);
+                Assert.Equal(IOCode.Ok, wr.code);
+                pkg = ms.ToArray();
+            }
+
+            DMesh3 merged = StandardMeshReader.ReadMergedMesh(new MemoryStream(pkg), "3mf");
+            Assert.NotNull(merged);
+            Assert.Equal(8, merged.VertexCount);
+            Assert.Equal(12, merged.TriangleCount);
+            Assert.True(merged.IsClosed());
+            Assert.True(merged.CachedBounds.Max.x <= 2.0 + 1e-9,
+                $"Expected merged Max.x <= 2.0, got {merged.CachedBounds.Max.x}");
+
+            var wrap = new MeshAlphaWrap(merged) { Alpha = 0.2, Offset = 0.02 };
+            Assert.True(wrap.Compute());
+            Assert.True(wrap.Result.CachedBounds.Max.x <= 2.2,
+                $"Expected wrap Max.x <= 2.2 around enclosure only, got {wrap.Result.CachedBounds.Max.x}");
+
+            // Direct ThreeMFReader keeps the lattice nodes in Extensions without adding them to the mesh:
+            var reader = new ThreeMFReader { ConvertToMillimeters = false };
+            var builder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(pkg), ReadOptions.Defaults, builder).code);
+            Assert.Equal(2, builder.Meshes.Count);
+            Assert.Equal(8, builder.Meshes[0].VertexCount);
+            Assert.Equal(0, builder.Meshes[1].VertexCount);
+            Assert.Equal(0, builder.Meshes[1].TriangleCount);
+            BeamLattice3 readLat = Assert.Single(reader.Extensions.BeamLattices);
+            Assert.Single(readLat.Beams);
+            Assert.Equal(new Vector3d(6, 0, 0), readLat.Nodes[readLat.Beams[0].V1]);
+            Assert.Equal(new Vector3d(10, 0, 0), readLat.Nodes[readLat.Beams[0].V2]);
+        }
+
+        [Fact]
+        public void Reader_HybridMeshAndBeamLattice_UntessellatedExcludesBeamNodes_TessellatedProducesClosedBeams()
+        {
+            DMesh3 box = MakeUnitBox(2.0);
+            var lattice = new BeamLattice3(
+                new[] { new Vector3d(6, 0, 0), new Vector3d(10, 0, 0) },
+                new[] { new BeamLatticeBeam(0, 1, 0.2, 0.2) });
+
+            var ext = new ThreeMFWriteExtensions {
+                MeshExtensions = new List<ThreeMFMeshWriteExtensions> {
+                    new ThreeMFMeshWriteExtensions { BeamLattice = lattice }
+                }
+            };
+            byte[] pkg;
+            using (var ms = new MemoryStream()) {
+                Assert.Equal(IOCode.Ok, new ThreeMFWriter().Write(ms, new List<WriteMesh> { new WriteMesh(box, "hybrid") }, null, WriteOptions.Defaults, ext).code);
+                pkg = ms.ToArray();
+            }
+
+            // 1. Default (TessellateBeamLattices = false): beam-only nodes stay only in Extensions.
+            var untessReader = new ThreeMFReader { ConvertToMillimeters = false, TessellateBeamLattices = false };
+            var untessBuilder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, untessReader.Read(new MemoryStream(pkg), ReadOptions.Defaults, untessBuilder).code);
+            DMesh3 untessMesh = Assert.Single(untessBuilder.Meshes);
+            Assert.Equal(8, untessMesh.VertexCount);
+            Assert.Equal(12, untessMesh.TriangleCount);
+            Assert.True(untessMesh.IsClosed());
+            Assert.True(untessMesh.CachedBounds.Max.x <= 2.0 + 1e-9);
+            Assert.All(untessMesh.VertexIndices(), v => Assert.True(untessMesh.GetVtxEdgeCount(v) > 0));
+            BeamLattice3 readLat = Assert.Single(untessReader.Extensions.BeamLattices);
+            Assert.Equal(2, readLat.Nodes.Count);
+            Assert.Single(readLat.Beams);
+            Assert.Equal(new Vector3d(6, 0, 0), readLat.Nodes[readLat.Beams[0].V1]);
+            Assert.Equal(new Vector3d(10, 0, 0), readLat.Nodes[readLat.Beams[0].V2]);
+
+            // 2. TessellateBeamLattices = true: box + closed tessellated beam triangles, no isolated raw nodes.
+            var tessReader = new ThreeMFReader { ConvertToMillimeters = false, TessellateBeamLattices = true, BeamLatticeRadialSegments = 8 };
+            var tessBuilder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, tessReader.Read(new MemoryStream(pkg), ReadOptions.Defaults, tessBuilder).code);
+            DMesh3 tessMesh = Assert.Single(tessBuilder.Meshes);
+            Assert.True(tessMesh.TriangleCount > 12);
+            Assert.True(tessMesh.IsClosed());
+            Assert.True(tessMesh.CachedBounds.Max.x >= 10.0);
+            Assert.All(tessMesh.VertexIndices(), v => {
+                Assert.True(tessMesh.GetVertex(v).IsFinite);
+                Assert.True(tessMesh.GetVtxEdgeCount(v) > 0);
+            });
+            double vol = MeshMeasurements.VolumeArea(tessMesh, tessMesh.TriangleIndices(), tessMesh.GetVertex).x;
+            Assert.True(vol > 8.0, $"Expected hybrid cube+beam volume > 8.0, got {vol}");
+            Assert.Single(tessReader.Extensions.BeamLattices);
+        }
+
+        [Fact]
+        public void Reader_StandaloneBeamLattice_TessellatedProducesClosedMeshAndSupportsReuse()
+        {
+            var lattice = new BeamLattice3(
+                new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(4, 4, 0) },
+                new[] {
+                    new BeamLatticeBeam(0, 1, 0.25, 0.25),
+                    new BeamLatticeBeam(1, 2, 0.25, 0.25)
+                });
+            var ext = new ThreeMFWriteExtensions {
+                MeshExtensions = new List<ThreeMFMeshWriteExtensions> {
+                    new ThreeMFMeshWriteExtensions { BeamLattice = lattice }
+                }
+            };
+            byte[] pkg;
+            using (var ms = new MemoryStream()) {
+                Assert.Equal(IOCode.Ok, new ThreeMFWriter().Write(ms, new List<WriteMesh> { new WriteMesh(null, "lattice") }, null, WriteOptions.Defaults, ext).code);
+                pkg = ms.ToArray();
+            }
+
+            var reader = new ThreeMFReader { ConvertToMillimeters = false, BeamLatticeRadialSegments = 8 };
+
+            // First read: TessellateBeamLattices = false -> 0 vertices in mesh, lattice in Extensions.
+            reader.TessellateBeamLattices = false;
+            var b0 = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(pkg), ReadOptions.Defaults, b0).code);
+            Assert.Equal(0, Assert.Single(b0.Meshes).VertexCount);
+            Assert.Equal(0, b0.Meshes[0].TriangleCount);
+            Assert.Equal(2, Assert.Single(reader.Extensions.BeamLattices).Beams.Count);
+
+            // Second read on same reader: TessellateBeamLattices = true -> closed, finite, positive-volume triangles.
+            reader.TessellateBeamLattices = true;
+            var b1 = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(pkg), ReadOptions.Defaults, b1).code);
+            DMesh3 tess = Assert.Single(b1.Meshes);
+            Assert.True(tess.TriangleCount > 0);
+            Assert.True(tess.IsClosed());
+            Assert.All(tess.VertexIndices(), v => {
+                Assert.True(tess.GetVertex(v).IsFinite);
+                Assert.True(tess.GetVtxEdgeCount(v) > 0);
+            });
+            double vol = MeshMeasurements.VolumeArea(tess, tess.TriangleIndices(), tess.GetVertex).x;
+            Assert.True(vol > 0.5, $"Expected positive volume for tessellated 2-beam lattice, got {vol}");
+            Assert.Equal(2, Assert.Single(reader.Extensions.BeamLattices).Beams.Count);
+
+            // Third read on same reader: TessellateBeamLattices = false again -> clean reset, 0 vertices.
+            reader.TessellateBeamLattices = false;
+            var b2 = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(pkg), ReadOptions.Defaults, b2).code);
+            Assert.Equal(0, Assert.Single(b2.Meshes).VertexCount);
+            Assert.Equal(0, b2.Meshes[0].TriangleCount);
+        }
+
+        [Fact]
+        public void Reader_HybridMeshWithDegenerateTriangleOnBeamNodes_ExcludesBeamNodesFromMesh()
+        {
+            string xml = ModelXml(
+                "<object id=\"1\" type=\"model\"><mesh>" +
+                "<vertices>" +
+                "<vertex x=\"0\" y=\"0\" z=\"0\"/>" +
+                "<vertex x=\"1\" y=\"0\" z=\"0\"/>" +
+                "<vertex x=\"0\" y=\"1\" z=\"0\"/>" +
+                "<vertex x=\"0\" y=\"0\" z=\"1\"/>" +
+                "<vertex x=\"6\" y=\"0\" z=\"0\"/>" +
+                "<vertex x=\"10\" y=\"0\" z=\"0\"/>" +
+                "</vertices>" +
+                "<triangles>" +
+                "<triangle v1=\"0\" v2=\"2\" v3=\"1\"/>" +
+                "<triangle v1=\"0\" v2=\"1\" v3=\"3\"/>" +
+                "<triangle v1=\"0\" v2=\"3\" v3=\"2\"/>" +
+                "<triangle v1=\"1\" v2=\"2\" v3=\"3\"/>" +
+                "<triangle v1=\"4\" v2=\"4\" v3=\"5\"/>" +
+                "</triangles>" +
+                "<b:beamlattice radius=\"0.2\"><b:beams><b:beam v1=\"4\" v2=\"5\"/></b:beams></b:beamlattice>" +
+                "</mesh></object>",
+                "<item objectid=\"1\"/>");
+            byte[] pkg = MakePackage(xml);
+
+            var reader = new ThreeMFReader { ConvertToMillimeters = false, TessellateBeamLattices = false };
+            var builder = new DMesh3Builder();
+            IOReadResult r = reader.Read(new MemoryStream(pkg), ReadOptions.Defaults, builder);
+            Assert.Equal(IOCode.Ok, r.code);
+
+            DMesh3 m = Assert.Single(builder.Meshes);
+            Assert.Equal(4, m.VertexCount);
+            Assert.Equal(4, m.TriangleCount);
+            Assert.True(m.IsClosed());
+            Assert.True(m.CachedBounds.Max.x <= 1.0 + 1e-9,
+                $"Beam nodes 4 and 5 must not enter the mesh; got Max.x = {m.CachedBounds.Max.x}");
+
+            BeamLattice3 lat = Assert.Single(reader.Extensions.BeamLattices);
+            Assert.Equal(2, lat.Nodes.Count);
+            Assert.Single(lat.Beams);
+            Assert.Equal(new Vector3d(6, 0, 0), lat.Nodes[lat.Beams[0].V1]);
+            Assert.Equal(new Vector3d(10, 0, 0), lat.Nodes[lat.Beams[0].V2]);
+        }
     }
 }

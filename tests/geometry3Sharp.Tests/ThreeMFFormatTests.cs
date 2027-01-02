@@ -848,5 +848,70 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, builder.Meshes.Count);
             Assert.True(ms.CanRead);
         }
+
+        [Fact]
+        public void StandardMeshReader_ThreeMFTriangleSets_WarnsWithoutCreatingGroups()
+        {
+            DMesh3 box = new TrivialBox3Generator {
+                Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                NoSharedVertices = false
+            }.Generate().MakeDMesh();
+            box.EnableTriangleGroups();
+            int idx = 0;
+            foreach (int tid in box.TriangleIndices())
+                box.SetTriangleGroup(tid, idx++ < 6 ? 1 : 2);
+
+            byte[] groupedPkg;
+            using (var ms = new MemoryStream()) {
+                IOWriteResult wr = new ThreeMFWriter().Write(
+                    ms,
+                    new List<WriteMesh> { new WriteMesh(box, "cube") },
+                    null,
+                    WriteOptions.Defaults,
+                    new ThreeMFWriteExtensions { WriteTriangleSetsFromGroups = true });
+                Assert.Equal(IOCode.Ok, wr.code);
+                groupedPkg = ms.ToArray();
+            }
+
+            var warnings = new List<string>();
+            List<DMesh3> meshes = StandardMeshReader.ReadMeshes(new MemoryStream(groupedPkg), "3mf", (msg, _) => warnings.Add(msg));
+            DMesh3 loaded = Assert.Single(meshes);
+            Assert.Equal(12, loaded.TriangleCount);
+            Assert.True(loaded.IsClosed());
+            Assert.False(loaded.HasTriangleGroups);
+            Assert.Contains(warnings, w => w.IndexOf("triangle sets", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            // Overlapping triangle sets also warn and are not turned into triangle groups:
+            string overlapModel =
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+                "<model unit=\"millimeter\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\"" +
+                " xmlns:t=\"http://schemas.microsoft.com/3dmanufacturing/trianglesets/2021/07\">" +
+                "<resources><object id=\"1\" type=\"model\">" +
+                TetMesh.Replace("</mesh>",
+                    "<t:trianglesets>" +
+                    "<t:triangleset name=\"a\" identifier=\"a\"><t:ref index=\"0\"/><t:ref index=\"1\"/></t:triangleset>" +
+                    "<t:triangleset name=\"b\" identifier=\"b\"><t:ref index=\"1\"/><t:ref index=\"2\"/></t:triangleset>" +
+                    "</t:trianglesets></mesh>") +
+                "</object></resources><build><item objectid=\"1\"/></build></model>";
+            byte[] overlapPkg = MakePackage(overlapModel);
+            var overlapWarnings = new List<string>();
+            List<DMesh3> overlapMeshes = StandardMeshReader.ReadMeshes(new MemoryStream(overlapPkg), "3mf", (msg, _) => overlapWarnings.Add(msg));
+            DMesh3 overlapLoaded = Assert.Single(overlapMeshes);
+            Assert.Equal(4, overlapLoaded.TriangleCount);
+            Assert.True(overlapLoaded.IsClosed());
+            Assert.False(overlapLoaded.HasTriangleGroups);
+            Assert.Contains(overlapWarnings, w => w.IndexOf("triangle sets", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            // Plain 3MF without triangle sets emits no triangle-sets warning:
+            byte[] plainPkg;
+            using (var ms = new MemoryStream()) {
+                Assert.Equal(IOCode.Ok, new ThreeMFWriter().Write(ms, new List<WriteMesh> { new WriteMesh(box, "plain") }, null, WriteOptions.Defaults).code);
+                plainPkg = ms.ToArray();
+            }
+            var plainWarnings = new List<string>();
+            List<DMesh3> plainMeshes = StandardMeshReader.ReadMeshes(new MemoryStream(plainPkg), "3mf", (msg, _) => plainWarnings.Add(msg));
+            Assert.Equal(12, Assert.Single(plainMeshes).TriangleCount);
+            Assert.DoesNotContain(plainWarnings, w => w.IndexOf("triangle sets", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
     }
 }

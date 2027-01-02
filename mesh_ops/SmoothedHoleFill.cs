@@ -323,11 +323,12 @@ namespace gs
                 if (inside.noCleanTriangulation)
                     return false;
             }
-            Dictionary<int, Vector3f> savedNormals = (guarded && Mesh.HasVertexNormals) ? save_normals_near(useLoop) : null;
+            Dictionary<int, Vector3f> savedNormals = Mesh.HasVertexNormals ? save_normals_near(useLoop, guarded ? 5 : 8) : null;
             // the unconstrained fill remeshes triangles of the input around the hole, which undo_fill cannot bring back (#1830):
             // keep the triangles and vertices around the hole for a failed Apply: only the region the remeshing reaches, not the mesh
             RegionSnapshot snapshot = guarded ? null : new RegionSnapshot(Mesh);
             activeSnapshot = snapshot;
+            newFillVertices = new HashSet<int>();
             List<double> lengths = new List<double>();
             double boundary = guarded ? mean_boundary_edge(useLoop) : 0;
             // (edges far shorter than those of the rim: a coarse fill, then refined; before it the asked length itself where that costs little: it gave a sound
@@ -368,6 +369,7 @@ namespace gs
                 blownUp = torn = largeAndCuts = false;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
+                newFillVertices = new HashSet<int>();
                 bool fromLiepa = attempt >= lengths.Count;
                 int fill_result;
                 if (attempt >= bareAttempt)
@@ -384,6 +386,7 @@ namespace gs
                 if (fill_result == 0) {
                     if (snapshot != null)
                         RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
+                    restore_normals(savedNormals);
                     FillTriangles = new int[0];
                     FillVertices = new int[0];
                     return false;
@@ -453,6 +456,7 @@ namespace gs
                     if (RefinedAndFaired) SmoothingFailed = false;     // (another surface)
                     else if (refine) refine_to_length(useLoop);
                     unfold_taken_fill();       // (not before the refinement, which would start from another fill then)
+                    finalize_fill_normals(guarded || VolumeGuardRetried || ConstrainedFallbackUsed, savedNormals, snapshot);
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
@@ -463,9 +467,13 @@ namespace gs
             }
             if (snapshot != null)
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
-            if (fineBesideLarge && !insideDeclined) return false;       // (Apply() goes on)
+            if (fineBesideLarge && !insideDeclined) {
+                restore_normals(savedNormals);
+                return false;       // (Apply() goes on)
+            }
             // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it (with notTaken it was tried)
             if (FallBackToConstrained && !insideDeclined && !notTaken && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
+                restore_normals(savedNormals);
                 SmoothedHoleFill c = constrained_copy(useLoop);
                 if (c.Apply()) {
                     take_outputs(c);
@@ -477,11 +485,7 @@ namespace gs
                 PeakTriangles = Math.Max(PeakTriangles, c.PeakTriangles);
                 EndedRemeshings += c.EndedRemeshings;
             }
-            if (savedNormals != null) {
-                foreach (KeyValuePair<int, Vector3f> kv in savedNormals)
-                    if (Mesh.IsVertex(kv.Key))
-                        Mesh.SetVertexNormal(kv.Key, kv.Value);
-            }
+            restore_normals(savedNormals);
             FillTriangles = new int[0];
             SmoothingFailed = false;
             FillVertices = new int[0];
@@ -555,13 +559,31 @@ namespace gs
             }
             if (savedNormals != null) {
                 restore_normals(savedNormals);
-                foreach (int v in useLoop.Vertices) Mesh.SetVertexNormal(v, (Vector3f)MeshNormals.QuickCompute(Mesh, v));
-                foreach (int v in FillVertices) Mesh.SetVertexNormal(v, (Vector3f)MeshNormals.QuickCompute(Mesh, v));
+                HoleFillNormals.SetNewVertexNormals(Mesh, FillVertices, FillTriangles);
             }
             FilledInPlane = true;
             AttemptCount = 1;
             MostTriangles = FillTriangles.Length;
             return true;
+        }
+
+        HashSet<int> newFillVertices;
+
+        void finalize_fill_normals(bool innerOnly, Dictionary<int, Vector3f> savedNormals, RegionSnapshot snapshot)
+        {
+            if (!Mesh.HasVertexNormals)
+                return;
+            HashSet<int> newlyAdded = innerOnly
+                ? new HashSet<int>(FillVertices)
+                : (newFillVertices != null ? new HashSet<int>(newFillVertices) : new HashSet<int>(FillVertices));
+            if (snapshot != null)
+                snapshot.RestoreOldNormals(newlyAdded);
+            if (savedNormals != null) {
+                foreach (KeyValuePair<int, Vector3f> kv in savedNormals)
+                    if (Mesh.IsVertex(kv.Key) && !newlyAdded.Contains(kv.Key))
+                        Mesh.SetVertexNormal(kv.Key, kv.Value);
+            }
+            HoleFillNormals.SetNewVertexNormals(Mesh, newlyAdded, FillTriangles);
         }
 
         void restore_normals(Dictionary<int, Vector3f> savedNormals)
@@ -757,9 +779,8 @@ namespace gs
                 return false;
             }
             if (savedNormals != null) {
-                foreach (KeyValuePair<int, Vector3f> kv in savedNormals) Mesh.SetVertexNormal(kv.Key, kv.Value);
-                foreach (int v in useLoop.Vertices) Mesh.SetVertexNormal(v, (Vector3f)MeshNormals.QuickCompute(Mesh, v));
-                foreach (int v in FillVertices) Mesh.SetVertexNormal(v, (Vector3f)MeshNormals.QuickCompute(Mesh, v));
+                restore_normals(savedNormals);
+                HoleFillNormals.SetNewVertexNormals(Mesh, FillVertices, FillTriangles);
             }
             return true;
         }
@@ -1456,10 +1477,22 @@ namespace gs
                 }
                 return complete;
             }
+
+            public void RestoreOldNormals(HashSet<int> exclude)
+            {
+                if (!mesh.HasVertexNormals)
+                    return;
+                foreach (KeyValuePair<int, NewVertexInfo> kv in vertices) {
+                    if (exclude != null && exclude.Contains(kv.Key))
+                        continue;
+                    if (kv.Value.bHaveN && mesh.IsVertex(kv.Key))
+                        mesh.SetVertexNormal(kv.Key, kv.Value.n);
+                }
+            }
         }
 
-        // the smoothing recomputes the vertex normals around the hole (a few rings outside it): keep them for a failed fill
-        static Dictionary<int, Vector3f> save_normals_near(EdgeLoop loop)
+        // the smoothing recomputes the vertex normals around the hole (a few rings outside it): keep them for both failed and successful fills
+        static Dictionary<int, Vector3f> save_normals_near(EdgeLoop loop, int rings = 5)
         {
             DMesh3 mesh = loop.Mesh;
             Dictionary<int, Vector3f> saved = new Dictionary<int, Vector3f>();
@@ -1469,7 +1502,7 @@ namespace gs
                 saved[v] = mesh.GetVertexNormal(v);
                 ring.Add(v);
             }
-            for (int k = 0; k < 4; ++k) {
+            for (int k = 0; k < rings; ++k) {
                 List<int> next = new List<int>();
                 foreach (int v in ring)
                     foreach (int nbr in mesh.VtxVerticesItr(v))
@@ -1541,6 +1574,8 @@ namespace gs
                 if (filler.Fill() == false)
                     return 0;
                 first = filler.NewTriangles;
+                if (filler.NewVertex != DMesh3.InvalidID && newFillVertices != null)
+                    newFillVertices.Add(filler.NewVertex);
             }
 
             if (useLoop.Vertices.Length <= 3) {
@@ -1565,6 +1600,8 @@ namespace gs
                     activeSnapshot.AddOurs(extrude.JoinTriangles);
                 if (!extruded)
                     return 0;
+                if (extrude.ExtrudeVertices != null && newFillVertices != null)
+                    newFillVertices.UnionWith(extrude.ExtrudeVertices);
                 tris.Select(extrude.JoinTriangles);
             }
 
@@ -2119,6 +2156,21 @@ namespace gs
         // before: the region came apart from the rest, or another opening changed (a ConfigureRemesherF can take the constraints away)
         bool put_back(RegionRemesher remesh)
         {
+            HashSet<int> preserved = null;
+            if (newFillVertices != null) {
+                preserved = new HashSet<int>(remesh.Region.BaseBorderV);
+                if (remesh.KeepOpeningVertices) {
+                    foreach (int tid in remesh.CurrentBaseTriangles) {
+                        if (!Mesh.IsTriangle(tid)) continue;
+                        Index3i edges = Mesh.GetTriEdges(tid);
+                        for (int j = 0; j < 3; ++j) {
+                            if (!Mesh.IsBoundaryEdge(edges[j])) continue;
+                            Index2i ev = Mesh.GetEdgeV(edges[j]);
+                            preserved.Add(ev.a); preserved.Add(ev.b);
+                        }
+                    }
+                }
+            }
             var open = new HashSet<(Vector3d, Vector3d)>();
             foreach (int eid in remesh.Region.BaseBoundaryE) {
                 Index2i ev = Mesh.GetOrientedBoundaryEdgeV(eid);
@@ -2131,6 +2183,13 @@ namespace gs
                     int base_vid = remesh.ReinsertSubToBaseMapV[vid];
                     if (Mesh.IsVertex(base_vid) && Mesh.GetVtxEdgeCount(base_vid) == 0)
                         Mesh.RemoveVertex(base_vid);
+                }
+            } else if (newFillVertices != null && remesh.ReinsertSubToBaseMapV != null) {
+                foreach (int vid in remesh.Region.SubMesh.VertexIndices()) {
+                    if (!remesh.ReinsertSubToBaseMapV.Contains(vid)) continue;
+                    int base_vid = remesh.ReinsertSubToBaseMapV[vid];
+                    if (Mesh.IsVertex(base_vid) && !preserved.Contains(base_vid))
+                        newFillVertices.Add(base_vid);
                 }
             }
             foreach (int tid in remesh.CurrentBaseTriangles) {
