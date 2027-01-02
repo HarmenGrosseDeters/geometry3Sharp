@@ -564,7 +564,6 @@ namespace gs
         const double PassengerMarginShare = 0.25;
         const int HostTriangleGroup = 0;
         const int PassengerTriangleGroup = 1;
-        const int CutCapTriangleGroup = 2;
 
         static void AppendMeshWithGroup(DMesh3 dst, DMesh3 src, int overrideGroup)
         {
@@ -594,27 +593,9 @@ namespace gs
         {
             if (!comp.HasTriangleGroups)
                 return false;
-            int g0 = 0, g1 = 0;
-            foreach (int tid in comp.TriangleIndices()) {
-                int g = comp.GetTriangleGroup(tid);
-                if (g == HostTriangleGroup) g0++;
-                else if (g == PassengerTriangleGroup) g1++;
-            }
-            return g1 > 0 && g0 == 0;
-        }
-
-        static bool HasHostAndPassengerTriangles(DMesh3 comp)
-        {
-            if (!comp.HasTriangleGroups)
-                return false;
-            bool hasHost = false, hasPass = false;
-            foreach (int tid in comp.TriangleIndices()) {
-                int g = comp.GetTriangleGroup(tid);
-                if (g == HostTriangleGroup) hasHost = true;
-                else if (g == PassengerTriangleGroup) hasPass = true;
-                if (hasHost && hasPass)
+            foreach (int tid in comp.TriangleIndices())
+                if (comp.GetTriangleGroup(tid) == PassengerTriangleGroup)
                     return true;
-            }
             return false;
         }
 
@@ -693,19 +674,22 @@ namespace gs
                 return true;
             }
 
-            public bool ContainsWithinMargin(DMesh3 cand, AxisAlignedBox3d candBox, double margin)
+            // Returns: 0 = outside margin, 1 = sticks out of CH but within margin, 2 = all vertices inside or on CH (margin 0).
+            public int ClassifyContainment(DMesh3 cand, AxisAlignedBox3d candBox, double margin)
             {
                 AxisAlignedBox3d exp = Box;
-                exp.Expand(margin);
+                if (margin > 0.0)
+                    exp.Expand(margin);
                 if (candBox.Min.x < exp.Min.x || candBox.Max.x > exp.Max.x ||
                     candBox.Min.y < exp.Min.y || candBox.Max.y > exp.Max.y ||
                     candBox.Min.z < exp.Min.z || candBox.Max.z > exp.Max.z)
-                    return false;
+                    return 0;
                 if (!EnsureHull())
-                    return false;
+                    return 0;
                 double diag = Math.Max(Box.DiagonalLength, 1e-12);
                 double safeIn = -1e-9 * diag;
                 double safeOut = margin + 1e-9 * Math.Max(margin, diag);
+                bool allInside = true;
                 foreach (int vid in cand.VertexIndices()) {
                     if (cand.GetVtxTriangleCount(vid) == 0)
                         continue;
@@ -716,7 +700,7 @@ namespace gs
                         if (d > maxSigned) maxSigned = d;
                     }
                     if (maxSigned > safeOut)
-                        return false;
+                        return 0;
                     if (!HasNeedleFacet && maxSigned <= safeIn)
                         continue;
                     bool strictlyInsideOrOn = true;
@@ -728,22 +712,60 @@ namespace gs
                     }
                     if (strictlyInsideOrOn)
                         continue;
+                    allInside = false;
                     if (margin <= 0.0)
-                        return false;
+                        return 0;
                     if (HullTree == null)
                         HullTree = new DMeshAABBTree3(Hull.Result, autoBuild: true);
                     int nearestTid = HullTree.FindNearestTriangle(v, out double distSq);
                     if (nearestTid == DMesh3.InvalidID || distSq > margin * margin)
-                        return false;
+                        return 0;
                 }
-                return true;
+                return allInside ? 2 : 1;
             }
+        }
+
+        // Picks the best qualifying host for `cand`: a host whose hull contains `cand` (margin 0) always wins
+        // over one that `cand` sticks out of; ties are broken by smallest HullVol, then lower index.
+        static int SelectBestHost(HostHullInfo[] hostInfos, int count, DMesh3 cand, AxisAlignedBox3d candBox, double margin, Func<int, bool> allowed)
+        {
+            int bestHost = -1;
+            bool bestInside = false;
+            double bestHVol = double.PositiveInfinity;
+            for (int i = 0; i < count; ++i) {
+                if (allowed != null && !allowed(i))
+                    continue;
+                double reqMargin = bestInside ? 0.0 : margin;
+                AxisAlignedBox3d exp = hostInfos[i].Box;
+                if (reqMargin > 0.0)
+                    exp.Expand(reqMargin);
+                if (candBox.Min.x < exp.Min.x || candBox.Max.x > exp.Max.x ||
+                    candBox.Min.y < exp.Min.y || candBox.Max.y > exp.Max.y ||
+                    candBox.Min.z < exp.Min.z || candBox.Max.z > exp.Max.z)
+                    continue;
+                if (!hostInfos[i].EnsureHull())
+                    continue;
+                bool worseVol = hostInfos[i].HullVol > bestHVol || (hostInfos[i].HullVol == bestHVol && i > bestHost);
+                if (bestInside && worseVol)
+                    continue;
+                double checkMargin = worseVol ? 0.0 : reqMargin;
+                int c = hostInfos[i].ClassifyContainment(cand, candBox, checkMargin);
+                if (c == 0)
+                    continue;
+                bool inside = c == 2;
+                if ((inside && !bestInside) || (inside == bestInside && !worseVol)) {
+                    bestHost = i;
+                    bestInside = inside;
+                    bestHVol = hostInfos[i].HullVol;
+                }
+            }
+            return bestHost;
         }
 
         // Full passenger rule (input and after cuts when the input has passengers): solid j is a passenger of host i iff
         // Vol(j) <= 0.01 * Vol(i) and every vertex of j lies inside CH(i) or at most `margin` (0.25 * tau) outside it.
-        // Tie-break: smallest HullVol(i), then lower index i. Chains resolve to the root non-passenger host
-        // (verified within `margin`, otherwise smallest directly qualifying non-passenger host).
+        // Preference: containing host (margin 0) over protruding host, then smallest HullVol(i), then lower index i.
+        // Chains resolve to the root non-passenger host (verified within `margin`, else best directly qualifying non-passenger host).
         internal static List<DMesh3> AttachPassengersFull(List<DMesh3> solids, double margin, out int passengerCount)
         {
             passengerCount = 0;
@@ -767,28 +789,10 @@ namespace gs
             for (int j = 0; j < n; ++j) {
                 if (infos[j].Vol <= 0.0)
                     continue;
-                int bestHost = -1;
-                double bestHVol = double.PositiveInfinity;
-                for (int i = 0; i < n; ++i) {
-                    if (i == j || infos[i].Vol <= 0.0 || infos[j].Vol > PassengerVolumeShare * infos[i].Vol)
-                        continue;
-                    AxisAlignedBox3d exp = infos[i].Box;
-                    exp.Expand(margin);
-                    AxisAlignedBox3d bj = infos[j].Box;
-                    if (bj.Min.x < exp.Min.x || bj.Max.x > exp.Max.x ||
-                        bj.Min.y < exp.Min.y || bj.Max.y > exp.Max.y ||
-                        bj.Min.z < exp.Min.z || bj.Max.z > exp.Max.z)
-                        continue;
-                    if (!infos[i].EnsureHull())
-                        continue;
-                    if (infos[i].HullVol > bestHVol || (infos[i].HullVol == bestHVol && i > bestHost))
-                        continue;
-                    if (infos[i].ContainsWithinMargin(solids[j], bj, margin)) {
-                        bestHost = i;
-                        bestHVol = infos[i].HullVol;
-                    }
-                }
-                hostOf[j] = bestHost;
+                double vj = infos[j].Vol;
+                int jj = j;
+                hostOf[j] = SelectBestHost(infos, n, solids[j], infos[j].Box, margin,
+                    i => i != jj && infos[i].Vol > 0.0 && vj <= PassengerVolumeShare * infos[i].Vol);
             }
 
             // Resolve chains to root non-passenger hosts (acyclic because Vol > 0 strictly increases by >= 100x).
@@ -802,21 +806,12 @@ namespace gs
                 int r = h;
                 while (hostOf[r] >= 0)
                     r = hostOf[r];
-                if (r != h && !infos[r].ContainsWithinMargin(solids[j], infos[j].Box, margin)) {
-                    // Fallback: smallest directly qualifying non-passenger host
-                    int alt = -1;
-                    double altVol = double.PositiveInfinity;
-                    for (int i = 0; i < n; ++i) {
-                        if (hostOf[i] >= 0 || i == j || infos[i].Vol <= 0.0 || infos[j].Vol > PassengerVolumeShare * infos[i].Vol)
-                            continue;
-                        if (!infos[i].EnsureHull()) continue;
-                        if (infos[i].HullVol > altVol || (infos[i].HullVol == altVol && i > alt)) continue;
-                        if (infos[i].ContainsWithinMargin(solids[j], infos[j].Box, margin)) {
-                            alt = i;
-                            altVol = infos[i].HullVol;
-                        }
-                    }
-                    r = alt;
+                if (r != h && infos[r].ClassifyContainment(solids[j], infos[j].Box, margin) == 0) {
+                    // Fallback: best directly qualifying non-passenger host
+                    double vj = infos[j].Vol;
+                    int jj = j;
+                    r = SelectBestHost(infos, n, solids[j], infos[j].Box, margin,
+                        i => hostOf[i] < 0 && i != jj && infos[i].Vol > 0.0 && vj <= PassengerVolumeShare * infos[i].Vol);
                 }
                 rootHost[j] = r;
                 if (r >= 0)
@@ -861,13 +856,14 @@ namespace gs
                 return comps;
 
             if (comps.Count <= 1) {
-                if (comps.Count == 1 && comps[0].HasTriangleGroups && !HasHostAndPassengerTriangles(comps[0]))
+                if (comps.Count == 1 && comps[0].HasTriangleGroups)
                     comps[0].DiscardTriangleGroups();
                 return comps;
             }
 
             // Step A: separate tagged passenger pieces (group 1) from host pieces (group 0 / untagged)
-            // and re-attach each tagged passenger to the host on this side whose hull contains it within margin.
+            // and re-attach each tagged passenger to the best host on this side (containing beats protruding,
+            // then smallest hull volume, then lower index).
             var hosts = new List<DMesh3>();
             var passPieces = new List<DMesh3>();
             if (parentHadGroups) {
@@ -897,24 +893,7 @@ namespace gs
                 for (int p = 0; p < passPieces.Count; ++p) {
                     DMesh3 pm = passPieces[p];
                     AxisAlignedBox3d pb = UsedBounds(pm);
-                    int bestH = -1;
-                    double bestHVol = double.PositiveInfinity;
-                    for (int h = 0; h < hosts.Count; ++h) {
-                        AxisAlignedBox3d exp = hostInfos[h].Box;
-                        exp.Expand(passengerMargin);
-                        if (pb.Min.x < exp.Min.x || pb.Max.x > exp.Max.x ||
-                            pb.Min.y < exp.Min.y || pb.Max.y > exp.Max.y ||
-                            pb.Min.z < exp.Min.z || pb.Max.z > exp.Max.z)
-                            continue;
-                        if (!hostInfos[h].EnsureHull())
-                            continue;
-                        if (hostInfos[h].HullVol > bestHVol || (hostInfos[h].HullVol == bestHVol && h > bestH))
-                            continue;
-                        if (hostInfos[h].ContainsWithinMargin(pm, pb, passengerMargin)) {
-                            bestH = h;
-                            bestHVol = hostInfos[h].HullVol;
-                        }
-                    }
+                    int bestH = SelectBestHost(hostInfos, hosts.Count, pm, pb, passengerMargin, allowed: null);
                     if (bestH >= 0) {
                         if (attached[bestH] == null) attached[bestH] = new List<DMesh3>();
                         attached[bestH].Add(pm);
@@ -933,11 +912,6 @@ namespace gs
                         DMesh3 comb = new DMesh3(hosts[h]);
                         if (!comb.HasTriangleGroups)
                             comb.EnableTriangleGroups(HostTriangleGroup);
-                        else {
-                            // Normalize host + host-cap triangles to HostTriangleGroup before appending passengers.
-                            foreach (int tid in comb.TriangleIndices())
-                                comb.SetTriangleGroup(tid, HostTriangleGroup);
-                        }
                         foreach (DMesh3 pm in attached[h])
                             AppendMeshWithGroup(comb, pm, overrideGroup: PassengerTriangleGroup);
                         afterStepA.Add(comb);

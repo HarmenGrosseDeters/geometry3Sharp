@@ -155,14 +155,20 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
     If both runs fail, the first result stays; a model that still fails can take two to three times as long as before because of the second run. Solved models
     whose centered mesh is clean and UTM inputs do not change.
 17. **Passengers (issue #4710).** In a multi-solid input, a solid is a passenger of another solid (its host) when its volume is at most 1 % of the host's volume
-    and every vertex lies inside the host's convex hull or at most `0.25 * tau` outside it (tie-break: smallest host hull volume, then lower index; chains resolve
-    to the root non-passenger host if still within `0.25 * tau`, else the smallest directly qualifying non-passenger host). Large solids above 1 % are never joined
-    even when their hulls overlap. A passenger travels with its host as one piece (triangles tagged group 1, host 0, cut caps 2) instead of getting its own hull.
+    and every vertex lies inside the host's convex hull or at most `0.25 * tau` outside it. A host whose convex hull contains the solid (margin 0) wins over one it
+    sticks out of; ties break by smallest host hull volume, then lower index. Chains resolve to the root non-passenger host if still within `0.25 * tau`, else the
+    best directly qualifying non-passenger host. Large solids above 1 % are never joined even when their hulls overlap. A passenger travels with its host as one
+    piece (passenger triangles tagged group 1; host triangles and cut caps group 0) instead of getting its own hull.
 
     Inputs without passengers take the standard path unchanged, bit for bit. When an input has at least one passenger, every exact cut first re-attaches tagged
-    passenger pieces on each side to the host on that side whose hull contains them within `0.25 * tau` (otherwise they become standalone pieces), and then applies
-    the same passenger rule to all remaining cut-created components on that side, before side validation, scoring, and film checks. Because hosts and passengers
-    share hulls during splitting and overlap resolution, a model with passengers can get more hulls (or fewer hulls) than before.
+    passenger pieces on each side to the best host on that side by the same rule (otherwise they become standalone pieces), and then applies the full passenger
+    rule to all remaining cut-created components on that side, before side validation, scoring, and film checks. If a cut frees more pieces than the piece limit
+    allows (`2 * MaxHulls`, or `MaxHulls` without merging), up to 8 next ranked planes are tried before giving up.
+
+    If the run with grouped passengers ends in `CutFailed` or `BudgetExceeded` (including its overlap fallback), a second run in the same frame decomposes every
+    input solid apart (as on inputs without passengers). If both runs fail, the first (grouped) result is kept; a cancelled run never starts the second run.
+    Because hosts and passengers share hulls during splitting and overlap resolution, a model with passengers can get more hulls (or fewer hulls) than before, and
+    a failing or fallback model can take longer because of the second run.
 
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
 planes many times; concave-edge plane deduplication buckets candidates by offset (`ConcavePlaneTable`) while returning the exact same

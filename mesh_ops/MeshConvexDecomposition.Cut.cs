@@ -289,8 +289,8 @@ namespace gs
             }
 
             // 3. Split triangles & collect exact cap half-edge bags.
-            // When triangle groups are active (only on pieces carrying passengers), host triangles keep group 0,
-            // passenger triangles keep group 1, and new cut caps receive group 2 (CutCapTriangleGroup).
+            // When triangle groups are active (only on pieces carrying passengers), passenger triangles keep group 1
+            // (PassengerTriangleGroup), while host triangles and new cut caps use group 0 (HostTriangleGroup).
             bool trackGroups = piece.HasTriangleGroups;
             var negTris = new List<Index3i>(piece.TriangleCount);
             var posTris = new List<Index3i>(piece.TriangleCount);
@@ -403,8 +403,8 @@ namespace gs
                         negTris.Add(ct);
                         posTris.Add(new Index3i(ct.a, ct.c, ct.b));
                         if (trackGroups) {
-                            negGroups.Add(CutCapTriangleGroup);
-                            posGroups.Add(CutCapTriangleGroup);
+                            negGroups.Add(HostTriangleGroup);
+                            posGroups.Add(HostTriangleGroup);
                         }
                     }
                 } else {
@@ -412,13 +412,13 @@ namespace gs
                         if (!TriangulateCapBagExact(negCapBag, maxVertId, GetNodeExact, GetNodeDouble, axU, axV, projSign, out List<Index3i> negCap, out error))
                             return false;
                         negTris.AddRange(negCap);
-                        if (trackGroups) for (int i = 0; i < negCap.Count; ++i) negGroups.Add(CutCapTriangleGroup);
+                        if (trackGroups) for (int i = 0; i < negCap.Count; ++i) negGroups.Add(HostTriangleGroup);
                     }
                     if (posCapBag.Count > 0) {
                         if (!TriangulateCapBagExact(posCapBag, maxVertId, GetNodeExact, GetNodeDouble, axU, axV, -projSign, out List<Index3i> posCap, out error))
                             return false;
                         posTris.AddRange(posCap);
-                        if (trackGroups) for (int i = 0; i < posCap.Count; ++i) posGroups.Add(CutCapTriangleGroup);
+                        if (trackGroups) for (int i = 0; i < posCap.Count; ++i) posGroups.Add(HostTriangleGroup);
                     }
                 }
             }

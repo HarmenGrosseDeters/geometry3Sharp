@@ -473,6 +473,93 @@ namespace geometry3Sharp.Tests
                 $"Expected summed total ({reportedTotalMs} ms) to include the first run (> second-run wall {secondRunWallMs} ms + 50 ms)");
         }
 
+        // Test (f2): when an unclean-centered mesh runs uncentered first and falls back to centered,
+        // PhaseMilliseconds must sum both runs (kills dropping either run's PhaseMilliseconds).
+        [Fact]
+        public void Cure1_PhaseMilliseconds_SumsBothRunsWhenUncenteredFirst()
+        {
+            DMesh3 mesh = MakeCenteringCollisionSolid();
+            var sw = Stopwatch.StartNew();
+            long secondStartMs = -1;
+            bool sleptFirst = false;
+            bool sleptSecond = false;
+
+            var stages = new StageRecorder(p => {
+                if (!sleptFirst && p.Stage == "split_uncentered") {
+                    sleptFirst = true;
+                    Thread.Sleep(150);
+                }
+                if (secondStartMs < 0 && p.Stage == "validate")
+                    secondStartMs = sw.ElapsedMilliseconds;
+                if (!sleptSecond && p.Stage == "split") {
+                    sleptSecond = true;
+                    Thread.Sleep(150);
+                }
+            });
+
+            var d = new MeshConvexDecomposition(mesh) {
+                MaxHulls = 1,
+                Progress = stages
+            };
+            Assert.False(d.Compute());
+            long endMs = sw.ElapsedMilliseconds;
+            Assert.True(sleptFirst, "Expected uncentered first run to report split_uncentered");
+            Assert.True(sleptSecond, "Expected centered fallback run to report split");
+            Assert.True(secondStartMs >= 0, "Expected centered fallback run to start");
+
+            long firstRunWallMs = secondStartMs;
+            long secondRunWallMs = endMs - secondStartMs;
+            long maxSingleRunMs = Math.Max(firstRunWallMs, secondRunWallMs);
+            Assert.True(d.PhaseMilliseconds.TryGetValue("total", out long reportedTotalMs));
+            Assert.True(
+                reportedTotalMs > maxSingleRunMs + 50,
+                $"Expected summed total ({reportedTotalMs} ms) to exceed either single run alone (first={firstRunWallMs} ms, second={secondRunWallMs} ms)");
+        }
+
+        // Test (f3): when a grouped-passenger run fails and falls back to the apart run,
+        // PhaseMilliseconds must sum both runs.
+        [Fact]
+        public void ApartFallback_PhaseMilliseconds_SumsBothRuns()
+        {
+            DMesh3 host = MakeSimpleLShape(scale: 1.0);
+            DMesh3 stud = ExtrudeSimplePolygonXZ(new[] {
+                new Vector2d(0.62, 0.13), new Vector2d(0.66, 0.13),
+                new Vector2d(0.66, 0.17), new Vector2d(0.62, 0.17)
+            }, y0: 0.402, y1: 0.410);
+            var mesh = new DMesh3(host);
+            MeshEditor.Append(mesh, stud);
+
+            var sw = Stopwatch.StartNew();
+            long secondStartMs = -1;
+            bool failedFirst = false;
+
+            var stages = new StageRecorder(p => {
+                if (secondStartMs < 0 && p.Stage != null && p.Stage.EndsWith("_apart", StringComparison.Ordinal))
+                    secondStartMs = sw.ElapsedMilliseconds;
+            });
+
+            var d = new MeshConvexDecomposition(mesh) {
+                Progress = stages,
+                RankedPlanesTestHook = planes => {
+                    if (!failedFirst) {
+                        failedFirst = true;
+                        Thread.Sleep(150);
+                        return new List<MeshConvexDecomposition.CuttingPlane>();
+                    }
+                    return planes;
+                }
+            };
+            Assert.True(d.Compute(), d.Status + ": " + d.Error);
+            long endMs = sw.ElapsedMilliseconds;
+            Assert.True(secondStartMs >= 0, "Expected an _apart stage to be reported");
+
+            long secondRunWallMs = endMs - secondStartMs;
+            Assert.True(d.PhaseMilliseconds.TryGetValue("total", out long reportedTotalMs));
+            Assert.True(
+                reportedTotalMs > secondRunWallMs + 50,
+                $"Expected summed total ({reportedTotalMs} ms) to include the grouped first run (> second-run wall {secondRunWallMs} ms + 50 ms)");
+        }
+
         // =====================================================================
         // Cure 2: offset-bucketed plane dedup vs original linear scan
         // =====================================================================

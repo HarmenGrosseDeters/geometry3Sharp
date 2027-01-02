@@ -102,7 +102,7 @@ namespace gs
     /// bounding hulls and matching watertight, clean solid cut parts using:
     /// <list type="bullet">
     /// <item>a centered exact power-of-two working frame for <c>2^k</c> bit-identity and UTM precision (if centering breaks cleanliness, the scale-only frame without centering runs first and the centered frame is tried only if that fails; if centering stays clean and caller-frame checks fail, the scale-only frame runs as a retry; a model that still fails can take two to three times as long as before because of the second run),</item>
-    /// <item>passenger grouping for multi-solid inputs (small solids up to 1 % of a host's volume within 0.25 of the concavity threshold of the host's convex hull travel with their host; inputs without passengers take the standard path unchanged),</item>
+    /// <item>passenger grouping for multi-solid inputs (small solids up to 1 % of a host's volume within 0.25 of the concavity threshold of the host's convex hull travel with their host, preferring a host that contains them at margin 0, then smaller hull volume; cuts that free more pieces than the piece limit try up to 8 next ranked planes; if the grouped run still fails, one retry decomposes every input solid apart, keeping the first result if both fail; inputs without passengers take the standard path unchanged),</item>
     /// <item>canonical area-weighted PCA (3-regime spectral symmetry + analytic skewness sign) plus concave-edge planes,</item>
     /// <item>fast uncapped Tier-1 plane probing inside CoACD-style MCTS look-ahead search,</item>
     /// <item>direct exact Tier-2 general-plane cutting (<c>ExactPlaneCut</c>, Option 1B) with <see cref="ExactTriangulation2"/> caps,</item>
@@ -323,9 +323,7 @@ namespace gs
             uncenteredFrame = false;
             callerFrameFailed = false;
             lastCenteredWorkMesh = null;
-            usePassengers = false;
-            passengerMargin = 0.0;
-            inputPassengerCount = 0;
+            withoutPassengers = false;
             StageProgressReporter prevProgress = activeProgress;
             activeProgress = StageProgressReporter.Create(Progress);
             progressStageSuffix = string.Empty;
@@ -390,9 +388,7 @@ namespace gs
                 uncenteredFrame = false;
                 callerFrameFailed = false;
                 lastCenteredWorkMesh = null;
-                usePassengers = false;
-                passengerMargin = 0.0;
-                inputPassengerCount = 0;
+                withoutPassengers = false;
             }
         }
 
@@ -427,6 +423,29 @@ namespace gs
         }
 
         bool RunWithOverlapFallback(string stagePrefix)
+        {
+            withoutPassengers = false;
+            if (RunOnce(stagePrefix))
+                return true;
+            if (inputPassengerCount == 0 || IsCancelled()
+                || (Status != ConvexDecompositionStatus.CutFailed && Status != ConvexDecompositionStatus.BudgetExceeded))
+                return false;
+            // The run with grouped passengers failed (including its overlap fallback): retry once with every solid apart.
+            var withPassengers = (MeshConvexDecomposition)MemberwiseClone();
+            withoutPassengers = true;
+            UsedOverlapFallback = false;
+            bool ok = RunOnce(stagePrefix + "_apart");
+            var times = SumTimes(withPassengers.PhaseMilliseconds, PhaseMilliseconds);
+            if (!ok && Status != ConvexDecompositionStatus.Cancelled) {
+                CopyResult(withPassengers);
+                UsedOverlapFallback = withPassengers.UsedOverlapFallback;
+            }
+            PhaseMilliseconds = times;
+            withoutPassengers = false;
+            return ok;
+        }
+
+        bool RunOnce(string stagePrefix)
         {
             overlapAllowed = false;
             if (DecomposeWithFilmRetry(stagePrefix))
@@ -489,6 +508,8 @@ namespace gs
         internal bool filmsCut;
 
         // Passenger state: enabled for a run only when the input has at least one passenger solid.
+        // withoutPassengers: second run with every input solid kept separate after the grouped-passenger run failed.
+        bool withoutPassengers;
         bool usePassengers;
         double passengerMargin;
         int inputPassengerCount;
@@ -511,6 +532,7 @@ namespace gs
             PhaseMilliseconds = from.PhaseMilliseconds;
             overlapBlamed = from.overlapBlamed;
             callerFrameFailed = from.callerFrameFailed;
+            inputPassengerCount = from.inputPassengerCount;
         }
 
         bool Decompose()
@@ -522,7 +544,16 @@ namespace gs
             passengerMargin = 0.0;
             inputPassengerCount = 0;
             var swTotal = Stopwatch.StartNew();
+            try {
+                return DecomposeCore();
+            } finally {
+                swTotal.Stop();
+                PhaseMilliseconds["total"] = swTotal.ElapsedMilliseconds;
+            }
+        }
 
+        bool DecomposeCore()
+        {
             if (!ValidateOptions(out string optErr))
                 return Fail(ConvexDecompositionStatus.InvalidInput, optErr);
             if (Mesh == null || Mesh.TriangleCount == 0)
@@ -610,7 +641,7 @@ namespace gs
                 return Fail(ConvexDecompositionStatus.NotCleanInput, "no positive-volume solid components found");
 
             passengerMargin = PassengerMarginShare * tauWork;
-            if (initialSolids.Count > 1)
+            if (!withoutPassengers && initialSolids.Count > 1)
                 initialSolids = AttachPassengersFull(initialSolids, passengerMargin, out inputPassengerCount);
             usePassengers = inputPassengerCount > 0;
 
@@ -905,9 +936,6 @@ namespace gs
             Counts["hull_count"] = outPieces.Count;
             Counts["input_passengers"] = inputPassengerCount;
 
-            swTotal.Stop();
-            PhaseMilliseconds["total"] = swTotal.ElapsedMilliseconds;
-
             if (!allHullsValid || !allPartsClean) {
                 callerFrameFailed = true;
                 return Fail(ConvexDecompositionStatus.CutFailed, "output failed cleanliness or convexity verification in caller frame");
@@ -1178,11 +1206,41 @@ namespace gs
                         out List<DMesh3> negComps, out List<DMesh3> posComps,
                         out int fallbackIdx, out string cutErr, ref run.ExactCutAttempts, cutPastFilms,
                         usePassengers, passengerMargin);
-                    filmsCut |= cutOk && LeavesFilm(pieceMesh, negComps, posComps);
                     swCut.Stop();
                     run.CutMs += swCut.ElapsedMilliseconds;
                     if (!cutOk)
                         return Fail(ConvexDecompositionStatus.CutFailed, "exact cut failed on all candidate planes: " + cutErr);
+
+                    // If a cut with passengers freed so many parts that the piece limit would end the run, try up to 8 next ranked planes.
+                    if (usePassengers) {
+                        int maxTotal = run.MayExtend ? (int)Math.Min(2L * MaxHulls, int.MaxValue) : run.PieceLimit;
+                        int nextStart = fallbackIdx + 1;
+                        for (int retry = 0;
+                             retry < 8 && leaves.Count + queue.Count + negComps.Count + posComps.Count > maxTotal && nextStart < ranked.Count;
+                             ++retry) {
+                            if (IsCancelled())
+                                return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                            var rest = ranked.GetRange(nextStart, ranked.Count - nextStart);
+                            var swRetry = Stopwatch.StartNew();
+                            bool ok2 = TryCommitExactCut(
+                                pieceMesh, rest, VolumeWeight,
+                                out List<DMesh3> nc2, out List<DMesh3> pc2,
+                                out int idx2, out _, ref run.ExactCutAttempts, cutPastFilms,
+                                usePassengers, passengerMargin);
+                            swRetry.Stop();
+                            run.CutMs += swRetry.ElapsedMilliseconds;
+                            if (!ok2)
+                                break;
+                            nextStart += idx2 + 1;
+                            if (leaves.Count + queue.Count + nc2.Count + pc2.Count <= maxTotal) {
+                                negComps = nc2;
+                                posComps = pc2;
+                                fallbackIdx = nextStart - 1;
+                                break;
+                            }
+                        }
+                    }
+                    filmsCut |= LeavesFilm(pieceMesh, negComps, posComps);
 
                     // Multi-component splits can emit >= 3 pieces from one cut; never exceed the limit silently (F4).
                     if (leaves.Count + queue.Count + negComps.Count + posComps.Count > LimitFor(run, cur, negComps.Count + posComps.Count)) {
