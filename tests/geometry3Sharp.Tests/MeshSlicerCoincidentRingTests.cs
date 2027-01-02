@@ -27,8 +27,8 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // a box of side 10 with a square hole of side 6 along z
-        static DMesh3 Hollow() => All(Box(0, 0, 10, 10), Box(2, 2, 8, 8, -1, 11, inward: true));
+        // a box of side 10 with a square hole of side 6 along z (flush at z=0 and z=10, not protruding into empty space)
+        static DMesh3 Hollow() => All(Box(0, 0, 10, 10), Box(2, 2, 8, 8, 0, 10, inward: true));
 
         // the same surface with every edge split: other vertices on the same walls
         static DMesh3 Split(DMesh3 src)
@@ -49,7 +49,8 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(frame);
             DMesh3 moved = Invariance.Transformed(turned, s);
             var slicer = new MeshSlicer(moved) { SliceDirection = Vector3d.AxisZ, SliceHeights = new[] { s.Apply(new Vector3d(0, 0, 5)).z } };
-            Assert.Equal(MeshSlicerStatus.Success, slicer.Compute());
+            MeshSlicerStatus st = slicer.Compute();
+            Assert.True(st == MeshSlicerStatus.Success, $"{degrees} deg, {frame}: status={st} error={slicer.Error}");
             var polys = slicer.Layers[0].Polygons;
             Assert.All(polys, p => {
                 Assert.True(p.Outer.SignedArea > 0);
@@ -97,9 +98,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Invariance_WallsSharedOnlyInPartStayTwoRings()
         {
-            Check(All(Box(0, 0, 5, 10), Box(5, 0, 10, 10)), 100, 2, 0);        // side by side
-            Check(All(Box(0, 0, 10, 10), Box(2, 2, 8, 8)), 64, 1, 1);          // (a body inside a body is a hole, as before)
-            Check(All(Box(0, 0, 10, 10), Box(0, 0, 5, 10)), 50, 1, 1);         // flush on three sides, likewise
+            Check(All(Box(0, 0, 5, 10), Box(5, 0, 10, 10)), 100, 2, 0);             // side by side
+            Check(All(Box(0, 0, 10, 10), Box(2, 2, 8, 8)), 100, 1, 0);              // outward body inside outward body unites
+            Check(All(Box(0, 0, 10, 10), Box(2, 2, 8, 8, inward: true)), 64, 1, 1); // real inward cavity stays a hole
+            Check(All(Box(0, 0, 10, 10), Box(0, 0, 5, 10)), 100, 1, 0);             // flush on three sides, outward unites
         }
 
         // a prism over a polygon that its last corner sees whole. Its middle corners lie in the cutting plane, so a slice has the
@@ -123,26 +125,30 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // the same corners and bounds, with the notch in another side: every vertex of one ring is on the other, their edges are not
+        // the same corners and bounds, with the notch in another side: two overlapping outward prisms unite into the full square
         [Fact]
         public void RingsOfTheSameCornersInAnotherOrderStayTwo()
         {
             DMesh3 left = Prism((0, 0), (10, 0), (10, 10), (0, 10), (5, 5));
             DMesh3 bottom = Prism((10, 0), (10, 10), (0, 10), (0, 0), (5, 5));
             var got = Slice(All(left, bottom));
-            Assert.Equal(2, got.polygons + got.holes);
+            Assert.Equal((100.0, 1, 0), got);
             Assert.Equal((75.0, 1, 0), Slice(left));
         }
 
-        // a ring with all corners on the one around it and two walls in common with it: the rounded midpoint of a common wall must not
-        // decide, in any direction
+        // a ring with all corners on the one around it and two walls in common with it: outward unites, inward carves one simple polygon
         [Fact]
         public void Invariance_ABodyWithSharedWallsIsAHoleAtEveryAngle()
         {
-            DMesh3 m = All(Prism((0, 0), (10, 0), (10, 10), (0, 10)), Prism((0, 0), (10, 0), (10, 10)));
+            DMesh3 outward = All(Prism((0, 0), (10, 0), (10, 10), (0, 10)), Prism((0, 0), (10, 0), (10, 10)));
+            DMesh3 cavityTri = Prism((0, 0), (10, 0), (10, 10));
+            cavityTri.ReverseOrientation();
+            DMesh3 withCavity = All(Prism((0, 0), (10, 0), (10, 10), (0, 10)), cavityTri);
             for (int degrees = 0; degrees < 360; degrees += 7) {
-                var got = Slice(m, degrees);
-                Assert.True(Math.Abs(got.area - 50) < 1e-9 && got.polygons == 1 && got.holes == 1, $"{degrees}: {got}");
+                var gotOut = Slice(outward, degrees);
+                Assert.True(Math.Abs(gotOut.area - 100) < 1e-9 && gotOut.polygons == 1 && gotOut.holes == 0, $"{degrees} outward: {gotOut}");
+                var gotCav = Slice(withCavity, degrees);
+                Assert.True(Math.Abs(gotCav.area - 50) < 1e-9 && gotCav.polygons == 1 && gotCav.holes == 0, $"{degrees} cavity: {gotCav}");
             }
         }
 
