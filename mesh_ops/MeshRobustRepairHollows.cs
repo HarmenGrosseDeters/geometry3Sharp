@@ -1116,7 +1116,9 @@ namespace gs
             // its holes are closed is a guess, and the result is asked again whether the space is empty)
             // (it puts back the walls in the wall, but the repairs of those put back none: with its loose pieces a wall can be the whole input again, and each repair would
             // start the next one without an end, #3248)
-            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, Cancellation = cancellation, RepairsAWall = true, ResolveLostParts = false, NoHollowsPutBack = ofAWall, MaxLostSurfaceShare = 1 };
+            // (repaired returns only repair.Mesh and discards the MeshRobustRepair instance; with AlphaWrapFallback = false, RepairLostSurface = false,
+            // RefuseOpenSurfaces = false and MaxLostSurfaceShare = 1, neither MarkLostSurface nor WrapInput affects Apply() or Mesh)
+            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, Cancellation = cancellation, RepairsAWall = true, ResolveLostParts = false, NoHollowsPutBack = ofAWall, MaxLostSurfaceShare = 1, MarkLostSurface = false, WrapInput = MeshRobustRepair.InputWraps.None };
             return part.TriangleCount > 0 && repair.Apply() ? repair.Mesh : null;
         }
 

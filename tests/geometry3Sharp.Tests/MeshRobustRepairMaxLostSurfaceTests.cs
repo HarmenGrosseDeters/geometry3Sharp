@@ -233,6 +233,46 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TheWallOfAHollowSpace_SkipsUnreadMarks_AndMatchesMarkedResult()
+        {
+            DMesh3 wall = BoxWithFin(1);
+            // Direct repaired() call: must not run mark_lost_surface, and must produce the exact same mesh as with MarkLostSurface = true
+            MeshRobustRepair.LostSurfaceMarksOnThisThread = 0;
+            DMesh3 closed = MeshRobustRepairHollows.repaired(new DMesh3(wall), () => false, true);
+            Assert.NotNull(closed);
+            Assert.Equal(0, MeshRobustRepair.LostSurfaceMarksOnThisThread);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(closed));
+
+            MeshRobustRepair.LostSurfaceMarksOnThisThread = 0;
+            var marked = new MeshRobustRepair(new DMesh3(wall)) {
+                AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9,
+                RepairsAWall = true, ResolveLostParts = false, NoHollowsPutBack = true,
+                MaxLostSurfaceShare = 1, MarkLostSurface = true, WrapInput = MeshRobustRepair.InputWraps.GridFilledSpaces
+            };
+            Assert.True(marked.Apply(), marked.ResultReason);
+            Assert.True(MeshRobustRepair.LostSurfaceMarksOnThisThread > 0);
+            Assert.Equal("", Invariance.Difference(marked.Mesh, closed));
+
+            // Parallel equals serial and honors cancel
+            gParallel.SerialOnThisThread = true;
+            try {
+                DMesh3 serial = MeshRobustRepairHollows.repaired(new DMesh3(wall), () => false, true);
+                Assert.NotNull(serial);
+                Assert.Equal("", Invariance.Difference(closed, serial));
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+            Assert.Null(MeshRobustRepairHollows.repaired(new DMesh3(wall), () => true, true));
+
+            // Exact 2^k scale invariance
+            foreach (Similarity sim in Similarity.All().Where(s => s.IsExact)) {
+                DMesh3 t = MeshRobustRepairHollows.repaired(Invariance.Transformed(wall, sim), () => false, true);
+                Assert.NotNull(t);
+                Assert.Equal("", Invariance.Difference(closed, Invariance.MappedBack(t, sim)));
+            }
+        }
+
+        [Fact]
         public void Reuse_AndARunWithoutLoss_LeaveNothingOfTheFirst()
         {
             var r = new MeshRobustRepair(BoxWithFin(2)) { WrapInput = MeshRobustRepair.InputWraps.None };

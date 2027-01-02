@@ -2045,9 +2045,13 @@ namespace gs
             return unchangedPair;
         }
 
+        /// <summary> tests: number of mark_lost_surface calls executed on the calling thread </summary>
+        [ThreadStatic] internal static int LostSurfaceMarksOnThisThread;
+
         // MarkLostSurface, in the working frame (a share does not depend on it). Cancelled: not measured
         void mark_lost_surface(DMesh3 input, DMesh3 result)
         {
+            ++LostSurfaceMarksOnThisThread;
             double tol = LostSurfaceMarkTolerance * MeshRepairMetrics.LargestPartDiagonal(input);
             // (nothing to measure, or coordinates that are not finite: not marked, and LostSurfaceShare says that it was not measured)
             if (input.TriangleCount == 0 || !(tol > 0 && tol < double.PositiveInfinity))
