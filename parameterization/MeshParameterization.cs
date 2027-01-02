@@ -160,53 +160,143 @@ namespace g3
                 || TriangleFrame.DegenerateShape(area2UV, maxLenSqrUV) && !(area2UV * maxLenSqr > 1e-4 * area2 * maxLenSqrUV);
         }
 
+        internal static int ParallelTriangleThreshold = 2048;
+
+        struct TriDist
+        {
+            public bool Valid;
+            public byte Flag; // 1 = flipped, 2 = degenUV
+            public double Area, SignedUV, S1, S2, MaxAngErr, Ang0, Ang1, Ang2;
+        }
+
         /// <summary> distortion of the given UVs (indexed by vertex id) </summary>
         public static ParameterizationDistortion Compute(DMesh3 mesh, IList<Vector2d> uv)
         {
             var d = new ParameterizationDistortion();
+            int nt = mesh.TriangleCount;
+            int[] tids = new int[nt];
+            if (mesh.IsCompactT) {
+                for (int i = 0; i < nt; ++i) tids[i] = i;
+            } else {
+                int k = 0;
+                foreach (int tid in mesh.TriangleIndices()) tids[k++] = tid;
+            }
+
             double area3 = 0, areaUV = 0;
-            var tris = new List<int>();
-            var areas = new List<double>();
-            var sv = new List<Vector2d>();
-            double angleSum = 0; int angleCount = 0;
-            foreach (int tid in mesh.TriangleIndices()) {
-                Index3i t = mesh.GetTriangle(tid);
-                Vector3d p0 = mesh.GetVertex(t.a), p1 = mesh.GetVertex(t.b), p2 = mesh.GetVertex(t.c);
-                TriangleFrame f = new TriangleFrame(p0, p1, p2);
-                if (f.Degenerate)
-                    continue;
-                Vector2d u0 = uv[t.a], u1 = uv[t.b], u2 = uv[t.c];
-                double signedUV = 0.5 * (u1 - u0).Cross(u2 - u0);
-                if (!(signedUV > 0))
-                    d.FlippedTriangles++;
-                else if (degenerate_uv(2 * signedUV, Math.Max((u1 - u0).LengthSquared, Math.Max((u2 - u0).LengthSquared, (u2 - u1).LengthSquared)),
-                        2 * f.Area, Math.Max((p1 - p0).LengthSquared, Math.Max((p2 - p0).LengthSquared, (p2 - p1).LengthSquared))))
-                    d.DegenerateUVTriangles++;
-                Matrix2d J = f.Jacobian(u0, u1, u2);
-                double s1, s2;
-                ParamMath.SignedSingularValues(J, out s1, out s2);
-                tris.Add(tid); areas.Add(f.Area); sv.Add(new Vector2d(s1, s2));
-                area3 += f.Area;
-                areaUV += signedUV;
-                // corner angles
-                Vector2d[] q = { u0, u1, u2 };
-                Vector3d[] p = { p0, p1, p2 };
-                for (int i = 0; i < 3; ++i) {
-                    double a3 = ParamMath.Angle(p[(i + 1) % 3] - p[i], p[(i + 2) % 3] - p[i]);
-                    double auv = ParamMath.Angle(q[(i + 1) % 3] - q[i], q[(i + 2) % 3] - q[i]);
-                    double err = Math.Abs(auv - a3);
-                    if (double.IsNaN(err)) err = Math.PI;
-                    d.MaxAngleError = Math.Max(d.MaxAngleError, err);
-                    angleSum += err * f.Area; angleCount++;
+            var areas = new List<double>(nt);
+            var sv = new List<Vector2d>(nt);
+            double angleSum = 0;
+
+            if (nt >= ParallelTriangleThreshold) {
+                if (uv == null || uv.Count < mesh.MaxVertexID) {
+                    for (int idx = 0; idx < nt; ++idx) {
+                        Index3i t = mesh.GetTriangle(tids[idx]);
+                        TriangleFrame f = new TriangleFrame(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c));
+                        if (f.Degenerate) continue;
+                        Vector2d u0 = uv[t.a], u1 = uv[t.b], u2 = uv[t.c];
+                    }
+                }
+                var buf = new TriDist[nt];
+                int nBlocks = Math.Min(32, Math.Max(2, nt / 1024));
+                gParallel.ForRange(nBlocks, bi => {
+                    int i0 = (int)((long)bi * nt / nBlocks);
+                    int i1 = (int)((long)(bi + 1) * nt / nBlocks);
+                    for (int idx = i0; idx < i1; ++idx) {
+                        int tid = tids[idx];
+                        Index3i t = mesh.GetTriangle(tid);
+                        Vector3d p0 = mesh.GetVertex(t.a), p1 = mesh.GetVertex(t.b), p2 = mesh.GetVertex(t.c);
+                        TriangleFrame f = new TriangleFrame(p0, p1, p2);
+                        if (f.Degenerate)
+                            continue;
+                        Vector2d u0 = uv[t.a], u1 = uv[t.b], u2 = uv[t.c];
+                        double signedUV = 0.5 * (u1 - u0).Cross(u2 - u0);
+                        byte flag = 0;
+                        if (!(signedUV > 0))
+                            flag = 1;
+                        else if (degenerate_uv(2 * signedUV, Math.Max((u1 - u0).LengthSquared, Math.Max((u2 - u0).LengthSquared, (u2 - u1).LengthSquared)),
+                                2 * f.Area, Math.Max((p1 - p0).LengthSquared, Math.Max((p2 - p0).LengthSquared, (p2 - p1).LengthSquared))))
+                            flag = 2;
+                        Matrix2d J = f.Jacobian(u0, u1, u2);
+                        double s1, s2;
+                        ParamMath.SignedSingularValues(J, out s1, out s2);
+                        double maxE = 0;
+                        double a30 = ParamMath.Angle(p1 - p0, p2 - p0), auv0 = ParamMath.Angle(u1 - u0, u2 - u0);
+                        double e0 = Math.Abs(auv0 - a30); if (double.IsNaN(e0)) e0 = Math.PI;
+                        if (e0 > maxE) maxE = e0;
+                        double a31 = ParamMath.Angle(p2 - p1, p0 - p1), auv1 = ParamMath.Angle(u2 - u1, u0 - u1);
+                        double e1 = Math.Abs(auv1 - a31); if (double.IsNaN(e1)) e1 = Math.PI;
+                        if (e1 > maxE) maxE = e1;
+                        double a32 = ParamMath.Angle(p0 - p2, p1 - p2), auv2 = ParamMath.Angle(u0 - u2, u1 - u2);
+                        double e2 = Math.Abs(auv2 - a32); if (double.IsNaN(e2)) e2 = Math.PI;
+                        if (e2 > maxE) maxE = e2;
+                        buf[idx] = new TriDist {
+                            Valid = true,
+                            Flag = flag,
+                            Area = f.Area,
+                            SignedUV = signedUV,
+                            S1 = s1,
+                            S2 = s2,
+                            MaxAngErr = maxE,
+                            Ang0 = e0 * f.Area,
+                            Ang1 = e1 * f.Area,
+                            Ang2 = e2 * f.Area
+                        };
+                    }
+                });
+                for (int idx = 0; idx < nt; ++idx) {
+                    if (!buf[idx].Valid) continue;
+                    if (buf[idx].Flag == 1) d.FlippedTriangles++;
+                    else if (buf[idx].Flag == 2) d.DegenerateUVTriangles++;
+                    areas.Add(buf[idx].Area);
+                    sv.Add(new Vector2d(buf[idx].S1, buf[idx].S2));
+                    area3 += buf[idx].Area;
+                    areaUV += buf[idx].SignedUV;
+                    d.MaxAngleError = Math.Max(d.MaxAngleError, buf[idx].MaxAngErr);
+                    angleSum += buf[idx].Ang0;
+                    angleSum += buf[idx].Ang1;
+                    angleSum += buf[idx].Ang2;
+                }
+            } else {
+                for (int idx = 0; idx < nt; ++idx) {
+                    int tid = tids[idx];
+                    Index3i t = mesh.GetTriangle(tid);
+                    Vector3d p0 = mesh.GetVertex(t.a), p1 = mesh.GetVertex(t.b), p2 = mesh.GetVertex(t.c);
+                    TriangleFrame f = new TriangleFrame(p0, p1, p2);
+                    if (f.Degenerate)
+                        continue;
+                    Vector2d u0 = uv[t.a], u1 = uv[t.b], u2 = uv[t.c];
+                    double signedUV = 0.5 * (u1 - u0).Cross(u2 - u0);
+                    if (!(signedUV > 0))
+                        d.FlippedTriangles++;
+                    else if (degenerate_uv(2 * signedUV, Math.Max((u1 - u0).LengthSquared, Math.Max((u2 - u0).LengthSquared, (u2 - u1).LengthSquared)),
+                            2 * f.Area, Math.Max((p1 - p0).LengthSquared, Math.Max((p2 - p0).LengthSquared, (p2 - p1).LengthSquared))))
+                        d.DegenerateUVTriangles++;
+                    Matrix2d J = f.Jacobian(u0, u1, u2);
+                    double s1, s2;
+                    ParamMath.SignedSingularValues(J, out s1, out s2);
+                    areas.Add(f.Area); sv.Add(new Vector2d(s1, s2));
+                    area3 += f.Area;
+                    areaUV += signedUV;
+                    // corner angles
+                    Vector2d[] q = { u0, u1, u2 };
+                    Vector3d[] p = { p0, p1, p2 };
+                    for (int i = 0; i < 3; ++i) {
+                        double a3 = ParamMath.Angle(p[(i + 1) % 3] - p[i], p[(i + 2) % 3] - p[i]);
+                        double auv = ParamMath.Angle(q[(i + 1) % 3] - q[i], q[(i + 2) % 3] - q[i]);
+                        double err = Math.Abs(auv - a3);
+                        if (double.IsNaN(err)) err = Math.PI;
+                        d.MaxAngleError = Math.Max(d.MaxAngleError, err);
+                        angleSum += err * f.Area;
+                    }
                 }
             }
-            d.Triangles = tris.Count;
+            d.Triangles = areas.Count;
             if (d.Triangles == 0 || area3 <= 0)
                 return d;
             d.AreaScale = areaUV / area3;
             double scale = Math.Abs(d.AreaScale) > 0 ? Math.Abs(d.AreaScale) : 1;
             double conf = 0, areaD = 0, sd = 0, arap = 0, stretch = 0, shrink = 0;
-            for (int i = 0; i < tris.Count; ++i) {
+            for (int i = 0; i < areas.Count; ++i) {
                 double s1 = sv[i].x, s2 = Math.Abs(sv[i].y), A = areas[i];
                 double c = s2 > 0 ? s1 / s2 : double.PositiveInfinity;
                 double ad = s1 * s2 > 0 ? Math.Abs(Math.Log(s1 * s2 / scale)) : double.PositiveInfinity;
@@ -354,11 +444,14 @@ namespace g3
             ToIndex = new int[mesh.MaxVertexID];
             for (int i = 0; i < ToIndex.Length; ++i) ToIndex[i] = -1;
             var verts = new List<int>();
+            int[] triIds = new int[mesh.TriangleCount];
+            int tCursor = 0;
             foreach (int tid in mesh.TriangleIndices()) {
                 Index3i t = mesh.GetTriangle(tid);
                 for (int j = 0; j < 3; ++j)
                     if (ToIndex[t[j]] < 0) { ToIndex[t[j]] = verts.Count; verts.Add(t[j]); }
                 Tris.Add(new Index3i(ToIndex[t.a], ToIndex[t.b], ToIndex[t.c]));
+                triIds[tCursor++] = tid;
             }
             N = verts.Count;
             ToVertex = verts.ToArray();
@@ -386,19 +479,7 @@ namespace g3
                 return;
             }
 
-            // edges and boundary half-edges
-            var edges = new Dictionary<long, int>(EdgeKeyComparer.Instance);
-            for (int ti = 0; ti < Tris.Count; ++ti) {
-                Index3i t = Tris[ti];
-                for (int j = 0; j < 3; ++j) {
-                    int a = t[j], b = t[(j + 1) % 3];
-                    long key = a < b ? (long)a * N + b : (long)b * N + a;
-                    int c;
-                    edges.TryGetValue(key, out c);
-                    edges[key] = c + 1;
-                }
-            }
-            EulerCharacteristic = N - edges.Count + Tris.Count;
+            EulerCharacteristic = N - mesh.EdgeCount + Tris.Count;
 
             // union-find over the vertices of the triangles -> components. Triangles that only share a vertex count
             // as connected; such a vertex is a bowtie, which is rejected below
@@ -418,12 +499,12 @@ namespace g3
             for (int i = 0; i < N; ++i) nextBoundary[i] = -1;
             IsBoundary = new bool[N];
             for (int ti = 0; ti < Tris.Count; ++ti) {
+                Index3i te = mesh.GetTriEdges(triIds[ti]);
                 Index3i t = Tris[ti];
                 for (int j = 0; j < 3; ++j) {
-                    int a = t[j], b = t[(j + 1) % 3];
-                    long key = a < b ? (long)a * N + b : (long)b * N + a;
-                    if (edges[key] != 1)
+                    if (!mesh.IsBoundaryEdge(te[j]))
                         continue;
+                    int a = t[j], b = t[(j + 1) % 3];
                     if (nextBoundary[a] >= 0) {
                         Status = ParameterizationStatus.InvalidMesh;
                         Error = "vertex " + ToVertex[a] + " is a bowtie on the boundary";
@@ -672,6 +753,10 @@ namespace g3
 
         public int NumFree { get { return numFree; } }
         public string Error { get { return chol.Error; } }
+        internal SparseCholesky Solver { get { return chol; } }
+        internal int[] FreeIndices { get { return freeIndex; } }
+        internal int FreeIndex(int v) { return freeIndex[v]; }
+        internal void Reserve(int count) { chol.Reserve(count); }
 
         /// <summary> the largest |v| added to a diagonal entry since Clear() </summary>
         public double MaxDiagonal { get; private set; }
@@ -701,6 +786,13 @@ namespace g3
         {
             if (numFree == 0) return true;
             return chol.Factorize();
+        }
+
+        internal bool FactorizePrecompressed(double[] val, double maxDiagonal)
+        {
+            MaxDiagonal = maxDiagonal;
+            if (numFree == 0) return true;
+            return chol.FactorizePrecompressed(val);
         }
 
         /// <summary> minimizer for the linear term b (per variable, may be null); fixed variables get their values </summary>

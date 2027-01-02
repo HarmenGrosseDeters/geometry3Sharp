@@ -138,9 +138,9 @@ namespace geometry3Sharp.Tests
             Assert.True(gap >= packer.AchievedPadding * (1 - 1e-9) - 1e-15, $"{step}: measured {gap:R} reported {packer.AchievedPadding:R}");
         }
 
-        static UVAtlasGenerator AssertPacked(DMesh3 input, double padding, string step)
+        static UVAtlasGenerator AssertPacked(DMesh3 input, double padding, UVAtlasGenerator.Methods method, string step)
         {
-            var g = new UVAtlasGenerator(input) { Padding = padding };
+            var g = new UVAtlasGenerator(input) { Method = method, Padding = padding };
             Assert.True(g.Compute(), $"{step}: {g.Status} {g.Error}");
             foreach (int v in g.AtlasMesh.VertexIndices()) {
                 Assert.True(MathUtil.IsFinite(g.UV[v].x) && MathUtil.IsFinite(g.UV[v].y), step);
@@ -168,13 +168,26 @@ namespace geometry3Sharp.Tests
         [InlineData(30, 0.005, false)]
         public void Padding_Lowered_IsReported(int n, double padding, bool lowered)
         {
-            UVAtlasGenerator g = AssertPacked(Spheres(n), padding, $"{n} charts at {padding}");
-            Assert.True(g.ChartCount >= n);
-            Assert.Equal(lowered, g.PaddingLowered);
+            DMesh3 input = Spheres(n);
+            UVAtlasGenerator gCones = AssertPacked(input, padding, UVAtlasGenerator.Methods.Cones, $"Cones {n} charts at {padding}");
+            Assert.True(gCones.ChartCount >= n);
+            Assert.Equal(lowered, gCones.PaddingLowered);
             if (lowered)
-                Assert.True(g.AchievedPadding > 0 && g.AchievedPadding < padding, "achieved " + g.AchievedPadding);
+                Assert.True(gCones.AchievedPadding > 0 && gCones.AchievedPadding < padding, "achieved " + gCones.AchievedPadding);
             else
-                Assert.True(g.AchievedPadding >= padding * (1 - 1e-9), "achieved " + g.AchievedPadding);
+                Assert.True(gCones.AchievedPadding >= padding * (1 - 1e-9), "achieved " + gCones.AchievedPadding);
+
+            UVAtlasGenerator gAuto = AssertPacked(input, padding, UVAtlasGenerator.Methods.Auto, $"Auto {n} charts at {padding}");
+            Assert.True(gAuto.ChartCount >= n);
+            int grid = (int)Math.Ceiling(Math.Sqrt(gAuto.ChartCount));
+            bool autoLoweredExpected = 1.0 - padding * (grid + 1) <= 1e-12;
+            Assert.Equal(autoLoweredExpected, gAuto.PaddingLowered);
+            if (gAuto.PaddingLowered) {
+                Assert.True(gAuto.ChartCount > 1);
+                Assert.True(gAuto.AchievedPadding > 0 && gAuto.AchievedPadding < padding, "auto achieved " + gAuto.AchievedPadding);
+            } else {
+                Assert.True(gAuto.AchievedPadding >= padding * (1 - 1e-9), "auto achieved " + gAuto.AchievedPadding);
+            }
         }
 
         // regression #2099: feasible layouts near the 1 / (ceil(sqrt(N)) + 1) ceiling must keep the requested padding
@@ -223,19 +236,34 @@ namespace geometry3Sharp.Tests
                 }
         }
 
-        // regression #2099 invariance over Similarity.All(): 4 charts at 0.249 keep requested padding in every frame
+        // regression #2099 invariance over Similarity.All(): 4 charts at 0.249 keep requested padding in every frame (Cones) and Auto keeps AchievedPadding right
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void FeasiblePaddingNearLimit_UnderSimilarity(string name)
         {
             Similarity s = Similarity.ByName(name);
-            UVAtlasGenerator g = AssertPacked(Invariance.Transformed(Spheres(4), s), 0.249, s.Name);
+            DMesh3 src = Spheres(4);
+            DMesh3 moved = Invariance.Transformed(src, s);
+            UVAtlasGenerator g = AssertPacked(moved, 0.249, UVAtlasGenerator.Methods.Cones, $"Cones {s.Name}");
             Assert.False(g.PaddingLowered, s.Name);
             Assert.True(g.AchievedPadding >= 0.249 * (1 - 1e-9), s.Name + " achieved " + g.AchievedPadding);
             if (s.IsExact) {
-                UVAtlasGenerator id = AssertPacked(Spheres(4), 0.249, "identity");
+                UVAtlasGenerator id = AssertPacked(src, 0.249, UVAtlasGenerator.Methods.Cones, "Cones identity");
                 Assert.Equal(id.AchievedPadding, g.AchievedPadding);
                 Assert.Equal(id.UV, g.UV);
+            }
+
+            UVAtlasGenerator ga = AssertPacked(moved, 0.249, UVAtlasGenerator.Methods.Auto, $"Auto {s.Name}");
+            if (ga.PaddingLowered) {
+                Assert.True(ga.ChartCount > 1, s.Name);
+                Assert.True(ga.AchievedPadding > 0 && ga.AchievedPadding < 0.249, s.Name + " auto achieved " + ga.AchievedPadding);
+            } else {
+                Assert.True(ga.AchievedPadding >= 0.249 * (1 - 1e-9), s.Name + " auto achieved " + ga.AchievedPadding);
+            }
+            if (s.IsExact) {
+                UVAtlasGenerator ida = AssertPacked(src, 0.249, UVAtlasGenerator.Methods.Auto, "Auto identity");
+                Assert.Equal(ida.AchievedPadding, ga.AchievedPadding);
+                Assert.Equal(ida.UV, ga.UV);
             }
         }
 
@@ -299,9 +327,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NoPadding_NoPacking_PackerRefusal_ReportZero()
         {
-            UVAtlasGenerator zero = AssertPacked(Spheres(4), 0, "padding 0");
-            Assert.Equal(0, zero.AchievedPadding);
-            Assert.False(zero.PaddingLowered);
+            foreach (UVAtlasGenerator.Methods method in new[] { UVAtlasGenerator.Methods.Auto, UVAtlasGenerator.Methods.Cones }) {
+                UVAtlasGenerator zero = AssertPacked(Spheres(4), 0, method, $"{method} padding 0");
+                Assert.Equal(0, zero.AchievedPadding);
+                Assert.False(zero.PaddingLowered);
+            }
 
             var unpacked = new UVAtlasGenerator(Spheres(4)) { Pack = false, Padding = 0.249 };
             Assert.True(unpacked.Compute());
@@ -324,13 +354,17 @@ namespace geometry3Sharp.Tests
         public void Lowered_UnderSimilarity(string name)
         {
             Similarity s = Similarity.ByName(name);
-            UVAtlasGenerator g = AssertPacked(Invariance.Transformed(Spheres(10), s), 0.249, s.Name);
-            Assert.True(g.PaddingLowered, s.Name);
-            Assert.True(g.AchievedPadding > 0 && g.AchievedPadding < 0.249, s.Name + " achieved " + g.AchievedPadding);
-            if (s.IsExact) {
-                UVAtlasGenerator id = AssertPacked(Spheres(10), 0.249, "identity");
-                Assert.Equal(id.AchievedPadding, g.AchievedPadding);
-                Assert.Equal(id.UV, g.UV);
+            DMesh3 src = Spheres(10);
+            DMesh3 moved = Invariance.Transformed(src, s);
+            foreach (UVAtlasGenerator.Methods method in new[] { UVAtlasGenerator.Methods.Auto, UVAtlasGenerator.Methods.Cones }) {
+                UVAtlasGenerator g = AssertPacked(moved, 0.249, method, $"{method} {s.Name}");
+                Assert.True(g.PaddingLowered, $"{method} {s.Name}");
+                Assert.True(g.AchievedPadding > 0 && g.AchievedPadding < 0.249, $"{method} {s.Name} achieved {g.AchievedPadding}");
+                if (s.IsExact) {
+                    UVAtlasGenerator id = AssertPacked(src, 0.249, method, $"{method} identity");
+                    Assert.Equal(id.AchievedPadding, g.AchievedPadding);
+                    Assert.Equal(id.UV, g.UV);
+                }
             }
         }
 

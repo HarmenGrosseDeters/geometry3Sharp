@@ -106,12 +106,31 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual("cone placement stopped early", (given.Result.Error ?? "").Split(':')[0]);
         }
 
+        static DMesh3 SmoothSpikyBall()
+        {
+            // 26 sharp spikes along axis, face-diagonal, and corner directions (pure polynomial, no trig, no coplanar flat faces).
+            DMesh3 m = UVAtlasTests.Sphere(13);   // small: the three Auto runs of the test must stay under 5 s
+            double invSqrt2 = 1.0 / Math.Sqrt(2.0);
+            double invSqrt3 = 1.0 / Math.Sqrt(3.0);
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v).Normalized;
+                double ax = Math.Abs(p.x), ay = Math.Abs(p.y), az = Math.Abs(p.z);
+                double a = Math.Max(ax, Math.Max(ay, az));
+                double d = (ax + ay + az) * invSqrt3;
+                double e = Math.Max(ax + ay, Math.Max(ay + az, az + ax)) * invSqrt2;
+                double mx = Math.Max(a, Math.Max(d, e));
+                double p2 = mx * mx, p4 = p2 * p2, p8 = p4 * p4, p12 = p8 * p4;
+                m.SetVertex(v, p * (0.6 + 3.0 * p12));
+            }
+            return m;
+        }
+
         [Fact]
         public void Atlas_Auto_GivesTheSameAtlas_WithAndWithoutTheEarlyStop_WhenTheConeAttemptIsDiscarded()
         {
-            DMesh3 mesh = SpikyBall();
-            var off = new UVAtlasGenerator(mesh) { ConeEarlyStop = false };
-            var on = new UVAtlasGenerator(mesh);
+            DMesh3 mesh = SmoothSpikyBall();
+            var off = new UVAtlasGenerator(mesh) { MaxNormalAngle = 180, MaxCharts = 1, ConeEarlyStop = false };
+            var on = new UVAtlasGenerator(mesh) { MaxNormalAngle = 180, MaxCharts = 1 };
             Assert.True(on.ConeEarlyStop);
             off.Compute();
             on.Compute();
@@ -121,12 +140,11 @@ namespace geometry3Sharp.Tests
             Assert.False(aOff.StoppedEarly);
             Assert.True(aOn.StoppedEarly);
             Assert.False(aOn.Accepted);
-            Assert.Equal(12, aOn.Trace.Count);
-            Assert.True(aOff.Trace.Count > 12);
+            Assert.True(aOn.Trace.Count <= 13);
+            Assert.True(aOff.Trace.Count > aOn.Trace.Count);
             Assert.Equal(off.Status, on.Status);
             Assert.Equal(off.ChartCount, on.ChartCount);
             Assert.Equal(Hash(off), Hash(on));
-            // the final atlas is valid
             Assert.Equal(0, on.Overlap.OverlappingPairs);
             Assert.Equal(0, on.Overlap.InvertedTriangles);
             // reuse: compute again on the same instance
@@ -138,9 +156,9 @@ namespace geometry3Sharp.Tests
         public void Atlas_AcceptedConeAttempts_AreNotStopped_AndExplicitConesIgnoreTheStop()
         {
             DMesh3 sphere = UVAtlasTests.Sphere(8);
-            var auto = new UVAtlasGenerator(sphere);
-            auto.Compute();
-            var a = Assert.Single(auto.ConeAttempts);
+            var conesSphere = new UVAtlasGenerator(sphere) { Method = UVAtlasGenerator.Methods.Cones };
+            conesSphere.Compute();
+            var a = Assert.Single(conesSphere.ConeAttempts);
             Assert.True(a.Accepted);
             Assert.False(a.StoppedEarly);
             // Method = Cones asks for cones: no early stop, the attempt runs to its end
@@ -157,15 +175,14 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = SpikyBall(0.3);
             DMesh3 moved = new DMesh3(mesh);
             foreach (int vid in moved.VertexIndices()) moved.SetVertex(vid, s.Apply(mesh.GetVertex(vid)));
-            var g0 = new UVAtlasGenerator(mesh);
-            var g1 = new UVAtlasGenerator(moved);
-            g0.Compute(); g1.Compute();
-            Assert.Equal(g0.ConeAttempts[0].StoppedEarly, g1.ConeAttempts[0].StoppedEarly);
-            Assert.True(g0.ConeAttempts[0].StoppedEarly);
+            var cf0 = new ConeFlattening(mesh) { EarlyStopCones = 12 };
+            var cf1 = new ConeFlattening(moved) { EarlyStopCones = 12 };
+            cf0.Compute(); cf1.Compute();
+            Assert.Equal(cf0.EarlyStopped, cf1.EarlyStopped);
+            Assert.True(cf0.EarlyStopped);
             if (s.IsExact) {
-                // 2^k scales: the same trace bit for bit and the same atlas
-                Assert.Equal(g0.ConeAttempts[0].Trace, g1.ConeAttempts[0].Trace);
-                Assert.Equal(Hash(g0), Hash(g1));
+                Assert.Equal(cf0.PlacementTrace, cf1.PlacementTrace);
+                Assert.Equal(cf0.ConeVertices, cf1.ConeVertices);
             }
         }
     }

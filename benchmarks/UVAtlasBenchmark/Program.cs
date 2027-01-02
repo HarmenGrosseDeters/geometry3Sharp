@@ -23,6 +23,10 @@ static class Program
         if (args.Length > 0 && args[0] == "to-obj") return ToObj(args);
         if (args.Length > 0 && args[0] == "atlas") return Atlas(args);
         if (args.Length > 0 && args[0] == "evaluate") return Evaluate(args);
+        if (args.Length > 0 && args[0] == "measures") return Measures(args);
+        if (args.Length > 0 && args[0] == "bake-sanity") return BakeSanity();
+        if (args.Length > 0 && args[0] == "canary") return Canary();
+        if (args.Length > 0 && args[0] == "geom-stats") return GeomStats(args);
         if (args.Length > 0 && args[0] == "chart-ab") return ChartAB(args);
         var r = new Dictionary<string, object>();
         r["file"] = Path.GetFileName(args[0]);
@@ -144,14 +148,22 @@ static class Program
     }
 
     /// <summary>
-    /// atlas mesh out.obj: UVAtlasGenerator (Method = Auto, defaults) on the mesh, the atlas as OBJ in the layout of
-    /// UvEvaluation (face i = input triangle i), one JSON line with the status and the time of Compute.
+    /// atlas mesh out.obj [--padding P] [--no-merge]: UVAtlasGenerator (Method = Auto, defaults) on the mesh,
+    /// the atlas as OBJ in the layout of UvEvaluation (face i = input triangle i), one JSON line.
     /// </summary>
     static int Atlas(string[] args)
     {
         var r = new Dictionary<string, object>();
         r["file"] = Path.GetFileName(args[1]);
         r["tool"] = "UVAtlasGenerator";
+        double? pad = null;
+        bool noMerge = false;
+        for (int i = 3; i < args.Length; ++i) {
+            if (args[i] == "--padding" && i + 1 < args.Length)
+                pad = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+            else if (args[i] == "--no-merge")
+                noMerge = true;
+        }
         try {
             DMesh3 mesh = LoadMesh(args[1], out string error);
             if (mesh == null) {
@@ -159,10 +171,32 @@ static class Program
                 Emit(r); return 0;
             }
             var gen = new UVAtlasGenerator(mesh);
+            if (pad.HasValue) gen.Padding = pad.Value;
+            if (noMerge) {
+                var f = typeof(UVAtlasGenerator).GetField("UseChartMerge",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                if (f != null) f.SetValue(gen, false);
+            }
             var sw = Stopwatch.StartNew();
             gen.Compute();
             r["ms"] = sw.Elapsed.TotalMilliseconds;
             r["status"] = gen.Status.ToString();
+            r["float_defects"] = gen.FloatRoundingDefects;
+            r["padding"] = gen.Padding;
+            r["charts"] = gen.ChartCount;
+            r["components"] = gen.ComponentCount;
+            r["padding_lowered"] = gen.PaddingLowered;
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            foreach (var pair in new[] {
+                ("MergedChartCount", "merged_charts"),
+                ("SelectedCandidate", "selected_candidate"),
+                ("UnfoldedChartCount", "unfolded_charts"),
+                ("ChartLimit", "chart_limit"),
+                ("RepairPasses", "repair_passes")
+            }) {
+                var f = typeof(UVAtlasGenerator).GetField(pair.Item1, flags);
+                if (f != null) r[pair.Item2] = f.GetValue(gen);
+            }
             if (gen.Status != UVAtlasStatus.Success)
                 r["error"] = gen.Error;
             AddConeAttempts(r, gen);
@@ -217,6 +251,113 @@ static class Program
             r["status"] = "exception";
             r["error"] = e.GetType().Name + ": " + e.Message;
         }
+        Emit(r);
+        return 0;
+    }
+
+    /// <summary>
+    /// measures mesh uv.obj|- --tool name --ms ms --status producer_status [--res 1024] [--samples 100000]:
+    /// UvEvaluation plus the five task-level UV quality measures (UvQualityMeasures).
+    /// </summary>
+    static int Measures(string[] args)
+    {
+        var r = new Dictionary<string, object>();
+        r["file"] = Path.GetFileName(args[1]);
+        string uvPath = args[2];
+        int res = UvQualityMeasures.DefaultResolution;
+        int samples = UvQualityMeasures.DefaultSampleCount;
+        for (int i = 3; i + 1 < args.Length; i += 2) {
+            switch (args[i]) {
+                case "--tool": r["tool"] = args[i + 1]; break;
+                case "--ms": r["ms"] = double.Parse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture); break;
+                case "--status": r["producer_status"] = args[i + 1]; break;
+                case "--res": res = int.Parse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture); break;
+                case "--samples": samples = int.Parse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture); break;
+            }
+        }
+        try {
+            if (uvPath == "-" || !File.Exists(uvPath)) {
+                r["status"] = "no_output";
+            } else {
+                DMesh3 mesh = LoadMesh(args[1], out string error);
+                if (mesh == null) {
+                    r["status"] = "load_failed"; r["error"] = error;
+                } else {
+                    UvEvaluation.Atlas atlas;
+                    try {
+                        atlas = UvEvaluation.ReadObj(uvPath);
+                    } catch (FormatException e) {
+                        r["status"] = "bad_output"; r["error"] = e.Message;
+                        Emit(r); return 0;
+                    }
+                    foreach (var kv in UvEvaluation.Evaluate(mesh, atlas))
+                        r[kv.Key] = kv.Value;
+                    if (r.TryGetValue("status", out object st) && (string)st == "ok") {
+                        foreach (var kv in UvQualityMeasures.InputGeometryStats(mesh))
+                            r[kv.Key] = kv.Value;
+                        foreach (var kv in UvQualityMeasures.Compute(mesh, atlas, res, samples))
+                            r[kv.Key] = kv.Value;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            r["status"] = "exception";
+            r["error"] = e.GetType().Name + ": " + e.Message;
+        }
+        Emit(r);
+        return 0;
+    }
+
+    static int BakeSanity()
+    {
+        var r = UvQualityMeasures.RunBakeSanity();
+        Emit(r);
+        return (bool)r["pass"] ? 0 : 1;
+    }
+
+    static int Canary()
+    {
+        var bake = UvQualityMeasures.RunBakeSanity();
+        bool bakeOk = (bool)bake["pass"];
+        DMesh3 cube = new TrivialBox3Generator().Generate().MakeDMesh();
+        var gen = new UVAtlasGenerator(cube);
+        gen.Padding = 4.0 / 1024.0;
+        gen.Compute();
+        bool cubeOk = gen.Status == UVAtlasStatus.Success
+            && gen.Coverage > 0.5
+            && gen.Overlap != null
+            && gen.Overlap.OverlappingPairs == 0
+            && gen.Overlap.InvertedTriangles == 0
+            && gen.FloatRoundingDefects == 0;
+        bool pass = bakeOk && cubeOk;
+        Emit(new Dictionary<string, object> {
+            ["canary"] = pass ? "CANARY PASS" : "CANARY FAIL",
+            ["pass"] = pass,
+            ["bake_ok"] = bakeOk,
+            ["cube_status"] = gen.Status.ToString(),
+            ["cube_charts"] = gen.ChartCount,
+            ["cube_coverage"] = gen.Coverage,
+            ["cube_frd"] = gen.FloatRoundingDefects,
+            ["cube_overlaps"] = gen.Overlap != null ? gen.Overlap.OverlappingPairs : -1,
+            ["cube_inverted"] = gen.Overlap != null ? gen.Overlap.InvertedTriangles : -1
+        });
+        Console.WriteLine(pass ? "CANARY PASS" : "CANARY FAIL");
+        return pass ? 0 : 1;
+    }
+
+    static int GeomStats(string[] args)
+    {
+        var r = new Dictionary<string, object>();
+        r["file"] = Path.GetFileName(args[1]);
+        DMesh3 mesh = LoadMesh(args[1], out string error);
+        if (mesh == null) {
+            r["status"] = "load_failed"; r["error"] = error;
+            Emit(r); return 0;
+        }
+        r["status"] = "ok";
+        r["faces"] = mesh.TriangleCount;
+        foreach (var kv in UvQualityMeasures.InputGeometryStats(mesh))
+            r[kv.Key] = kv.Value;
         Emit(r);
         return 0;
     }

@@ -117,7 +117,7 @@ namespace geometry3Sharp.Tests
             Assert.True(unpacked.Compute(), unpacked.Error);
             Assert.Equal(1, unpacked.ChartCount);
 
-            var capped = new UVAtlasGenerator(strip) { MaxCharts = 1 };
+            var capped = new UVAtlasGenerator(strip) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = 1 };
             Assert.True(capped.Compute(), capped.Error);
             Assert.Equal(1, capped.ChartCount);
         }
@@ -206,7 +206,7 @@ namespace geometry3Sharp.Tests
             Assert.True(wholeMean > 1.02, $"expected bumped strip mean conformal > 1.02, got {wholeMean}");
 
             double limit = wholeMean + 0.005;
-            var solo = new UVAtlasGenerator(mixed) { MaxConformalDistortion = limit };
+            var solo = new UVAtlasGenerator(mixed) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 180, MaxConformalDistortion = limit };
             Assert.True(solo.Compute(), solo.Error);
             Assert.Equal(UVAtlasStatus.Success, solo.Status);
             Assert.Equal(0, solo.ChartsOverLimit);
@@ -216,7 +216,7 @@ namespace geometry3Sharp.Tests
             var both = new DMesh3();
             AppendTranslated(both, mixed, Vector3d.Zero);
             AppendTranslated(both, Strip(length: 40.0, width: 1.0, nx: 40, ny: 2), new Vector3d(0, 5.0, 0));
-            var atlas = new UVAtlasGenerator(both) { MaxConformalDistortion = limit };
+            var atlas = new UVAtlasGenerator(both) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 180, MaxConformalDistortion = limit };
             Assert.True(atlas.Compute(), atlas.Error);
             Assert.Equal(UVAtlasStatus.Success, atlas.Status);
             Assert.Equal(0, atlas.ChartsOverLimit);
