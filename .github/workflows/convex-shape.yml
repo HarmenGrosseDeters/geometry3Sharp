@@ -26,8 +26,11 @@ on:
         description: 'benchmarks/ConvexShapeProbe/ab/<list>-4710.txt of the dispatched branch: pilot or check'
         default: 'pilot'
       count:
-        description: 'Models of the list, from the start'
+        description: 'Models of the list, from position first'
         default: '5'
+      first:
+        description: 'Position in the list to start at'
+        default: '0'
       usable:
         description: 'Count the first N usable models'
         default: '5'
@@ -83,10 +86,11 @@ jobs:
           LIST: ${{ inputs.list }}
           COUNT: ${{ inputs.count }}
           USABLE: ${{ inputs.usable }}
+          FIRST: ${{ inputs.first }}
           SHARDS: ${{ inputs.shards }}
         run: |
           [[ "$REF" =~ ^[0-9a-f]{40}$ && "$OLD" =~ ^[0-9a-f]{40}$ ]] || { echo "ref and old must be full commit ids"; exit 1; }
-          [[ "$LIST" =~ ^(pilot|pilot4844|check|sealed)$ && "$COUNT" =~ ^[1-9][0-9]{0,2}$ && "$USABLE" =~ ^[1-9][0-9]{0,2}$ && "$SHARDS" =~ ^([1-9]|1[01])$ ]] || { echo "list, count, usable or shards out of range"; exit 1; }
+          [[ "$LIST" =~ ^(pilot|pilot4844|check|sealed)$ && "$COUNT" =~ ^[1-9][0-9]{0,2}$ && "$USABLE" =~ ^[1-9][0-9]{0,2}$ && "$FIRST" =~ ^(0|[1-9][0-9]{0,2})$ && "$SHARDS" =~ ^([1-9]|1[01])$ ]] || { echo "list, count, usable or shards out of range"; exit 1; }
           echo "shards=$(python3 -c "import json,os; print(json.dumps(list(range(int(os.environ['SHARDS'])))))")" >> "$GITHUB_OUTPUT"
           python3 -I guard/tools/dispatch_guard.py
 
@@ -101,6 +105,7 @@ jobs:
     env:
       LIST: ${{ inputs.list }}
       COUNT: ${{ inputs.count }}
+      FIRST: ${{ inputs.first }}
       SHARDS: ${{ inputs.shards }}
       SHARD: ${{ matrix.shard }}
       REPAIR_ONLY: ${{ inputs.repair_only }}
@@ -127,7 +132,7 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet numpy==2.6.0 scipy==1.18.1 trimesh==5.2.6 libigl==2.6.3 coacd==1.0.14
       - name: Run (planted faults and a known model first; every row is printed)
         run: |
-          timeout 1500 "$RUNNER_TEMP/venv/bin/python" probe/benchmarks/ConvexShapeProbe/ab/ab.py "probe/benchmarks/ConvexShapeProbe/ab/$LIST-4710.txt" "$RUNNER_TEMP/work" "$RUNNER_TEMP/rows.jsonl" "$RUNNER_TEMP/old" "$RUNNER_TEMP/new" --shard "$SHARD" --shards "$SHARDS" --first 0 --count "$COUNT"
+          timeout 1500 "$RUNNER_TEMP/venv/bin/python" probe/benchmarks/ConvexShapeProbe/ab/ab.py "probe/benchmarks/ConvexShapeProbe/ab/$LIST-4710.txt" "$RUNNER_TEMP/work" "$RUNNER_TEMP/rows.jsonl" "$RUNNER_TEMP/old" "$RUNNER_TEMP/new" --shard "$SHARD" --shards "$SHARDS" --first "$FIRST" --count "$COUNT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
