@@ -222,15 +222,146 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ManyPointsAndLongTriangles_AreUnknown_SoATreeIsAsked()
+        public void ManyPointsAndLongTriangles_UseTreeFallback_AndMatchExactWinding()
         {
-            // 100 boxes with 9 points each at the height of every triangle of a box: a pass would test all of them with every triangle
+            // 100 boxes with 9 points each at the height of every triangle of a box: the 1D z-scan hits its test cap and switches to the AABB ray tree
             DMesh3 m = Box(Vector3d.Zero, 10);
             for (int k = 0; k < 100; ++k)
                 MeshEditor.Append(m, Box(new Vector3d(-9 + 0.18 * k, 0, 0), 0.05));
-            List<int> votes = new Parts(m, (i, b) => SomeIn(i, b)).All();
+            var parts = new Parts(m, (i, b) => SomeIn(i, b));
+            NestingVotes nv = parts.Votes();
+            List<int> votes = Enumerable.Range(0, parts.Closed.Count).SelectMany(i => parts.Containers[i].Select(j => nv.Of(i, j))).ToList();
             Assert.Equal(100, votes.Count);
-            Assert.All(votes, v => Assert.Equal(NestingVotes.Unknown, v));
+            Assert.True(nv.TreeFallbacks > 0);
+            Assert.DoesNotContain(NestingVotes.Unknown, votes);
+            Assert.Equal(parts.Expected(), votes);
+
+            // When all 100 small parts sit inside a non-convex container's bounding box but outside its solid, no container FWN tree is built
+            DMesh3 l = LShape(Vector3d.Zero, 10);
+            for (int k = 0; k < 100; ++k)
+                MeshEditor.Append(l, Box(new Vector3d(1.0 + 0.07 * k, 4.0, -4.0 + 0.08 * k), 0.05));
+            MeshPostRepairCleanup.ContainerTreesBuilt = 0;
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(l, null));
+            Assert.Equal(0, MeshPostRepairCleanup.ContainerTreesBuilt);
+        }
+
+        static DMesh3 LShape(Vector3d c, double s, bool flip = false)
+        {
+            Vector2d[] poly = {
+                new Vector2d(-s, -s), new Vector2d(s, -s), new Vector2d(s, -0.3 * s),
+                new Vector2d(-0.3 * s, -0.3 * s), new Vector2d(-0.3 * s, s), new Vector2d(-s, s)
+            };
+            var m = new DMesh3(false, false, false, false);
+            for (int i = 0; i < 6; ++i) m.AppendVertex(c + new Vector3d(poly[i].x, poly[i].y, -s));
+            for (int i = 0; i < 6; ++i) m.AppendVertex(c + new Vector3d(poly[i].x, poly[i].y, s));
+            for (int i = 0; i < 6; ++i) {
+                int j = (i + 1) % 6;
+                m.AppendTriangle(i, j, 6 + j);
+                m.AppendTriangle(i, 6 + j, 6 + i);
+            }
+            int[,] tris = { { 0, 1, 2 }, { 0, 2, 3 }, { 0, 3, 5 }, { 3, 4, 5 } };
+            for (int k = 0; k < 4; ++k) {
+                int a = tris[k, 0], b = tris[k, 1], d = tris[k, 2];
+                m.AppendTriangle(a, d, b);
+                m.AppendTriangle(6 + a, 6 + b, 6 + d);
+            }
+            if (flip) m.ReverseOrientation(false);
+            return m;
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TreeFallback_MatchesWindingAndOrientation_InEveryFrame(string name)
+        {
+            // Non-convex container + 3-deep nested shells + inside-out parts + rays hitting exact corner/edge heights (past 64-tri limit)
+            DMesh3 m = LShape(Vector3d.Zero, 10);
+            DMesh3 inner1 = Box(new Vector3d(-6.5, -6.5, 0), 2.5);
+            inner1.ReverseOrientation(false);
+            MeshEditor.Append(m, inner1);
+            MeshEditor.Append(m, Box(new Vector3d(-6.5, -6.5, 0), 1.5));
+            DMesh3 inner3 = Box(new Vector3d(-6.5, -6.5, 0), 0.7);
+            inner3.ReverseOrientation(false);
+            MeshEditor.Append(m, inner3);
+            for (int k = 0; k < 95; ++k) {
+                double y = (k % 5 == 0) ? 0.0 : (k % 2 == 0 ? 4.0 : -6.5);
+                double z = (k % 7 == 0) ? 0.0 : (-7.0 + 0.14 * k);
+                double x = (y > 0) ? (1.0 + 0.07 * k) : (-9.0 + 0.04 * (k % 20));
+                DMesh3 p = Box(new Vector3d(x, y, z), 0.05);
+                if (k % 3 == 0) p.ReverseOrientation(false);
+                MeshEditor.Append(m, p);
+            }
+            DMesh3 t = Invariance.Transformed(m, Similarity.ByName(name));
+            var parts = new Parts(t, (i, b) => SomeIn(i, b));
+            NestingVotes nv = parts.Votes();
+            List<int> votes = Enumerable.Range(0, parts.Closed.Count).SelectMany(i => parts.Containers[i].Select(j => nv.Of(i, j))).ToList();
+            Assert.True(nv.TreeFallbacks > 0);
+            Assert.DoesNotContain(NestingVotes.Unknown, votes);
+            Assert.Equal(parts.Expected(), votes);
+
+            List<int[]> flips = MeshPostRepairCleanup.OrientationFlips(t, null);
+            Assert.NotEmpty(flips);
+            Assert.True(MeshPostRepairCleanup.HasOrientationFlips(t));
+            Assert.Equal("inside-out components", MeshRobustRepair.NotCleanReason(t, false));
+        }
+
+        [Fact]
+        public void TreeFallback_ParallelEqualsSerial_AndHonorsCancel()
+        {
+            DMesh3 m = LShape(Vector3d.Zero, 10);
+            var r = new Random(42);
+            for (int k = 0; k < 110; ++k) {
+                DMesh3 p = Box(new Vector3d((r.NextDouble() * 1.6 - 0.8) * 10, (r.NextDouble() * 1.6 - 0.8) * 10, (r.NextDouble() * 1.6 - 0.8) * 10), 0.08);
+                if (k % 4 == 0) p.ReverseOrientation(false);
+                MeshEditor.Append(m, p);
+            }
+            var parts = new Parts(m, (i, b) => SomeIn(i, b));
+            NestingVotes parNv = parts.Votes();
+            List<int> parVotes = Enumerable.Range(0, parts.Closed.Count).SelectMany(i => parts.Containers[i].Select(j => parNv.Of(i, j))).ToList();
+            Assert.True(parNv.TreeFallbacks > 0);
+            List<int> parFlips = MeshPostRepairCleanup.OrientationFlips(m, null).Select(c => c.Min()).OrderBy(x => x).ToList();
+
+            foreach (int order in new[] { 0, -1, 7 }) {
+                gParallel.SerialOnThisThread = true;
+                gParallel.SerialOrderOnThisThread = order;
+                try {
+                    NestingVotes serNv = parts.Votes();
+                    List<int> serVotes = Enumerable.Range(0, parts.Closed.Count).SelectMany(i => parts.Containers[i].Select(j => serNv.Of(i, j))).ToList();
+                    Assert.Equal(parVotes, serVotes);
+                    List<int> serFlips = MeshPostRepairCleanup.OrientationFlips(m, null).Select(c => c.Min()).OrderBy(x => x).ToList();
+                    Assert.Equal(parFlips, serFlips);
+                } finally {
+                    gParallel.SerialOrderOnThisThread = 0;
+                    gParallel.SerialOnThisThread = false;
+                }
+            }
+
+            // Cancellation before and mid-way during NestingVotes / NotCleanReasonCancellable
+            int calls = 0;
+            Assert.Equal("cancelled", MeshRobustRepair.NotCleanReasonCancellable(m, false, () => true));
+            Assert.Equal("cancelled", MeshRobustRepair.NotCleanReasonCancellable(m, false, () => ++calls >= 2));
+            var cancelNv = new NestingVotes(parts.Mesh, parts.Closed, parts.Containers, i => parts.Points[i], () => true);
+            int container = Enumerable.Range(0, parts.Closed.Count).First(j => parts.Containers.Any(c => c.Contains(j)));
+            int child = Enumerable.Range(0, parts.Closed.Count).First(i => parts.Containers[i].Contains(container));
+            Assert.Equal(NestingVotes.Unknown, cancelNv.Of(child, container));
+        }
+
+        [Fact]
+        public void HasOrientationFlips_StopsAtFirstFlip_WithoutBuildingLaterContainerTrees()
+        {
+            // Component 0 is inside-out; component 1 is a container enclosing 100 small boxes inside its solid.
+            // HasOrientationFlips stops at component 0 and builds 0 container trees, whereas full OrientationFlips builds 1.
+            DMesh3 m = Box(new Vector3d(100, 0, 0), 1);
+            m.ReverseOrientation(false);
+            MeshEditor.Append(m, Box(Vector3d.Zero, 10));
+            for (int k = 0; k < 100; ++k)
+                MeshEditor.Append(m, Box(new Vector3d(-9 + 0.18 * k, 0, 0), 0.05));
+            MeshPostRepairCleanup.ContainerTreesBuilt = 0;
+            Assert.Equal("inside-out components", MeshRobustRepair.NotCleanReason(m, false));
+            Assert.Equal(0, MeshPostRepairCleanup.ContainerTreesBuilt);
+
+            MeshPostRepairCleanup.ContainerTreesBuilt = 0;
+            Assert.Single(MeshPostRepairCleanup.OrientationFlips(m, null));
+            Assert.Equal(1, MeshPostRepairCleanup.ContainerTreesBuilt);
         }
 
         [Fact]

@@ -20,16 +20,24 @@ namespace g3
         readonly DMesh3 mesh;
         readonly List<int[]> closed;
         readonly Func<int, List<Vector3d>> samplesOf;
+        readonly Func<bool> cancelF;
         readonly List<int>[] inside;                   // per component, those whose boxes lie in its box (ascending)
         readonly int[][] votes;
 
+        /// <summary> tests: how many container components fell back from the 1D z-scan to the AABB ray-crossing tree </summary>
+        internal int TreeFallbacks { get; private set; }
+
+        /// <param name="mesh"> the mesh </param>
+        /// <param name="closed"> closed components of mesh </param>
         /// <param name="containers"> per component, the components whose boxes contain its box </param>
         /// <param name="samplesOf"> the points of a component; the same list for each call </param>
-        public NestingVotes(DMesh3 mesh, List<int[]> closed, List<int>[] containers, Func<int, List<Vector3d>> samplesOf)
+        /// <param name="cancelF"> optional cancellation check </param>
+        public NestingVotes(DMesh3 mesh, List<int[]> closed, List<int>[] containers, Func<int, List<Vector3d>> samplesOf, Func<bool> cancelF = null)
         {
             this.mesh = mesh;
             this.closed = closed;
             this.samplesOf = samplesOf;
+            this.cancelF = cancelF;
             inside = new List<int>[closed.Count];
             votes = new int[closed.Count][];
             for (int i = 0; i < closed.Count; ++i)
@@ -39,7 +47,7 @@ namespace g3
 
         /// <summary>
         /// The number of points of component i around which the winding number of component j is not 0. Unknown if a point lies on j, neighbouring
-        /// triangles of j disagree in direction, a number is not finite or a tree is the faster way. The box of j must contain that of i.
+        /// triangles of j disagree in direction, a number is not finite, or the call is cancelled. The box of j must contain that of i.
         /// </summary>
         public int Of(int i, int j)
         {
@@ -52,6 +60,8 @@ namespace g3
         {
             List<int> parts = inside[j];
             var result = new int[parts.Count];
+            if (cancelF != null && cancelF())
+                return all_unknown(result);
             var points = new List<(Vector3d p, int part)>();
             for (int n = 0; n < parts.Count; ++n)
                 foreach (Vector3d p in samplesOf(parts[n])) {
@@ -70,23 +80,38 @@ namespace g3
             int blocks = (tris.Length + Block - 1) / Block;
             var windings = new int[blocks][];
             var touched = new bool[blocks][];
+            int invalid = 0, hitCap = 0, cancelled = 0;
             gParallel.ForRange(blocks, (b) => {
+                if (System.Threading.Volatile.Read(ref invalid) != 0 || System.Threading.Volatile.Read(ref cancelled) != 0)
+                    return;
                 int start = b * Block, end = Math.Min(tris.Length, start + Block);
                 int[] winding = new int[z.Length];
                 bool[] on = new bool[z.Length];
                 long tests = (long)TestsPerTriangle * (end - start);
                 Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
                 for (int t = start; t < end; ++t) {
-                    if (agrees_with_neighbours(tris[t]) == false)
+                    if ((t & 63) == 0 && (System.Threading.Volatile.Read(ref invalid) != 0 || System.Threading.Volatile.Read(ref cancelled) != 0))
+                        return;
+                    if ((t & 63) == 0 && cancelF != null && cancelF()) {
+                        System.Threading.Volatile.Write(ref cancelled, 1);
+                        return;
+                    }
+                    if (agrees_with_neighbours(tris[t]) == false) {
+                        System.Threading.Volatile.Write(ref invalid, 1);
                         return;                        // (its entry stays null)
+                    }
                     mesh.GetTriVertices(tris[t], ref v0, ref v1, ref v2);
-                    if (is_finite(v0) == false || is_finite(v1) == false || is_finite(v2) == false)
+                    if (is_finite(v0) == false || is_finite(v1) == false || is_finite(v2) == false) {
+                        System.Threading.Volatile.Write(ref invalid, 1);
                         return;                        // (the box of the part does not show every NaN)
+                    }
                     double top = Math.Max(v0.z, Math.Max(v1.z, v2.z));
                     int k = first_at_least(z, Math.Min(v0.z, Math.Min(v1.z, v2.z)));
                     for (; k < z.Length && z[k] <= top; ++k) {
-                        if (--tests < 0)
-                            return;                    // (too many tests)
+                        if (--tests < 0) {
+                            System.Threading.Volatile.Write(ref hitCap, 1);
+                            return;                    // (too many tests: switch to the AABB ray tree)
+                        }
                         Vector3d p = points[k].p;
                         if (p.y < v0.y && p.y < v1.y && p.y < v2.y || p.y > v0.y && p.y > v1.y && p.y > v2.y || p.x > v0.x && p.x > v1.x && p.x > v2.x)
                             continue;
@@ -97,6 +122,10 @@ namespace g3
                 touched[b] = on;
                 windings[b] = winding;
             });
+            if (invalid != 0 || cancelled != 0)
+                return all_unknown(result);
+            if (hitCap != 0)
+                return count_via_tree(tris, points, result);
             foreach (int[] w in windings)
                 if (w == null)
                     return all_unknown(result);
@@ -111,6 +140,86 @@ namespace g3
                 if (on)
                     result[n] = Unknown;
                 else if (sum != 0 && result[n] != Unknown)
+                    result[n]++;
+            }
+            return result;
+        }
+
+        struct RayVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public DMesh3 Sub;
+            public Vector3d P;
+            public int Winding;
+            public bool On;
+
+            public bool NextBox(ref AxisAlignedBox3d box, int depth)
+            {
+                return box.Max.x >= P.x && P.y >= box.Min.y && P.y <= box.Max.y && P.z >= box.Min.z && P.z <= box.Max.z;
+            }
+
+            public void NextTriangle(int tb)
+            {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                Sub.GetTriVertices(tb, ref a, ref b, ref c);
+                if (P.y < a.y && P.y < b.y && P.y < c.y || P.y > a.y && P.y > b.y && P.y > c.y || P.x > a.x && P.x > b.x && P.x > c.x)
+                    return;
+                Winding += ShellNesting.RayCrossing(ref a, ref b, ref c, ref P);
+                On |= ShellNesting.IsOnTriangle(ref a, ref b, ref c, ref P);
+            }
+        }
+
+        // Exact +x ray-crossing count via an AABB tree of the container component when the 1D z-scan exceeds TestsPerTriangle.
+        int[] count_via_tree(int[] tris, List<(Vector3d p, int part)> points, int[] result)
+        {
+            ++TreeFallbacks;
+            // Re-check exact same preconditions as the 1D scan across all triangles (blocks that hit the test cap stopped early).
+            var sub = DMesh3.WithoutNormals();
+            var vmap = new Dictionary<int, int>(tris.Length);
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+            for (int i = 0; i < tris.Length; ++i) {
+                if ((i & 63) == 0 && cancelF != null && cancelF())
+                    return all_unknown(result);
+                int tid = tris[i];
+                if (agrees_with_neighbours(tid) == false)
+                    return all_unknown(result);
+                mesh.GetTriVertices(tid, ref v0, ref v1, ref v2);
+                if (is_finite(v0) == false || is_finite(v1) == false || is_finite(v2) == false)
+                    return all_unknown(result);
+                Index3i tv = mesh.GetTriangle(tid);
+                if (!vmap.TryGetValue(tv.a, out int a)) vmap[tv.a] = a = sub.AppendVertex(v0);
+                if (!vmap.TryGetValue(tv.b, out int b)) vmap[tv.b] = b = sub.AppendVertex(v1);
+                if (!vmap.TryGetValue(tv.c, out int c)) vmap[tv.c] = c = sub.AppendVertex(v2);
+                sub.AppendTriangle(a, b, c);
+            }
+            if (cancelF != null && cancelF())
+                return all_unknown(result);
+            var tree = new DMeshAABBTree3(sub, true);
+            AxisAlignedBox3d bounds = tree.Bounds;
+            if (is_finite(bounds.Min) == false || is_finite(bounds.Max) == false)
+                return all_unknown(result);
+            int m = points.Count;
+            var sums = new int[m];
+            var ons = new bool[m];
+            int cancelled = 0;
+            gParallel.ForRange(m, (k) => {
+                if (System.Threading.Volatile.Read(ref cancelled) != 0)
+                    return;
+                if ((k & 31) == 0 && cancelF != null && cancelF()) {
+                    System.Threading.Volatile.Write(ref cancelled, 1);
+                    return;
+                }
+                var visitor = new RayVisitor { Sub = sub, P = points[k].p };
+                tree.DoTraversal(ref visitor);
+                sums[k] = visitor.Winding;
+                ons[k] = visitor.On;
+            });
+            if (cancelled != 0)
+                return all_unknown(result);
+            for (int k = 0; k < m; ++k) {
+                int n = points[k].part;
+                if (ons[k])
+                    result[n] = Unknown;
+                else if (sums[k] != 0 && result[n] != Unknown)
                     result[n]++;
             }
             return result;

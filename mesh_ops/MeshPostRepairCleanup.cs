@@ -927,9 +927,15 @@ namespace gs
             return find_inverted(mesh, cache, true);
         }
 
-        static List<int[]> find_inverted(DMesh3 mesh, InvertedComponentsCache cache, bool nonzero)
+        /// <summary> true if <see cref="OrientationFlips"/> would return at least one component; stops at the first flip found </summary>
+        internal static bool HasOrientationFlips(DMesh3 mesh, Func<bool> cancelF = null)
         {
-            if (nonzero == false)
+            return find_inverted(mesh, null, true, stopAtFirst: true, cancelF: cancelF).Count > 0;
+        }
+
+        static List<int[]> find_inverted(DMesh3 mesh, InvertedComponentsCache cache, bool nonzero, bool stopAtFirst = false, Func<bool> cancelF = null)
+        {
+            if (nonzero == false || stopAtFirst || cancelF != null)
                 cache = null;
             if (cache != null && cache.TryGet(mesh, out InvertedComponentsCache.Entry hit))
                 return new List<int[]>(hit.Inverted);
@@ -937,6 +943,8 @@ namespace gs
                 cache.Misses++;
 
             var result = new List<int[]>();
+            if (cancelF != null && cancelF())
+                return result;
             var comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
             Func<int[], bool> isClosed = c => c.All(t => {
@@ -1000,10 +1008,12 @@ namespace gs
             Func<int, int, bool> mutual = (a, b) => box_share(pointsOf(b), boxes[a]) > 0.5 + 1e-6 && mostly_inside(pointsOf(b), treeOf(a));
             var sampleLists = new List<Vector3d>[closed.Count];
             Func<int, List<Vector3d>> samplesOf = k => sampleLists[k] ?? (sampleLists[k] = interior_samples(mesh, closed[k], inverted[k], depthOf(k)));
-            var insideVotes = new NestingVotes(mesh, closed, containers, samplesOf);
+            var insideVotes = new NestingVotes(mesh, closed, containers, samplesOf, cancelF);
             // (the samples of a flat part lie on its surface, and where that touches another part the rounding of the winding number decides: asked of it as before)
             Func<int, bool> samplesAreInside = k => depthOf(k) > Math.Max(boxes[k].Min.MaxAbs, boxes[k].Max.MaxAbs) / (1L << 36);
             for (int i = 0; i < closed.Count; ++i) {
+                if (cancelF != null && cancelF())
+                    return result;
                 // count enclosing components (|winding number| > 0.5, whatever their orientation). Sample
                 // points lie slightly inside component i (the interiors of two components are disjoint or
                 // nested, so any interior point decides), not on its surface: where components touch, a
@@ -1013,8 +1023,12 @@ namespace gs
                 List<(double area, Vector3d p)> pts_i = null;
                 // only a component whose box contains this one's can enclose it
                 foreach (int j in containers[i]) {
+                    if (cancelF != null && cancelF())
+                        return result;
                     // a few samples vote, so one sample near a thin feature or another component does not decide
                     int votes = samplesAreInside(i) ? insideVotes.Of(i, j) : NestingVotes.Unknown;
+                    if (cancelF != null && cancelF())
+                        return result;
                     if (votes == 0)
                         continue;                 // (no tree for a component that holds none of them)
                     treeOf(j);
@@ -1079,6 +1093,8 @@ namespace gs
                 if (nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, closed[i], subs[j], trees[j])))
                     continue;
                 result.Add(closed[i]);
+                if (stopAtFirst)
+                    break;
             }
             if (cache != null)
                 cache.Store(mesh, new List<int[]>(result));
