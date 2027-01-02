@@ -33,7 +33,7 @@ on:
         description: 'Number of shards (1 to 32)'
         default: '2'
       ids:
-        description: 'Space-separated model ids (at most 150) of the list: exactly these meshes, round robin over the shards; overrides mesh_range. Use it for a sample so that no shard downloads meshes it does not run'
+        description: 'Space-separated model ids (at most 160) of the list: exactly these meshes, round robin over the shards; overrides mesh_range. Use it for a sample so that no shard downloads meshes it does not run'
         default: ''
       mesh_range:
         description: 'Range first:last of the 850-mesh list (0-based, last exclusive); 0:20 is the smoke run'
@@ -96,7 +96,7 @@ jobs:
           [[ "$SHARDS" =~ ^[0-9]+$ ]] && [ "$SHARDS" -ge 1 ] && [ "$SHARDS" -le 32 ] || { echo "shards must be 1 to 32"; exit 1; }
           [[ "$TOOLS" =~ ^(plain|quadwild|quadriflow)(,(plain|quadwild|quadriflow))*$ ]] || { echo "tools: plain, quadwild, quadriflow"; exit 1; }
           [[ "$RANGE" =~ ^[0-9]*:[0-9]*$ ]] || { echo "mesh_range must be first:last"; exit 1; }
-          [[ "$IDS" =~ ^([0-9]+( [0-9]+){0,149})?$ ]] || { echo "ids must be at most 150 numbers separated by single spaces"; exit 1; }
+          [[ "$IDS" =~ ^([0-9]+( [0-9]+){0,159})?$ ]] || { echo "ids must be at most 160 numbers separated by single spaces"; exit 1; }
           [[ "$EDGE" =~ ^0\.[0-9]+$ ]] || { echo "edge must be a decimal below 1"; exit 1; }
           [[ "$TIMEOUT_S" =~ ^[0-9]+$ ]] && [ "$TIMEOUT_S" -ge 10 ] && [ "$TIMEOUT_S" -le 1200 ] || { echo "timeout_s must be 10 to 1200"; exit 1; }
           echo "shards=$(python3 -c "import json,sys; print(json.dumps(list(range(int(sys.argv[1])))))" "$SHARDS")" >> "$GITHUB_OUTPUT"

@@ -172,6 +172,7 @@ def run_quadwild(src, dst, faces, timeout):
 
         n = probe(1.0)
         extra["qw_faces_pass1"] = n
+        extra["qw_t_first_ms"] = int((timeout - (t_end - time.monotonic())) * 1000)   # both binaries at scale 1, without the size search
         if faces > 0 and not within(n):
             # step away from 1 by factors of 1.5 towards the target, going on past scales that fail; once the target is passed, bisect.
             # If scale 1 itself fails, both directions are tried
@@ -179,8 +180,8 @@ def run_quadwild(src, dst, faces, timeout):
             done = False
             for sign in signs:
                 last_sc, last_n = 1.0, n
-                for k in range(1, 9):
-                    if done or t_end - time.monotonic() <= 1 or len(tries) >= 14:
+                for k in (1, 2, 4, 6):
+                    if done or t_end - time.monotonic() <= 1 or len(tries) >= 8:
                         break
                     sc = 1.5 ** (sign * k)
                     m = probe(sc)
