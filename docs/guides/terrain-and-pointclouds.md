@@ -80,7 +80,7 @@ More: [point cloud processing](#point-cloud-processing).
 - **Namespace & classes:** `g3.HeightGrid`, `g3.HeightGridReader`, `g3.HeightGridWriter`, `gs.TerrainGridTin`, `gs.TerrainBreakline`
 - **Units:** the terrain tools need x, y and z in one unit, and no reader converts. A GeoTIFF with geographic positions (longitude, latitude) reads as it is, with `GeographicPositions = true` and a note in `Message`: reproject it first. XYZ and ESRI ASCII files do not name their units, so check them yourself.
 - **Example:** [TerrainToolsExample.cs](../examples/TerrainToolsExample.cs); the chain DGM, TIN, volumes, crests, safety line: [TerrainPipelineExample.cs](../examples/TerrainPipelineExample.cs)
-- **Input / mutability:** Reads regular-lattice XYZ ASCII and ESRI ASCII Grid (`.asc`) rasters with no-data gaps (status codes instead of exceptions).
+- **Input / mutability:** Reads regular-lattice XYZ ASCII, ESRI ASCII Grid (`.asc`), and single-band IEEE floating-point GeoTIFF (`.tif` / `.tiff`, uncompressed/LZW/Deflate with optional Predictor 3 and sub-region `HeightGridReadOptions.CellWindow`) rasters with no-data gaps (status codes instead of exceptions).
 - **Guarantees & limits:**
   - `HeightGrid.BuildMesh` builds the full 2-triangles-per-cell grid TIN.
   - `TerrainGridTin` produces a drastically lighter TIN with a **certified exact vertical error**: the exact maximum distance between the TIN and the grid surface is at most `Epsilon` (reported in `SurfaceError`, including output world-coordinate rounding).
@@ -301,6 +301,7 @@ A plane at a level also cuts the depressions that a rim keeps apart from the wat
 | Fill to a volume | `TryLevelForVolume(node, volume, out level, tolerance)` | Bisection; false when the volume is outside the node's range |
 | Spill | `TerrainBasinNode.SpillLevel`, `SpillVertex`, `IsOpen` | Spill and merge levels are heights of input vertices |
 
+- **Grid mesh vs simplified TIN:** Compute hollows and water flow on the full grid mesh (`HeightGrid.BuildMesh`), not on a simplified `TerrainGridTin`. `TerrainGridTin`'s default vertical tolerance of `0.1 m` alters or creates shallow hollows on flat and gently sloping ground, and rebuilding a global TIN after a local edit can shift untouched hollows elsewhere on the terrain.
 - **Exact part:** connectivity, spill levels and merge order use only comparisons of input heights, so they are bit-identical under translation, rotation of the plane and scaling by a power of two; ties between equal heights are broken by vertex id.
 - **Volumes and areas:** closed-form sums over clipped triangles in double precision, in an order that does not depend on triangle ids or insertion order, so a repeated run is bit-identical. The error is measured in the tests against exact rationals, not certified.
 - **Not covered:** a time-varying inflow over the tree (the tree gives the numbers), and tiles whose edge cuts a basin (the basin is open there; the true level depends on the neighbour tile).

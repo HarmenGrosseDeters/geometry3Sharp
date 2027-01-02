@@ -38,7 +38,9 @@ namespace g3
         /// <summary> ESRI ASCII: more values than ncols * nrows </summary>
         ExtraData,
         /// <summary> GeoTIFF: unsupported compression, predictor, sample format, bit depth, multi-band, rotation, or BigTIFF </summary>
-        UnsupportedFormat
+        UnsupportedFormat,
+        /// <summary> GeoTIFF: the requested <see cref="HeightGridReadOptions.CellWindow"/> is empty or extends outside the raster </summary>
+        InvalidWindow
     }
 
     public struct HeightGridReadResult
@@ -72,13 +74,67 @@ namespace g3
         }
     }
 
+    /// <summary>
+    /// Rectangular sub-region of a height grid file in cell (node) indices: columns <c>[StartX, StartX + CountX)</c>
+    /// west-to-east and rows <c>[StartY, StartY + CountY)</c> south-to-north, matching <see cref="HeightGrid"/>
+    /// indexing where <c>(0, 0)</c> is the southwest node.
+    /// </summary>
+    public struct HeightGridCellWindow : IEquatable<HeightGridCellWindow>
+    {
+        public int StartX;
+        public int StartY;
+        public int CountX;
+        public int CountY;
+
+        public HeightGridCellWindow(int startX, int startY, int countX, int countY)
+        {
+            StartX = startX;
+            StartY = startY;
+            CountX = countX;
+            CountY = countY;
+        }
+
+        public bool Equals(HeightGridCellWindow other)
+        {
+            return StartX == other.StartX && StartY == other.StartY
+                && CountX == other.CountX && CountY == other.CountY;
+        }
+
+        public override bool Equals(object obj) { return obj is HeightGridCellWindow other && Equals(other); }
+
+        public override int GetHashCode()
+        {
+            unchecked {
+                int h = StartX;
+                h = (h * 397) ^ StartY;
+                h = (h * 397) ^ CountX;
+                h = (h * 397) ^ CountY;
+                return h;
+            }
+        }
+
+        public static bool operator ==(HeightGridCellWindow a, HeightGridCellWindow b) { return a.Equals(b); }
+        public static bool operator !=(HeightGridCellWindow a, HeightGridCellWindow b) { return !a.Equals(b); }
+
+        public override string ToString()
+        {
+            return "[" + StartX + ".." + (StartX + (long)CountX - 1) + ", " + StartY + ".." + (StartY + (long)CountY - 1) + "] (" + CountX + "x" + CountY + ")";
+        }
+    }
+
     public class HeightGridReadOptions
     {
         /// <summary> a height equal to this is no data (NaN in the grid). XYZ files have no header for it; ESRI ASCII
         /// takes NODATA_value from its header, and this value is used if the header has none (or nan). null: none. </summary>
         public double? NoDataValue = null;
-        /// <summary> the largest number of grid nodes read (guards memory). A GeoTIFF read from a file or a stream may have at most 8 bytes per node of it, and 16 MB more </summary>
+        /// <summary> the largest number of grid nodes read (guards memory). When <see cref="CellWindow"/> is set on a GeoTIFF,
+        /// this limit applies to the window's node count rather than the whole file. Without a window, a GeoTIFF read from a
+        /// file or stream may have at most 8 bytes per node of it, plus 16 MB. </summary>
         public long MaxNodes = 1L << 26;     // (capped at 2^27 whatever is set: arrays stay below 1 GB, and below the 2 GB limit of .NET Framework)
+        /// <summary> GeoTIFF: optional rectangular cell (node) window to read instead of the whole raster. Columns run
+        /// west-to-east and rows run south-to-north (matching <see cref="HeightGrid"/> node indices). Only strips or tiles
+        /// touching the window are decoded, and <see cref="MaxNodes"/> applies to the window. Null reads the entire raster. </summary>
+        public HeightGridCellWindow? CellWindow = null;
         /// <summary> XYZ: a grid with more than this many nodes per point read (and more than 1024) is rejected as TooSparse </summary>
         public int MaxNodesPerPoint = 64;
         /// <summary> XYZ and GeoTIFF: node positions may differ from the regular square lattice by this fraction of the cell size. That holds for the far end of the
@@ -102,9 +158,10 @@ namespace g3
     /// one regular square lattice; nodes without a point are NaN (gaps). Otherwise the status says why not.</item>
     /// <item>ESRI ASCII Grid (.asc): the header ncols, nrows, xllcorner | xllcenter, yllcorner | yllcenter, cellsize
     /// (or dx = dy), optional NODATA_value, then nrows rows of ncols values, north row first.</item>
-    /// <item>GeoTIFF (.tif / .tiff): uncompressed, LZW, or Deflate-compressed 32-bit or 64-bit IEEE floating-point single-band
-    /// rasters (stripped or tiled) with ModelPixelScaleTag + ModelTiepointTag or axis-aligned ModelTransformationTag
-    /// and optional GDAL_NODATA / GTRasterTypeGeoKey; geographic positions are reported
+    /// <item>GeoTIFF (.tif / .tiff): uncompressed, LZW, or Deflate-compressed (including floating-point Predictor = 3)
+    /// 32-bit or 64-bit IEEE floating-point single-band rasters (stripped or tiled), with optional sub-region reading via
+    /// <see cref="HeightGridReadOptions.CellWindow"/>, ModelPixelScaleTag + ModelTiepointTag or axis-aligned
+    /// ModelTransformationTag, and optional GDAL_NODATA / GTRasterTypeGeoKey; geographic positions are reported
     /// (<see cref="HeightGridReadResult.GeographicPositions"/>).</item>
     /// </list>
     /// </summary>
@@ -167,6 +224,8 @@ namespace g3
         {
             if (reader == null) throw new ArgumentNullException(nameof(reader));
             if (options == null) options = new HeightGridReadOptions();
+            if (options.CellWindow.HasValue)
+                return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "CellWindow is only supported for GeoTIFF");
             var px = new List<double>(); var py = new List<double>(); var pz = new List<double>();
             int lineNo = 0;
             var sb = new StringBuilder();
@@ -490,6 +549,8 @@ namespace g3
         {
             if (reader == null) throw new ArgumentNullException(nameof(reader));
             if (options == null) options = new HeightGridReadOptions();
+            if (options.CellWindow.HasValue)
+                return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "CellWindow is only supported for GeoTIFF");
             var tokens = new Tokens(reader);
             var h = new Dictionary<string, double>();
             string tok;

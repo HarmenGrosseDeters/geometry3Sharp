@@ -90,7 +90,10 @@ namespace geometry3Sharp.Tests
                                 WriteSample(raw, v, bitsPerSample, le);
                             }
                         }
-                        chunks[ty * tilesX + tx] = MaybeCompress(raw.ToArray(), compression);
+                        byte[] rawBytes = raw.ToArray();
+                        if (predictor == 3)
+                            rawBytes = EncodeFloatingPointPredictor3(rawBytes, tileW, tileH, bytesPerSample, le);
+                        chunks[ty * tilesX + tx] = MaybeCompress(rawBytes, compression);
                     }
                 }
                 tags.Add((322, 4, 1, EncodeU32((uint)tileW, le)));
@@ -108,7 +111,10 @@ namespace geometry3Sharp.Tests
                         for (int c = 0; c < nx; ++c)
                             WriteSample(raw, northFirstValues[r * nx + c], bitsPerSample, le);
                     }
-                    chunks[st] = MaybeCompress(raw.ToArray(), compression);
+                    byte[] rawBytes = raw.ToArray();
+                    if (predictor == 3)
+                        rawBytes = EncodeFloatingPointPredictor3(rawBytes, nx, rCount, bytesPerSample, le);
+                    chunks[st] = MaybeCompress(rawBytes, compression);
                 }
                 tags.Add((278, 4, 1, EncodeU32((uint)rps, le)));
             }
@@ -204,6 +210,30 @@ namespace geometry3Sharp.Tests
                 tileH: tiled ? 4 : 0,
                 pixelScale: new[] { 2.0, 2.0, 0.0 },
                 tiepoint: new[] { 0.0, 0.0, 0.0, 325000.0, 5642000.0, 0.0 });
+        }
+
+        // Adobe TIFF Technical Note 3 floating-point horizontal differencing encoder for test fixtures:
+        // converts each row's samples to MSB-first byte planes and applies horizontal byte differencing.
+        internal static byte[] EncodeFloatingPointPredictor3(byte[] raw, int rowWidth, int rowCount, int bytesPerSample, bool srcLittleEndian)
+        {
+            int rowBytes = rowWidth * bytesPerSample;
+            byte[] encoded = new byte[rowCount * rowBytes];
+            byte[] planar = new byte[rowBytes];
+            for (int r = 0; r < rowCount; ++r) {
+                int rowOff = r * rowBytes;
+                for (int c = 0; c < rowWidth; ++c) {
+                    int sampleOff = rowOff + c * bytesPerSample;
+                    for (int p = 0; p < bytesPerSample; ++p) {
+                        // plane 0 = MSB, plane bytesPerSample-1 = LSB
+                        int srcByteIdx = srcLittleEndian ? (bytesPerSample - 1 - p) : p;
+                        planar[p * rowWidth + c] = raw[sampleOff + srcByteIdx];
+                    }
+                }
+                encoded[rowOff] = planar[0];
+                for (int k = 1; k < rowBytes; ++k)
+                    encoded[rowOff + k] = unchecked((byte)(planar[k] - planar[k - 1]));
+            }
+            return encoded;
         }
 
         internal static byte[] MaybeCompress(byte[] raw, ushort compression)
@@ -1058,6 +1088,172 @@ namespace geometry3Sharp.Tests
                 pixelScale: scale, tiepoint: tie,
                 overrideChunks: new[] { invalidCode });
             Assert.Equal(HeightGridStatus.BadValue, GeoTiffReader.Read(badCodeTiff).Status);
+        }
+
+        [Theory]
+        [InlineData(true, 32, 1, false)]
+        [InlineData(false, 32, 1, false)]
+        [InlineData(true, 64, 1, false)]
+        [InlineData(false, 64, 1, false)]
+        [InlineData(true, 32, 5, false)]
+        [InlineData(false, 32, 5, false)]
+        [InlineData(true, 64, 5, false)]
+        [InlineData(false, 64, 5, false)]
+        [InlineData(true, 32, 8, false)]
+        [InlineData(false, 64, 32946, false)]
+        [InlineData(true, 32, 1, true)]
+        [InlineData(false, 64, 1, true)]
+        [InlineData(true, 32, 5, true)]
+        [InlineData(false, 32, 5, true)]
+        [InlineData(true, 64, 8, true)]
+        [InlineData(false, 64, 5, true)]
+        public void GeoTiff_Predictor3_MatchesUnpredictedAcrossAllVariants(bool littleEndian, int bits, ushort compression, bool tiled)
+        {
+            int nx = 11, ny = 9;
+            double[] vals = NorthFirstGrid(nx, ny, (r, c) =>
+                (r == 3 && c == 4) ? -9999.0 :
+                (r == 6 && c == 2) ? double.NaN :
+                (r == 0 && c == 0) ? 0.0 :
+                -12.375 + 17.125 * c - 3.625 * r + 0.03125 * c * r);
+
+            double[] scale = new[] { 2.5, 2.5, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 540000.0, 4150000.0, 0.0 };
+
+            byte[] plain = BuildGeoTiff(
+                littleEndian: littleEndian, nx: nx, ny: ny, northFirstValues: vals,
+                bitsPerSample: bits, sampleFormat: 3, compression: compression, predictor: 1,
+                rowsPerStrip: tiled ? 0 : 4, tileW: tiled ? 4 : 0, tileH: tiled ? 4 : 0,
+                pixelScale: scale, tiepoint: tie, gdalNoData: "-9999");
+
+            byte[] pred3 = BuildGeoTiff(
+                littleEndian: littleEndian, nx: nx, ny: ny, northFirstValues: vals,
+                bitsPerSample: bits, sampleFormat: 3, compression: compression, predictor: 3,
+                rowsPerStrip: tiled ? 0 : 4, tileW: tiled ? 4 : 0, tileH: tiled ? 4 : 0,
+                pixelScale: scale, tiepoint: tie, gdalNoData: "-9999");
+
+            byte[] pred3Snapshot = (byte[])pred3.Clone();
+
+            HeightGridReadResult rPlain = GeoTiffReader.Read(plain);
+            HeightGridReadResult rPred3 = GeoTiffReader.Read(pred3);
+            HeightGridReadResult rPred3Repeat = GeoTiffReader.Read(pred3);
+
+            Assert.Equal(HeightGridStatus.Ok, rPlain.Status);
+            Assert.Equal(HeightGridStatus.Ok, rPred3.Status);
+            Assert.Equal(pred3Snapshot, pred3); // input buffer must never be mutated in place
+            Assert.Equal(rPlain.Grid.NX, rPred3.Grid.NX);
+            Assert.Equal(rPlain.Grid.NY, rPred3.Grid.NY);
+            Assert.Equal(rPlain.Grid.X0, rPred3.Grid.X0);
+            Assert.Equal(rPlain.Grid.Y0, rPred3.Grid.Y0);
+            Assert.Equal(rPlain.Grid.CellSize, rPred3.Grid.CellSize);
+            Assert.Equal(rPlain.Grid.Z.Length, rPred3.Grid.Z.Length);
+            for (int k = 0; k < rPlain.Grid.Z.Length; ++k) {
+                if (double.IsNaN(rPlain.Grid.Z[k])) {
+                    Assert.True(double.IsNaN(rPred3.Grid.Z[k]), $"expected NaN at {k}");
+                } else {
+                    Assert.Equal(
+                        BitConverter.DoubleToInt64Bits(rPlain.Grid.Z[k]),
+                        BitConverter.DoubleToInt64Bits(rPred3.Grid.Z[k]));
+                }
+            }
+            Assert.Equal(rPred3.Grid.Z, rPred3Repeat.Grid.Z);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void GeoTiff_Predictor3_HandDerivedBytesFromAdobeTechNote3(bool littleEndian)
+        {
+            // Hand-derived from Adobe Photoshop TIFF Technical Note 3 (section 3):
+            // 2 columns x 1 row of float32: [1.0f (3F 80 00 00), 2.0f (40 00 00 00)].
+            // MSB-first planes: [3F, 40 | 80, 00 | 00, 00 | 00, 00].
+            // Horizontal byte differences (mod 256): [3F, 01, 40, 80, 00, 00, 00, 00].
+            // Identical byte payload for both II (little-endian) and MM (big-endian) TIFF headers.
+            byte[] handF32 = new byte[] { 0x3F, 0x01, 0x40, 0x80, 0x00, 0x00, 0x00, 0x00 };
+            byte[] tiffF32 = BuildGeoTiff(
+                littleEndian: littleEndian, nx: 2, ny: 1, northFirstValues: null,
+                bitsPerSample: 32, sampleFormat: 3, compression: 8, predictor: 3, rowsPerStrip: 1,
+                pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 0.0, 1.0, 0.0 },
+                overrideChunks: new[] { MaybeCompress(handF32, 8) });
+
+            HeightGridReadResult r32 = GeoTiffReader.Read(tiffF32);
+            Assert.Equal(HeightGridStatus.Ok, r32.Status);
+            Assert.Equal(1.0, r32.Grid[0, 0]);
+            Assert.Equal(2.0, r32.Grid[1, 0]);
+
+            // 2 columns x 1 row of float64: [-0.5 (BF E0 00 ... 00), 1.5 (3F F8 00 ... 00)].
+            // MSB-first planes (16 bytes): [BF, 3F | E0, F8 | 00..00].
+            // Horizontal differences: [BF, 80, A1, 18, 08, 00, ..., 00].
+            byte[] handF64 = new byte[16];
+            handF64[0] = 0xBF;
+            handF64[1] = 0x80; // (0x3F - 0xBF) & 0xFF
+            handF64[2] = 0xA1; // (0xE0 - 0x3F) & 0xFF
+            handF64[3] = 0x18; // (0xF8 - 0xE0) & 0xFF
+            handF64[4] = 0x08; // (0x00 - 0xF8) & 0xFF
+            byte[] tiffF64 = BuildGeoTiff(
+                littleEndian: littleEndian, nx: 2, ny: 1, northFirstValues: null,
+                bitsPerSample: 64, sampleFormat: 3, compression: 5, predictor: 3, rowsPerStrip: 1,
+                pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 0.0, 1.0, 0.0 },
+                overrideChunks: new[] { MaybeCompress(handF64, 5) });
+
+            HeightGridReadResult r64 = GeoTiffReader.Read(tiffF64);
+            Assert.Equal(HeightGridStatus.Ok, r64.Status);
+            Assert.Equal(-0.5, r64.Grid[0, 0]);
+            Assert.Equal(1.5, r64.Grid[1, 0]);
+        }
+
+        [Fact]
+        public void GeoTiff_Predictor3_BrokenTruncatedAndInfiniteInputsReturnErrors()
+        {
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 0.0, 4.0, 0.0 };
+            double[] vals = new[] { 1.0, 2.0, 3.0, 4.0 };
+
+            // Predictor 4 stays unsupported
+            byte[] pred4 = BuildGeoTiff(true, 2, 2, vals, compression: 8, predictor: 4, pixelScale: scale, tiepoint: tie);
+            Assert.Equal(HeightGridStatus.UnsupportedFormat, GeoTiffReader.Read(pred4).Status);
+
+            // Infinite float encoded via Predictor 3 -> BadValue
+            byte[] infPred3 = BuildGeoTiff(true, 2, 2, new[] { 1.0, double.NegativeInfinity, 3.0, 4.0 },
+                bitsPerSample: 32, compression: 5, predictor: 3, pixelScale: scale, tiepoint: tie);
+            Assert.Equal(HeightGridStatus.BadValue, GeoTiffReader.Read(infPred3).Status);
+
+            // Truncated Predictor 3 LZW file -> Truncated (no exception)
+            byte[] validPred3 = BuildGeoTiff(true, 4, 4, NorthFirstGrid(4, 4, (r, c) => 10.0 + r + c),
+                bitsPerSample: 32, compression: 5, predictor: 3, rowsPerStrip: 2, pixelScale: scale, tiepoint: tie);
+            byte[] trunc = new byte[validPred3.Length - 5];
+            Buffer.BlockCopy(validPred3, 0, trunc, 0, trunc.Length);
+            Assert.Equal(HeightGridStatus.Truncated, GeoTiffReader.Read(trunc).Status);
+
+            // Short uncompressed Predictor 3 chunk -> Truncated
+            byte[] shortUncomp = BuildGeoTiff(true, 2, 2, null, bitsPerSample: 32, compression: 1, predictor: 3,
+                rowsPerStrip: 2, pixelScale: scale, tiepoint: tie, overrideChunks: new[] { new byte[12] });
+            Assert.Equal(HeightGridStatus.Truncated, GeoTiffReader.Read(shortUncomp).Status);
+        }
+
+        [Fact]
+        public void GeoTiff_TooLargeMessageNamesSizeLimitAndWindowOption()
+        {
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 0.0, 10.0, 0.0 };
+            byte[] tiff = BuildGeoTiff(true, 6, 5, NorthFirstGrid(6, 5, (r, c) => r + c),
+                bitsPerSample: 32, pixelScale: scale, tiepoint: tie);
+
+            HeightGridReadResult r = GeoTiffReader.Read(tiff, new HeightGridReadOptions { MaxNodes = 20 });
+            Assert.Equal(HeightGridStatus.TooLarge, r.Status);
+            Assert.Contains("6x5", r.Message);
+            Assert.Contains("30", r.Message);
+            Assert.Contains("20", r.Message);
+            Assert.Contains("CellWindow", r.Message);
+
+            // Stream byte-limit error also names size, limit, and CellWindow
+            byte[] oversized = new byte[17 * 1024 * 1024];
+            Buffer.BlockCopy(tiff, 0, oversized, 0, tiff.Length);
+            using (var ms = new MemoryStream(oversized)) {
+                HeightGridReadResult sr = GeoTiffReader.Read(ms, new HeightGridReadOptions { MaxNodes = 4 });
+                Assert.Equal(HeightGridStatus.TooLarge, sr.Status);
+                Assert.Contains("4", sr.Message);
+                Assert.Contains("CellWindow", sr.Message);
+            }
         }
     }
 }

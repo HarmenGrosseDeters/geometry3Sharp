@@ -1106,6 +1106,33 @@ namespace geometry3Sharp.Tests
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
         }
 
+        [Theory]
+        [InlineData(false, 5)]
+        [InlineData(true, 5)]
+        [InlineData(true, 8)]
+        public void MutatedPredictor3GeoTiffFiles_ReadSafely(bool tiled, ushort compression)
+        {
+            int nx = 12, ny = 9;
+            double[] vals = GeoTiffReaderTests.NorthFirstGrid(nx, ny, (r, c) => 100.0 + 0.5 * c - 0.25 * r);
+            vals[3 * nx + 5] = double.NaN;
+            byte[] valid = GeoTiffReaderTests.BuildGeoTiff(
+                littleEndian: true, nx: nx, ny: ny, northFirstValues: vals,
+                bitsPerSample: 32, sampleFormat: 3, compression: compression, predictor: 3,
+                rowsPerStrip: tiled ? 0 : 4, tileW: tiled ? 5 : 0, tileH: tiled ? 4 : 0,
+                pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 500000.0, 5600000.0, 0.0 });
+            Assert.Equal(HeightGridStatus.Ok, HeightGridReader.ReadGeoTiff(valid).Status);
+            Assert.Equal("", CheckGeoTiffFile(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7331 + (tiled ? 223 : 0) + compression * 37 + 19);
+                byte[] data = Mutate(valid, false, rand, out string what);
+                string failure = CheckGeoTiffFile(data);
+                if (failure != "") failures.Add($"geotiff-pred3(tiled={tiled},comp={compression}) seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
         static string CheckTetMeshFile(byte[] data, gs.TetMeshWriter.Format format)
         {
             gs.TetMeshReadResult r = default(gs.TetMeshReadResult);
