@@ -387,6 +387,8 @@ def cmd_run(args):
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = os.path.join(tmp, "in.obj"), os.path.join(tmp, "out.obj")
             prep = bench(mesh, {"BENCH_REPAIR": "quadprep", "BENCH_QUAD_OBJ": src}, timeout) if ext else {}
+            if os.environ.get("QUAD_JUDGE_KEEP") and os.path.exists(src):
+                shutil.copyfile(src, os.path.join(os.environ["QUAD_JUDGE_KEEP"], mid + "_in.obj"))
             for tool in ext:
                 for old in (dst, dst + ".raw.obj"):
                     if os.path.exists(old):
@@ -409,6 +411,10 @@ def cmd_run(args):
                     except subprocess.TimeoutExpired:
                         row["tool_rc"] = "timeout"
                 row["t_total_ms"] = int((time.monotonic() - t0) * 1000)
+                for a, b in ((dst, ""), (dst + ".raw.obj", "_raw")):
+                    keep = os.environ.get("QUAD_JUDGE_KEEP")   # pictures runs only; never inside OUTDIR, which is uploaded
+                    if keep and os.path.exists(a):
+                        shutil.copyfile(a, os.path.join(keep, mid + "_" + tool + b + ".obj"))
                 ev = bench(mesh, {"BENCH_REPAIR": "quadeval", "BENCH_QUAD_OBJ": dst}, timeout)
                 row.update({k: v for k, v in ev.items() if k not in ("file", "mode", "status", "load_ms")})
                 if judge and row.get("q_status") == "Success":

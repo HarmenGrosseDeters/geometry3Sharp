@@ -38,6 +38,9 @@ on:
       mesh_range:
         description: 'Range first:last of the 850-mesh list (0-based, last exclusive); 0:20 is the smoke run'
         default: '0:5'
+      pictures:
+        description: 'true: render input and results to PNG and push them encrypted (tools/QuadJudge/pictures_pub.pem); no picture or mesh is readable in logs, artifacts or branches'
+        default: 'false'
       tools:
         description: 'Comma separated: quadwild, ours (ours is also in quad-reference.yml)'
         default: 'quadwild'
@@ -184,6 +187,11 @@ jobs:
           python3 alpha_defaults.py select "$LIST" "$SHARD" "$SHARDS" "$RANGE" > "$RUNNER_TEMP/ids.txt"
           wc -l < "$RUNNER_TEMP/ids.txt"
           python3 fetch_data.py --ids "$RUNNER_TEMP/ids.txt"
+      - name: Keep the results for the pictures
+        if: ${{ inputs.pictures == 'true' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keep"
+          echo "QUAD_JUDGE_KEEP=$RUNNER_TEMP/keep" >> "$GITHUB_ENV"
       - name: Run the tools
         env:
           TOOLS: ${{ inputs.tools }}
@@ -193,6 +201,19 @@ jobs:
           [ -s "$RUNNER_TEMP/ids.txt" ] || { echo "empty shard"; exit 0; }
           python3 benchmarks/MeshRepairBenchmark/quad_reference.py run "$RUNNER_TEMP/ids.txt" "$GITHUB_WORKSPACE/out" \
             --tools "$TOOLS" --edge "$EDGE" --timeout "$TIMEOUT_S" --deadline-min 16
+      - name: Render and encrypt the pictures
+        if: ${{ inputs.pictures == 'true' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/plot"
+          "$RUNNER_TEMP/plot/bin/pip" install -q numpy matplotlib
+          "$RUNNER_TEMP/plot/bin/python" tools/QuadJudge/render.py "$RUNNER_TEMP/keep" "$RUNNER_TEMP/png"
+          mkdir -p out
+          openssl rand -hex 32 > "$RUNNER_TEMP/k"
+          tar -C "$RUNNER_TEMP/png" -cz . | openssl enc -aes-256-cbc -pbkdf2 -pass "file:$RUNNER_TEMP/k" -out "out/pictures-$SHARD.enc"
+          openssl pkeyutl -encrypt -pubin -inkey tools/QuadJudge/pictures_pub.pem -in "$RUNNER_TEMP/k" -out "out/pictures-$SHARD.key"
+          rm -rf "$RUNNER_TEMP/k" "$RUNNER_TEMP/keep" "$RUNNER_TEMP/png"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -223,6 +244,7 @@ jobs:
           ls -d art/shard-*/out > /dev/null   # no shard artifact: fail
           python3 $B/quad_reference.py merge merged art/shard-*/out
           cp art/shard-0/lib_sha.txt merged/lib_sha.txt 2>/dev/null || true
+          cp art/shard-*/out/pictures-* merged/ 2>/dev/null || true
           python3 -I $B/quad_reference.py report merged > merged/summary.md || echo "report failed (see log)" > merged/summary.md
           cat merged/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

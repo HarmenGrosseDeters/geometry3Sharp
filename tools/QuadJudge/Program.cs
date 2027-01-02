@@ -87,6 +87,12 @@ namespace QuadJudging
                     row["q_volume_ratio"] = double.IsNaN(qr.VolumeRatio) ? (object)"" : qr.VolumeRatio;
                 }
                 result = qr.Result;
+                string keep = Environment.GetEnvironmentVariable("QUAD_JUDGE_KEEP");
+                if (keep != null && result != null) {
+                    using var w = new StreamWriter(Path.Combine(keep, Path.GetFileNameWithoutExtension(args[1]) + "_plain.obj"));
+                    for (int v = 0; v < result.VertexCount; ++v) { var p = result.GetVertex(v); w.WriteLine(string.Format(CultureInfo.InvariantCulture, "v {0:R} {1:R} {2:R}", p.x, p.y, p.z)); }
+                    for (int f = 0; f < result.FaceCount; ++f) w.WriteLine("f " + string.Join(" ", Array.ConvertAll(result.GetFace(f), i => i + 1)));
+                }
             }
             if (!success) return;   // a refusal is not judged
             Measures.Result(mesh, result, edge, row);
