@@ -85,7 +85,8 @@ Implemented from the papers; no Pinocchio, libigl or other skinning code was rea
 
 | Part | Source |
 |---|---|
-| Heat equilibrium on the surface, warmed by the nearest visible bone as strongly as `1 / d^2` (section 4) | I. Baran, J. Popović, *Automatic Rigging and Animation of 3D Characters*, ACM Trans. Graph. 26(3), 2007, [doi:10.1145/1276377.1276467](https://doi.org/10.1145/1276377.1276467). The closed surface in place of the input mesh, bones at nearly the same distance warming together, bone areas, bone groups and the rules for separate pieces are own design |
+| Heat equilibrium on the surface, warmed by the nearest visible bone as strongly as `1 / d^2` (section 4) | I. Baran, J. Popović, *Automatic Rigging and Animation of 3D Characters*, ACM Trans. Graph. 26(3), 2007, [doi:10.1145/1276377.1276467](https://doi.org/10.1145/1276377.1276467). The closed surface in place of the input mesh, tiny-bubble demotion, bones at nearly the same distance warming together, bone areas, bone groups, XOR endpoint checks, soft-limited loose-piece consolidation and welded-surface limb-island refill are own design |
+| Unsigned solid angle of a triangle (`UnsignedSolidAngle` for detecting pieces that wrap around a bone) | A. van Oosterom, J. Strackee, *The Solid Angle of a Plane Triangle*, IEEE Trans. Biomed. Eng. BME-30(2), 1983, pp. 125–126, [doi:10.1109/TBME.1983.325207](https://doi.org/10.1109/TBME.1983.325207) (formula only; no code read) |
 | `Blending.DualQuaternion`: normalized weighted sum of unit dual quaternions (equation 11), signs taken from the strongest bone (section 4.1) | L. Kavan, S. Collins, J. Žára, C. O'Sullivan, *Geometric Skinning with Approximate Dual Quaternion Blending*, ACM Trans. Graph. 27(4), 2008, [doi:10.1145/1409625.1409627](https://doi.org/10.1145/1409625.1409627). Scale and shear (section 4.2) are not implemented |
 
 ## Biharmonic hole filling (`BiharmonicHoleFill`)

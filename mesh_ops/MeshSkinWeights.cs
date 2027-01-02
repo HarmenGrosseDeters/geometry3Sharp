@@ -15,9 +15,11 @@ namespace g3
     ///
     /// The mesh can be open, in many pieces and self-intersecting: the closed surface is a remeshed solid of it (<see cref="SolidResolution"/>),
     /// unless <see cref="ClosedMesh"/> is given. Bones are segments in the mesh's coordinates, joints inside the body (a bone outside moves nothing, unless <see cref="AllowedBones"/> leaves a vertex no other); nothing is searched or
-    /// moved. Bones of different <see cref="BoneGroups"/> (left leg, right leg) never move the same vertex.
-    /// The mesh is not modified. Experimental: where limbs touch, and on held objects and loose plates, a vertex can follow the wrong limb;
-    /// the guide says what to do: docs/guides/remeshing-and-deformation.md.
+    /// moved. Bones of different <see cref="BoneGroups"/> (left leg, right leg) never move the same vertex. Small or mostly single-bone loose pieces
+    /// without a bone inside move rigidly with their dominant group, and isolated foreign-limb contact patches on a limb are refilled from their neighbors.
+    /// The mesh is not modified. Experimental: fingers touching a thigh can still leave a spike, clothes can follow a nearby limb instead of the trunk,
+    /// and soft loose parts spanning several bones keep per-vertex weights and can still pick up nearby limbs; the guide says what to do:
+    /// docs/guides/deformation-and-cutting-reference.md.
     /// </summary>
     [Experimental("G3EXP003")]
     public class MeshSkinWeights
@@ -89,6 +91,13 @@ namespace g3
         const double Together = 0.1;
         // share of group 0 from which on the groups that compete for a vertex hand their common part to it
         const double TrunkPulls = 0.2;
+        // loose bone-free pieces without a bone wrapping inside are treated as one stiff part when small or mostly driven by one bone
+        const double SmallPieceSpan = 0.10;
+        const double SingleBoneShare = 0.55;
+        const double CrossGroupPull = 0.05;
+        // tiny disconnected Marching Cubes bubbles (< 300 tris and < 0.5% of total) hang rigidly instead of running an isolated heat solve
+        const int TinySolidBubbleTriangles = 300;
+        const int TinySolidBubbleDivisor = 200;
 
         int[] group; // per bone, 0 .. groupCount-1; 0 is the shared one
         int groupCount;
@@ -161,6 +170,7 @@ namespace g3
                 CellSize = MeshRepairMetrics.TriangleBounds(Mesh).MaxDim / SolidResolution, // unused vertices can lie far away
                 ReduceTolerance = 0, // heat needs small triangles, also where the body is flat
                 MinVolumeIoU = 0, // the reading of nested shells does not matter for a skin
+                CancelF = () => Cancelled,
             };
             return solid.Compute() ? solid.Result : null;
         }
@@ -236,8 +246,6 @@ namespace g3
                 for (int b = 0; b < m; b++) share[v][b] /= sum;
             });
             if (Cancelled) return Status.Cancelled;
-            warming = new bool[m];
-            foreach (var x in share) for (int b = 0; x != null && b < m; b++) warming[b] |= x[b] > 0;
 
             // (cotangent Laplacian + heat) w = heat * share
             var diagonal = new double[n]; var area = new double[n]; var heat = new double[n];
@@ -266,13 +274,33 @@ namespace g3
             var parts = new MeshConnectedComponents(body);
             parts.FindConnectedT();
             var isCold = new bool[n];
-            var cold = new List<int[]>(); var warm = new List<int[]>();
+            var cold = new List<int[]>(); var warm = new List<int[]>(); var warmVerts = new List<int[]>();
             foreach (var part in parts.Components) {
                 var vertices = PartVertices(body, part.Indices);
-                if (vertices.Any(v => share[v] != null)) { warm.Add(part.Indices); continue; }
+                if (vertices.Any(v => share[v] != null)) { warm.Add(part.Indices); warmVerts.Add(vertices); continue; }
                 cold.Add(vertices);
                 foreach (int v in vertices) isCold[v] = true;
             }
+            // Demote tiny stray remeshed-solid bubbles that accidentally caught a bone ray to cold so Hang() attaches them to the main body.
+            if (ClosedMesh == null && warm.Count > 1) {
+                int maxWarm = 0;
+                foreach (var wtris in warm) if (wtris.Length > maxWarm) maxWarm = wtris.Length;
+                int totalTris = body.TriangleCount;
+                var keptWarm = new List<int[]>();
+                for (int i = 0; i < warm.Count; i++) {
+                    int cnt = warm[i].Length;
+                    if (cnt < maxWarm && cnt < TinySolidBubbleTriangles && cnt * TinySolidBubbleDivisor < totalTris) {
+                        var verts = warmVerts[i];
+                        cold.Add(verts);
+                        foreach (int v in verts) { isCold[v] = true; share[v] = null; }
+                    } else {
+                        keptWarm.Add(warm[i]);
+                    }
+                }
+                warm = keptWarm;
+            }
+            warming = new bool[m];
+            foreach (var x in share) for (int b = 0; x != null && b < m; b++) warming[b] |= x[b] > 0;
             if (warm.Count == 0) return Status.NoBoneInside;
 
             for (int v = 0; v < n; v++) {
@@ -350,9 +378,12 @@ namespace g3
         }
 
         /// <summary>The bones that the piece each vertex belongs to may follow: those of the groups that run through its inside or, if no limb does, that start in it; null for a vertex whose piece has none.</summary>
-        bool[][] BonesInside()
+        bool[][] BonesInside(out int[] pieceRoot, out List<int> looseOrder, out HashSet<int> looseBoneFree)
         {
             var result = new bool[Mesh.MaxVertexID][];
+            pieceRoot = null;
+            looseOrder = null;
+            looseBoneFree = null;
             if (groupCount < 2) return result;
             // corners split at texture seams belong to one piece
             var parent = new int[Mesh.MaxVertexID];
@@ -364,25 +395,87 @@ namespace g3
                 if (place.TryGetValue(Mesh.GetVertex(v), out u)) parent[find(v)] = find(u); else place[Mesh.GetVertex(v)] = v;
             }
             var pieces = new Dictionary<int, List<int>>();
+            var pieceOrder = new List<int>();
             foreach (int t in Mesh.TriangleIndices()) { var x = Mesh.GetTriangle(t); parent[find(x.b)] = find(x.a); parent[find(x.c)] = find(x.a); }
             foreach (int t in Mesh.TriangleIndices()) {
                 int root = find(Mesh.GetTriangle(t).a);
                 List<int> list;
-                if (!pieces.TryGetValue(root, out list)) pieces[root] = list = new List<int>();
+                if (!pieces.TryGetValue(root, out list)) { pieces[root] = list = new List<int>(); pieceOrder.Add(root); }
                 list.Add(t);
             }
+            pieceRoot = new int[Mesh.MaxVertexID];
+            looseOrder = new List<int>();
+            looseBoneFree = new HashSet<int>();
             var inside = new Dictionary<int, bool[]>();
-            foreach (var piece in pieces) {
-                var tree = new DMeshAABBTree3(new DSubmesh3(Mesh, piece.Value).SubMesh, true);
+            foreach (int root in pieceOrder) {
+                if (Cancelled) return null;
+                var subMesh = new DSubmesh3(Mesh, pieces[root]).SubMesh;
+                var tree = new DMeshAABBTree3(subMesh, true);
                 var found = new bool[groupCount]; var reached = new bool[Bones.Count];
                 for (int b = 0; b < Bones.Count; b++) found[group[b]] = found[group[b]] || RunsThrough(Bones[b], tree, out reached[b]);
-                if (!found.Any(x => x) && !reached.Any(x => x)) continue;
+                if (!found.Any(x => x) && !reached.Any(x => x)) {
+                    if (!WrapsAnyBone(subMesh, tree)) {
+                        looseBoneFree.Add(root);
+                        looseOrder.Add(root);
+                    }
+                    continue;
+                }
                 // a jacket or high trousers: only the trunk runs through them, but they also follow the bones that start in them (the upper arm, not the hand)
                 bool trunkOnly = !found.Skip(1).Any(x => x);
-                inside[piece.Key] = group.Select((g, b) => g == 0 || found[g] || (trunkOnly && reached[b])).ToArray();
+                inside[root] = group.Select((g, b) => g == 0 || found[g] || (trunkOnly && reached[b])).ToArray();
             }
-            foreach (int v in Mesh.VertexIndices()) inside.TryGetValue(find(v), out result[v]);
+            foreach (int v in Mesh.VertexIndices()) {
+                int root = find(v);
+                pieceRoot[v] = root;
+                inside.TryGetValue(root, out result[v]);
+            }
             return result;
+        }
+
+        /// <summary>True when a piece wraps around any bone (e.g. an open sleeve ring or double-walled cape/collar) even if the signed winding number stays below 0.5.</summary>
+        bool WrapsAnyBone(DMesh3 subMesh, DMeshAABBTree3 tree)
+        {
+            var box = tree.Bounds;
+            for (int b = 0; b < Bones.Count; b++) {
+                var bone = Bones[b];
+                for (int k = 1; k < 8; k++) {
+                    var p = Vector3d.Lerp(bone.P0, bone.P1, k / 8.0);
+                    if (!box.Contains(p)) continue;
+                    if (Math.Abs(tree.FastWindingNumber(p)) > 0.25) return true;
+                    if (UnsignedSolidAngle(subMesh, p) > 0.55) return true;
+                }
+                double length = bone.Length;
+                if (length > 0) {
+                    var part = new IntrLine3AxisAlignedBox3(new Line3d(bone.P0, bone.Direction), box);
+                    if (part.Find()) {
+                        double t0 = MathUtil.Clamp(part.LineParam0 / length, 0, 1);
+                        double t1 = MathUtil.Clamp(part.LineParam1 / length, 0, 1);
+                        if (t1 > t0) {
+                            var p = Vector3d.Lerp(bone.P0, bone.P1, 0.5 * (t0 + t1));
+                            if (Math.Abs(tree.FastWindingNumber(p)) > 0.25) return true;
+                            if (UnsignedSolidAngle(subMesh, p) > 0.55) return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>Sum of unsigned triangle solid angles (van Oosterom and Strackee 1983), divided by 4*pi.</summary>
+        static double UnsignedSolidAngle(DMesh3 mesh, Vector3d p)
+        {
+            double sum = 0;
+            foreach (int t in mesh.TriangleIndices()) {
+                var tri = mesh.GetTriangle(t);
+                Vector3d a = mesh.GetVertex(tri.a) - p;
+                Vector3d b = mesh.GetVertex(tri.b) - p;
+                Vector3d c = mesh.GetVertex(tri.c) - p;
+                double la = a.Length, lb = b.Length, lc = c.Length;
+                double num = a.Dot(b.Cross(c));
+                double den = la * lb * lc + a.Dot(b) * lc + b.Dot(c) * la + c.Dot(a) * lb;
+                sum += Math.Abs(2.0 * Math.Atan2(num, den));
+            }
+            return sum / (4.0 * Math.PI);
         }
 
         /// <summary>
@@ -396,8 +489,10 @@ namespace g3
             var box = piece.Bounds;
             // the winding number is negative in a piece that is inside out
             Func<double, bool> inside = (double at) => { var p = Vector3d.Lerp(bone.P0, bone.P1, at); return box.Contains(p) && Math.Abs(piece.FastWindingNumber(p)) > 0.5; };
-            for (int k = 1; k < 8; k++) if (inside(k / 8.0)) return true;
-            bool endsInside = inside(0) || inside(1);
+            bool in0 = inside(0), in1 = inside(1);
+            bool endsInside = in0 != in1; // one end inside and one outside: require the quarter-length check below instead of returning on a single interior sample
+            if (!endsInside)
+                for (int k = 1; k < 8; k++) if (inside(k / 8.0)) return true;
 
             var ray = new Ray3d(bone.P0, bone.Direction);
             var part = new IntrLine3AxisAlignedBox3(new Line3d(bone.P0, bone.Direction), box);
@@ -421,15 +516,109 @@ namespace g3
         Status Carry(DMesh3 body, DMeshAABBTree3 tree, double[][] weights)
         {
             int n = Mesh.MaxVertexID, m = Bones.Count;
-            var pieceBones = BonesInside();
-            if (Cancelled) return Status.Cancelled;
+            int[] pieceRoot;
+            List<int> looseOrder;
+            HashSet<int> looseBoneFree;
+            var pieceBones = BonesInside(out pieceRoot, out looseOrder, out looseBoneFree);
+            if (Cancelled || pieceBones == null) return Status.Cancelled;
             var index = new int[n * BonesPerVertex]; var weight = new double[n * BonesPerVertex];
             for (int i = 0; i < index.Length; i++) index[i] = -1;
             int bad = 0;
+
+            if (groupCount < 2) {
+                gParallel.ForEach(Interval1i.Range(n), (int v) => {
+                    if (!Mesh.IsVertex(v)) return;
+                    var p = Mesh.GetVertex(v);
+                    int t = tree.FindNearestTriangle(p);
+                    var bary = MeshQueries.TriangleDistance(body, t, p).TriangleBaryCoords;
+                    var tri = body.GetTriangle(t);
+                    var w = new double[m]; var at = new Vector3d[m]; var far = new double[m];
+                    for (int b = 0; b < m; b++) w[b] = Math.Max(0, bary.x * weights[b][tri.a] + bary.y * weights[b][tri.b] + bary.z * weights[b][tri.c]);
+                    Nearest(p, at, far);
+                    // what heat brought from bones that may not move this vertex goes to the nearest one that may: the rest of the heat says little there
+                    var allowed = new bool[m];
+                    bool any = false;
+                    for (int b = 0; b < m; b++) any |= allowed[b] = AllowedBones == null || AllowedBones(v, b);
+                    if (!any) { System.Threading.Interlocked.Exchange(ref bad, 1); return; }
+                    // a bone that warms no point lies outside the body, or behind others everywhere: it takes over only where nothing else is allowed
+                    if (allowed.Where((x, b) => x && warming[b]).Any()) allowed = allowed.Select((x, b) => x && warming[b]).ToArray();
+                    var source = Source(far, allowed);
+                    double lost = 0;
+                    for (int b = 0; b < m; b++) if (!allowed[b]) { lost += w[b]; w[b] = 0; }
+                    if (!(lost + w.Sum() > 0)) lost = 1;
+                    for (int b = 0; b < m; b++) w[b] += lost * source[b];
+                    Strongest(w, index, weight, v * BonesPerVertex);
+                });
+                if (bad != 0) return Status.InvalidInput;
+                BoneIndex = index; Weight = weight;
+                return Status.Success;
+            }
+
+            // Weld exact-position corners so normals, loose-piece stats and contact-island detection are invariant to texture seams.
+            var vToSuper = new int[n];
+            for (int i = 0; i < n; i++) vToSuper[i] = -1;
+            var posMap = new Dictionary<Vector3d, int>();
+            var memList = new List<List<int>>();
+            foreach (int v in Mesh.VertexIndices()) {
+                var pos = Mesh.GetVertex(v);
+                int sid;
+                if (!posMap.TryGetValue(pos, out sid)) {
+                    sid = memList.Count;
+                    posMap[pos] = sid;
+                    memList.Add(new List<int>());
+                }
+                vToSuper[v] = sid;
+                memList[sid].Add(v);
+            }
+            int superCount = memList.Count;
+            var superMembers = memList.ToArray();
+            var superNormal = new Vector3d[superCount];
+            HashSet<int>[] adjSet = groupCount >= 3 ? new HashSet<int>[superCount] : null;
+            if (adjSet != null) for (int s = 0; s < superCount; s++) adjSet[s] = new HashSet<int>();
+            foreach (int t in Mesh.TriangleIndices()) {
+                var tri = Mesh.GetTriangle(t);
+                int sa = vToSuper[tri.a], sb = vToSuper[tri.b], sc = vToSuper[tri.c];
+                Vector3d tn = Mesh.GetTriNormal(t) * Mesh.GetTriArea(t);
+                superNormal[sa] += tn; superNormal[sb] += tn; superNormal[sc] += tn;
+                if (adjSet != null) {
+                    if (sa != sb) { adjSet[sa].Add(sb); adjSet[sb].Add(sa); }
+                    if (sb != sc) { adjSet[sb].Add(sc); adjSet[sc].Add(sb); }
+                    if (sc != sa) { adjSet[sc].Add(sa); adjSet[sa].Add(sc); }
+                }
+            }
+            for (int s = 0; s < superCount; s++) {
+                double len = superNormal[s].Length;
+                if (len > 0) superNormal[s] /= len;
+            }
+            List<int>[] superAdj = null;
+            if (adjSet != null) {
+                superAdj = new List<int>[superCount];
+                for (int s = 0; s < superCount; s++) {
+                    var list = adjSet[s].ToList();
+                    list.Sort();
+                    superAdj[s] = list;
+                }
+            }
+            if (Cancelled) return Status.Cancelled;
+
+            double meshMaxDim = MeshRepairMetrics.TriangleBounds(Mesh).MaxDim;
+            double cellSize = meshMaxDim / SolidResolution;
+            var bodyTriNormals = new Vector3d[body.MaxTriangleID];
+            foreach (int t in body.TriangleIndices()) bodyTriNormals[t] = body.GetTriNormal(t);
+
+            var rawW = new double[n][];
+            var allowedArr = new bool[n][];
+            var farArr = new double[n][];
+            var distToBody = new double[n];
+            var normalDot = new double[n];
+
             gParallel.ForEach(Interval1i.Range(n), (int v) => {
                 if (!Mesh.IsVertex(v)) return;
                 var p = Mesh.GetVertex(v);
-                int t = tree.FindNearestTriangle(p);
+                double distSqr;
+                int t = tree.FindNearestTriangle(p, out distSqr);
+                distToBody[v] = Math.Sqrt(Math.Max(0, distSqr));
+                normalDot[v] = superNormal[vToSuper[v]].Dot(bodyTriNormals[t]);
                 var bary = MeshQueries.TriangleDistance(body, t, p).TriangleBaryCoords;
                 var tri = body.GetTriangle(t);
                 var w = new double[m]; var at = new Vector3d[m]; var far = new double[m];
@@ -452,12 +641,263 @@ namespace g3
                 for (int b = 0; b < m; b++) if (!allowed[b]) { lost += w[b]; w[b] = 0; }
                 if (!(lost + w.Sum() > 0)) lost = 1;
                 for (int b = 0; b < m; b++) w[b] += lost * source[b];
-                OneGroup(w);
-                Strongest(w, index, weight, v * BonesPerVertex);
+                rawW[v] = w;
+                allowedArr[v] = allowed;
+                farArr[v] = far;
             });
+            if (Cancelled) return Status.Cancelled;
             if (bad != 0) return Status.InvalidInput;
+
+            // Per-piece orientation sign relative to the outward solid (keeps normalDot invariant under reflections and inside-out pieces).
+            var pieceDotSum = new Dictionary<int, double>();
+            for (int s = 0; s < superCount; s++) {
+                int v0 = superMembers[s][0];
+                int pr = pieceRoot[v0];
+                double cur;
+                pieceDotSum.TryGetValue(pr, out cur);
+                pieceDotSum[pr] = cur + normalDot[v0];
+            }
+            var pieceSign = new Dictionary<int, double>(pieceDotSum.Count);
+            foreach (var kv in pieceDotSum) pieceSign[kv.Key] = kv.Value < 0 ? -1.0 : 1.0;
+
+            // Consolidate small or mostly single-bone bone-free pieces that feel a competing bone group into one stiff motion of their dominant group.
+            if (looseOrder != null && looseOrder.Count > 0) {
+                var pieceSupers = new Dictionary<int, List<int>>();
+                for (int s = 0; s < superCount; s++) {
+                    int pr = pieceRoot[superMembers[s][0]];
+                    if (!looseBoneFree.Contains(pr)) continue;
+                    List<int> list;
+                    if (!pieceSupers.TryGetValue(pr, out list)) pieceSupers[pr] = list = new List<int>();
+                    list.Add(s);
+                }
+                foreach (int pr in looseOrder) {
+                    if (Cancelled) return Status.Cancelled;
+                    List<int> supers;
+                    if (!pieceSupers.TryGetValue(pr, out supers) || supers.Count == 0) continue;
+                    double sign = pieceSign[pr];
+                    Vector3d p0 = Mesh.GetVertex(superMembers[supers[0]][0]);
+                    Vector3d deltaSum = Vector3d.Zero;
+                    var gSumClean = new double[groupCount];
+                    var gSumAll = new double[groupCount];
+                    var wSumClean = new double[m];
+                    var wSumAll = new double[m];
+                    int cleanCnt = 0;
+                    foreach (int s in supers) {
+                        var mem = superMembers[s];
+                        deltaSum += Mesh.GetVertex(mem[0]) - p0;
+                        bool clean = sign * normalDot[mem[0]] >= 0;
+                        if (clean) cleanCnt++;
+                        double invM = 1.0 / mem.Count;
+                        foreach (int v in mem) {
+                            var w = rawW[v];
+                            for (int b = 0; b < m; b++) {
+                                double wb = w[b] * invM;
+                                gSumAll[group[b]] += wb;
+                                wSumAll[b] += wb;
+                                if (clean) { gSumClean[group[b]] += wb; wSumClean[b] += wb; }
+                            }
+                        }
+                    }
+                    Vector3d meanP = p0 + deltaSum / supers.Count;
+                    double maxR = 0;
+                    foreach (int s in supers) {
+                        double d = Mesh.GetVertex(superMembers[s][0]).Distance(meanP);
+                        if (d > maxR) maxR = d;
+                    }
+                    double spanFrac = meshMaxDim > 0 ? (2.0 * maxR) / meshMaxDim : 0;
+
+                    var useGSum = cleanCnt > 0 ? gSumClean : gSumAll;
+                    var useWSum = cleanCnt > 0 ? wSumClean : wSumAll;
+                    int winG = 0;
+                    for (int g = 1; g < groupCount; g++) if (useGSum[g] > useGSum[winG]) winG = g;
+
+                    bool anyOtherGroup = false;
+                    foreach (int s in supers) {
+                        foreach (int v in superMembers[s]) {
+                            var gs = new double[groupCount];
+                            for (int b = 0; b < m; b++) gs[group[b]] += rawW[v][b];
+                            for (int g = 0; g < groupCount; g++) if (g != winG && gs[g] > CrossGroupPull) { anyOtherGroup = true; break; }
+                            if (anyOtherGroup) break;
+                        }
+                        if (anyOtherGroup) break;
+                    }
+                    if (!anyOtherGroup) continue;
+
+                    double wTot = 0;
+                    for (int b = 0; b < m; b++) wTot += useWSum[b];
+                    double maxBoneShare = 0;
+                    if (wTot > 0) for (int b = 0; b < m; b++) maxBoneShare = Math.Max(maxBoneShare, useWSum[b] / wTot);
+                    if (spanFrac > SmallPieceSpan && maxBoneShare < SingleBoneShare) continue;
+
+                    var wRigid = new double[m];
+                    double gTot = 0;
+                    for (int b = 0; b < m; b++) if (group[b] == winG) { wRigid[b] = useWSum[b]; gTot += useWSum[b]; }
+                    if (gTot > 1e-12) {
+                        for (int b = 0; b < m; b++) wRigid[b] /= gTot;
+                    } else {
+                        int bestB = 0;
+                        for (int b = 1; b < m; b++) if (useWSum[b] > useWSum[bestB]) bestB = b;
+                        wRigid[bestB] = 1.0;
+                    }
+                    foreach (int s in supers) {
+                        foreach (int v in superMembers[s]) {
+                            double keep = 0;
+                            for (int b = 0; b < m; b++) if (allowedArr[v][b]) keep += wRigid[b];
+                            if (keep > 1e-12) {
+                                for (int b = 0; b < m; b++) rawW[v][b] = allowedArr[v][b] ? wRigid[b] / keep : 0;
+                            }
+                        }
+                    }
+                }
+            }
+
+            foreach (int v in Mesh.VertexIndices()) OneGroup(rawW[v]);
+
+            // Remove small foreign-limb contact islands and their 2-hop bleed halo on the welded surface graph and refill harmonically.
+            if (superAdj != null && superCount > 0) {
+                var sLimb = ComputeSuperLimbs(superCount, superMembers, rawW);
+                var suspect = FindForeignLimbIslands(superCount, superAdj, sLimb);
+                var badGroupOfSuper = new int[superCount];
+                for (int s = 0; s < superCount; s++) if (suspect[s]) badGroupOfSuper[s] = sLimb[s];
+                for (int s = 0; s < superCount; s++) {
+                    if (suspect[s] || sLimb[s] < 1) continue;
+                    bool badGeom = false;
+                    foreach (int v in superMembers[s])
+                        if (distToBody[v] > cellSize || pieceSign[pieceRoot[v]] * normalDot[v] < -0.1) { badGeom = true; break; }
+                    if (!badGeom) continue;
+                    int sameCnt = 0, foreignCnt = 0;
+                    foreach (int u in superAdj[s]) {
+                        if (sLimb[u] == sLimb[s]) sameCnt++;
+                        else if (sLimb[u] >= 1) foreignCnt++;
+                    }
+                    if (foreignCnt > 0 && foreignCnt >= sameCnt) { suspect[s] = true; badGroupOfSuper[s] = sLimb[s]; }
+                }
+                for (int hop = 0; hop < 2; hop++) {
+                    var addList = new List<Index2i>();
+                    for (int s = 0; s < superCount; s++) {
+                        int g = badGroupOfSuper[s];
+                        if (g < 1) continue;
+                        foreach (int u in superAdj[s]) {
+                            if (suspect[u]) continue;
+                            double gw = 0;
+                            foreach (int v in superMembers[u]) for (int b = 0; b < m; b++) if (group[b] == g) gw += rawW[v][b];
+                            if (gw / superMembers[u].Count > 0.01) addList.Add(new Index2i(u, g));
+                        }
+                    }
+                    if (addList.Count == 0) break;
+                    foreach (var ug in addList) { suspect[ug.a] = true; badGroupOfSuper[ug.a] = ug.b; }
+                }
+
+                if (suspect.Any(x => x)) {
+                    var curW = new double[superCount][];
+                    var nextW = new double[superCount][];
+                    for (int s = 0; s < superCount; s++) {
+                        curW[s] = new double[m];
+                        nextW[s] = new double[m];
+                        if (!suspect[s]) {
+                            foreach (int v in superMembers[s]) for (int b = 0; b < m; b++) curW[s][b] += rawW[v][b];
+                            double inv = 1.0 / superMembers[s].Count;
+                            for (int b = 0; b < m; b++) curW[s][b] *= inv;
+                        }
+                    }
+                    for (int iter = 0; iter < 40; iter++) {
+                        if (Cancelled) return Status.Cancelled;
+                        for (int s = 0; s < superCount; s++) {
+                            if (!suspect[s]) continue;
+                            Array.Clear(nextW[s], 0, m);
+                            int used = 0;
+                            foreach (int u in superAdj[s]) {
+                                double usum = 0;
+                                for (int b = 0; b < m; b++) usum += curW[u][b];
+                                if (usum <= 0) continue;
+                                used++;
+                                for (int b = 0; b < m; b++) nextW[s][b] += curW[u][b];
+                            }
+                            if (used > 0) {
+                                double inv = 1.0 / used;
+                                for (int b = 0; b < m; b++) nextW[s][b] *= inv;
+                            }
+                        }
+                        for (int s = 0; s < superCount; s++) if (suspect[s]) Array.Copy(nextW[s], curW[s], m);
+                    }
+                    for (int s = 0; s < superCount; s++) {
+                        if (!suspect[s]) continue;
+                        double tot = 0;
+                        for (int b = 0; b < m; b++) tot += curW[s][b];
+                        if (tot <= 1e-12) continue;
+                        foreach (int v in superMembers[s]) {
+                            var w = rawW[v];
+                            double keep = 0;
+                            for (int b = 0; b < m; b++) {
+                                w[b] = allowedArr[v][b] ? curW[s][b] : 0;
+                                keep += w[b];
+                            }
+                            if (keep > 1e-12) {
+                                for (int b = 0; b < m; b++) w[b] /= keep;
+                            } else {
+                                var src = Source(farArr[v], allowedArr[v]);
+                                for (int b = 0; b < m; b++) w[b] = src[b];
+                            }
+                            OneGroup(w);
+                        }
+                    }
+                }
+            }
+
+            foreach (int v in Mesh.VertexIndices()) Strongest(rawW[v], index, weight, v * BonesPerVertex);
             BoneIndex = index; Weight = weight;
             return Status.Success;
+        }
+
+        int[] ComputeSuperLimbs(int superCount, List<int>[] superMembers, double[][] rawW)
+        {
+            int m = Bones.Count;
+            var sLimb = new int[superCount];
+            for (int s = 0; s < superCount; s++) {
+                var gs = new double[groupCount];
+                foreach (int v in superMembers[s]) for (int b = 0; b < m; b++) gs[group[b]] += rawW[v][b];
+                double inv = 1.0 / superMembers[s].Count;
+                int bestG = 0;
+                double bestW = 0.2;
+                for (int g = 1; g < groupCount; g++) {
+                    double gw = gs[g] * inv;
+                    if (gw > bestW) { bestW = gw; bestG = g; }
+                }
+                sLimb[s] = bestG;
+            }
+            return sLimb;
+        }
+
+        bool[] FindForeignLimbIslands(int superCount, List<int>[] superAdj, int[] sLimb)
+        {
+            var visited = new bool[superCount];
+            var comps = new List<(int limb, List<int> nodes, bool touchesOtherLimb)>();
+            var maxComp = new int[groupCount];
+            var q = new Queue<int>();
+            for (int s = 0; s < superCount; s++) {
+                int g = sLimb[s];
+                if (g < 1 || visited[s]) continue;
+                var nodes = new List<int>();
+                bool touchesOther = false;
+                visited[s] = true;
+                q.Enqueue(s);
+                while (q.Count > 0) {
+                    int cur = q.Dequeue();
+                    nodes.Add(cur);
+                    foreach (int u in superAdj[cur]) {
+                        if (sLimb[u] == g && !visited[u]) { visited[u] = true; q.Enqueue(u); }
+                        else if (sLimb[u] >= 1 && sLimb[u] != g) touchesOther = true;
+                    }
+                }
+                if (nodes.Count > maxComp[g]) maxComp[g] = nodes.Count;
+                comps.Add((g, nodes, touchesOther));
+            }
+            var island = new bool[superCount];
+            foreach (var comp in comps) {
+                if (comp.touchesOtherLimb && comp.nodes.Count * 4 < maxComp[comp.limb])
+                    foreach (int s in comp.nodes) island[s] = true;
+            }
+            return island;
         }
 
         /// <summary>Shares of the nearest bone and of those hardly farther away, sum 1.</summary>
