@@ -38,6 +38,7 @@ Only `points` is required; vertex indices are 0-based:
 - `heights`: one `z` per point, interpolated onto Steiner vertices (defaults to `0`).
 - **Options:** `--quality false`, `--min-angle`, `--max-angle` (in (60, 180], best effort, bounded by `--steiner-limit`; with it `bad_triangle_ids` lists the triangles below `--min-angle` and those above it), `--max-area`, `--steiner-limit`, `--conforming true`, `--resolve-crossings false`, `--snap-tolerance t`, `--poly-heights`.
 - **Output & additive fields:** Mesh lies in XY counterclockwise with labels as triangle groups (OBJ `g mmGroup<label>`). Reports `triangles`, `vertices`, `added_vertices`, `smallest_angle`, `largest_angle`, `largest_area`, `area`, `area_relative`, `bad_triangles`, `bad_triangle_ids` (first 100), `steiner_limit_reached`, `peeled_hull_triangles`, `peeled_hull_area`, `conforming`, `resolve_crossings`, `steiner_limit`, `labels`, and `diagnostics_count` (details in `warnings`).
+- **Peeled hull strips:** `peeled_hull_triangles` and `peeled_hull_area` are non-zero only when a hull-domain quality run hit the Steiner limit and was retried without exterior strips at least 2,000 times longer than high. The mesh then does not fill the convex hull, and these two fields say how much is missing; closed outlines are better given as rings.
 
 ### Triangle files (`.poly`, `.node`, `.ele`)
 

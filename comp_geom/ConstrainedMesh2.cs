@@ -55,7 +55,9 @@ namespace g3
         /// The subset of <see cref="BadTriangles"/> below the minimum angle that is allowed by an input constraint: either the
         /// smallest angle is between two constrained edges, or its short edge spans a small input-angle pair. These triangles are
         /// valid residuals of the input geometry, not evidence that refinement stopped or failed.
-        /// Input angles only: on a snap grid, a triangle kept by the two-pixel angle floor is not listed here (it is a residual of
+        /// Constrained edges are input segments, the edges of the convex hull of a hull domain, and the chords made where hull strips
+        /// were peeled (<see cref="PeeledHullTriangleCount"/>), so such an angle need not lie between two input segments: it is often
+        /// between an input segment and a hull edge or a chord. On a snap grid, a triangle kept by the two-pixel angle floor is not listed here (it is a residual of
         /// the grid, not of the input).
         /// </summary>
         public IReadOnlyList<int> InputAngleExemptedTriangles { get; internal set; } = new int[0];

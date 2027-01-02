@@ -333,7 +333,9 @@ namespace g3cli
                     "Input: a JSON file (input) or inline JSON (geometry): " + Mesh2dInput.FormatDescription + ". " +
                     "Or a Triangle .poly or .node file (the standard 2D meshing format; the domain is what segments enclose, as with Triangle -p, " +
                     "hole points remove holes, regional attributes are integer labels with optional maximum areas). " +
-                    "Without rings the domain is the convex hull minus the holes. The output mesh lies in the XY plane (z = heights, " +
+                    "Without rings the domain is the convex hull minus the holes. If a quality run on that domain hits the Steiner limit, it is retried once without " +
+                    "exterior hull strips at least 2,000 times longer than high; the mesh then does not fill the hull, and the missing strips are reported " +
+                    "as peeled_hull_triangles and peeled_hull_area (with a warning). Closed outlines are better given as rings. The output mesh lies in the XY plane (z = heights, " +
                     "or 0), oriented counterclockwise (normals +z); region labels are its triangle groups (OBJ: 'g' lines). " +
                     "An output ending in .node, .ele or .poly writes the Triangle files <name>.node, <name>.ele and <name>.poly (subsegments with markers).",
             };

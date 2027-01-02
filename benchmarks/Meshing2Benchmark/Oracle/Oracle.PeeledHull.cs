@@ -59,12 +59,21 @@ namespace Meshing2Acceptance
             {
                 public readonly int From, To;
                 public readonly bool IsHullArc;
-                public readonly long MeshEdgeKey;
+                /// <summary>Keys of the mesh boundary edges this edge stands for (more than one when refinement split it).</summary>
+                public readonly long[] MeshEdgeKeys;
                 public readonly int MeshA, MeshB;
-                public PocketEdge(int from, int to, bool isHullArc, long meshEdgeKey, int meshA, int meshB)
+                public PocketEdge(int from, int to, bool isHullArc, long[] meshEdgeKeys, int meshA, int meshB)
                 {
-                    From = from; To = to; IsHullArc = isHullArc; MeshEdgeKey = meshEdgeKey; MeshA = meshA; MeshB = meshB;
+                    From = from; To = to; IsHullArc = isHullArc; MeshEdgeKeys = meshEdgeKeys; MeshA = meshA; MeshB = meshB;
                 }
+            }
+
+            /// <summary>An edge between two consecutive ORIGINAL vertices (input points or crossings) of an outer mesh boundary cycle.</summary>
+            readonly struct OriginalEdge
+            {
+                public readonly int A, B;
+                public readonly long[] Keys;
+                public OriginalEdge(int a, int b, long[] keys) { A = a; B = b; Keys = keys; }
             }
 
             readonly struct HullEvent
@@ -166,19 +175,6 @@ namespace Meshing2Acceptance
                 return cycles;
             }
 
-            bool OnHullVertex(int id)
-                => DomainEdgesNear(v[id], tube2).Any(s => Exact.Dist2ToSegmentAtMost(s.a, s.b, v[id], tube2));
-
-            bool OnHullEdgeForward(int a, int b)
-            {
-                if (DomainEdgesNear(v[a], tube2).Any(s =>
-                    Exact.Dist2ToSegmentAtMost(s.a, s.b, v[a], tube2)
-                    && Exact.Dist2ToSegmentAtMost(s.a, s.b, v[b], tube2)
-                    && ForwardDot(s.a, s.b, v[a], v[b])))
-                    return true;
-                return CutsMergedHullCorners(v[a], v[b]);
-            }
-
             /// <summary>
             /// Canonical position <c>(edgeIndex, paramT)</c> of point <paramref name="p"/> along the CCW convex hull <paramref name="hull"/>,
             /// with <c>paramT in [0, 1)</c> (a projection at <c>t = 1</c> normalizes to <c>((edgeIndex + 1) % m, 0)</c>).
@@ -241,26 +237,57 @@ namespace Meshing2Acceptance
 
                 Q reported2 = Q.FromDouble(o.PeeledHullArea) * 2;
                 Q ulpSlack = reported2 * new Q(1, BigInteger.One << 50) + SubnormalStep * 4;
+                // Pinned rule: the reported area is the exact area of the peeled pockets (spanned by original vertices only),
+                // rounded once to double, so only the rounding slack of that one conversion is allowed.
+                // A crossing vertex of two input segments is stored rounded to a double, while the library's area uses the exact crossing:
+                // every such ring vertex may move the twice-area by at most 2^-50 * max|coordinate| * (L1 perimeter of its ring). Rings
+                // made of input points only get no such slack, so a 1e-9 relative error on a strip 2e-8 deep is still rejected.
+                Q crossSlack2 = Q.Zero;
+                bool ExactAreaMatches(Q actual2) => Q.Abs(actual2 - reported2) <= ulpSlack + crossSlack2;
+                // Completeness cross-check, NOT the reported value: besides the verified pockets the mesh must miss no area, within
+                // the tolerance the rule without peeling uses (moved points) or the tube of the hull, whichever is larger.
                 Q hullMove2 = Q.Max(moved2, tube2);
-                bool AreaMatches(Q actual2)
+                bool CompleteWithin(Q missing2, Q expected2)
                 {
-                    Q diff = Q.Abs(actual2 - reported2);
-                    if (diff <= ulpSlack) return true;
-                    Q rem = diff - ulpSlack;
-                    return rem * rem <= hullMove2 * perimeter * perimeter;
+                    Q diff = Q.Abs(missing2 - expected2);
+                    return diff * diff <= hullMove2 * perimeter * perimeter;
                 }
 
-                Q missingOuterArea2 = hullArea2 - outerCyclesArea2;
-                if (!AreaMatches(missingOuterArea2))
-                    r.Add(Violation.AreaMismatch, "peeled outer missing twice-area is " + missingOuterArea2 + ", reported peeled twice-area is " + reported2);
-                if (effectiveSeeds.Count == 0) {
-                    Q totalMissing2 = domain.Area * 2 - r.Area2;
-                    if (!AreaMatches(totalMissing2))
-                        r.Add(Violation.AreaMismatch, "twice the missing mesh area is " + totalMissing2 + ", reported peeled twice-area is " + reported2);
+                var distinctInputs = new HashSet<Pt>(inPts);
+
+                var candidateSourcesGrid = !e.Reference ? (sourceGridForZones ?? (sourceGridForZones = new BoxGrid(sBox, sources.Count))) : null;
+
+                // Reduce every outer mesh boundary cycle to its ORIGINAL vertices (input points, crossings of two input segments).
+                // Steiner points between two original vertices must lie within the tube of the chord joining them.
+                var originalCycles = new List<List<OriginalEdge>>();
+                foreach (var c in outerCycles) {
+                    var idx = new List<int>();
+                    for (int i = 0; i < c.Count; ++i)
+                        if (IsInputPoint(v[c[i].A]) || IsCrossingVertex(v[c[i].A], candidateSourcesGrid)) idx.Add(i);
+                    if (idx.Count < 3) {
+                        r.Add(Violation.AreaMismatch, "outer mesh component has fewer than 3 input or crossing points on its border");
+                        continue;
+                    }
+                    var oc = new List<OriginalEdge>();
+                    for (int q = 0; q < idx.Count; ++q) {
+                        int i0 = idx[q], i1 = idx[(q + 1) % idx.Count];
+                        int len = ((i1 - i0) % c.Count + c.Count) % c.Count;
+                        if (len == 0) len = c.Count;
+                        var keys = new long[len];
+                        int a0 = c[i0].A, b0 = c[(i0 + len - 1) % c.Count].B;
+                        for (int t = 0; t < len; ++t) {
+                            var de = c[(i0 + t) % c.Count];
+                            keys[t] = Key(de.A, de.B);
+                            if (t > 0 && !Exact.Dist2ToSegmentAtMost(v[a0], v[b0], v[de.A], tube2))
+                                r.Add(Violation.AreaMismatch, "border vertex " + v[de.A] + " is neither an input point, a crossing, nor on the chord between its neighbours");
+                        }
+                        oc.Add(new OriginalEdge(a0, b0, keys));
+                    }
+                    originalCycles.Add(oc);
                 }
 
-                // Collect off-hull outer boundary edges and build the directed pocket-boundary graph G
-                // (reversed off-hull mesh boundary edges + uncovered CCW hull arcs; pocket interior lies on the LEFT of every edge in G).
+                // Collect off-hull boundary edges and build the directed pocket-boundary graph G
+                // (reversed off-hull edges + uncovered CCW hull arcs; pocket interior lies on the LEFT of every edge in G).
                 var nodeIds = new Dictionary<Pt, int>();
                 var nodePts = new List<Pt>();
                 int NodeOf(Pt p)
@@ -275,37 +302,61 @@ namespace Meshing2Acceptance
 
                 var graphEdges = new List<PocketEdge>();
                 var events = new List<HullEvent>();
-                int offHullCount = 0;
+                int offHullCount = 0;   // mesh boundary edges off the hull
 
-                foreach (var c in outerCycles) {
+                foreach (var oc in originalCycles) {
                     int startIdx = -1;
-                    for (int i = 0; i < c.Count; ++i)
-                        if (OnHullVertex(c[i].A)) { startIdx = i; break; }
+                    for (int i = 0; i < oc.Count; ++i)
+                        if (OnHullVertexOriginal(oc[i].A)) { startIdx = i; break; }
                     if (startIdx < 0) {
                         r.Add(Violation.AreaMismatch, "outer mesh component has no vertex on the convex hull");
                         continue;
                     }
-                    for (int step = 0; step < c.Count; ++step) {
-                        var de = c[(startIdx + step) % c.Count];
-                        if (OnHullEdgeForward(de.A, de.B)) continue;
-                        ++offHullCount;
+                    for (int step = 0; step < oc.Count; ++step) {
+                        var de = oc[(startIdx + step) % oc.Count];
+                        if (OnHullEdgeForwardOriginal(de.A, de.B)) continue;
+                        offHullCount += de.Keys.Length;
                         int nb = NodeOf(v[de.B]), na = NodeOf(v[de.A]);
                         if (nb != na)
-                            graphEdges.Add(new PocketEdge(nb, na, isHullArc: false, meshEdgeKey: Key(de.A, de.B), meshA: de.A, meshB: de.B));
-                        if (OnHullVertex(de.A)) {
+                            graphEdges.Add(new PocketEdge(nb, na, isHullArc: false, meshEdgeKeys: de.Keys, meshA: de.A, meshB: de.B));
+                        if (OnHullVertexOriginal(de.A)) {
                             LocateOnHull(hull, v[de.A], out int ei, out Q pt);
                             events.Add(new HullEvent(v[de.A], ei, pt, +1));
                         }
-                        if (OnHullVertex(de.B)) {
+                        if (OnHullVertexOriginal(de.B)) {
                             LocateOnHull(hull, v[de.B], out int ei, out Q pt);
                             events.Add(new HullEvent(v[de.B], ei, pt, -1));
                         }
                     }
                 }
 
+                // Crossing vertices on the hull cannot be placed exactly (they are stored rounded), so a triangle between a hull edge and
+                // such a vertex may be peeled without leaving a pocket the checker can see. Only these "ambiguous" vertices relax the
+                // count (by at most one triangle each plus one per input point exactly on the hull edge) and the area (by at most
+                // tube * perimeter each); without one the count and area are exact.
+                int ambiguous = 0;
+                for (int vi = 0; vi < v.Length; ++vi) {
+                    if (IsInputPoint(v[vi]) || !OnHullPoint(v[vi])) continue;
+                    if (IsCrossingVertex(v[vi], candidateSourcesGrid)) ++ambiguous;
+                }
+                int ambiguousCountSlack = 0;
+                if (ambiguous > 0) {
+                    ambiguousCountSlack = ambiguous;
+                    foreach (var ip in distinctInputs) if (OnHullPointOriginal(ip)) ++ambiguousCountSlack;
+                    crossSlack2 += new Q(ambiguous, BigInteger.One) * tube * perimeter;
+                }
+                string CountText(int expected) => "peeled pockets need " + expected + " triangles"
+                    + (ambiguousCountSlack > 0 ? " (up to " + (expected + ambiguousCountSlack) + " with " + ambiguous + " rounded crossing vertex(es) on the hull)" : "")
+                    + ", reported count is " + o.PeeledHullTriangleCount;
+                bool CountMatches(int expected) => o.PeeledHullTriangleCount >= expected && o.PeeledHullTriangleCount <= expected + ambiguousCountSlack;
+
+                Q missingOuterArea2 = hullArea2 - outerCyclesArea2;
                 if (offHullCount == 0) {
-                    // Entire boundary stays within the automatic tube of the convex hull (e.g. a peeled sliver thinner than 2^-40);
-                    // area equality against reported PeeledHullArea was already verified above.
+                    // No visible pocket: nothing may be reported as peeled, except degenerate strips at rounded crossing vertices on the hull.
+                    if (!CountMatches(0)) r.Add(Violation.AreaMismatch, CountText(0));
+                    if (!ExactAreaMatches(Q.Zero)) r.Add(Violation.AreaMismatch, "no peeled pocket found, but the reported peeled twice-area is " + reported2);
+                    if (!CompleteWithin(missingOuterArea2, Q.Zero))
+                        r.Add(Violation.AreaMismatch, "peeled outer missing twice-area is " + missingOuterArea2 + " but no pocket was found");
                     return;
                 }
 
@@ -340,7 +391,7 @@ namespace Meshing2Acceptance
                         while (ci != eB) {
                             Pt corner = hull[ci];
                             if (!cur.Equals(corner)) {
-                                graphEdges.Add(new PocketEdge(NodeOf(cur), NodeOf(corner), isHullArc: true, meshEdgeKey: -1, meshA: -1, meshB: -1));
+                                graphEdges.Add(new PocketEdge(NodeOf(cur), NodeOf(corner), isHullArc: true, meshEdgeKeys: null, meshA: -1, meshB: -1));
                                 cur = corner;
                             }
                             ci = (ci + 1) % m;
@@ -348,13 +399,13 @@ namespace Meshing2Acceptance
                         if (tB.Sign > 0) {
                             Pt corner = hull[eB];
                             if (!cur.Equals(corner) && !corner.Equals(to.Point)) {
-                                graphEdges.Add(new PocketEdge(NodeOf(cur), NodeOf(corner), isHullArc: true, meshEdgeKey: -1, meshA: -1, meshB: -1));
+                                graphEdges.Add(new PocketEdge(NodeOf(cur), NodeOf(corner), isHullArc: true, meshEdgeKeys: null, meshA: -1, meshB: -1));
                                 cur = corner;
                             }
                         }
                     }
                     if (!cur.Equals(to.Point))
-                        graphEdges.Add(new PocketEdge(NodeOf(cur), NodeOf(to.Point), isHullArc: true, meshEdgeKey: -1, meshA: -1, meshB: -1));
+                        graphEdges.Add(new PocketEdge(NodeOf(cur), NodeOf(to.Point), isHullArc: true, meshEdgeKeys: null, meshA: -1, meshB: -1));
                 }
 
                 int startEv = (minIdx + 1) % events.Count;
@@ -388,8 +439,7 @@ namespace Meshing2Acceptance
                 }
                 var gUsed = new bool[graphEdges.Count];
                 Q verifiedPocketArea2 = Q.Zero;
-                var candidateSourcesGrid = !e.Reference ? (sourceGridForZones ?? (sourceGridForZones = new BoxGrid(sBox, sources.Count))) : null;
-
+                int expectedPeeledCount = 0;
                 for (int i = 0; i < graphEdges.Count; ++i) {
                     if (gUsed[i]) continue;
                     var pocket = new List<PocketEdge>();
@@ -442,38 +492,168 @@ namespace Meshing2Acceptance
                         continue;
                     }
 
-                    verifiedPocketArea2 += pArea2;
+                    // 3. Independent proof that the pocket is a thin strip by the documented rule, from original vertices only.
+                    if (!VerifyPocketIsThinStrip(ring, hull, out Q exactArea2, out int pocketTriangles, out string thinFail)) {
+                        r.Add(Violation.AreaMismatch, "peeled region of twice-area " + pArea2 + " is not a thin hull strip: " + thinFail);
+                        continue;
+                    }
+                    // Input points lying exactly inside a hull-arc edge of the pocket are vertices of its base: each adds one triangle.
+                    for (int k = 0; k < pocket.Count; ++k) {
+                        if (!pocket[k].IsHullArc) continue;
+                        Pt ha = nodePts[pocket[k].From], hb = nodePts[pocket[k].To];
+                        Q hlen2 = (hb.Qx - ha.Qx) * (hb.Qx - ha.Qx) + (hb.Qy - ha.Qy) * (hb.Qy - ha.Qy);
+                        foreach (var ip in distinctInputs) {
+                            if (CrossVec(ha, hb, ip).Sign != 0) continue;
+                            Q hd = DotVec(ha, hb, ip);
+                            if (hd.Sign > 0 && hd < hlen2) ++pocketTriangles;
+                        }
+                    }
+                    {
+                        int crossings = 0; Q maxC = Q.Zero, l1 = Q.Zero;
+                        for (int k = 0; k < ring.Length; ++k) {
+                            if (!IsInputPoint(ring[k])) ++crossings;
+                            maxC = Q.Max(maxC, Q.Max(Q.Abs(ring[k].Qx), Q.Abs(ring[k].Qy)));
+                            var nx = ring[(k + 1) % ring.Length];
+                            l1 += Q.Abs(nx.Qx - ring[k].Qx) + Q.Abs(nx.Qy - ring[k].Qy);
+                        }
+                        if (crossings > 0) crossSlack2 += new Q(crossings, BigInteger.One << 50) * maxC * l1;
+                    }
+                    expectedPeeledCount += pocketTriangles;
+                    verifiedPocketArea2 += exactArea2;
                     for (int k = 0; k < pocket.Count; ++k)
-                        if (!pocket[k].IsHullArc) peeledBoundaryEdges.Add(pocket[k].MeshEdgeKey);
+                        if (!pocket[k].IsHullArc) foreach (long mk in pocket[k].MeshEdgeKeys) peeledBoundaryEdges.Add(mk);
                     CollectPeeledHullChords(pocket, nodePts);
                 }
 
                 if (peeledBoundaryEdges.Count != offHullCount)
                     r.Add(Violation.AreaMismatch, "only " + peeledBoundaryEdges.Count + " of " + offHullCount + " off-hull boundary edges belong to verified exterior peeled pockets");
-                if (!AreaMatches(verifiedPocketArea2))
+                if (!ExactAreaMatches(verifiedPocketArea2))
                     r.Add(Violation.AreaMismatch, "sum of verified peeled pocket twice-areas is " + verifiedPocketArea2 + ", reported peeled twice-area is " + reported2);
+                if (!CountMatches(expectedPeeledCount))
+                    r.Add(Violation.AreaMismatch, CountText(expectedPeeledCount));
+                if (!CompleteWithin(missingOuterArea2, verifiedPocketArea2))
+                    r.Add(Violation.AreaMismatch, "peeled outer missing twice-area is " + missingOuterArea2 + ", the verified pockets have " + verifiedPocketArea2);
+                if (effectiveSeeds.Count == 0) {
+                    Q totalMissing2 = domain.Area * 2 - r.Area2;
+                    if (!CompleteWithin(totalMissing2, verifiedPocketArea2))
+                        r.Add(Violation.AreaMismatch, "twice the missing mesh area is " + totalMissing2 + ", the verified pockets have " + verifiedPocketArea2);
+                }
             }
 
-            /// <summary>
-            /// Exact 1D interval coverage of hull arc <c>u -&gt; w</c> by input segments lying within <see cref="tube2"/> of <c>u -&gt; w</c>.
-            /// Returns <c>true</c> iff there is an uncovered open sub-interval wider than <c>2 * tube</c>.
-            /// </summary>
-            bool HullArcHasUncoveredStretch(Pt u, Pt w, BoxGrid grid)
+            /// <summary>The documented strip rule (decision D13): an exterior triangle is peeled only if its base, a convex hull edge,
+            /// is at least <see cref="HullSliverRatio"/> times longer than its height and the foot of the height lies on that edge.
+            /// The checker applies it to every off-hull corner of a pocket, against every hull edge, in exact arithmetic.</summary>
+            const int HullSliverRatio = 2000;
+
+            bool OnHullPoint(Pt p)
+                => DomainEdgesNear(p, tube2).Any(s => Exact.Dist2ToSegmentAtMost(s.a, s.b, p, tube2));
+
+            static bool IsThinAgainstHullEdge(Pt u, Pt w, Pt p)
             {
                 Q dx = w.Qx - u.Qx, dy = w.Qy - u.Qy;
                 Q len2 = dx * dx + dy * dy;
                 if (len2.Sign == 0) return false;
-                Q minGap2 = tube2 * 4;
-                if (len2 <= minGap2) return false;
+                Q dot = DotVec(u, w, p);
+                if (dot.Sign < 0 || dot > len2) return false;   // foot not on the edge
+                Q cr = Q.Abs(CrossVec(u, w, p));
+                return len2 >= cr * HullSliverRatio;
+            }
+
+            bool IsCrossingVertex(Pt p, BoxGrid grid)
+            {
+                var cand = QuerySourcesInSegmentBox(p, p, grid);
+                int first = -1;
+                for (int i = 0; i < cand.Count; ++i) {
+                    var s = sources[cand[i]];
+                    if (s.a.Equals(s.b) || !WithinTube(s, p)) continue;
+                    if (first < 0) { first = cand[i]; continue; }
+                    var f = sources[first];
+                    Q cr = (f.b.Qx - f.a.Qx) * (s.b.Qy - s.a.Qy) - (f.b.Qy - f.a.Qy) * (s.b.Qx - s.a.Qx);
+                    if (cr.Sign != 0) return true;
+                }
+                return false;
+            }
+
+            /// <summary>
+            /// Works out, without any library value, the peeled strip behind one missing pocket. Every vertex of the pocket ring is an
+            /// original vertex (input point or crossing), so the exact ring area is the strip's area and the ring has
+            /// <c>n - 2</c> triangles. Every corner off the hull must satisfy the strip rule against some convex hull edge.
+            /// </summary>
+            bool VerifyPocketIsThinStrip(Pt[] ring, Pt[] hull, out Q exactArea2, out int triangleCount, out string fail)
+            {
+                exactArea2 = Q.Zero; triangleCount = 0; fail = null;
+                for (int a = 0; a < ring.Length; ++a) {
+                    Pt p = ring[a];
+                    if (OnHullPointOriginal(p)) continue;
+                    bool thin = false;
+                    for (int h = 0; h < hull.Length && !thin; ++h)
+                        thin = IsThinAgainstHullEdge(hull[h], hull[(h + 1) % hull.Length], p);
+                    if (!thin) { fail = "corner " + p + " is farther from every convex hull edge than length / " + HullSliverRatio; return false; }
+                }
+                exactArea2 = PolygonArea2(ring);
+                triangleCount = ring.Length - 2;
+                return true;
+            }
+
+            /// <summary>On the convex hull: exactly for input points (which stay where they are), within the tube for crossings (rounded).</summary>
+            bool OnHullPointOriginal(Pt p)
+            {
+                bool exact = IsInputPoint(p);
+                Pt[] hull = domain.Outers[0];
+                for (int i = 0; i < hull.Length; ++i) {
+                    Pt u = hull[i], w = hull[(i + 1) % hull.Length];
+                    if (exact) {
+                        if (Exact.Orient(u, w, p) != 0) continue;
+                        Q dot = DotVec(u, w, p);
+                        Q len2 = DotVec(u, w, w);
+                        if (dot.Sign >= 0 && dot <= len2) return true;
+                    } else if (Exact.Dist2ToSegmentAtMost(u, w, p, tube2)) return true;
+                }
+                return false;
+            }
+
+            bool OnHullVertexOriginal(int id) => OnHullPointOriginal(v[id]);
+
+            bool OnHullEdgeForwardOriginal(int a, int b)
+            {
+                Pt[] hull = domain.Outers[0];
+                for (int i = 0; i < hull.Length; ++i) {
+                    Pt u = hull[i], w = hull[(i + 1) % hull.Length];
+                    if (OnHullSegmentOriginal(u, w, v[a]) && OnHullSegmentOriginal(u, w, v[b]) && ForwardDot(u, w, v[a], v[b]))
+                        return true;
+                }
+                return false;   // exact on purpose: the tolerant merged-corner rule would hide strips thinner than the tube
+            }
+
+            bool OnHullSegmentOriginal(Pt u, Pt w, Pt p)
+            {
+                if (!IsInputPoint(p)) return Exact.Dist2ToSegmentAtMost(u, w, p, tube2);
+                if (Exact.Orient(u, w, p) != 0) return false;
+                Q dot = DotVec(u, w, p);
+                return dot.Sign >= 0 && dot <= DotVec(u, w, w);
+            }
+
+            /// <summary>
+            /// Exact 1D interval coverage of hull arc <c>u -&gt; w</c> by input segments lying exactly on the line through <c>u</c> and <c>w</c>.
+            /// Returns <c>true</c> iff there is an uncovered open sub-interval.
+            /// </summary>
+            // Note (review 4841, point 9): the earlier tolerance version of this test wrongly called 3 of 253 sections "sealed off" at
+            // coordinates near 5e5 with strips about 1e-6 deep, because segments lying within the tube of the hull edge counted as covering it.
+            // It erred on the safe side (a false reject, never a false accept). The test is exact now for input points, so that case is gone.
+            // Where an arc end is a rounded crossing vertex, it is the rounded coordinates that are tested; a reject there is still safe.
+            bool HullArcHasUncoveredStretch(Pt u, Pt w, BoxGrid grid)
+            {
+                // Exact: input segments are exact, so an input segment covers a stretch of the hull edge only if both of its ends
+                // lie exactly on the line through u and w (a segment 1 ulp inside the hull covers nothing: a pocket may open next to it).
+                Q dx = w.Qx - u.Qx, dy = w.Qy - u.Qy;
+                Q len2 = dx * dx + dy * dy;
+                if (len2.Sign == 0) return false;
 
                 var candidates = QuerySourcesInSegmentBox(u, w, grid);
                 var covered = new List<(Q a, Q b)>();
                 for (int ci = 0; ci < candidates.Count; ++ci) {
                     var s = sources[candidates[ci]];
-                    if (!Exact.Dist2ToSegmentAtMost(u, w, s.a, tube2) && !Exact.Dist2ToSegmentAtMost(u, w, s.b, tube2)) continue;
-                    // Convexity of H: an input segment covers a stretch of ∂H along u->w only where both endpoints lie within tube of line(u, w).
-                    Q ca = CrossVec(u, w, s.a), cb = CrossVec(u, w, s.b);
-                    if (ca * ca > tube2 * len2 || cb * cb > tube2 * len2) continue;
+                    if (Exact.Orient(u, w, s.a) != 0 || Exact.Orient(u, w, s.b) != 0) continue;
                     Q ta = ((s.a.Qx - u.Qx) * dx + (s.a.Qy - u.Qy) * dy) / len2;
                     Q tb = ((s.b.Qx - u.Qx) * dx + (s.b.Qy - u.Qy) * dy) / len2;
                     Q lo = Q.Max(Q.Zero, Q.Min(ta, tb));
@@ -484,17 +664,10 @@ namespace Meshing2Acceptance
                 covered.Sort((p, q) => { int c = p.a.CompareTo(q.a); return c != 0 ? c : p.b.CompareTo(q.b); });
                 Q reach = Q.Zero;
                 for (int i = 0; i < covered.Count; ++i) {
-                    if (covered[i].a > reach) {
-                        Q gap = covered[i].a - reach;
-                        if (gap * gap * len2 > minGap2) return true;
-                    }
+                    if (covered[i].a > reach) return true;
                     if (covered[i].b > reach) reach = covered[i].b;
                 }
-                if (reach < Q.One) {
-                    Q gap = Q.One - reach;
-                    if (gap * gap * len2 > minGap2) return true;
-                }
-                return false;
+                return reach < Q.One;
             }
 
             List<int> QuerySourcesInSegmentBox(Pt a, Pt b, BoxGrid grid)
