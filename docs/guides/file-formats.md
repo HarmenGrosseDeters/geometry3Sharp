@@ -167,7 +167,7 @@ Use `ReadMeshes` or `ReadMergedMesh` for a refused file. Up to 1.0.324, `ReadMes
 | Quad / polygon meshes | `g3.PolyMeshIO` | `.obj`, `.ply` (ASCII & binary) | Preserves whole quads and n-gons (`DPolyMesh`); used by `QuadRemesher` |
 | Several materials with shared walls (experimental) | `g3.MaterialComplexIO` | `.ply` (ASCII & binary) | Each wall once, with the material on both sides ([below](#several-materials-in-one-file-materialcomplexio)); result of `ExactMeshPartition` |
 | Tetrahedral meshes | `gs.TetMeshWriter`, `gs.TetMeshReader` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2; the reader also takes 4.2), `.vtk` (legacy ASCII) | Read & write ASCII with boundary patch markers & region refs; reader uses status results and bounded allocations |
-| Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter`, `g3.GeoTiffWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF: read uncompressed/LZW/Deflate, write uncompressed/Deflate; stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; reader bounds compressed chunks (`MaxNodes`, expansion ratio, 64 MiB/chunk) |
+| Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter`, `g3.GeoTiffWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF: read uncompressed/LZW/Deflate with Predictor 1 or 3 and optional `CellWindow`, write uncompressed/Deflate; stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; reader bounds decoded chunks (`MaxNodes`, expansion ratio, 64 MiB/chunk) |
 | Laser scans (experimental) | `g3.LasReader`, `g3.LasWriter`, `g3.LasPointCloud`, `g3.ILazDecompressor` | `.las` (read 1.0–1.5; write 1.2 & 1.4) | Status-based, double coords, GPS/RGB/NIR/flags, WKT CRS, deterministic output; [LasReaderExample.cs](../examples/LasReaderExample.cs), [LasWriterExample.cs](../examples/LasWriterExample.cs) |
 | 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines (ellipses and splines as sampled lines) |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
@@ -200,7 +200,9 @@ Vertex, triangle, tetrahedron, and skipped-section limits (`TetMeshReadOptions`)
 ### Height grids
 
 A height grid that reads `Ok` can still carry a note in `HeightGridReadResult.Message`: no node has a height, or a GeoTIFF
-holds a GDAL scale / offset or further pages that are not used.
+holds a GDAL scale / offset or further pages that are not used. For large GeoTIFFs (such as 10,000 × 10,000 1 m tiles), set
+`HeightGridReadOptions.CellWindow` to decode only the strips or tiles that touch the requested window; `MaxNodes` then applies
+to the window rather than the whole file, and floating-point `Predictor = 3` (Adobe TIFF Technical Note 3) is decoded directly.
 
 Heights need a decimal point. In an XYZ file commas or semicolons may separate the columns (`1,2,3`, `1, 2, 3`, `1;2;3`), but a line
 whose comma may be a decimal comma (`1;2;3,5`, `1 2 3,5`; not `1.5,2.5;3` and `1,2,3;4`) or that has an empty field (`1;2;;4`) fails with `BadLine`. The cells must be
