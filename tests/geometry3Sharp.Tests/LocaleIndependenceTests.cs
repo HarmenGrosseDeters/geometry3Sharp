@@ -1,3 +1,4 @@
+using g3;
 using System;
 using System.Globalization;
 using System.Threading;
@@ -68,6 +69,19 @@ namespace geometry3Sharp.Tests
                 } finally { release.Set(); }
             });
             Assert.Equal("no progress for 0.3 s of wall time (ceiling)", tripped);
+        }
+
+        [Fact]
+        public void GetBufferCastAndToSecMilli_IgnoreTheCurrentCulture()
+        {
+            CultureInfo previous = CultureInfo.CurrentCulture;
+            try {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+                Assert.Equal(new[] { 1.5 }, new DVector<string>(new[] { "1.5" }).GetBufferCast<double>());
+                Assert.Equal("1.50000", Util.ToSecMilli(TimeSpan.FromSeconds(1.5)));
+            } finally {
+                CultureInfo.CurrentCulture = previous;
+            }
         }
     }
 }

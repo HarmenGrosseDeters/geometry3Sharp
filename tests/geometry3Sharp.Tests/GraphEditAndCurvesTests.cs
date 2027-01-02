@@ -452,5 +452,23 @@ namespace geometry3Sharp.Tests
             DGraph3Util.DisconnectJunction(h, gone);
             Assert.Equal((5, 4, 2, 1), (g.VertexCount, g.EdgeCount, h.VertexCount, h.EdgeCount));
         }
+
+        [Fact]
+        public void VertexColors_SwitchedOnOrOff_CountTheTimestampOnly()
+        {
+            var g2 = new DGraph2(); g2.AppendVertex(Vector2d.Zero);
+            var g3d = new DGraph3(); g3d.AppendVertex(Vector3d.Zero);
+            int t2 = g2.Timestamp, s2 = g2.ShapeTimestamp, t3 = g3d.Timestamp, s3 = g3d.ShapeTimestamp;
+            g2.DiscardVertexColors(); g3d.DiscardVertexColors();      // there are none
+            Assert.Equal(t2, g2.Timestamp);
+            Assert.Equal(t3, g3d.Timestamp);
+            g2.EnableVertexColors(Vector3f.AxisX); g3d.EnableVertexColors(Vector3f.AxisX);
+            Assert.True(g2.Timestamp > t2 && g3d.Timestamp > t3);
+            t2 = g2.Timestamp; t3 = g3d.Timestamp;
+            g2.DiscardVertexColors(); g3d.DiscardVertexColors();
+            Assert.True(g2.Timestamp > t2 && g3d.Timestamp > t3);
+            Assert.Equal(s2, g2.ShapeTimestamp);
+            Assert.Equal(s3, g3d.ShapeTimestamp);
+        }
     }
 }

@@ -600,5 +600,16 @@ namespace geometry3Sharp.Tests
             double[] hist = s.Histogram(4, -2, 2);
             Assert.Equal(new double[] { 1, 1, 1, 5 }, hist);
         }
+
+        [Fact]
+        public void SignedDistance_OpenSheetWithAFarUnusedVertex_KeepsItsSign()
+        {
+            DMesh3 sheet = Grid(0, 0, 1, 1, 2);
+            sheet.AppendVertex(new Vector3d(2e6, 0, 0));
+            var dev = new MeshDeviation(Grid(0, 0, 1, 1, 3), sheet);
+            double sd = dev.SignedDistance(new Vector3d(0.5, 0.25, -0.5), out _, out int tid);
+            Assert.NotEqual(DMesh3.InvalidID, tid);
+            Assert.Equal(-0.5, sd, 9);
+        }
     }
 }

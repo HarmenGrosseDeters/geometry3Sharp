@@ -448,5 +448,25 @@ namespace geometry3Sharp.Tests
             Assert.True(wt.Compute());
             Assert.Equal(slab.VertexCount, wt.Statistics.Count);
         }
+
+        [Theory]
+        [InlineData(MeshWallThickness.Methods.InscribedSphere)]
+        [InlineData(MeshWallThickness.Methods.ShapeDiameter)]
+        public void FarUnusedVertex_ChangesNothing(MeshWallThickness.Methods method)
+        {
+            DMesh3 slab = Box(Vector3d.Zero, new Vector3d(2, 2, 0.5));
+            var plain = new MeshWallThickness(new DMesh3(slab)) { Method = method };
+            Assert.True(plain.Compute());
+            int unused = slab.AppendVertex(new Vector3d(2e6, 0, 0));
+            var with = new MeshWallThickness(slab) { Method = method };
+            Assert.True(with.Compute());
+            foreach (int tid in slab.TriangleIndices())
+                Assert.Equal(plain.TriangleThickness[tid], with.TriangleThickness[tid]);
+            foreach (int vid in slab.VertexIndices())
+                if (vid != unused)
+                    Assert.Equal(plain.VertexThickness[vid], with.VertexThickness[vid]);
+            Vector3d p = new Vector3d(0, 0, 0.5);
+            Assert.Equal(plain.ThicknessAt(p, Vector3d.AxisZ), with.ThicknessAt(p, Vector3d.AxisZ));
+        }
     }
 }

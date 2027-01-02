@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -645,13 +646,14 @@ namespace g3
         {
             T2[] data = new T2[nCount];
             for (int k = 0; k < nCount; ++k)
-                data[k] = (T2)Convert.ChangeType(Data[k], typeof(T2));
+                data[k] = (T2)Convert.ChangeType(Data[k], typeof(T2), CultureInfo.InvariantCulture);
             return data;
         }
 
         public byte[] GetBytes()
         {
-            int n = Marshal.SizeOf<T>();
+            // (the managed size for primitives: Marshal.SizeOf gives 4 for bool and 1 for char)
+            int n = typeof(T).IsPrimitive ? ElementSizeBytes : Marshal.SizeOf<T>();
             long totalBytes = (long)nCount * n;
             int maxBytes = MaxElementsFor(1, HasHardTwoGbLimit);
             if (totalBytes > maxBytes)

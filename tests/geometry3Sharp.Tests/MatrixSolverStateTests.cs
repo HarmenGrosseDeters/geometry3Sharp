@@ -459,5 +459,23 @@ namespace geometry3Sharp.Tests
             Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
             Assert.InRange(MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x, 1.5, 2.6);
         }
+
+        [Fact]
+        public void Packed_SettingAnEntryUnlikeItsMirror_SquareIsStillTheSquare()
+        {
+            var d = new DenseMatrix(2, 2);
+            d[0, 0] = 1; d[0, 1] = 2; d[1, 0] = 2; d[1, 1] = 3;
+            PackedSparseMatrix a = PackedSparseMatrix.FromDense(d, bSymmetric: true);
+            a.Sort();
+            a[0, 0] = 1; a[0, 1] = 2;       // the diagonal, and a value equal to its mirror
+            Assert.True(a.IsSymmetric);
+            a[0, 1] = 5;
+            Assert.False(a.IsSymmetric);
+            PackedSparseMatrix a2 = a.Square();
+            Assert.Equal(11.0, a2[0, 0]);
+            Assert.Equal(20.0, a2[0, 1]);
+            Assert.Equal(8.0, a2[1, 0]);
+            Assert.Equal(19.0, a2[1, 1]);
+        }
     }
 }

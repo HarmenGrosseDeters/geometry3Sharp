@@ -120,6 +120,7 @@ namespace gs
                 ? MeshScaleTolerance.Relative(Mesh, MathUtil.ZeroTolerance) : NormalOffset;
             DMesh3 testAgainstMesh = Mesh;
             UnfilledHoles = 0;
+            RemoveFailed = false;
             if (InsideMode == CalculationMode.RayParity) {
                 MeshBoundaryLoops loops = new MeshBoundaryLoops(testAgainstMesh);
                 if (loops.Count > 0) {
@@ -134,7 +135,8 @@ namespace gs
                 }
             }
 
-            DMeshAABBTree3 spatial = (Spatial != null && testAgainstMesh == Mesh) ? 
+            // a given tree only if it is of this mesh as it is now (Mesh reassigned, or triangles removed by an earlier call)
+            DMeshAABBTree3 spatial = (Spatial != null && testAgainstMesh == Mesh && Spatial.Mesh == Mesh && Spatial.IsValid) ?
                 Spatial : new DMeshAABBTree3(testAgainstMesh, true);
             if (InsideMode == CalculationMode.AnalyticWindingNumber)
                 spatial.WindingNumber(Vector3d.Zero);

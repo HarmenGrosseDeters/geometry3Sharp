@@ -1,6 +1,8 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using g3;
 
 namespace gs
@@ -147,7 +149,7 @@ namespace gs
                 return ok;
             }
             ensure_spatial();
-            double maxDist = (MaxDistance > 0) ? MaxDistance : Mesh.CachedBounds.DiagonalLength;
+            double maxDist = (MaxDistance > 0) ? MaxDistance : UsedBounds(Mesh).DiagonalLength;
             maxDist = Math.Max(maxDist, MathUtil.Epsilonf);
             set_tolerances();
             Vector3d[] cone = cone_directions();
@@ -209,7 +211,7 @@ namespace gs
                 return local.ThicknessAt(localScale * (p - localOffset), n) / localScale;
             lock (toleranceLock)
                 ensure_spatial();
-            double maxDist = (MaxDistance > 0) ? MaxDistance : Mesh.CachedBounds.DiagonalLength;
+            double maxDist = (MaxDistance > 0) ? MaxDistance : UsedBounds(Mesh).DiagonalLength;
             set_tolerances();
             return thickness(p, MeshAnalysisNormals.Unit(n), -1, -1, cone_directions(), Math.Max(maxDist, MathUtil.Epsilonf));
         }
@@ -250,8 +252,30 @@ namespace gs
         /// </summary>
         public static bool FarFromOrigin(DMesh3 mesh)
         {
-            AxisAlignedBox3d b = mesh.CachedBounds;
+            AxisAlignedBox3d b = UsedBounds(mesh);
             return Math.Max(b.Min.MaxAbs, b.Max.MaxAbs) > 10 * b.DiagonalLength;
+        }
+
+        // The size and place of the surface: CachedBounds includes unused vertices, which can lie far away and make
+        // thresholds relative to the diagonal meaningless. Without unused vertices it is CachedBounds, bit for bit.
+        // Kept per mesh and edit stamp: ThicknessAt asks once per point.
+        static readonly ConditionalWeakTable<DMesh3, Tuple<int, AxisAlignedBox3d>[]> usedBounds =
+            new ConditionalWeakTable<DMesh3, Tuple<int, AxisAlignedBox3d>[]>();
+
+        internal static AxisAlignedBox3d UsedBounds(DMesh3 mesh)
+        {
+            Tuple<int, AxisAlignedBox3d>[] slot = usedBounds.GetValue(mesh, (m) => new Tuple<int, AxisAlignedBox3d>[1]);
+            Tuple<int, AxisAlignedBox3d> known = Volatile.Read(ref slot[0]);
+            int stamp = mesh.Timestamp;
+            if (known != null && known.Item1 == stamp)
+                return known.Item2;
+            bool unused = false;
+            foreach (int vid in mesh.VertexIndices())
+                if (mesh.GetVtxEdgeCount(vid) == 0) { unused = true; break; }
+            AxisAlignedBox3d box = !unused ? mesh.CachedBounds :
+                (mesh.TriangleCount > 0 ? MeshRepairMetrics.TriangleBounds(mesh) : AxisAlignedBox3d.Zero);
+            Volatile.Write(ref slot[0], Tuple.Create(stamp, box));
+            return box;
         }
 
         // for a mesh far from the origin and no given Spatial: the same computation on a copy moved to the
@@ -310,7 +334,7 @@ namespace gs
                 ownSpatial = null;      // (a tree of an earlier state of the mesh, near the origin)
                 ownSpatialSource = null;
                 if (localCopy == null || localSource != Mesh || localStamp != Mesh.ShapeTimestamp) {
-                    localOffset = Mesh.CachedBounds.Center;
+                    localOffset = UsedBounds(Mesh).Center;
                     localScale = scale;
                     DMesh3 m = new DMesh3(Mesh, false, MeshComponents.None);
                     MeshTransforms.Translate(m, -localOffset);
@@ -359,7 +383,7 @@ namespace gs
             foreach (int eid in mesh.EdgeIndices())
                 if (mesh.IsBoundaryEdge(eid)) { closed = false; break; }
             if (closed) {
-                Vector3d c = mesh.CachedBounds.Center;
+                Vector3d c = UsedBounds(mesh).Center;
                 double vol = 0;
                 foreach (int tid in mesh.TriangleIndices()) {
                     Index3i t = mesh.GetTriangle(tid);
@@ -405,7 +429,7 @@ namespace gs
             }
             // relative to the mesh size, plus the rounding of the coordinates where they are large (eg geo
             // coordinates far from the origin): doubles for the geometry, floats for the tree boxes
-            AxisAlignedBox3d b = Mesh.CachedBounds;
+            AxisAlignedBox3d b = UsedBounds(Mesh);
             double maxAbs = Math.Max(b.Min.MaxAbs, b.Max.MaxAbs);
             coordRounding = 64 * MathUtil.Epsilon * maxAbs;
             eps = 1e-9 * b.DiagonalLength + coordRounding;
@@ -555,7 +579,7 @@ namespace gs
                 return double.NaN;  // no valid opposite wall (open or inconsistently oriented part)
             double r = 0.5 * t;
             // (a MaxDistance above the size of the mesh limits nothing, so it does not loosen this either)
-            double tol = 1e-12 * Math.Min(maxDist, Mesh.CachedBounds.DiagonalLength) + coordRounding;
+            double tol = 1e-12 * Math.Min(maxDist, UsedBounds(Mesh).DiagonalLength) + coordRounding;
             double cosSep = Math.Cos(MathUtil.Clamp(SeparationAngle, 0, 180) * MathUtil.Deg2Rad);
             double sinSep = Math.Sqrt(Math.Max(0, 1 - cosSep * cosSep));
             // the box test costs more than it saves where the cone is narrow (at the default of 30 degrees, small meshes ran up to 15 % longer with it)

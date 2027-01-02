@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using g3;
 using Xunit;
@@ -47,6 +48,22 @@ namespace geometry3Sharp.Tests
             Assert.False(chol.FactorAllocated);
             chol.MaxFactorValues = long.MaxValue;
             Assert.True(chol.Factorize(), chol.Error);
+        }
+
+        [Fact]
+        public void Add_AfterFactorize_InvalidatesTheFactor()
+        {
+            var chol = new SparseCholesky(2);
+            chol.Add(0, 0, 4); chol.Add(1, 1, 4);
+            Assert.True(chol.Factorize());
+            chol.Add(0, 0, 4);      // diag(8, 4)
+            Assert.False(chol.IsValid);
+            var x = new double[2];
+            Assert.Throws<InvalidOperationException>(() => chol.Solve(new[] { 8.0, 8.0 }, x));
+            Assert.True(chol.Factorize(), chol.Error);
+            chol.Solve(new[] { 8.0, 8.0 }, x);
+            Assert.Equal(1.0, x[0], 12);
+            Assert.Equal(2.0, x[1], 12);
         }
     }
 }

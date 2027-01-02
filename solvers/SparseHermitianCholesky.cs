@@ -59,11 +59,12 @@ namespace g3
 
         public bool IsValid { get { return factored; } }
 
-        /// <summary> add re + i im to A[r,c] and its conjugate to A[c,r] (r == c: the imaginary parts must sum to 0, else Factorize fails with Error) </summary>
+        /// <summary> add re + i im to A[r,c] and its conjugate to A[c,r] (r == c: the imaginary parts must sum to 0, else Factorize fails with Error); IsValid is false until the next Factorize() </summary>
         public void Add(int r, int c, double re, double im)
         {
             if (r < c) { int t = r; r = c; c = t; im = -im; }
             tRow.Add(r); tCol.Add(c); tRe.Add(re); tIm.Add(im);
+            factored = false;
         }
 
         public void Clear()
