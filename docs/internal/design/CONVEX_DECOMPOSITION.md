@@ -147,12 +147,19 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
     fails too, the overlap step runs again from the state at the limit. It then also tries planes at the piece's own concave edges and takes
     the cut that separates the hulls and leaves the least hull volume outside the pieces: 43 hulls. Used for every model such cuts gave
     linked chains 46 % more hulls, so they stay a last attempt, and a solved model does not change.
+16. **Scale-only frame fallback (issue #4710).** Centering (`p - center`) and uncentering (`+ center`) can round coordinates near the origin and
+    introduce self-intersections in a clean input mesh or in a caller-frame output part. Only after the full centered path (including film retry
+    and `AllowOverlapFallback`) fails, and only if the centered working mesh is no longer clean or caller-frame cleanliness/convexity failed, a
+    single retry runs with `center = 0` (exact power-of-two `ScaleB` only, zero rounding in both directions). If the retry also fails, the first
+    result is kept; a model that still fails can take two to three times as long as before because of the second run. Solved models and UTM inputs
+    (where centering stays clean) do not change.
 
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
-planes many times; the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is
+planes many times; concave-edge plane deduplication buckets candidates by offset (`ConcavePlaneTable`) while returning the exact same
+lowest-index match as a linear scan (bit-identical); the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is
 computed only when read. The edge-pair part of the overlap test looks at the extreme vertices of the previous axis first, and the
 search for a common interior point leaves out facets that are needles (sine below `1e-6`); the exact certificate still checks them.
-None of these four changes a result.
+None of these five changes a result.
 
 **Measured** (own machine, one thread per model, three models at a time, default options; every result passes the judge of
 `benchmarks/RealDataModulesThingi`). 50 Thingi10K models, 10 of them picked because they failed or were slow, all used while rules 1 to 8 were

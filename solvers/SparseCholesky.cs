@@ -133,6 +133,50 @@ namespace g3
             factored = false;
         }
 
+        /// <summary> ensure internal entry buffers can hold at least count entries without resizing </summary>
+        internal void Reserve(int count)
+        {
+            if (tRow.Capacity < count) tRow.Capacity = count;
+            if (tCol.Capacity < count) tCol.Capacity = count;
+            if (tVal.Capacity < count) tVal.Capacity = count;
+        }
+
+        internal int[] CompressedColPtr { get { return aColPtr; } }
+        internal int[] CompressedRow { get { return aRow; } }
+        internal int[] EntrySlots { get { return slotOf; } }
+
+        /// <summary>
+        /// Factorize using pre-compressed lower-triangle values matching the pattern of the last Factorize().
+        /// Reuses symbolic analysis, supernodes, numeric plan, and solve schedule with zero compression work.
+        /// </summary>
+        internal bool FactorizePrecompressed(double[] val)
+        {
+            if (aColPtr == null || aRow == null)
+                throw new InvalidOperationException("SparseCholesky.FactorizePrecompressed: no prior Factorize()");
+            if (val == null || val.Length != aRow.Length)
+                throw new ArgumentException("SparseCholesky.FactorizePrecompressed: value array length mismatch");
+            Error = null;
+            factored = false;
+            colCopyBuilt = false; colOff = null; colVal = null;
+            for (int c = 0; c < N; ++c) {
+                int p0 = aColPtr[c], p1 = aColPtr[c + 1];
+                for (int q = p0; q < p1; ++q) {
+                    if (!MathUtil.IsFinite(val[q])) {
+                        Error = "entry (" + aRow[q] + "," + c + ") is not finite";
+                        return false;
+                    }
+                }
+            }
+            FactorTooLarge = FactorValueCount > MaxFactorValues;
+            if (FactorTooLarge) Lx = null;
+            else if (Lx == null) Lx = new double[FactorValueCount];
+            if (FactorTooLarge) { Error = "the factor exceeds MaxFactorValues"; return false; }
+            aVal = val;
+            logAbsL = null;
+            factored = numeric();
+            return factored;
+        }
+
         /// <summary>
         /// Factorize the accumulated matrix. Returns false (and sets Error) if an entry is not finite or a pivot is not positive; see IsValid
         /// for why a singular matrix can still be accepted.
@@ -404,6 +448,9 @@ namespace g3
         }
 
 
+        internal static int ParallelCompressMinN = 4096;
+        internal static int ParallelCompressMinM = 32768;
+
         // sort the entries by column, then row, and sum duplicates. If the entries come in the same order as
         // last time (refilling a matrix), their slots are reused.
         void compress(out int[] colPtr, out int[] row, out double[] val)
@@ -411,8 +458,25 @@ namespace g3
             int m = tRow.Count;
             if (slotOf != null && slotOf.Length == m) {
                 bool same = true;
-                for (int e = 0; e < m && same; ++e)
-                    same = tRow[e] == prevRow[e] && tCol[e] == prevCol[e];
+                if (m >= 65536) {
+                    int nBlocks = Math.Min(32, Math.Max(2, m / 16384));
+                    var mismatch = new bool[nBlocks];
+                    gParallel.ForRange(nBlocks, bi => {
+                        int e0 = (int)((long)bi * m / nBlocks);
+                        int e1 = (int)((long)(bi + 1) * m / nBlocks);
+                        for (int e = e0; e < e1; ++e) {
+                            if (tRow[e] != prevRow[e] || tCol[e] != prevCol[e]) {
+                                mismatch[bi] = true;
+                                return;
+                            }
+                        }
+                    });
+                    for (int bi = 0; bi < nBlocks; ++bi)
+                        if (mismatch[bi]) { same = false; break; }
+                } else {
+                    for (int e = 0; e < m && same; ++e)
+                        same = tRow[e] == prevRow[e] && tCol[e] == prevCol[e];
+                }
                 if (same) {
                     colPtr = aColPtr; row = aRow;
                     val = new double[aRow.Length];
@@ -445,8 +509,64 @@ namespace g3
                 int c = tCol[e];
                 rows[next[c]] = tRow[e]; ids[next[c]] = e; next[c]++;
             }
+
+            if (N >= ParallelCompressMinN && m >= ParallelCompressMinM) {
+                int nBlocks = Math.Min(32, Math.Max(2, N / 512));
+                int[] uniqCount = new int[N];
+                // Pass 1: sort each column by (row, id) so duplicate accumulation sums in exact ascending entry order
+                gParallel.ForRange(nBlocks, bi => {
+                    int c0 = (int)((long)bi * N / nBlocks);
+                    int c1 = (int)((long)(bi + 1) * N / nBlocks);
+                    for (int c = c0; c < c1; ++c) {
+                        int p0 = count[c], p1 = count[c + 1];
+                        sortColumnByRowAndId(rows, ids, p0, p1);
+                        int u = 1;
+                        int prev = rows[p0];
+                        for (int q = p0 + 1; q < p1; ++q) {
+                            if (rows[q] != prev) { u++; prev = rows[q]; }
+                        }
+                        uniqCount[c] = u;
+                    }
+                });
+                int[] outColPtr = new int[N + 1];
+                for (int c = 0; c < N; ++c) outColPtr[c + 1] = outColPtr[c] + uniqCount[c];
+                int nnz = outColPtr[N];
+                int[] outRow = new int[nnz];
+                double[] outVal = new double[nnz];
+                int[] slots = new int[m];
+                // Pass 2: write compressed rows, entry slot map, and bit-identical summed values
+                gParallel.ForRange(nBlocks, bi => {
+                    int c0 = (int)((long)bi * N / nBlocks);
+                    int c1 = (int)((long)(bi + 1) * N / nBlocks);
+                    for (int c = c0; c < c1; ++c) {
+                        int p0 = count[c], p1 = count[c + 1];
+                        int outIdx = outColPtr[c] - 1;
+                        int prev = -1;
+                        for (int q = p0; q < p1; ++q) {
+                            int r = rows[q];
+                            if (outIdx < outColPtr[c] || r != prev) {
+                                outIdx++;
+                                prev = r;
+                                outRow[outIdx] = r;
+                            }
+                            int id = ids[q];
+                            if (id >= 0) {
+                                slots[id] = outIdx;
+                                outVal[outIdx] += tVal[id];
+                            }
+                        }
+                    }
+                });
+                colPtr = outColPtr;
+                row = outRow;
+                val = outVal;
+                slotOf = slots;
+                prevRow = tRow.ToArray(); prevCol = tCol.ToArray();
+                return;
+            }
+
             colPtr = new int[N + 1];
-            int[] slots = new int[m];
+            int[] sSlots = new int[m];
             var outRows = new List<int>(m / 2 + N);
             for (int c = 0; c < N; ++c) {
                 int p0 = count[c], len = count[c + 1] - p0;
@@ -455,16 +575,63 @@ namespace g3
                 for (int q = p0; q < p0 + len; ++q) {
                     if (outRows.Count == colPtr[c] || outRows[outRows.Count - 1] != rows[q])
                         outRows.Add(rows[q]);
-                    if (ids[q] >= 0) slots[ids[q]] = outRows.Count - 1;
+                    if (ids[q] >= 0) sSlots[ids[q]] = outRows.Count - 1;
                 }
             }
             colPtr[N] = outRows.Count;
             row = outRows.ToArray();
             val = new double[row.Length];
             for (int e = 0; e < m; ++e)
-                val[slots[e]] += tVal[e];
-            slotOf = slots;
+                val[sSlots[e]] += tVal[e];
+            slotOf = sSlots;
             prevRow = tRow.ToArray(); prevCol = tCol.ToArray();
+        }
+
+        // In-place sort of [p0, p1) by (rows[q], ids[q]) ascending with zero allocations
+        static void sortColumnByRowAndId(int[] rows, int[] ids, int p0, int p1)
+        {
+            int len = p1 - p0;
+            if (len <= 1) return;
+            if (len <= 32) {
+                for (int i = p0 + 1; i < p1; ++i) {
+                    int r = rows[i], id = ids[i];
+                    int j = i - 1;
+                    while (j >= p0 && (rows[j] > r || (rows[j] == r && ids[j] > id))) {
+                        rows[j + 1] = rows[j];
+                        ids[j + 1] = ids[j];
+                        j--;
+                    }
+                    rows[j + 1] = r;
+                    ids[j + 1] = id;
+                }
+                return;
+            }
+            // Heap sort for rare high-degree columns
+            for (int i = len / 2 - 1; i >= 0; --i)
+                siftDownRowId(rows, ids, p0, len, i);
+            for (int i = len - 1; i > 0; --i) {
+                int tr = rows[p0]; rows[p0] = rows[p0 + i]; rows[p0 + i] = tr;
+                int ti = ids[p0]; ids[p0] = ids[p0 + i]; ids[p0 + i] = ti;
+                siftDownRowId(rows, ids, p0, i, 0);
+            }
+        }
+
+        static void siftDownRowId(int[] rows, int[] ids, int p0, int len, int root)
+        {
+            int rr = rows[p0 + root], ri = ids[p0 + root];
+            while (true) {
+                int child = 2 * root + 1;
+                if (child >= len) break;
+                int cr = rows[p0 + child], ci = ids[p0 + child];
+                if (child + 1 < len) {
+                    int nr = rows[p0 + child + 1], ni = ids[p0 + child + 1];
+                    if (nr > cr || (nr == cr && ni > ci)) { child++; cr = nr; ci = ni; }
+                }
+                if (rr > cr || (rr == cr && ri >= ci)) break;
+                rows[p0 + root] = cr; ids[p0 + root] = ci;
+                root = child;
+            }
+            rows[p0 + root] = rr; ids[p0 + root] = ri;
         }
 
         bool samePattern(int[] colPtr, int[] row)

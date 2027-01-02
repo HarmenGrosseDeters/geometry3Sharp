@@ -249,21 +249,30 @@ namespace g3
             return true;
         }
 
+        internal static int ParallelTriangleThreshold = 16384;
+
         // SLIM iterations from (u, v), which are updated, counted on from iter0 up to MaxIterations. Returns an
         // error message if the proxy cannot be factorized. stuck: no step lowers the energy although the proxy
         // predicts a decrease.
         string minimize(ParamMesh pm, double[] u, double[] v, int iter0, out int iter, out double energy, out bool converged, out bool stuck, out bool damped)
         {
             int N = pm.N;
+            int T = pm.Tris.Count;
+            bool usePar = T >= ParallelTriangleThreshold;
             // the proxy is translation invariant: one vertex does not move (its step is fixed at 0)
             int pin = pm.BoundaryLoops[0][0];
             bool[] isFixed = new bool[2 * N];
             isFixed[2 * pin] = isFixed[2 * pin + 1] = true;
             ConstrainedQuadratic q = new ConstrainedQuadratic(2 * N, isFixed, new double[2 * N], 2);
-            energy = Energy(pm, u, v);
+            double[] triBuf = usePar ? new double[T] : null;
+            double[] triGrad = usePar ? new double[6 * T] : null;
+            VertexIncidence vInc = usePar ? VertexIncidence.Build(pm) : null;
+            ProxyPlan proxyPlan = null;
+            energy = usePar ? EnergyParallel(pm, u, v, triBuf) : Energy(pm, u, v);
             iter = iter0;
             converged = stuck = false;
             bool factored = false;
+            bool firstFactor = true;
             // steps and energy decrease since the last factorization
             int sinceFactor = 0;
             double sinceDecrease = 0;
@@ -274,23 +283,59 @@ namespace g3
                 iter++;
                 bool fresh = !factored;
                 if (fresh) {
-                    q.Clear();
-                    assembleProxy(pm, u, v, q);
                     Factorizations++;
-                    // very uneven weights (triangles near collapse) can round the matrix indefinite: damp the step, only then
-                    for (double share = 1e-14; !q.Factorize(); share *= 100) {
-                        if (share > 1e-2)
-                            return "SLIM proxy system: " + q.Error;
-                        q.Clear();
-                        assembleProxy(pm, u, v, q);
-                        double add = share * q.MaxDiagonal;
-                        for (int i = 0; i < 2 * N; ++i) q.Add(i, i, add);
-                        damped = true;
+                    if (proxyPlan != null) {
+                        double maxDiag;
+                        bool anyNonFinite;
+                        double[] baseVal = proxyPlan.Assemble(pm, u, v, out maxDiag, out anyNonFinite);
+                        if (anyNonFinite) {
+                            // fall back to standard path for exact non-finite error message
+                            proxyPlan = null;
+                        } else {
+                            bool ok = q.FactorizePrecompressed(baseVal, maxDiag);
+                            if (!ok) {
+                                double[] dampedVal = new double[baseVal.Length];
+                                for (double share = 1e-14; ; share *= 100) {
+                                    if (share > 1e-2)
+                                        return "SLIM proxy system: " + q.Error;
+                                    Array.Copy(baseVal, dampedVal, baseVal.Length);
+                                    double add = share * maxDiag;
+                                    int[] colPtr = q.Solver.CompressedColPtr;
+                                    for (int c = 0; c < q.NumFree; ++c)
+                                        dampedVal[colPtr[c]] += add;
+                                    damped = true;
+                                    if (q.FactorizePrecompressed(dampedVal, Math.Max(maxDiag, Math.Abs(add))))
+                                        break;
+                                }
+                            }
+                            factored = ReuseFactorization;
+                        }
                     }
-                    factored = ReuseFactorization;
+                    if (proxyPlan == null) {
+                        q.Clear();
+                        if (firstFactor) q.Reserve(21 * T);
+                        assembleProxy(pm, u, v, q);
+                        bool neededDamp = false;
+                        // very uneven weights (triangles near collapse) can round the matrix indefinite: damp the step, only then
+                        for (double share = 1e-14; !q.Factorize(); share *= 100) {
+                            if (share > 1e-2)
+                                return "SLIM proxy system: " + q.Error;
+                            q.Clear();
+                            assembleProxy(pm, u, v, q);
+                            double add = share * q.MaxDiagonal;
+                            for (int i = 0; i < 2 * N; ++i) q.Add(i, i, add);
+                            damped = true;
+                            neededDamp = true;
+                        }
+                        if (usePar && ReuseFactorization && !neededDamp && proxyPlan == null)
+                            proxyPlan = ProxyPlan.TryBuild(pm, q);
+                        factored = ReuseFactorization;
+                    }
+                    firstFactor = false;
                 }
                 // the minimizer of the quadratic model 1/2 d^T H d + g^T d (q holds H / 2 and gets g / 2)
-                HalfGradient(pm, u, v, g);
+                if (usePar) HalfGradientParallel(pm, u, v, g, triGrad, vInc);
+                else HalfGradient(pm, u, v, g);
                 for (int i = 0; i < 2 * N; ++i) g[i] = -g[i];
                 q.Solve(g, d);
                 double slope = 0;   // -grad E . d, per unit area: twice the decrease the model predicts
@@ -310,7 +355,7 @@ namespace g3
                     continue;
                 }
 
-                double e1 = LineSearch(pm, u, v, du, dv, energy, tu, tv);
+                double e1 = usePar ? LineSearchParallel(pm, u, v, du, dv, energy, tu, tv, triBuf) : LineSearch(pm, u, v, du, dv, energy, tu, tv);
                 if (!(e1 < energy)) {
                     // no step lowers the energy: with an old factorization try a new one; else converged if the
                     // step itself is negligible (at a minimum the proxy reproduces the current UVs), else stuck
@@ -517,6 +562,326 @@ namespace g3
             if (r1 > 0) best = Math.Min(best, r1);
             if (r2 > 0) best = Math.Min(best, r2);
             return best;
+        }
+
+        // Deterministic vertex-to-incident-(triangle, corner) CSR in strictly ascending (ti, j) order.
+        sealed class VertexIncidence
+        {
+            public readonly int[] Ptr;
+            public readonly int[] Tri;
+            public readonly byte[] Corner;
+
+            VertexIncidence(int[] ptr, int[] tri, byte[] corner)
+            {
+                Ptr = ptr; Tri = tri; Corner = corner;
+            }
+
+            public static VertexIncidence Build(ParamMesh pm)
+            {
+                int N = pm.N, T = pm.Tris.Count;
+                var cnt = new int[N + 1];
+                for (int ti = 0; ti < T; ++ti) {
+                    Index3i t = pm.Tris[ti];
+                    cnt[t.a + 1]++; cnt[t.b + 1]++; cnt[t.c + 1]++;
+                }
+                for (int i = 0; i < N; ++i) cnt[i + 1] += cnt[i];
+                var cur = (int[])cnt.Clone();
+                var tri = new int[3 * T];
+                var corner = new byte[3 * T];
+                for (int ti = 0; ti < T; ++ti) {
+                    Index3i t = pm.Tris[ti];
+                    int pa = cur[t.a]++; tri[pa] = ti; corner[pa] = 0;
+                    int pb = cur[t.b]++; tri[pb] = ti; corner[pb] = 1;
+                    int pc = cur[t.c]++; tri[pc] = ti; corner[pc] = 2;
+                }
+                return new VertexIncidence(cnt, tri, corner);
+            }
+        }
+
+        // Precomputed slot-gather refill map matching assembleProxy's exact entry emission and summation order.
+        sealed class ProxyPlan
+        {
+            readonly ConstrainedQuadratic q;
+            readonly int T, nnz;
+            readonly int[] freeIdx;
+            readonly int[] triEntryPtr;
+            readonly int[] slotSrcPtr, slotSrc;
+            readonly double[] triEntryVals;
+            readonly double[] outVal;
+
+            ProxyPlan(ConstrainedQuadratic q, int T, int nnz, int[] triEntryPtr, int[] slotSrcPtr, int[] slotSrc)
+            {
+                this.q = q;
+                this.freeIdx = q.FreeIndices;
+                this.T = T; this.nnz = nnz;
+                this.triEntryPtr = triEntryPtr;
+                this.slotSrcPtr = slotSrcPtr;
+                this.slotSrc = slotSrc;
+                triEntryVals = new double[triEntryPtr[T]];
+                outVal = new double[nnz];
+            }
+
+            public static ProxyPlan TryBuild(ParamMesh pm, ConstrainedQuadratic q)
+            {
+                int[] slotOf = q.Solver.EntrySlots;
+                int[] colPtr = q.Solver.CompressedColPtr;
+                int[] rowArr = q.Solver.CompressedRow;
+                if (slotOf == null || colPtr == null || rowArr == null)
+                    return null;
+                int[] freeIdx = q.FreeIndices;
+                int T = pm.Tris.Count;
+                var triEntryPtr = new int[T + 1];
+                int total = 0;
+                for (int ti = 0; ti < T; ++ti) {
+                    triEntryPtr[ti] = total;
+                    TriangleFrame f = pm.Frames[ti];
+                    Index3i t = pm.Tris[ti];
+                    if (f.Degenerate) {
+                        for (int k = 0; k < 3; ++k) {
+                            int i = t[k], j = t[(k + 1) % 3];
+                            for (int c = 0; c < 2; ++c) {
+                                int fi = freeIdx[2 * i + c], fj = freeIdx[2 * j + c];
+                                if (fi >= 0) total++;
+                                if (fj >= 0) total++;
+                                if (fi >= 0 && fj >= 0) total++;
+                            }
+                        }
+                    } else {
+                        for (int k = 0; k < 3; ++k)
+                            for (int l = k; l < 3; ++l) {
+                                int uk = 2 * t[k], ul = 2 * t[l];
+                                if (freeIdx[uk] >= 0 && freeIdx[ul] >= 0) total++;
+                                if (freeIdx[uk + 1] >= 0 && freeIdx[ul + 1] >= 0) total++;
+                                if (freeIdx[uk] >= 0 && freeIdx[ul + 1] >= 0) total++;
+                                if (l != k && freeIdx[uk + 1] >= 0 && freeIdx[ul] >= 0) total++;
+                            }
+                    }
+                }
+                triEntryPtr[T] = total;
+                if (slotOf.Length != total)
+                    return null;
+                int nnz = rowArr.Length;
+                var scnt = new int[nnz + 1];
+                for (int e = 0; e < total; ++e) scnt[slotOf[e] + 1]++;
+                for (int s = 0; s < nnz; ++s) scnt[s + 1] += scnt[s];
+                var scur = (int[])scnt.Clone();
+                var slotSrc = new int[total];
+                // Scan ascending e so each slot gathers entries in exact original Add() order
+                for (int e = 0; e < total; ++e) slotSrc[scur[slotOf[e]]++] = e;
+                return new ProxyPlan(q, T, nnz, triEntryPtr, scnt, slotSrc);
+            }
+
+            public double[] Assemble(ParamMesh pm, double[] u, double[] v, out double maxDiag, out bool anyNonFinite)
+            {
+                var frames = pm.Frames;
+                var tris = pm.Tris;
+                int[] fIdx = freeIdx;
+                int[] ep = triEntryPtr;
+                double[] vals = triEntryVals;
+                int nBlocks = Math.Min(32, Math.Max(2, T / 1024));
+                var bMaxDiag = new double[nBlocks];
+                var bNonFin = new bool[nBlocks];
+                gParallel.ForRange(nBlocks, bi => {
+                    int t0 = (int)((long)bi * T / nBlocks);
+                    int t1 = (int)((long)(bi + 1) * T / nBlocks);
+                    double md = 0;
+                    bool nf = false;
+                    for (int ti = t0; ti < t1; ++ti) {
+                        TriangleFrame f = frames[ti];
+                        Index3i t = tris[ti];
+                        int p = ep[ti];
+                        if (f.Degenerate) {
+                            if (1.0 > md) md = 1.0;
+                            for (int k = 0; k < 3; ++k) {
+                                int i = t[k], j = t[(k + 1) % 3];
+                                for (int c = 0; c < 2; ++c) {
+                                    int fi = fIdx[2 * i + c], fj = fIdx[2 * j + c];
+                                    if (fi >= 0) vals[p++] = 1.0;
+                                    if (fj >= 0) vals[p++] = 1.0;
+                                    if (fi >= 0 && fj >= 0) vals[p++] = -1.0;
+                                }
+                            }
+                            continue;
+                        }
+                        Matrix2d J = f.Jacobian(new Vector2d(u[t.a], v[t.a]), new Vector2d(u[t.b], v[t.b]), new Vector2d(u[t.c], v[t.c]));
+                        double s1, s2, phi, theta;
+                        ParamMath.SignedSVD(J, out s1, out s2, out phi, out theta);
+                        double w1 = weight2(s1), w2 = weight2(s2);
+                        double cp = Math.Cos(phi), sp = Math.Sin(phi);
+                        double W00 = w1 * cp * cp + w2 * sp * sp, W11 = w1 * sp * sp + w2 * cp * cp, W01 = (w1 - w2) * cp * sp;
+                        for (int k = 0; k < 3; ++k)
+                            for (int l = k; l < 3; ++l) {
+                                double L = f.Area * (f.Dx[k] * f.Dx[l] + f.Dy[k] * f.Dy[l]);
+                                int uk = 2 * t[k], ul = 2 * t[l];
+                                double v00 = W00 * L, v11 = W11 * L, v01 = W01 * L;
+                                if (uk == ul) {
+                                    double a0 = Math.Abs(v00), a1 = Math.Abs(v11);
+                                    if (a0 > md) md = a0;
+                                    if (a1 > md) md = a1;
+                                }
+                                if (!MathUtil.IsFinite(v00) || !MathUtil.IsFinite(v11) || !MathUtil.IsFinite(v01)) nf = true;
+                                if (fIdx[uk] >= 0 && fIdx[ul] >= 0) vals[p++] = v00;
+                                if (fIdx[uk + 1] >= 0 && fIdx[ul + 1] >= 0) vals[p++] = v11;
+                                if (fIdx[uk] >= 0 && fIdx[ul + 1] >= 0) vals[p++] = v01;
+                                if (l != k && fIdx[uk + 1] >= 0 && fIdx[ul] >= 0) vals[p++] = v01;
+                            }
+                    }
+                    bMaxDiag[bi] = md;
+                    bNonFin[bi] = nf;
+                });
+
+                double mdiag = 0;
+                bool nonFin = false;
+                for (int bi = 0; bi < nBlocks; ++bi) {
+                    if (bMaxDiag[bi] > mdiag) mdiag = bMaxDiag[bi];
+                    if (bNonFin[bi]) nonFin = true;
+                }
+                maxDiag = mdiag;
+                anyNonFinite = nonFin;
+                if (nonFin)
+                    return outVal;
+
+                int[] spPtr = slotSrcPtr, ss = slotSrc;
+                double[] ov = outVal;
+                int sBlocks = Math.Min(32, Math.Max(2, nnz / 2048));
+                gParallel.ForRange(sBlocks, bi => {
+                    int s0 = (int)((long)bi * nnz / sBlocks);
+                    int s1 = (int)((long)(bi + 1) * nnz / sBlocks);
+                    for (int s = s0; s < s1; ++s) {
+                        double sum = 0;
+                        int p0 = spPtr[s], p1 = spPtr[s + 1];
+                        for (int p = p0; p < p1; ++p)
+                            sum += vals[ss[p]];
+                        ov[s] = sum;
+                    }
+                });
+                return outVal;
+            }
+        }
+
+        static double EnergyParallel(ParamMesh pm, double[] u, double[] v, double[] triBuf)
+        {
+            var frames = pm.Frames;
+            var tris = pm.Tris;
+            int T = tris.Count;
+            int nBlocks = Math.Min(32, Math.Max(2, T / 1024));
+            gParallel.ForRange(nBlocks, bi => {
+                int t0 = (int)((long)bi * T / nBlocks);
+                int t1 = (int)((long)(bi + 1) * T / nBlocks);
+                for (int ti = t0; ti < t1; ++ti) {
+                    TriangleFrame f = frames[ti];
+                    if (f.Degenerate) { triBuf[ti] = 0; continue; }
+                    Index3i t = tris[ti];
+                    Matrix2d J = f.Jacobian(new Vector2d(u[t.a], v[t.a]), new Vector2d(u[t.b], v[t.b]), new Vector2d(u[t.c], v[t.c]));
+                    double det = J.m00 * J.m11 - J.m01 * J.m10;
+                    if (!(det > 0)) { triBuf[ti] = double.PositiveInfinity; continue; }
+                    double fro = J.m00 * J.m00 + J.m01 * J.m01 + J.m10 * J.m10 + J.m11 * J.m11;
+                    triBuf[ti] = f.Area * (fro + fro / (det * det));
+                }
+            });
+            double e = 0;
+            for (int ti = 0; ti < T; ++ti) {
+                double val = triBuf[ti];
+                if (double.IsPositiveInfinity(val))
+                    return double.PositiveInfinity;
+                e += val;
+            }
+            return e / pm.SurfaceArea;
+        }
+
+        static void HalfGradientParallel(ParamMesh pm, double[] u, double[] v, double[] g, double[] triGrad, VertexIncidence vInc)
+        {
+            var frames = pm.Frames;
+            var triList = pm.Tris;
+            int T = triList.Count, N = pm.N;
+            int tBlocks = Math.Min(32, Math.Max(2, T / 1024));
+            gParallel.ForRange(tBlocks, bi => {
+                int t0 = (int)((long)bi * T / tBlocks);
+                int t1 = (int)((long)(bi + 1) * T / tBlocks);
+                for (int ti = t0; ti < t1; ++ti) {
+                    TriangleFrame f = frames[ti];
+                    int o = 6 * ti;
+                    if (f.Degenerate) {
+                        triGrad[o] = triGrad[o + 1] = triGrad[o + 2] = triGrad[o + 3] = triGrad[o + 4] = triGrad[o + 5] = 0;
+                        continue;
+                    }
+                    Index3i t = triList[ti];
+                    Matrix2d J = f.Jacobian(new Vector2d(u[t.a], v[t.a]), new Vector2d(u[t.b], v[t.b]), new Vector2d(u[t.c], v[t.c]));
+                    double a = J.m00, b = J.m01, c = J.m10, dd = J.m11;
+                    double det = a * dd - b * c, fro = a * a + b * b + c * c + dd * dd;
+                    double s = 1 + 1 / (det * det), k = fro / (det * det * det);
+                    double ga = f.Area * (a * s - k * dd), gb = f.Area * (b * s + k * c);
+                    double gc = f.Area * (c * s + k * b), gd = f.Area * (dd * s - k * a);
+                    triGrad[o] = ga * f.Dx.x + gb * f.Dy.x;
+                    triGrad[o + 1] = gc * f.Dx.x + gd * f.Dy.x;
+                    triGrad[o + 2] = ga * f.Dx.y + gb * f.Dy.y;
+                    triGrad[o + 3] = gc * f.Dx.y + gd * f.Dy.y;
+                    triGrad[o + 4] = ga * f.Dx.z + gb * f.Dy.z;
+                    triGrad[o + 5] = gc * f.Dx.z + gd * f.Dy.z;
+                }
+            });
+            int[] ptr = vInc.Ptr, tris = vInc.Tri;
+            byte[] corners = vInc.Corner;
+            int nBlocks = Math.Min(32, Math.Max(2, N / 1024));
+            gParallel.ForRange(nBlocks, bi => {
+                int v0 = (int)((long)bi * N / nBlocks);
+                int v1 = (int)((long)(bi + 1) * N / nBlocks);
+                for (int vi = v0; vi < v1; ++vi) {
+                    double gu = 0, gv = 0;
+                    int p0 = ptr[vi], p1 = ptr[vi + 1];
+                    for (int p = p0; p < p1; ++p) {
+                        int idx = 6 * tris[p] + 2 * corners[p];
+                        gu += triGrad[idx];
+                        gv += triGrad[idx + 1];
+                    }
+                    g[2 * vi] = gu;
+                    g[2 * vi + 1] = gv;
+                }
+            });
+        }
+
+        static double LineSearchParallel(ParamMesh pm, double[] u, double[] v, double[] du, double[] dv, double energy,
+            double[] tu, double[] tv, double[] triBuf)
+        {
+            int N = pm.N;
+            double t = Math.Min(1.0, 0.9 * maxInjectiveStepParallel(pm, u, v, du, dv));
+            double e1 = double.PositiveInfinity;
+            while (t > 1e-12) {
+                for (int i = 0; i < N; ++i) { tu[i] = u[i] + t * du[i]; tv[i] = v[i] + t * dv[i]; }
+                e1 = EnergyParallel(pm, tu, tv, triBuf);
+                if (e1 < energy)
+                    break;
+                t *= 0.5;
+            }
+            return e1;
+        }
+
+        static double maxInjectiveStepParallel(ParamMesh pm, double[] u, double[] v, double[] du, double[] dv)
+        {
+            var tris = pm.Tris;
+            int T = tris.Count;
+            int nBlocks = Math.Min(32, Math.Max(2, T / 1024));
+            var bMin = new double[nBlocks];
+            gParallel.ForRange(nBlocks, bi => {
+                int t0 = (int)((long)bi * T / nBlocks);
+                int t1 = (int)((long)(bi + 1) * T / nBlocks);
+                double lmin = double.PositiveInfinity;
+                for (int ti = t0; ti < t1; ++ti) {
+                    Index3i t = tris[ti];
+                    double ax = u[t.b] - u[t.a], ay = v[t.b] - v[t.a], bx = u[t.c] - u[t.a], by = v[t.c] - v[t.a];
+                    double dax = du[t.b] - du[t.a], day = dv[t.b] - dv[t.a], dbx = du[t.c] - du[t.a], dby = dv[t.c] - dv[t.a];
+                    double c0 = ax * by - ay * bx;
+                    double c1 = ax * dby + dax * by - ay * dbx - day * bx;
+                    double c2 = dax * dby - day * dbx;
+                    double r = smallestPositiveRoot(c2, c1, c0);
+                    if (r < lmin) lmin = r;
+                }
+                bMin[bi] = lmin;
+            });
+            double tmax = double.PositiveInfinity;
+            for (int bi = 0; bi < nBlocks; ++bi)
+                if (bMin[bi] < tmax) tmax = bMin[bi];
+            return tmax;
         }
     }
 }

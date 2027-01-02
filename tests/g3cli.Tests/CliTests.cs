@@ -187,13 +187,12 @@ namespace g3cli.Tests
                 Assert.Equal(I(r["vertices"]), atlas.VertexCount);
                 Assert.True(g3.UVOverlap.Compute(atlas).IsInjective);
             }
-            // the cube: cones at its corners; default auto splits the long 4x3 cross net into 3 axis-aligned pieces
-            // (coverage 0.3673 -> 0.6460, seam 14 -> 18, zero distortion, #4508)
+            // the cube: default auto lays out the 6 flat faces directly (0 cones, 6 flat charts, #4727)
             var (e2, r2) = Run("uv", m.Cube, m.Path_("cube_atlas.obj"));
             AssertOk(e2, r2);
-            Assert.Equal(8, I(r2["cones"]));
-            Assert.Equal(3, I(r2["charts"]));
-            Assert.Equal(3, I(r2["chart_methods"]["cones"]));
+            Assert.Equal(0, I(r2["cones"]));
+            Assert.Equal(6, I(r2["charts"]));
+            Assert.Equal(6, I(r2["chart_methods"]["flat"]));
             Assert.True(D(r2["coverage"]) > 0.6, "cube coverage " + D(r2["coverage"]));
             Assert.Contains("vt ", File.ReadAllText(m.Path_("cube_atlas.obj")));
 

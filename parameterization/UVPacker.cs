@@ -79,6 +79,8 @@ namespace g3
             Mesh = mesh;
         }
 
+        internal bool Serial;
+
         class Chart
         {
             public List<int> Verts = new List<int>();
@@ -122,8 +124,12 @@ namespace g3
             Vector2d[] outUV;
             Defects defects;
             while (true) {
-                foreach (Chart c in charts)
-                    prepare(c, uv);
+                if (!Serial && !gParallel.SerialOnThisThread && charts.Count > 64) {
+                    System.Threading.Tasks.Parallel.ForEach(charts, c => prepare(c, uv));
+                } else {
+                    foreach (Chart c in charts)
+                        prepare(c, uv);
+                }
                 int packIterations;
                 if (!pack(charts, out pad, out side, out padded, out packIterations))
                     return Result = ParameterizationResult.Failure(ParameterizationStatus.InvalidMesh, "all charts have zero size");
@@ -543,16 +549,11 @@ namespace g3
                 area += (c.W + pad) * (c.H + pad);
                 minW = Math.Max(minW, (AllowRotation ? Math.Min(c.W, c.H) : c.W) + pad);
             }
-            double s0 = Math.Max(Math.Sqrt(area), minW);
-            double bestSide = double.PositiveInfinity;
-            double bestW = s0;
             const int steps = 24;
-            for (int k = 0; k <= steps; ++k) {
-                double W = s0 * (1 + 1.0 * k / steps);
-                double span = skyline(order, W, pad, false);
-                double side = span + pad;
-                if (side < bestSide) { bestSide = side; bestW = W; }
-            }
+            double s0 = Math.Max(Math.Sqrt(area), minW);
+            var Ws = new List<double>();
+            for (int k = 0; k <= steps; ++k)
+                Ws.Add(s0 * (1 + 1.0 * k / steps));
             // Also try the sum of the grid largest chart widths (both wider and narrower orientations): guarantees
             // skyline can always form at most grid columns x grid rows when pad approaches 1 / (grid + 1).
             if (grid > 1) {
@@ -560,8 +561,7 @@ namespace g3
                 double gridWMax = 0;
                 for (int i = 0; i < cols; ++i)
                     gridWMax += Math.Max(order[i].W, order[i].H) + pad;
-                double spanMax = skyline(order, gridWMax, pad, false);
-                if (spanMax + pad < bestSide) { bestSide = spanMax + pad; bestW = gridWMax; }
+                Ws.Add(gridWMax);
 
                 double[] widths = new double[order.Count];
                 for (int i = 0; i < order.Count; ++i)
@@ -570,72 +570,127 @@ namespace g3
                 double gridWMin = 0;
                 for (int i = order.Count - cols; i < order.Count; ++i)
                     gridWMin += widths[i];
-                if (gridWMin > 0 && gridWMin < gridWMax) {
-                    double spanMin = skyline(order, gridWMin, pad, false);
-                    if (spanMin + pad < bestSide) { bestSide = spanMin + pad; bestW = gridWMin; }
-                }
+                if (gridWMin > 0 && gridWMin < gridWMax)
+                    Ws.Add(gridWMin);
             }
-            skyline(order, bestW, pad, true);
+            int N = order.Count;
+            var w = new double[N];
+            var h = new double[N];
+            for (int i = 0; i < N; ++i) { w[i] = order[i].W; h[i] = order[i].H; }
+            double bestSide;
+            double bestW = chooseBestWidth(w, h, Ws, pad, s0, !Serial && !gParallel.SerialOnThisThread && N > 64, false, out bestSide);
+            skylineFast(w, h, bestW, pad, double.PositiveInfinity, order);
             return bestSide;
+        }
+
+        internal double chooseBestWidth(double[] w, double[] h, IList<double> ws, double pad, double fallbackW, bool parallel, bool reverseOrder, out double bestSide)
+        {
+            var span = new double[ws.Count];
+            double known = double.PositiveInfinity;
+            object lk = new object();
+            Action<int> one = k => {
+                double lim = System.Threading.Volatile.Read(ref known);
+                double s = skylineFast(w, h, ws[k], pad, lim, null);
+                span[k] = s;
+                if (s < lim) {
+                    lock (lk) {
+                        if (s < known)
+                            System.Threading.Volatile.Write(ref known, s);
+                    }
+                }
+            };
+            if (parallel)
+                System.Threading.Tasks.Parallel.For(0, ws.Count, one);
+            else if (reverseOrder)
+                for (int k = ws.Count - 1; k >= 0; --k) one(k);
+            else
+                for (int k = 0; k < ws.Count; ++k) one(k);
+
+            bestSide = double.PositiveInfinity;
+            double bestW = fallbackW;
+            for (int k = 0; k < ws.Count; ++k) {
+                double side = span[k] + pad;
+                if (side < bestSide) { bestSide = side; bestW = ws[k]; }
+            }
+            return bestW;
         }
 
         struct Segment { public double X, Y, W; }
 
-        // skyline bottom-left: each rectangle goes where its top is lowest (then leftmost); returns max(used width, height)
-        double skyline(List<Chart> order, double W, double pad, bool apply)
+        // skyline bottom-left: each rectangle goes where its top is lowest (then leftmost); returns max(used width, height),
+        // or PositiveInfinity as soon as the padded square side strictly exceeds known + pad.
+        double skylineFast(double[] cw, double[] ch, double W, double pad, double known, List<Chart> apply)
         {
-            var sky = new List<Segment>() { new Segment() { X = 0, Y = 0, W = W } };
-            double height = 0, usedW = 0;
-            foreach (Chart c in order) {
-                double bestTop = double.PositiveInfinity, bestX = 0, bestY = 0;
+            var sky = new Segment[64];
+            int n = 1;
+            sky[0] = new Segment { X = 0, Y = 0, W = W };
+            double height = 0, usedW = 0, eps = 1e-12 * W, WM = W * (1 + 1e-12);
+            var tmp = new Segment[64];
+            int rots = AllowRotation ? 2 : 1;
+            for (int q = 0; q < cw.Length; ++q) {
+                double bestTop = double.PositiveInfinity, bestX = 0;
                 int bestI = -1; bool bestRot = false;
-                for (int rot = 0; rot < (AllowRotation ? 2 : 1); ++rot) {
-                    double rw = (rot == 0 ? c.W : c.H) + pad, rh = (rot == 0 ? c.H : c.W) + pad;
-                    for (int i = 0; i < sky.Count; ++i) {
+                for (int rot = 0; rot < rots; ++rot) {
+                    double rw = (rot == 0 ? cw[q] : ch[q]) + pad, rh = (rot == 0 ? ch[q] : cw[q]) + pad;
+                    for (int i = 0; i < n; ++i) {
                         double x = sky[i].X;
-                        if (x + rw > W * (1 + 1e-12)) break;
-                        double y = 0, end = x + rw;
-                        for (int j = i; j < sky.Count && sky[j].X < end - 1e-12 * W; ++j)
+                        if (x + rw > WM) break;
+                        if (sky[i].Y + rh > bestTop + eps) continue;
+                        double y = 0, end = x + rw - eps;
+                        for (int j = i; j < n && sky[j].X < end; ++j)
                             y = Math.Max(y, sky[j].Y);
                         double top = y + rh;
-                        if (top < bestTop - 1e-12 * W || (Math.Abs(top - bestTop) <= 1e-12 * W && x < bestX)) {
-                            bestTop = top; bestX = x; bestY = y; bestI = i; bestRot = rot == 1;
+                        if (top < bestTop - eps || (Math.Abs(top - bestTop) <= eps && x < bestX)) {
+                            bestTop = top; bestX = x; bestI = i; bestRot = rot == 1;
+                            if (apply != null) apply[q].Y = y;
                         }
                     }
                 }
                 if (bestI < 0)
                     return double.PositiveInfinity;
-                double w = (bestRot ? c.H : c.W) + pad;
-                if (apply) { c.X = bestX; c.Y = bestY; c.Rotated = bestRot; }
+                double w = (bestRot ? ch[q] : cw[q]) + pad;
+                if (apply != null) { apply[q].X = bestX; apply[q].Rotated = bestRot; }
                 height = Math.Max(height, bestTop);
                 usedW = Math.Max(usedW, bestX + w);
-                // update the skyline over [bestX, bestX + w]
+                if (height + pad > known + pad || usedW + pad > known + pad)
+                    return double.PositiveInfinity;
+                // update the skyline over [bestX, bestX + w] in place via scratch buffer
                 double x0 = bestX, x1 = bestX + w;
-                var next = new List<Segment>(sky.Count + 2);
-                bool inserted = false;
-                foreach (Segment s in sky) {
-                    double s0 = s.X, s1 = s.X + s.W;
-                    if (s1 <= x0 || s0 >= x1) {
-                        if (s0 >= x1 && !inserted) { next.Add(new Segment() { X = x0, Y = bestTop, W = w }); inserted = true; }
-                        next.Add(s);
+                int from = Math.Max(0, bestI - 1), to = bestI, m = 0;
+                while (to < n && sky[to].X < x1) ++to;
+                bool ins = false;
+                if (tmp.Length < to - from + 6)
+                    tmp = new Segment[2 * (to - from + 6)];
+                int last = Math.Min(n, to + 1);
+                for (int i = from; i < last; ++i) {
+                    Segment s = sky[i];
+                    double a = s.X, b = s.X + s.W;
+                    if (b <= x0 || a >= x1) {
+                        if (a >= x1 && !ins) { tmp[m++] = new Segment { X = x0, Y = bestTop, W = w }; ins = true; }
+                        tmp[m++] = s;
                         continue;
                     }
-                    if (s0 < x0) next.Add(new Segment() { X = s0, Y = s.Y, W = x0 - s0 });
-                    if (!inserted) { next.Add(new Segment() { X = x0, Y = bestTop, W = w }); inserted = true; }
-                    if (s1 > x1) next.Add(new Segment() { X = x1, Y = s.Y, W = s1 - x1 });
+                    if (a < x0) tmp[m++] = new Segment { X = a, Y = s.Y, W = x0 - a };
+                    if (!ins) { tmp[m++] = new Segment { X = x0, Y = bestTop, W = w }; ins = true; }
+                    if (b > x1) tmp[m++] = new Segment { X = x1, Y = s.Y, W = b - x1 };
                 }
-                if (!inserted) next.Add(new Segment() { X = x0, Y = bestTop, W = w });
-                // merge neighbours of equal height
-                sky.Clear();
-                foreach (Segment s in next) {
-                    if (s.W <= 0) continue;
-                    if (sky.Count > 0 && sky[sky.Count - 1].Y == s.Y) {
-                        Segment last = sky[sky.Count - 1];
-                        last.W = s.X + s.W - last.X;
-                        sky[sky.Count - 1] = last;
+                if (!ins) tmp[m++] = new Segment { X = x0, Y = bestTop, W = w };
+                int o = 0;
+                for (int i = 0; i < m; ++i) {
+                    if (tmp[i].W <= 0) continue;
+                    Segment s = tmp[i];
+                    if (o > 0 && tmp[o - 1].Y == s.Y) {
+                        Segment l = tmp[o - 1];
+                        l.W = s.X + s.W - l.X;
+                        tmp[o - 1] = l;
                     } else
-                        sky.Add(s);
+                        tmp[o++] = s;
                 }
+                int nn = from + o + (n - last);
+                if (nn > sky.Length) Array.Resize(ref sky, 2 * nn);
+                if (last < n && from + o != last) Array.Copy(sky, last, sky, from + o, n - last);
+                Array.Copy(tmp, 0, sky, from, o);
+                n = nn;
             }
             return Math.Max(usedW, height);
         }
