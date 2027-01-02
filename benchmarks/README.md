@@ -174,6 +174,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [RayQueryBenchmark](RayQueryBenchmark/README.md) | Per-ray timing of `DMeshAABBTree3.FindNearestHitTriangle` and exact `IsInside` |
 | [WallThicknessBenchmark](WallThicknessBenchmark/README.md) | `MeshWallThickness` (Ray, InscribedSphere) time and allocated bytes, and a bare `NextBoxF` against `NextBoxDF` traversal of `DMeshAABBTree3`; before/after the float box conversion stopped allocating |
 | [ExactWindingBenchmark](ExactWindingBenchmark/README.md) | Before/after build, query, and grid timings of `ExactWindingCache` (`DMeshAABBTree3.WindingNumber` & `MeshWindingNumberGrid`) |
+| [ExperimentalRealData](ExperimentalRealData/README.md) | Success rates of experimental classes (terrain tiles, building pads, overhangs, subdivision, layout, nesting, tangents, glTF materials, Godot data) on real data, with own judges |
 | [FastWindingCacheBenchmark](FastWindingCacheBenchmark/README.md) | Cache build and query timing for `DMeshAABBTree3.FastWindingNumber` |
 | [SpatialQueryBruteForce](SpatialQueryBruteForce/README.md) | Trees, quadtrees, hash grids and hull against brute force on Thingi10K, with times |
 | [FlatNearestBenchmark](FlatNearestBenchmark/README.md) | Flat box/corner array experiment for `DMeshAABBTree3.FindNearestTriangle`, `MeshOffset`, and `Remesher` projection (#3369) |
