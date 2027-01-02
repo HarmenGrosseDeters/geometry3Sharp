@@ -253,5 +253,65 @@ namespace geometry3Sharp.Tests
             Assert.True(repair.Apply(), repair.ResultReason);
             Assert.Equal(14, Invariance.Volume(repair.Mesh), 6);
         }
+
+        [Fact]
+        public void TouchingWalls_ReuseHollowCounts_WithoutRedundantJudgeCalls()
+        {
+            // Case 1: givenHollows != null, no walls put back (ExactResolve already keeps both spaces empty).
+            // WithWalls runs once on givenHollows and once on givenWelded (2 judge calls); hollows_check reuses those counts (0 extra calls).
+            DMesh3 input = Make("edge, two spaces", 0).Mesh("loose");
+            Assert.NotNull(Separated(input));
+            MeshRobustRepairHollows.JudgeCallsOnThisThread = 0;
+            var exact = new MeshRobustRepair(new DMesh3(input)) { MarkLostSurface = false };
+            Assert.True(exact.Apply(), exact.ResultReason);
+            int exactJudgeCalls = MeshRobustRepairHollows.JudgeCallsOnThisThread;
+            Assert.False(exact.HollowSpacesPutBack);
+            Assert.Equal(0, exact.HollowSpacesFilled);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(exact.Mesh));
+            Assert.Equal(2, exactJudgeCalls);
+
+            // Case 2: givenHollows != null, walls ARE put back (solidify at resolution 5 fills 1x1x1 spaces inside a 5x5x5 block, then with_hollow_walls puts them back).
+            // with_hollow_walls already runs hollow_counts on the returned walled mesh (4 judge calls total), so hollows_check reuses it (0 extra calls).
+            MeshRobustRepairHollows.JudgeCallsOnThisThread = 0;
+            var solid = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = false, SolidifyResolution = 5, MinVolumeIoU = 0, MarkLostSurface = false };
+            Assert.True(solid.Apply(), solid.ResultReason);
+            int solidJudgeCalls = MeshRobustRepairHollows.JudgeCallsOnThisThread;
+            Assert.True(solid.HollowSpacesPutBack);
+            Assert.Equal(0, solid.HollowSpacesFilled);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(solid.Mesh));
+            // Without reuse of walledCounts, hollows_check would add 2 more judge calls (6 instead of 4).
+            Assert.Equal(4, solidJudgeCalls);
+
+            // Reused counts match a fresh Count on the final mesh.
+            DMesh3 sep = Separated(input);
+            MeshRobustRepairHollows.Counts fresh = MeshRobustRepairHollows.Count(sep, input, solid.Mesh);
+            Assert.Equal(fresh.Filled, solid.HollowSpacesFilled);
+            Assert.Equal(fresh.Thin, solid.ThinHollowSpacesFilled);
+            Assert.Equal(fresh.Unclear, solid.UnclearShellsFilled);
+        }
+
+        [Fact]
+        public void TouchingWalls_ReuseCounts_ParallelEqualsSerial_AndHonorsCancel()
+        {
+            DMesh3 input = Make("edge, two spaces", 0).Mesh("loose");
+            var par = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = false, SolidifyResolution = 5, MinVolumeIoU = 0, MarkLostSurface = false };
+            Assert.True(par.Apply(), par.ResultReason);
+            Assert.True(par.HollowSpacesPutBack);
+
+            gParallel.SerialOnThisThread = true;
+            try {
+                var ser = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = false, SolidifyResolution = 5, MinVolumeIoU = 0, MarkLostSurface = false };
+                Assert.True(ser.Apply(), ser.ResultReason);
+                Assert.Equal("", Invariance.Difference(par.Mesh, ser.Mesh));
+                Assert.Equal(par.HollowSpacesFilled, ser.HollowSpacesFilled);
+                Assert.Equal(par.HollowSpacesPutBack, ser.HollowSpacesPutBack);
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+
+            // Cancel during repair with touching walls returns false cleanly
+            var cancelled = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = false, SolidifyResolution = 5, MinVolumeIoU = 0, CancelF = () => true };
+            Assert.False(cancelled.Apply());
+        }
     }
 }
