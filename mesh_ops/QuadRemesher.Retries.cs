@@ -893,9 +893,11 @@ namespace gs
         /// 0.02 closer to 1.0 than the first result, within MaxResultDistance, and within [0.5, 2.0] times the target face count.
         /// Otherwise the first result stays unchanged bit for bit.
         /// </summary>
+        internal static bool MeasureWithoutVolumeFallback;   // MEASUREMENT ONLY (review of PR 4842, not for master)
         bool TryVolumeCopyClean()
         {
             const double CreaseAngle = 45.0;
+            if (MeasureWithoutVolumeFallback) return false;
             if (Cancellation.IsCancellationRequested) return false;
             if (!RemeshedCopyKeepsWalls || !RetryNotClean || ResultCheck == QuadResultCheckMode.Off || !ClosedOutputGuard || PureQuads || Field != null || Frames != null || Mesh == null || !Mesh.IsClosed()) return false;
             if (Status != QuadRemeshStatus.Success || NotCleanReason != null || !(VolumeRatio < MinCleanVolumeRatio)) return false;

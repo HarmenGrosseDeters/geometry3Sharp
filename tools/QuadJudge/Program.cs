@@ -15,6 +15,19 @@ namespace QuadJudging
     {
         const string Usage = "usage: quad_judge <default|retries|plain> <input_mesh> <edge_rel>\n       quad_judge external <input_mesh> <edge_rel> <quad_output.obj>\n       quad_judge canary";
 
+        // volume of the result over that of the input: all together, and the least over the closed parts (each part of the input against the part of the result whose box centre is nearest)
+        static string Vols(DMesh3 a, DPolyMesh p)
+        {
+            System.Collections.Generic.List<(Vector3d c, double v)> Parts(DMesh3 m) {
+                var cc = new MeshConnectedComponents(m); cc.FindConnectedT(); var l = new System.Collections.Generic.List<(Vector3d, double)>();
+                foreach (var c in cc.Components) { var box = AxisAlignedBox3d.Empty; foreach (int t in c.Indices) { var q = m.GetTriangle(t); box.Contain(m.GetVertex(q.a)); box.Contain(m.GetVertex(q.b)); box.Contain(m.GetVertex(q.c)); } l.Add((box.Center, MeshMeasurements.VolumeArea(m, c.Indices, m.GetVertex).x)); }
+                return l; }
+            var b = p.ToDMesh3(out int[] _); var pa = Parts(a); var pb = Parts(b); double va = 0, vb = 0, least = double.MaxValue, abs = 0;
+            foreach (var x in pa) { va += x.v; abs += Math.Abs(x.v); } foreach (var x in pb) vb += x.v;
+            foreach (var x in pa) { double d = double.MaxValue, v = 0; foreach (var y in pb) { double e = x.c.DistanceSquared(y.c); if (e < d) { d = e; v = y.v; } } if (x.v != 0) least = Math.Min(least, v / x.v); }
+            return FormattableString.Invariant($"{vb / va:F4}:{least:F4}:{pa.Count}:{va / abs:F3}");
+        }
+
         static int Main(string[] args)
         {
             string mode = args.Length > 0 ? args[0] : "";
@@ -66,20 +79,24 @@ namespace QuadJudging
                 success = read.code == IOCode.Ok && result != null;
                 row["q_status"] = success ? "Success" : "ReadFailed";
             } else {
-                QuadRemesher qr = mode == "plain"
-                    ? new QuadRemesher(mesh) { TargetEdgeLength = edge }   // all defaults on
-                    : new QuadRemesher(mesh) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.Off, RemeshedCopyKeepsWalls = false };   // (the check is this tool's; the arms stay those of run 50935841871)
-                if (mode == "retries") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;   // the ladder of run 49402455027
-                var sw = Stopwatch.StartNew();
-                success = qr.Compute() == QuadRemeshStatus.Success;
-                row["t_total_ms"] = sw.ElapsedMilliseconds;
-                row["q_status"] = qr.Status.ToString();
-                row["q_error"] = qr.Error == null ? "" : qr.Error.Substring(0, Math.Min(160, qr.Error.Length));
-                row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
-                if (mode == "plain") {
-                    row["q_self_int"] = qr.SelfIntersections;
-                    row["q_volume_ratio"] = double.IsNaN(qr.VolumeRatio) ? (object)"" : qr.VolumeRatio;
+                // MEASUREMENT ONLY (review of PR 4842, not for master): plain defaults, once without and once with the volume fallback of this PR
+                var f = typeof(QuadRemesher).GetField("MeasureWithoutVolumeFallback", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                string H(DPolyMesh m) { if (m == null) return "null"; using var sha = System.Security.Cryptography.SHA256.Create(); using var ms = new MemoryStream(); using var w = new BinaryWriter(ms);
+                    for (int v = 0; v < m.VertexCount; ++v) { var p = m.GetVertex(v); w.Write(p.x); w.Write(p.y); w.Write(p.z); } for (int k = 0; k < m.FaceCount; ++k) { var q = m.GetFace(k); w.Write(q.Length); foreach (int i in q) w.Write(i); } w.Flush(); return Convert.ToHexString(sha.ComputeHash(ms.ToArray())).Substring(0, 12); }
+                var warm = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.25, 0.01)) }.Generate().MakeDMesh();
+                new QuadRemesher(warm) { TargetEdgeLength = 0.12 }.Compute();   // (reaches the fallback: code is compiled before the clock starts)
+                QuadRemesher qr = null;
+                foreach (bool off in new[] { true, false }) {
+                    f.SetValue(null, off);
+                    qr = new QuadRemesher(mesh) { TargetEdgeLength = edge };
+                    var sw = Stopwatch.StartNew(); qr.Compute(); string a = off ? "off_" : "on_";
+                    row[a + "ms"] = sw.ElapsedMilliseconds; row[a + "status"] = qr.Status.ToString(); row[a + "reason"] = qr.NotCleanReason ?? ""; row[a + "hash"] = H(qr.Result);
+                    row[a + "si"] = qr.SelfIntersections; row[a + "h"] = Number(qr.ResultDistance); row[a + "vol"] = Number(qr.VolumeRatio);
+                    int quads = 0; if (qr.Result != null) for (int k = 0; k < qr.Result.FaceCount; ++k) if (qr.Result.GetFace(k).Length == 4) ++quads;
+                    row[a + "faces"] = qr.Result?.FaceCount ?? 0; row[a + "quads"] = quads; row[a + "parts"] = qr.Status == QuadRemeshStatus.Success ? Vols(mesh, qr.Result) : "";
                 }
+                success = qr.Status == QuadRemeshStatus.Success;
+                row["q_status"] = qr.Status.ToString();
                 result = qr.Result;
             }
             if (!success) return;   // a refusal is not judged
