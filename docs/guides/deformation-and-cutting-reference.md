@@ -72,9 +72,18 @@ Three settings carry what the segments alone do not say:
 
 | Setting | Meaning | Without it |
 |---|---|---|
-| `BoneGroups` | One number per bone: 0 for the trunk, one number per limb. No vertex follows two limbs, and a separate piece of the mesh follows only the limbs that run through it, or, if only the trunk does (a jacket, a vest), the bones that start in it | Legs that touch pull each other, a hand pulls the robe it rests on |
-| `BoneAreas` | Triangles that stand for a bone besides its segment, eg the flat area between shoulders and hips for the trunk | The sides of a wide trunk follow the arms and legs |
+| `BoneGroups` | One number per bone: 0 for the trunk, one number per limb. No vertex follows two limbs, and a separate piece of the mesh follows only the limbs that run through it, or, if only the trunk does (a jacket, a vest), the bones that start in it | Derived from `Bones` when the skeleton shows a trunk with two separated pairs of limbs; otherwise all 0 (legs that touch pull each other, a hand pulls the robe it rests on) |
+| `BoneAreas` | Triangles that stand for a bone besides its segment, eg the flat area between shoulders and hips for the trunk | Derived between the two limb pairs when recognised; otherwise none (the sides of a wide trunk follow the arms and legs) |
 | `AllowedBones` | Which vertex may follow which bone | Long hair that lies on the shoulders follows the arms |
+
+**Derived defaults from `Bones`:** when `BoneGroups` or `BoneAreas` is `null`, `Compute()` derives limb groups and trunk-width triangles from the bone segments alone (without bone names or axis assumptions) whenever the skeleton has a clear central backbone and two separated pairs of limbs. Caller-supplied hints always win. After a successful `Compute()`, `DerivedBoneGroups` holds the derived group per bone (`null` if supplied or not derived), `DerivedBoneAreaIndices` lists the bone indices that received derived trunk width, and `DerivedHintsReason` says why nothing was derived (empty when groups or width were derived).
+
+**Keeping the plain (non-derived) weights:** pass an all-zero `BoneGroups` (`new int[bones.Count]`). Because all bones are explicitly placed in one group with no limbs, both derived groups and derived trunk areas are skipped and the weights match the non-derived heat solve bit for bit. To supply your own groups or suppress only derived trunk width, pass `BoneGroups` or an array of `null` entries for `BoneAreas`.
+
+**Limits of bone-only derivation:**
+- **One pair of limbs:** skeletons with only one pair of limbs, a single chain (snake, fish), or a star from one hub (hand) abstain and keep all bones in group 0 with no derived areas.
+- **Sloping shoulder bones:** collar or shoulder bones that slope steeply along the spine rather than running laterally away from it may not be recognised as bridges, leaving the derived trunk narrower or missing shoulders.
+- **Straight clavicles longer than the upper arm:** in a straight T-pose, a clavicle longer than the upper arm is indistinguishable from an upper arm without names, so it stays part of the arm instead of widening the trunk.
 
 `Deform(rotations, translations)` moves a copy of the mesh by one rigid motion per bone. `Blending.DualQuaternion` (default; Kavan et al. 2008) keeps the thickness of a joint, `Blending.Linear` is what most game engines do. On six free figures a forearm twisted by 120 degrees keeps 100 % of its thickness at the elbow with dual quaternions and 65 to 71 % with linear blending; an elbow bent by 130 degrees keeps 92 to 99 % and 76 to 82 % (mean distance of the shared vertices from the nearer bone).
 
