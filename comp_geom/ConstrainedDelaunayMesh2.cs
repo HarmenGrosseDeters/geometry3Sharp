@@ -467,6 +467,8 @@ namespace g3
             internal Func<Builder, ConstrainedTriangulation2Result> refine;
             /// <summary> filled by the refinement for the output </summary>
             internal bool SteinerLimitReached;
+            internal int PeeledHullTriangleCount;
+            internal double PeeledHullArea;
             internal Func<int, bool> IsBad;
             /// <summary> filled by quality refinement for triangles below MinAngle because input constraints force the angle </summary>
             internal Func<int, bool> IsInputAngleExempted;
@@ -518,6 +520,8 @@ namespace g3
                 DroppedInputSegments = EmptyInts;
                 RefinementStart = int.MaxValue;
                 SteinerLimitReached = false;
+                PeeledHullTriangleCount = 0;
+                PeeledHullArea = 0;
                 nodingCrosses = 0;
                 nodingConsecutiveSplits = 0;
                 crossedHalfEdges.Clear();

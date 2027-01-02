@@ -143,17 +143,223 @@ namespace g3
                 return false;
             }
 
+            /// <summary> Minimum exposed-edge length-to-altitude ratio for peeling an exterior hull-strip triangle on retry after PointLimit (decision D13). </summary>
+            internal const int HullSliverRatio = 2000;
+
+            bool AllHullSources(int e)
+            {
+                int c = k.Seg[e];
+                if (c < 0) return false;
+                var srcs = k.Sources[c];
+                if (srcs.Count == 0) return false;
+                var items = b.sources.Items;
+                for (int i = 0; i < srcs.Count; ++i)
+                    if (!items[srcs[i]].Hull) return false;
+                return true;
+            }
+
+            static void DecomposeTriangle(Vector2d u, Vector2d w, Vector2d v,
+                out BigInteger bx, out BigInteger by, out BigInteger cx, out BigInteger cy, out int emin)
+            {
+                ExactPoint3.Decompose(u.x, out BigInteger m0, out int e0);
+                ExactPoint3.Decompose(u.y, out BigInteger m1, out int e1);
+                ExactPoint3.Decompose(w.x, out BigInteger m2, out int e2);
+                ExactPoint3.Decompose(w.y, out BigInteger m3, out int e3);
+                ExactPoint3.Decompose(v.x, out BigInteger m4, out int e4);
+                ExactPoint3.Decompose(v.y, out BigInteger m5, out int e5);
+                emin = int.MaxValue;
+                if (!m0.IsZero && e0 < emin) emin = e0;
+                if (!m1.IsZero && e1 < emin) emin = e1;
+                if (!m2.IsZero && e2 < emin) emin = e2;
+                if (!m3.IsZero && e3 < emin) emin = e3;
+                if (!m4.IsZero && e4 < emin) emin = e4;
+                if (!m5.IsZero && e5 < emin) emin = e5;
+                if (emin == int.MaxValue) { bx = by = cx = cy = BigInteger.Zero; emin = 0; return; }
+                BigInteger ux = m0.IsZero ? BigInteger.Zero : m0 << (e0 - emin);
+                BigInteger uy = m1.IsZero ? BigInteger.Zero : m1 << (e1 - emin);
+                BigInteger wx = m2.IsZero ? BigInteger.Zero : m2 << (e2 - emin);
+                BigInteger wy = m3.IsZero ? BigInteger.Zero : m3 << (e3 - emin);
+                BigInteger vx = m4.IsZero ? BigInteger.Zero : m4 << (e4 - emin);
+                BigInteger vy = m5.IsZero ? BigInteger.Zero : m5 << (e5 - emin);
+                bx = wx - ux; by = wy - uy;
+                cx = vx - ux; cy = vy - uy;
+            }
+
+            static void AddExactTriangleArea2(Vector2d u, Vector2d w, Vector2d v, ref BigInteger sum2, ref int sumExp)
+            {
+                DecomposeTriangle(u, w, v, out BigInteger bx, out BigInteger by, out BigInteger cx, out BigInteger cy, out int emin);
+                BigInteger det = bx * cy - by * cx;
+                if (det.Sign <= 0) return;
+                int exp2 = 2 * emin;
+                if (sum2.IsZero) {
+                    sum2 = det;
+                    sumExp = exp2;
+                } else if (exp2 >= sumExp) {
+                    sum2 += det << (exp2 - sumExp);
+                } else {
+                    sum2 = (sum2 << (sumExp - exp2)) + det;
+                    sumExp = exp2;
+                }
+            }
+
+            /// <summary>
+            /// Exact, <c>2^k</c>-scale-invariant test for whether counter-clockwise triangle <c>(u, w, v)</c> with exposed outer base
+            /// <c>u -&gt; w</c> is a hull strip sliver: the perpendicular foot of <c>v</c> lies on the closed segment <c>[u, w]</c>
+            /// and <c>|w - u| / h &gt;= HullSliverRatio</c>, i.e. <c>|w - u|^2 &gt;= HullSliverRatio * ((w - u) x (v - u))</c> with
+            /// strictly positive area. Fast floating-point filter with a conservative <c>2^-40</c> margin, then exact <see cref="BigInteger"/>.
+            /// </summary>
+            internal static bool IsHullSliver(Vector2d u, Vector2d w, Vector2d v)
+            {
+                if (DotSign(v, w, u) < 0 || DotSign(v, u, w) < 0) return false;
+                double dx = w.x - u.x, dy = w.y - u.y, vx = v.x - u.x, vy = v.y - u.y;
+                double maxAbs = Math.Max(Math.Max(Math.Abs(dx), Math.Abs(dy)), Math.Max(Math.Abs(vx), Math.Abs(vy)));
+                if (maxAbs < 1e68) {
+                    double lhs = dx * dx + dy * dy;
+                    double p1 = dx * vy, p2 = dy * vx;
+                    double det = p1 - p2;
+                    double detMag = Math.Abs(p1) + Math.Abs(p2);
+                    double rhs = HullSliverRatio * det;
+                    double scale = lhs + HullSliverRatio * detMag;
+                    if (scale > 1e-280 && Math.Abs(lhs - rhs) > scale * (1.0 / (1L << 40)) && det > detMag * (1.0 / (1L << 40)))
+                        return lhs > rhs;
+                }
+                DecomposeTriangle(u, w, v, out BigInteger bx, out BigInteger by, out BigInteger cx, out BigInteger cy, out _);
+                BigInteger detExact = bx * cy - by * cx;
+                if (detExact.Sign <= 0) return false;
+                BigInteger len2Exact = bx * bx + by * by;
+                return len2Exact >= (BigInteger)HullSliverRatio * detExact;
+            }
+
+            void PeelHullSlivers(bool fromClassify, out bool[] peeled, out int peeledCount, out double peeledArea)
+            {
+                peeled = null;
+                peeledCount = 0;
+                peeledArea = 0;
+                bool hasRealConstraint = false;
+                for (int e = 0; e < 3 * k.TriangleSlots; ++e) {
+                    if (k.Seg[e] >= 0 && (!fromClassify || !AllHullSources(e))) { hasRealConstraint = true; break; }
+                }
+                if (!hasRealConstraint) return;
+
+                var domDeg = new int[k.VertexCount];
+                for (int t = 0; t < k.TriangleSlots; ++t) {
+                    if (!InDomain(t)) continue;
+                    ++domDeg[k.V[3 * t]]; ++domDeg[k.V[3 * t + 1]]; ++domDeg[k.V[3 * t + 2]];
+                }
+                bool[] outsideFromGhost = null;
+                if (fromClassify) {
+                    outsideFromGhost = new bool[k.TriangleSlots];
+                    var ogq = new Queue<int>();
+                    for (int t = 0; t < k.TriangleSlots; ++t) {
+                        if (k.IsGhost(t)) { outsideFromGhost[t] = true; ogq.Enqueue(t); }
+                    }
+                    while (ogq.Count > 0) {
+                        int t = ogq.Dequeue();
+                        for (int j = 0; j < 3; ++j) {
+                            int e = 3 * t + j;
+                            if (k.Seg[e] >= 0 && (!AllHullSources(e) || Locked(e))) continue;
+                            int t2 = k.H[e] / 3;
+                            if (outsideFromGhost[t2] || InDomain(t2)) continue;
+                            outsideFromGhost[t2] = true;
+                            ogq.Enqueue(t2);
+                        }
+                    }
+                }
+
+                var pq = new Queue<(int e, int hu, int hw)>();
+                for (int t = 0; t < k.TriangleSlots; ++t) {
+                    if (!InDomain(t)) continue;
+                    for (int j = 0; j < 3; ++j) {
+                        int e = 3 * t + j;
+                        int nb = k.H[e] / 3;
+                        if (fromClassify) {
+                            if (outsideFromGhost[nb] && (k.Seg[e] < 0 || (AllHullSources(e) && !Locked(e)))) pq.Enqueue((e, k.V[e], k.V[Next(e)]));
+                        } else {
+                            if (k.Seg[e] < 0 && k.IsGhost(nb)) pq.Enqueue((e, k.V[e], k.V[Next(e)]));
+                        }
+                    }
+                }
+                if (pq.Count == 0) return;
+
+                peeled = new bool[k.TriangleSlots];
+                BigInteger area2Num = BigInteger.Zero;
+                int area2Exp = 0;
+                while (pq.Count > 0) {
+                    var (e, hu, hw) = pq.Dequeue();
+                    int t = e / 3;
+                    if (!InDomain(t)) continue;
+                    if (fromClassify) {
+                        if (k.Seg[e] >= 0 && (!AllHullSources(e) || Locked(e))) continue;
+                    } else {
+                        if (k.Seg[e] >= 0) continue;
+                    }
+                    int nb = k.H[e] / 3;
+                    if (fromClassify) {
+                        if (!outsideFromGhost[nb] && !peeled[nb]) continue;
+                    } else {
+                        if (!k.IsGhost(nb) && !peeled[nb]) continue;
+                    }
+                    int u = k.V[e], w = k.V[Next(e)], v = k.V[Next(Next(e))];
+                    // Never drop any input or crossing vertex from the domain
+                    if (domDeg[u] <= 1 || domDeg[w] <= 1 || domDeg[v] <= 1) continue;
+                    // Never leave an input segment without an adjacent domain triangle (protects open outlines)
+                    int e1 = Next(e), e2 = Next(e1);
+                    bool seg1 = k.Seg[e1] >= 0 && (!fromClassify || !AllHullSources(e1) || Locked(e1));
+                    bool seg2 = k.Seg[e2] >= 0 && (!fromClassify || !AllHullSources(e2) || Locked(e2));
+                    if (seg1 && !InDomain(k.H[e1] / 3)) continue;
+                    if (seg2 && !InDomain(k.H[e2] / 3)) continue;
+                    var pu = k.Point(u); var pw = k.Point(w); var pv = k.Point(v);
+                    if (!IsHullSliver(pu, pw, pv)) continue;
+                    if ((u != hu || w != hw) && !IsHullSliver(k.Point(hu), k.Point(hw), pv)) continue;
+
+                    peeled[t] = true;
+                    k.Tag[t] = -1;
+                    ++peeledCount;
+                    AddExactTriangleArea2(pu, pw, pv, ref area2Num, ref area2Exp);
+                    --domDeg[u]; --domDeg[w]; --domDeg[v];
+                    if (fromClassify) {
+                        if (k.Seg[e] >= 0) k.UnconstrainSlice(e);
+                        if (!seg1 && k.Seg[e1] >= 0 && !InDomain(k.H[e1] / 3)) k.UnconstrainSlice(e1);
+                        if (!seg2 && k.Seg[e2] >= 0 && !InDomain(k.H[e2] / 3)) k.UnconstrainSlice(e2);
+                    }
+                    if (!seg1) { int f1 = k.H[e1]; if (InDomain(f1 / 3)) pq.Enqueue((f1, hu, hw)); }
+                    if (!seg2) { int f2 = k.H[e2]; if (InDomain(f2 / 3)) pq.Enqueue((f2, hu, hw)); }
+                }
+                if (peeledCount > 0)
+                    peeledArea = ConstrainedDelaunayMesh2.Builder.RatioToDouble(area2Num, BigInteger.One, area2Exp - 1);
+            }
+
             /// <summary> without outer rings the hull is the boundary (D13): its edges become constraints, so it does not grow </summary>
             ConstrainedTriangulation2Result ConstrainHull()
             {
-                if (b.outerRings > 0 || b.OuterRingsCollapsed || b.ClassifyTriangle != null) return null;
+                bool fromClassify = b.ClassifyTriangle != null;
+                if (b.outerRings > 0 || b.OuterRingsCollapsed) return null;
+                if (fromClassify && !peelHullSlivers) return null;
+
+                bool[] peeled = null;
+                int peeledCount = 0;
+                double peeledArea = 0;
+                if (peelHullSlivers && !b.HullFromSegments) {
+                    PeelHullSlivers(fromClassify, out peeled, out peeledCount, out peeledArea);
+                    if (peeledCount == 0) return null;
+                    b.PeeledHullTriangleCount = peeledCount;
+                    b.PeeledHullArea = peeledArea;
+                    b.diagnostics.Add(
+                        "hull slivers peeled: " + peeledCount.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        + " exterior triangle" + (peeledCount == 1 ? "" : "s")
+                        + " (area " + peeledArea.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                        + ") removed before retry after hitting the Steiner limit; pass closed outlines as Mesh2Ring to avoid hull slivers");
+                }
+
                 var pieces = new List<ConstrainedDelaunayMesh2.Builder.Piece>();
                 // (on the grid the hull edges came in as snapped segments, hull sources already: only the flood below)
                 for (int t = 0; t < k.TriangleSlots && !b.HullFromSegments; ++t) {
-                    if (!k.IsGhost(t)) continue;
+                    bool isOut = peeledCount == 0 ? k.IsGhost(t) : (fromClassify ? peeled[t] : (k.IsGhost(t) || peeled[t]));
+                    if (!isOut) continue;
                     for (int j = 0; j < 3; ++j) {
                         int e = 3 * t + j;
                         if (k.V[e] == k.Infinite || k.V[Next(e)] == k.Infinite || k.Seg[e] >= 0) continue;
+                        if (peeledCount > 0 && !InDomain(k.H[e] / 3)) continue;
                         // each hull edge its own source with its coordinates, so that splits are computed on the original edge
                         // e runs along the ghost, the domain on its right: stored reversed, the domain is on the left of A -> B
                         int a0 = k.V[Next(e)], b0 = k.V[e];
@@ -176,16 +382,35 @@ namespace g3
                 }
                 // what lies between such a boundary chain and the old hull edge is outside: reachable from a ghost without crossing a constraint
                 var queue = new Queue<int>();
-                for (int t = 0; t < k.TriangleSlots; ++t) if (k.IsGhost(t)) queue.Enqueue(t);
-                while (queue.Count > 0) {
-                    int t = queue.Dequeue();
-                    for (int j = 0; j < 3; ++j) {
-                        int e = 3 * t + j;
-                        if (k.Seg[e] >= 0) continue;
-                        int t2 = k.H[e] / 3;
-                        if (k.IsGhost(t2) || k.Tag[t2] < 0) continue;
-                        k.Tag[t2] = -1;
-                        queue.Enqueue(t2);
+                if (peeledCount > 0) {
+                    var seenFlood = new bool[k.TriangleSlots];
+                    for (int t = 0; t < k.TriangleSlots; ++t) {
+                        if (k.IsGhost(t)) { seenFlood[t] = true; queue.Enqueue(t); }
+                    }
+                    while (queue.Count > 0) {
+                        int t = queue.Dequeue();
+                        for (int j = 0; j < 3; ++j) {
+                            int e = 3 * t + j;
+                            if (k.Seg[e] >= 0) continue;
+                            int t2 = k.H[e] / 3;
+                            if (seenFlood[t2]) continue;
+                            seenFlood[t2] = true;
+                            k.Tag[t2] = -1;
+                            queue.Enqueue(t2);
+                        }
+                    }
+                } else {
+                    for (int t = 0; t < k.TriangleSlots; ++t) if (k.IsGhost(t)) queue.Enqueue(t);
+                    while (queue.Count > 0) {
+                        int t = queue.Dequeue();
+                        for (int j = 0; j < 3; ++j) {
+                            int e = 3 * t + j;
+                            if (k.Seg[e] >= 0) continue;
+                            int t2 = k.H[e] / 3;
+                            if (k.IsGhost(t2) || k.Tag[t2] < 0) continue;
+                            k.Tag[t2] = -1;
+                            queue.Enqueue(t2);
+                        }
                     }
                 }
                 return null;
