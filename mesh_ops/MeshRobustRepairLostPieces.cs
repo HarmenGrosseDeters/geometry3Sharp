@@ -16,7 +16,7 @@ namespace gs
         /// </summary>
         public double LostPieceLength { get; private set; } = double.NaN;
         /// <summary>
-        /// MarkLostSurface: as LostPieceLength, for surface of a solid that lies inside the result's solid, eg the wall of a bore that a lid closed. From LostPieceMarkLength on, ResultLosses has NarrowSpace.
+        /// MarkLostSurface: as LostPieceLength, for surface of a solid that lies inside the result's solid, eg the wall of a bore that a lid closed, and for a buried open-walled channel or bore behind a new cap. From LostPieceMarkLength on, ResultLosses has NarrowSpace.
         /// 0 for the grid step and the alpha wrap: their surface runs beside that of the input everywhere, and a sheet that they made thick covers a strip of what it touches
         /// </summary>
         public double FilledPieceLength { get; private set; } = double.NaN;
@@ -55,7 +55,7 @@ namespace gs
         internal const double Spacing = 0.005, Far = 0.002, Deep = 0.0075;
         // (more only for very many large triangles over each other: all of them are then sampled coarser)
         internal const double MaxSamples = 2e6;
-        const double Step = 1e-5;
+        const double Step = 1e-5, OpposingNormal = -0.25;
 
         internal struct Piece
         {
@@ -74,8 +74,10 @@ namespace gs
             var points = new List<Vector3d>();
             var normals = new List<Vector3d>();
             var areas = new List<double>();
+            var tris = new List<int>();
             // (a triangle that the result has too is not lost)
-            bool[] unchanged = new MeshRobustRepairLostArea.Unchanged(given, result).Of(given);
+            var same = new MeshRobustRepairLostArea.Unchanged(given, result);
+            bool[] unchanged = same.Of(given);
             double spacing = spacing_of(given, unchanged, diagonal);
             int[] asked = given.TriangleIndices().Where(t => unchanged[t] == false && given.GetTriArea(t) > 0).ToArray();
             if (asked.Length == 0)
@@ -110,8 +112,10 @@ namespace gs
                     patchOf.Add(p < 0 ? p : points.Count + p);
                 points.AddRange(l.Points);
                 areas.AddRange(l.Areas);
-                for (int i = 0; i < l.Points.Count; ++i)
+                for (int i = 0; i < l.Points.Count; ++i) {
                     normals.Add(l.Normal);
+                    tris.Add(l.Triangle);
+                }
             }
             lostOf = null;
             if (points.Count == 0)
@@ -125,6 +129,34 @@ namespace gs
             // (their caches, before the parallel queries)
             made.FastWindingNumber(points[0]);
             tree.FastWindingNumber(points[0]);
+            // (skip the buried-channel check when the result has no new surface beyond Made * diagonal of the input)
+            bool[] isNewOut = null;
+            AxisAlignedBox3d newOutBounds = AxisAlignedBox3d.Empty;
+            if (askFilled) {
+                bool[] sameResult = same.Of(result);
+                int[] changed = result.TriangleIndices().Where(t => sameResult[t] == false).ToArray();
+                if (changed.Length > 0) {
+                    var madeFlags = new bool[result.MaxTriangleID];
+                    double madeTol = MeshRepairDoubtfulSpaces.Made * diagonal;
+                    if (all(changed.Length, k => {
+                        int t = changed[k];
+                        madeFlags[t] = tree.FindNearestTriangle(result.GetTriCentroid(t), out _, madeTol) == DMesh3.InvalidID;
+                    }) == false)
+                        return false;
+                    bool anyNew = false;
+                    foreach (int t in changed)
+                        if (madeFlags[t]) {
+                            anyNew = true;
+                            Vector3d a = Vector3d.Zero, b = a, c = a;
+                            result.GetTriVertices(t, ref a, ref b, ref c);
+                            newOutBounds.Contain(a);
+                            newOutBounds.Contain(b);
+                            newOutBounds.Contain(c);
+                        }
+                    if (anyNew)
+                        isNewOut = madeFlags;
+                }
+            }
             Func<int, bool> is_outside = (i) => Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding;
             // (always asked at the first sample, so that the answer does not depend on which thread asks first)
             Func<int, bool> outside = (i) => {
@@ -141,7 +173,6 @@ namespace gs
                 // (a sheet that bounds no solid lies in the middle of a plate that was made of it: ThickenedSurfaceShare. Where two bodies overlap, both sides were solid before: nothing was filled)
                 return (sbyte)(askFilled && solid_beside(tree, points[i], normals[i], diagonal) == 1 ? 2 : 0);
             };
-            Func<int, sbyte> kind = (i) => kind_at(i, outside(i));
             Func<List<int>, bool> all_in_inner_patches = (cell) => {
                 int last = -1;
                 foreach (int i in cell) {
@@ -151,12 +182,20 @@ namespace gs
                 }
                 return true;
             };
+            // (what stopped a ray before stops the next one beside it: which one does not matter for the answer)
+            var stopped = new System.Threading.ThreadLocal<int[]>(() => Enumerable.Repeat(DMesh3.InvalidID, 2 * rays.Length).ToArray());
+            Func<int, int[], bool> buried_channel = (i, stoppedBy) =>
+                isNewOut != null && is_buried_channel(given, tree, made, isNewOut, newOutBounds, points[i], normals[i], tris[i], rays, diagonal, stoppedBy, shortcuts);
             // (winding numbers and rays are most of the cost, and nearly all of these samples lie inside other bodies: a first look at a few samples of each larger cell leaves out what has nothing to name around it)
             List<List<int>> cells = cells_of(points, lost, 4 * spacing);
             var found = new bool[cells.Count];
             if (all(cells.Count, k => {
-                for (int a = 0; a < Asked && a < cells[k].Count && found[k] == false; ++a)
-                    found[k] = kind(one_of(cells[k], a)) != 0;
+                int[] stoppedBy = shortcuts ? stopped.Value : null;
+                for (int a = 0; a < Asked && a < cells[k].Count && found[k] == false; ++a) {
+                    int i = one_of(cells[k], a);
+                    bool isOut = outside(i);
+                    found[k] = kind_at(i, isOut) != 0 || (isOut == false && buried_channel(i, stoppedBy));
+                }
                 // (a piece close above many hidden surfaces has only a few samples of the cell)
                 if (found[k] == false && cells[k].Count > Asked && all_in_inner_patches(cells[k]) == false)
                     foreach (int i in one_per_place(points, cells[k], spacing))
@@ -181,8 +220,6 @@ namespace gs
                         lost[i] = 0;
             // (a few samples of each cell stand for all of it: a file can have hundreds of surfaces over each other)
             cells = cells_of(points, lost, 2 * spacing);
-            // (what stopped a ray before stops the next one beside it: which one does not matter for the answer)
-            var stopped = new System.Threading.ThreadLocal<int[]>(() => Enumerable.Repeat(DMesh3.InvalidID, 2 * rays.Length).ToArray());
             bool done = all(cells.Count, k => {
                 List<int> cell = cells[k];
                 bool any = false, visible = false;
@@ -200,8 +237,11 @@ namespace gs
                 };
                 for (int a = 0; a < Asked && a < cell.Count && visible == false; ++a) {
                     int i = one_of(cell, a);
-                    any = any || kind(i) != 0;
-                    visible = any && seen(tree, points[i], normals[i], rays, diagonal, stoppedBy);
+                    bool isOut = outside(i);
+                    sbyte knd = kind_at(i, isOut);
+                    bool chan = isOut == false && knd == 0 && buried_channel(i, stoppedBy);
+                    any = any || knd != 0 || chan;
+                    visible = chan || (any && seen(tree, points[i], normals[i], rays, diagonal, stoppedBy));
                 }
                 int every = 1 + (cell.Count - 1) / AskedOfCell;
                 // (beside many hidden surfaces those samples can all be of them, or of the side of the piece that faces them: a few of what is gone)
@@ -212,11 +252,22 @@ namespace gs
                 }
                 for (int a = 0; a < cell.Count; ++a) {
                     int i = cell[a];
-                    lost[i] = visible && a % every == 0 ? kind_at(i, outside_at(a)) : (sbyte)0;
-                    // (each sample of a filled piece is asked: a cell at the foot of a fin has samples outside, and others inside the solid that no one saw)
-                    if (lost[i] == 2 && seen(tree, points[i], normals[i], rays, diagonal, stoppedBy) == false)
+                    if (visible == false || a % every != 0) {
                         lost[i] = 0;
-                    deep[i] = lost[i] != 0 && made.FindNearestTriangle(points[i], out _, Math.Max(Deep * diagonal, atLeast)) == DMesh3.InvalidID;
+                        deep[i] = false;
+                        continue;
+                    }
+                    bool isOut = outside_at(a);
+                    sbyte knd = kind_at(i, isOut);
+                    // (each sample of a filled piece is asked: a cell at the foot of a fin has samples outside, and others inside the solid that no one saw)
+                    if (knd == 2) {
+                        if (seen(tree, points[i], normals[i], rays, diagonal, stoppedBy) == false)
+                            knd = 0;
+                    } else if (knd == 0 && isOut == false && buried_channel(i, stoppedBy)) {
+                        knd = 2;
+                    }
+                    lost[i] = knd;
+                    deep[i] = knd != 0 && made.FindNearestTriangle(points[i], out _, Math.Max(Deep * diagonal, atLeast)) == DMesh3.InvalidID;
                 }
             });
             if (done == false)
@@ -338,6 +389,7 @@ namespace gs
             /// <summary> the first sample of the patch that was lost at once, as an index into Points; -1 for one that was asked itself </summary>
             public List<int> Patch;
             public Vector3d Normal;
+            public int Triangle;
         }
         // of one thread, for one triangle after the other
         internal class Buffers
@@ -372,7 +424,7 @@ namespace gs
                         area = r.AreaIn(i);
                     }
                     if (of.Points == null)
-                        of = new LostSamples() { Points = new List<Vector3d>(), Areas = new List<double>(), Patch = new List<int>(), Normal = given.GetTriNormal(t) };
+                        of = new LostSamples() { Points = new List<Vector3d>(), Areas = new List<double>(), Patch = new List<int>(), Normal = given.GetTriNormal(t), Triangle = t };
                     // (the first sample of a patch comes before the others: from then on its entry holds its index among the lost ones)
                     if (patch[k] == k)
                         patch[k] = of.Points.Count;
@@ -567,6 +619,53 @@ namespace gs
                     if (side * rays[k].Dot(n) > 0.05 && (stoppedBy == null ? tree.FindNearestHitTriangle(new Ray3d(from, rays[k])) != DMesh3.InvalidID
                             : tree.HitsAnyTriangle(new Ray3d(from, rays[k]), ref stoppedBy[side < 0 ? k : rays.Length + k])) == false)
                         return true;
+            }
+            return false;
+        }
+
+        // a buried sample of an open wall (eg a bore or channel behind a hole fill): on the same side of the wall,
+        // a ray along the normal meets another buried wall of the input facing back, and a ray in that hemisphere
+        // leaves the input without a hit and exits the result through a new triangle (isNewOut)
+        static bool is_buried_channel(DMesh3 given, DMeshAABBTree3 tree, DMeshAABBTree3 made, bool[] isNewOut, AxisAlignedBox3d newOutBounds,
+            Vector3d p, Vector3d n, int tid, Vector3d[] rays, double diagonal, int[] stoppedBy, bool shortcuts)
+        {
+            if (n.LengthSquared < 0.5)
+                return false;
+            double step = Step * diagonal, madeTol = MeshRepairDoubtfulSpaces.Made * diagonal, far = Far * diagonal;
+            for (int side = -1; side <= 1; side += 2) {
+                Vector3d dir = side * n;
+                Vector3d from = p + step * dir;
+                var oppRay = new Ray3d(from, dir);
+                int oppTri = tree.FindNearestHitTriangle(oppRay);
+                if (oppTri == DMesh3.InvalidID || oppTri == tid)
+                    continue;
+                Vector3d nOpp = given.GetTriNormal(oppTri);
+                if (nOpp.LengthSquared < 0.5 || n.Dot(nOpp) >= OpposingNormal)
+                    continue;
+                IntrRay3Triangle3 hit = MeshQueries.TriangleIntersection(given, oppTri, oppRay);
+                if (hit.Result != IntersectionResult.Intersects || hit.RayParameter <= madeTol)
+                    continue;
+                Vector3d q = oppRay.PointAt(hit.RayParameter);
+                if (made.FindNearestTriangle(q, out _, far) != DMesh3.InvalidID)
+                    continue;
+                if (Math.Abs(made.FastWindingNumber(q)) <= MeshRobustRepairLostArea.SolidWinding)
+                    continue;
+                int offset = side < 0 ? 0 : rays.Length;
+                for (int k = 0; k < rays.Length; ++k) {
+                    if (rays[k].Dot(dir) <= 0.05)
+                        continue;
+                    var skyRay = new Ray3d(from, rays[k]);
+                    if (shortcuts && IntrRay3AxisAlignedBox3.Intersects(ref skyRay, ref newOutBounds) == false)
+                        continue;
+                    bool blocked = stoppedBy == null
+                        ? tree.FindNearestHitTriangle(skyRay) != DMesh3.InvalidID
+                        : tree.HitsAnyTriangle(skyRay, ref stoppedBy[offset + k]);
+                    if (blocked)
+                        continue;
+                    int outHit = made.FindNearestHitTriangle(skyRay);
+                    if (outHit != DMesh3.InvalidID && isNewOut[outHit])
+                        return true;
+                }
             }
             return false;
         }
