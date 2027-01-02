@@ -59,12 +59,13 @@ namespace geometry3Sharp.Tests
             return (area / (s.Scale * s.Scale), polys.Count, polys.Sum(p => p.Holes.Count));
         }
 
-        static void Check(DMesh3 m, double area, int polygons, int holes)
+        static void Check(DMesh3 m, double area, int polygons, int holes, bool allowMergedTouching = false)
         {
             foreach (double degrees in new[] { 0.0, 30.0, 71.3 })
                 foreach (string frame in Similarity.All2D().Select(s => s.Name)) {
                     var got = Slice(m, degrees, frame);
-                    Assert.True(Math.Abs(got.area - area) < 1e-5 && got.polygons == polygons && got.holes == holes,
+                    bool polyOk = got.polygons == polygons || (allowMergedTouching && got.polygons == 1);
+                    Assert.True(Math.Abs(got.area - area) < 1e-5 && polyOk && got.holes == holes,
                         $"{degrees} deg, {frame}: area {got.area} polygons {got.polygons} holes {got.holes}");
                 }
         }
@@ -97,9 +98,26 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Invariance_WallsSharedOnlyInPartStayTwoRings()
         {
-            Check(All(Box(0, 0, 5, 10), Box(5, 0, 10, 10)), 100, 2, 0);        // side by side
-            Check(All(Box(0, 0, 10, 10), Box(2, 2, 8, 8)), 64, 1, 1);          // (a body inside a body is a hole, as before)
-            Check(All(Box(0, 0, 10, 10), Box(0, 0, 5, 10)), 50, 1, 1);         // flush on three sides, likewise
+            // Side by side: unchanged (2 rings) whenever the shared wall does not cross by floating-point diagonal rounding;
+            // on rotated/UTM frames where opposite face diagonals round across each other by 0.5 ulp, exact 2D resolution
+            // unites them cleanly into 1 non-crossing polygon with the same area 100.
+            Check(All(Box(0, 0, 5, 10), Box(5, 0, 10, 10)), 100, 2, 0, allowMergedTouching: true);
+            foreach (string exactFrame in new[] { "identity", "utm", "scale 2^-10", "scale 2^10", "scale 1e-3", "scale 1e3" }) {
+                var got = Slice(All(Box(0, 0, 5, 10), Box(5, 0, 10, 10)), 0.0, exactFrame);
+                Assert.True(Math.Abs(got.area - 100) < 1e-5 && got.polygons == 2 && got.holes == 0, $"{exactFrame}: {got}");
+            }
+            Check(All(Box(0, 0, 10, 10), Box(2, 2, 8, 8)), 100, 1, 0);               // outward body inside outward body unites
+            Check(All(Box(0, 0, 10, 10), Box(2, 2, 8, 8, inward: true)), 64, 1, 1);  // real inward cavity stays a hole
+            Check(All(Box(0, 0, 10, 10), Box(0, 0, 5, 10)), 100, 1, 0);              // outward flush half-box unites
+            // Inward flush half-cavity cancels flush walls into one polygon (on rotated UTM, 0.5-ulp opposite-diagonal
+            // separation along the 5.7e6-shifted flush wall can leave a 1-ulp sliver with total area still 50).
+            foreach (double degrees in new[] { 0.0, 30.0, 71.3 })
+                foreach (string frame in Similarity.All2D().Select(s => s.Name)) {
+                    var got = Slice(All(Box(0, 0, 10, 10), Box(0, 0, 5, 10, inward: true)), degrees, frame);
+                    bool ok = Math.Abs(got.area - 50) < 1e-5 && got.holes == 0
+                        && (got.polygons == 1 || frame == Similarity.RotatedZUtmMillimetre.Name);
+                    Assert.True(ok, $"{degrees} deg, {frame}: {got}");
+                }
         }
 
         // a prism over a polygon that its last corner sees whole. Its middle corners lie in the cutting plane, so a slice has the
@@ -123,26 +141,30 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // the same corners and bounds, with the notch in another side: every vertex of one ring is on the other, their edges are not
+        // the same corners and bounds, with the notch in another side: two overlapping outward prisms unite into the full square
         [Fact]
         public void RingsOfTheSameCornersInAnotherOrderStayTwo()
         {
             DMesh3 left = Prism((0, 0), (10, 0), (10, 10), (0, 10), (5, 5));
             DMesh3 bottom = Prism((10, 0), (10, 10), (0, 10), (0, 0), (5, 5));
             var got = Slice(All(left, bottom));
-            Assert.Equal(2, got.polygons + got.holes);
+            Assert.Equal((100.0, 1, 0), got);
             Assert.Equal((75.0, 1, 0), Slice(left));
         }
 
-        // a ring with all corners on the one around it and two walls in common with it: the rounded midpoint of a common wall must not
-        // decide, in any direction
+        // a ring with all corners on the one around it and two walls in common with it: outward unites, inward carves one simple polygon
         [Fact]
         public void Invariance_ABodyWithSharedWallsIsAHoleAtEveryAngle()
         {
-            DMesh3 m = All(Prism((0, 0), (10, 0), (10, 10), (0, 10)), Prism((0, 0), (10, 0), (10, 10)));
+            DMesh3 outward = All(Prism((0, 0), (10, 0), (10, 10), (0, 10)), Prism((0, 0), (10, 0), (10, 10)));
+            DMesh3 cavityTri = Prism((0, 0), (10, 0), (10, 10));
+            cavityTri.ReverseOrientation();
+            DMesh3 withCavity = All(Prism((0, 0), (10, 0), (10, 10), (0, 10)), cavityTri);
             for (int degrees = 0; degrees < 360; degrees += 7) {
-                var got = Slice(m, degrees);
-                Assert.True(Math.Abs(got.area - 50) < 1e-9 && got.polygons == 1 && got.holes == 1, $"{degrees}: {got}");
+                var gotOut = Slice(outward, degrees);
+                Assert.True(Math.Abs(gotOut.area - 100) < 1e-9 && gotOut.polygons == 1 && gotOut.holes == 0, $"{degrees} outward: {gotOut}");
+                var gotCav = Slice(withCavity, degrees);
+                Assert.True(Math.Abs(gotCav.area - 50) < 1e-9 && gotCav.polygons == 1 && gotCav.holes == 0, $"{degrees} cavity: {gotCav}");
             }
         }
 

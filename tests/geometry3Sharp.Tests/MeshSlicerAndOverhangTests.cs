@@ -1021,11 +1021,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(4.0, slicer.Layers[0].Area, 12);
             Assert.Equal(slicer.Layers[0].Polygons.Sum(p => p.Area), slicer.Layers[0].Area, 12);
 
-            // B3: Two nested outward-oriented boxes -> outer depth 0 (CCW, 16), inner depth 1 (CW hole, 4), Area == 12.
+            // B3: Two nested outward-oriented boxes -> united solid (outer CCW, 16, 0 holes); inward inner box -> cavity (1 hole, Area == 12).
             DMesh3 nestedOutward = MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
             MeshEditor.Append(nestedOutward, MakeBox(new Vector3d(1, 1, 1), new Vector3d(3, 3, 3)));
             slicer.Mesh = nestedOutward;
             slicer.SliceHeights = new[] { 2.0 };
+            Assert.Equal(MeshSlicerStatus.Success, slicer.Compute());
+            AssertValidClosedLayer(slicer.Layers[0]);
+            Assert.Single(slicer.Layers[0].Polygons);
+            Assert.Empty(slicer.Layers[0].Polygons[0].Holes);
+            Assert.Equal(16.0, slicer.Layers[0].Area, 12);
+            Assert.Equal(slicer.Layers[0].Polygons.Sum(p => p.Area), slicer.Layers[0].Area, 12);
+
+            slicer.Mesh = MakeHollowBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4), new Vector3d(1, 1, 1), new Vector3d(3, 3, 3));
             Assert.Equal(MeshSlicerStatus.Success, slicer.Compute());
             AssertValidClosedLayer(slicer.Layers[0]);
             Assert.Single(slicer.Layers[0].Polygons);

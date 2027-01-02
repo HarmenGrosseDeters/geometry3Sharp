@@ -9,14 +9,16 @@ namespace g3
     {
         /// <summary><see cref="MeshSlicer.Compute"/> has not been called yet.</summary>
         NotComputed = 0,
-        /// <summary>All requested slice planes were extracted into closed, manifold 2D rings.</summary>
+        /// <summary>All requested slice planes were extracted into closed, manifold 2D rings without warnings.</summary>
         Success = 1,
         /// <summary>One or more slice planes produced open chains or hit non-manifold edges (see <see cref="SliceLayer2d.OpenChains"/> and <see cref="MeshSlicer.OpenSliceCount"/>).</summary>
         OpenOrNonManifoldSlice = 2,
         /// <summary>Input mesh, direction, heights, step, count, or safety cap is invalid or non-finite.</summary>
         InvalidInput = 3,
         /// <summary>Execution was cancelled via <see cref="MeshSlicer.Cancel"/>.</summary>
-        Cancelled = 4
+        Cancelled = 4,
+        /// <summary>All requested slice planes closed without open chains, but one or more warnings occurred (for example an unclearly oriented negative-volume part or a post-rounding ring crossing; see <see cref="MeshSlicer.Error"/>).</summary>
+        CompletedWithWarnings = 5
     }
 
     /// <summary>2D cross-section extracted on a single slice plane by <see cref="MeshSlicer"/>.</summary>
@@ -66,26 +68,34 @@ namespace g3
     /// Uses an exact power-of-two normalized frame and consistent symbolic perturbation
     /// (vertices with <c>h &gt;= h_k</c> classified above, <c>h &lt; h_k</c> classified below), so horizontal faces
     /// and vertices lying exactly on a slice plane never produce double edges or open loops.
-    /// Segments are stitched strictly by shared mesh edge ID with zero geometric-epsilon guessing, and
-    /// nested via exact <see cref="ExactPredicates.Orient2d"/> winding tests.
+    /// Clean single bodies, clean hollow bodies, and bodies that only touch follow the direct stitching and
+    /// <see cref="ExactPredicates.Orient2d"/> nesting path unchanged bit for bit.
     /// </para>
     /// <para>
-    /// Complexity is <c>O(N log N + N log L + K + sum(R_l^2 * V_l))</c> across <c>N</c> triangles, <c>L</c> planes,
-    /// <c>K</c> triangle-plane crossings, and per-slice ring count <c>R_l</c> / ring vertices <c>V_l</c> (nesting step).
+    /// Three exact stages handle multi-body and seam-split models without tolerances:
+    /// (1) Boundary edges that meet at bit-equal 3D positions (<c>-0.0 == +0.0</c>, zero tolerance) are paired
+    /// when the pairing is unambiguous (such as glTF/OBJ UV and normal seams); ambiguous junctions keep open chains.
+    /// (2) Closed negative-volume components that clearly lie outside other solids (&gt;= 75% of surface area outside)
+    /// are oriented outward (counted in <see cref="TurnedPartCount"/>), while real cavities (&lt;= 37.5% outside) stay
+    /// inward and unclear cases (between 37.5% and 75% outside) remain unchanged with
+    /// <see cref="MeshSlicerStatus.CompletedWithWarnings"/>.
+    /// (3) Slices with crossing, overlapping, same-sign nested, top-level negative, or cavity-flush island rings are
+    /// resolved by an exact 2D positive-winding (<c>w &gt; 0</c>) planar arrangement, rounded once to <c>double</c> at
+    /// output, and checked with exact predicates for post-rounding crossings (warning via
+    /// <see cref="MeshSlicerStatus.CompletedWithWarnings"/> if one occurs).
+    /// </para>
+    /// <para>
     /// Parallel execution over plane chunks produces output bit-identical to serial.
     /// </para>
     /// <para>
-    /// Rings that run along the same curve (coincident shells) are one ring. Where they run in both directions within another ring (an outer
-    /// shell on a cavity wall) they cancel. Other bodies are not united: a ring inside another one is read as its hole.
-    /// </para>
-    /// <para>
-    /// Limits: unwelded triangle soups treat coincident edges with distinct mesh edge IDs as open chains
-    /// (<see cref="MeshSlicerStatus.OpenOrNonManifoldSlice"/>). Self-intersecting inputs are sliced per triangle
-    /// without resolving 2D crossings. Exceeding <see cref="MaxSlices"/> or <see cref="MaxSegmentsPerSlice"/>
+    /// Limits: a turned part lying fully inside another solid is geometrically indistinguishable from a real cavity
+    /// and is read as a cavity; genuinely open meshes keep their open chains and report
+    /// <see cref="MeshSlicerStatus.OpenOrNonManifoldSlice"/> (closed components on the same layers still resolve).
+    /// Exceeding <see cref="MaxSlices"/> or <see cref="MaxSegmentsPerSlice"/> (including resolved arrangement segments)
     /// fails explicitly with <see cref="MeshSlicerStatus.InvalidInput"/>.
     /// </para>
     /// </summary>
-    public sealed class MeshSlicer
+    public sealed partial class MeshSlicer
     {
         /// <summary>Input mesh to slice (not modified).</summary>
         public DMesh3? Mesh;
@@ -141,6 +151,12 @@ namespace g3
         /// <summary>Total number of triangle-plane intersection segments emitted across all layers.</summary>
         public long TotalSegmentCount { get; private set; }
 
+        /// <summary>
+        /// Number of closed components whose orientation was reversed during the last <see cref="Compute"/> call
+        /// (closed negative-volume parts clearly outside other solids, plus any enclosed cavities of those parts).
+        /// </summary>
+        public int TurnedPartCount { get; private set; }
+
         /// <summary>Create a slicer instance with default settings.</summary>
         public MeshSlicer() { }
 
@@ -187,6 +203,7 @@ namespace g3
             public int MinEid;
             public int Parent;
             public int Depth;
+            public int ExtWinding;
             /// <summary> among this ring and those coinciding with it are counterclockwise (1) and clockwise (2) ones </summary>
             public int Directions;
         }
@@ -217,6 +234,7 @@ namespace g3
             Layers = new List<SliceLayer2d>();
             OpenSliceCount = 0;
             TotalSegmentCount = 0;
+            TurnedPartCount = 0;
 
             if (Mesh == null)
                 return Fail(MeshSlicerStatus.InvalidInput, "Mesh must not be null.");
@@ -306,6 +324,10 @@ namespace g3
                 if (ps.z > maxS.z) maxS.z = ps.z;
             }
 
+            // Stage 1 (exact-position boundary seam pairing) and Stage 2 (turning clearly outside negative closed parts).
+            if (!AnalyzeSeamsAndOrientation(Mesh, vidToLocal, scaledPts, out SeamAndOrientationResult prep))
+                return Fail(MeshSlicerStatus.Cancelled, "Cancelled during seam and orientation analysis.");
+
             // For exact coordinate-axis slices, projection is exact with zero subtraction or dot-product rounding.
             // For arbitrary tilted directions, center around the scaled bounding box midpoint to avoid UTM cancellation.
             bool useCenter = exactAxisKind == 0;
@@ -348,12 +370,23 @@ namespace g3
 
             int numSlices = sliceHRel.Length;
             if (numSlices == 0) {
-                Status = MeshSlicerStatus.Success;
+                TurnedPartCount = prep.TurnedPartCount;
+                if (prep.UnclearOrientationCount > 0) {
+                    Status = MeshSlicerStatus.CompletedWithWarnings;
+                    Error = FormatOrientationWarning(prep.UnclearOrientationCount);
+                } else {
+                    Status = MeshSlicerStatus.Success;
+                }
                 return Status;
             }
 
             if (IsCancelled(null))
                 return Fail(MeshSlicerStatus.Cancelled, "Cancelled before triangle sorting.");
+
+            int[]? edgeRemap = prep.EdgeRemap;
+            int[]? edgeCanonVLo = prep.EdgeCanonVLo;
+            int[]? edgeCanonVHi = prep.EdgeCanonVHi;
+            bool[]? triFlipped = prep.TriFlipped;
 
             // Collect non-horizontal triangles and map each to its crossed slice interval [L0, L1] (hMin < h_k <= hMax).
             var triList = new List<TriEntry>(Mesh.TriangleCount);
@@ -381,9 +414,9 @@ namespace g3
                     V0 = lv0,
                     V1 = lv1,
                     V2 = lv2,
-                    E0 = te.a,
-                    E1 = te.b,
-                    E2 = te.c,
+                    E0 = edgeRemap != null ? edgeRemap[te.a] : te.a,
+                    E1 = edgeRemap != null ? edgeRemap[te.b] : te.b,
+                    E2 = edgeRemap != null ? edgeRemap[te.c] : te.c,
                     L0 = l0,
                     L1 = l1
                 });
@@ -445,9 +478,12 @@ namespace g3
 
             SliceLayer2d[] results = new SliceLayer2d[numSlices];
             bool[] layerOpen = new bool[numSlices];
+            bool[] layerRoundingCrossing = new bool[numSlices];
             int[] layerSegs = new int[numSlices];
             object cancelLock = new object();
             volatileBool cancelledFlag = new volatileBool();
+            volatileBool maxSegExceededFlag = new volatileBool();
+            int maxSegExceededSlice = int.MaxValue;
 
             void ProcessChunk(int ci, WorkerScratch scratch)
             {
@@ -459,8 +495,9 @@ namespace g3
                     active.AddRange(carryOver[ci]);
 
                 for (int l = first; l < end; ++l) {
-                    if (cancelledFlag.Value || IsCancelled(cancelLock)) {
-                        cancelledFlag.Value = true;
+                    if (cancelledFlag.Value || maxSegExceededFlag.Value || IsCancelled(cancelLock)) {
+                        if (!maxSegExceededFlag.Value)
+                            cancelledFlag.Value = true;
                         return;
                     }
 
@@ -482,7 +519,7 @@ namespace g3
                         if (tr.L1 < l)
                             continue;
                         active[write++] = triIdx;
-                        EmitSegment(tr, vh, hRel, segs);
+                        EmitSegment(tr, vh, hRel, edgeCanonVLo, edgeCanonVHi, triFlipped, segs);
                     }
                     if (write < active.Count)
                         active.RemoveRange(write, active.Count - write);
@@ -490,15 +527,30 @@ namespace g3
                     if (segs.Count == 0) {
                         results[l] = new SliceLayer2d(worldH, new List<GeneralPolygon2d>(), 0.0, new List<PolyLine2d>(), 0);
                         layerOpen[l] = false;
+                        layerRoundingCrossing[l] = false;
                         layerSegs[l] = 0;
                         continue;
                     }
 
-                    bool isOpen;
-                    SliceLayer2d layer = StitchAndNestLayer(
-                        worldH, hRel, exp, originU, originV, vu, vv, vh, segs, scratch, out isOpen);
+                    ResolveOutcome outcome = StitchAndNestLayer(
+                        worldH, hRel, exp, originU, originV, vu, vv, vh, segs, scratch,
+                        cancelLock, cancelledFlag,
+                        out SliceLayer2d layer, out bool isOpen, out bool hasRoundingCrossing);
+                    if (outcome == ResolveOutcome.Cancelled) {
+                        cancelledFlag.Value = true;
+                        return;
+                    }
+                    if (outcome == ResolveOutcome.ExceededMaxSegments) {
+                        lock (cancelLock) {
+                            if (l < maxSegExceededSlice)
+                                maxSegExceededSlice = l;
+                        }
+                        maxSegExceededFlag.Value = true;
+                        return;
+                    }
                     results[l] = layer;
                     layerOpen[l] = isOpen;
+                    layerRoundingCrossing[l] = hasRoundingCrossing;
                     layerSegs[l] = segs.Count;
                 }
             }
@@ -509,30 +561,54 @@ namespace g3
                 gParallel.ForRange(chunkCount, () => new WorkerScratch(), ProcessChunk);
             }
 
+            if (maxSegExceededFlag.Value) {
+                int badSlice = maxSegExceededSlice < numSlices ? maxSegExceededSlice : 0;
+                return Fail(MeshSlicerStatus.InvalidInput,
+                    "Slice " + badSlice + " (height " + worldHeights[badSlice] + ") resolved arrangement exceeds MaxSegmentsPerSlice (" + MaxSegmentsPerSlice + ").");
+            }
             if (cancelledFlag.Value || IsCancelled(cancelLock))
                 return Fail(MeshSlicerStatus.Cancelled, "Cancelled during slicing.");
 
             int openCount = 0;
+            int roundingCrossingCount = 0;
             long totalSegs = 0;
             var outLayers = new List<SliceLayer2d>(numSlices);
             for (int l = 0; l < numSlices; ++l) {
                 outLayers.Add(results[l]);
                 if (layerOpen[l])
                     openCount++;
+                if (layerRoundingCrossing[l])
+                    roundingCrossingCount++;
                 totalSegs += layerSegs[l];
             }
 
             Layers = outLayers;
             OpenSliceCount = openCount;
             TotalSegmentCount = totalSegs;
-            if (openCount > 0) {
-                Status = MeshSlicerStatus.OpenOrNonManifoldSlice;
-                Error = openCount + " slice plane(s) produced open chains or non-manifold junctions.";
+            TurnedPartCount = prep.TurnedPartCount;
+
+            if (openCount > 0 || prep.UnclearOrientationCount > 0 || roundingCrossingCount > 0) {
+                var msgs = new List<string>(3);
+                if (openCount > 0)
+                    msgs.Add(openCount + " slice plane(s) produced open chains or non-manifold junctions.");
+                if (prep.UnclearOrientationCount > 0)
+                    msgs.Add(FormatOrientationWarning(prep.UnclearOrientationCount));
+                if (roundingCrossingCount > 0)
+                    msgs.Add(roundingCrossingCount + " slice plane(s) had a ring crossing after rounding.");
+                Status = openCount > 0 ? MeshSlicerStatus.OpenOrNonManifoldSlice : MeshSlicerStatus.CompletedWithWarnings;
+                Error = string.Join(" ", msgs);
             } else {
                 Status = MeshSlicerStatus.Success;
                 Error = "";
             }
             return Status;
+        }
+
+        private static string FormatOrientationWarning(int unclearCount)
+        {
+            return unclearCount == 1
+                ? "1 closed negative-volume part has unclear orientation (partly inside, partly outside other solids) and was left unchanged."
+                : unclearCount + " closed negative-volume parts have unclear orientation (partly inside, partly outside other solids) and were left unchanged.";
         }
 
         private sealed class volatileBool
@@ -559,6 +635,7 @@ namespace g3
             Layers = new List<SliceLayer2d>();
             OpenSliceCount = 0;
             TotalSegmentCount = 0;
+            TurnedPartCount = 0;
             return status;
         }
 
@@ -638,7 +715,14 @@ namespace g3
             return true;
         }
 
-        private static void EmitSegment(TriEntry tr, double[] vh, double hRel, List<SliceSeg> segs)
+        private static void EmitSegment(
+            TriEntry tr,
+            double[] vh,
+            double hRel,
+            int[]? edgeCanonVLo,
+            int[]? edgeCanonVHi,
+            bool[]? triFlipped,
+            List<SliceSeg> segs)
         {
             // Exact symbolic perturbation: vertex is above (+) iff vh >= hRel, below (-) iff vh < hRel.
             bool a0 = vh[tr.V0] >= hRel;
@@ -666,13 +750,28 @@ namespace g3
             }
 
             // Canonical vertex order (VLo < VHi) ensures adjacent triangles compute bit-identical edge intersections.
-            int lbLo = loneV < vB ? loneV : vB;
-            int lbHi = loneV < vB ? vB : loneV;
-            int lcLo = loneV < vC ? loneV : vC;
-            int lcHi = loneV < vC ? vC : loneV;
+            int lbLo, lbHi, lcLo, lcHi;
+            if (edgeCanonVLo != null && edgeCanonVLo[eLoneB] >= 0) {
+                lbLo = edgeCanonVLo[eLoneB];
+                lbHi = edgeCanonVHi![eLoneB];
+            } else {
+                lbLo = loneV < vB ? loneV : vB;
+                lbHi = loneV < vB ? vB : loneV;
+            }
+            if (edgeCanonVLo != null && edgeCanonVLo[eLoneC] >= 0) {
+                lcLo = edgeCanonVLo[eLoneC];
+                lcHi = edgeCanonVHi![eLoneC];
+            } else {
+                lcLo = loneV < vC ? loneV : vC;
+                lcHi = loneV < vC ? vC : loneV;
+            }
 
             // Right-hand rule with outward-oriented triangle (loneV, vB, vC):
             // interior lies on the LEFT of the directed segment (outer rings CCW, hole rings CW).
+            // Reversing a triangle's winding swaps eLoneB and eLoneC, equivalent to toggling loneAbove.
+            if (triFlipped != null && triFlipped[tr.Tid])
+                loneAbove = !loneAbove;
+
             if (loneAbove) {
                 segs.Add(new SliceSeg {
                     SrcEid = eLoneB, DstEid = eLoneC, TriId = tr.Tid,
@@ -686,7 +785,7 @@ namespace g3
             }
         }
 
-        private static SliceLayer2d StitchAndNestLayer(
+        private ResolveOutcome StitchAndNestLayer(
             double worldH,
             double hRel,
             int exp,
@@ -697,9 +796,14 @@ namespace g3
             double[] vh,
             List<SliceSeg> segs,
             WorkerScratch scratch,
-            out bool isOpenOrNonManifold)
+            object? cancelLock,
+            volatileBool cancelledFlag,
+            out SliceLayer2d layer,
+            out bool isOpenOrNonManifold,
+            out bool hasRoundingCrossing)
         {
             isOpenOrNonManifold = false;
+            hasRoundingCrossing = false;
             segs.Sort(CompareSliceSeg);
 
             Dictionary<int, int> outStart = scratch.OutStart;
@@ -768,21 +872,29 @@ namespace g3
             if (rings.Count > 0) {
                 rings.Sort(CompareRingInfo);
                 MergeCoincidentRings(rings);
-                // Nest every ring into the smallest strictly enclosing ring before it.
+
+                // Nest every ring into the smallest strictly enclosing ring before it and accumulate exact external winding.
                 for (int i = 0; i < rings.Count; ++i) {
                     RingInfo ri = rings[i];
                     ri.Parent = -1;
                     ri.Depth = 0;
+                    int extW = 0;
                     for (int j = i - 1; j >= 0; --j) {
                         RingInfo rj = rings[j];
                         if (!ContainsBox(rj.BoundsS, ri.BoundsS))
                             continue;
                         if (IsRingInsideRing(rj.ScaledPoly, ri.ScaledPoly)) {
-                            ri.Parent = j;
-                            ri.Depth = rj.Depth + 1;
-                            break;
+                            if (ri.Parent < 0) {
+                                ri.Parent = j;
+                                ri.Depth = rj.Depth + 1;
+                            }
+                            if (rj.Directions == 3)
+                                extW += (rj.Depth & 1) == 0 ? 1 : -1;
+                            else
+                                extW += rj.SignedAreaS > 0.0 ? 1 : -1;
                         }
                     }
+                    ri.ExtWinding = extW;
                     // one ring in both directions, within a ring of one direction (an outer shell that lies on a cavity wall): the two cancel.
                     // Without such a ring around them (a surface stored with both sides) they count once
                     if (ri.Directions == 3 && ri.Parent >= 0 && rings[ri.Parent].Directions != 3) {
@@ -790,42 +902,58 @@ namespace g3
                         continue;
                     }
                     rings[i] = ri;
-                    netAreaS += (ri.Depth & 1) == 0 ? ri.AbsAreaS : -ri.AbsAreaS;
                 }
 
-                // Emit even-depth rings as outer GeneralPolygon2d entries and odd-depth rings as their holes.
-                var polyByRingIdx = new Dictionary<int, GeneralPolygon2d>(rings.Count);
-                for (int i = 0; i < rings.Count; ++i) {
-                    if ((rings[i].Depth & 1) != 0)
-                        continue;
-                    Polygon2d outer = rings[i].WorldPoly;
-                    if (rings[i].SignedAreaS < 0.0)
-                        outer.Reverse();
-                    var gp = new GeneralPolygon2d(outer);
-                    polyByRingIdx[i] = gp;
-                    outPolys.Add(gp);
-                }
-                for (int i = 0; i < rings.Count; ++i) {
-                    if ((rings[i].Depth & 1) == 0)
-                        continue;
-                    int pIdx = rings[i].Parent;
-                    if (pIdx >= 0 && polyByRingIdx.TryGetValue(pIdx, out GeneralPolygon2d? parentPoly)) {
-                        Polygon2d hole = rings[i].WorldPoly;
-                        if (rings[i].SignedAreaS > 0.0)
-                            hole.Reverse();
-                        parentPoly.AddHole(hole, bCheckContainment: false, bCheckOrientation: false);
-                    } else {
-                        Polygon2d fallbackOuter = rings[i].WorldPoly;
+                if (rings.Count > 0 && NeedsExact2dResolve(rings)) {
+                    ResolveOutcome outcome = ResolveRingsExact2d(
+                        rings, exp, originU, originV, MaxSegmentsPerSlice, cancelLock, cancelledFlag,
+                        out outPolys, out netAreaS, out hasRoundingCrossing);
+                    if (outcome != ResolveOutcome.Ok) {
+                        layer = new SliceLayer2d(worldH, new List<GeneralPolygon2d>(), 0.0, new List<PolyLine2d>(), 0);
+                        return outcome;
+                    }
+                } else {
+                    // Direct bit-identical fast path for clean single bodies, clean hollow bodies, and bodies that only touch.
+                    if (rings.Count > 1 && (originU != 0.0 || originV != 0.0) && HasWorldProperInterRingCrossing(rings))
+                        hasRoundingCrossing = true;
+                    for (int i = 0; i < rings.Count; ++i)
+                        netAreaS += (rings[i].Depth & 1) == 0 ? rings[i].AbsAreaS : -rings[i].AbsAreaS;
+
+                    // Emit even-depth rings as outer GeneralPolygon2d entries and odd-depth rings as their holes.
+                    var polyByRingIdx = new Dictionary<int, GeneralPolygon2d>(rings.Count);
+                    for (int i = 0; i < rings.Count; ++i) {
+                        if ((rings[i].Depth & 1) != 0)
+                            continue;
+                        Polygon2d outer = rings[i].WorldPoly;
                         if (rings[i].SignedAreaS < 0.0)
-                            fallbackOuter.Reverse();
-                        outPolys.Add(new GeneralPolygon2d(fallbackOuter));
+                            outer.Reverse();
+                        var gp = new GeneralPolygon2d(outer);
+                        polyByRingIdx[i] = gp;
+                        outPolys.Add(gp);
+                    }
+                    for (int i = 0; i < rings.Count; ++i) {
+                        if ((rings[i].Depth & 1) == 0)
+                            continue;
+                        int pIdx = rings[i].Parent;
+                        if (pIdx >= 0 && polyByRingIdx.TryGetValue(pIdx, out GeneralPolygon2d? parentPoly)) {
+                            Polygon2d hole = rings[i].WorldPoly;
+                            if (rings[i].SignedAreaS > 0.0)
+                                hole.Reverse();
+                            parentPoly.AddHole(hole, bCheckContainment: false, bCheckOrientation: false);
+                        } else {
+                            Polygon2d fallbackOuter = rings[i].WorldPoly;
+                            if (rings[i].SignedAreaS < 0.0)
+                                fallbackOuter.Reverse();
+                            outPolys.Add(new GeneralPolygon2d(fallbackOuter));
+                        }
                     }
                 }
             }
 
             double worldArea = ScaleAreaByPow2(netAreaS, exp);
             var outOpen = openChains.Count > 0 ? new List<PolyLine2d>(openChains) : new List<PolyLine2d>();
-            return new SliceLayer2d(worldH, outPolys, worldArea, outOpen, n);
+            layer = new SliceLayer2d(worldH, outPolys, worldArea, outOpen, n);
+            return ResolveOutcome.Ok;
         }
 
         private static void TraceChain(
