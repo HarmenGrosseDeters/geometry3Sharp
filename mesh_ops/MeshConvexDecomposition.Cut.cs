@@ -289,20 +289,27 @@ namespace gs
             }
 
             // 3. Split triangles & collect exact cap half-edge bags.
+            // When triangle groups are active (only on pieces carrying passengers), host triangles keep group 0,
+            // passenger triangles keep group 1, and new cut caps receive group 2 (CutCapTriangleGroup).
+            bool trackGroups = piece.HasTriangleGroups;
             var negTris = new List<Index3i>(piece.TriangleCount);
             var posTris = new List<Index3i>(piece.TriangleCount);
+            var negGroups = trackGroups ? new List<int>(piece.TriangleCount) : null;
+            var posGroups = trackGroups ? new List<int>(piece.TriangleCount) : null;
             var negCapBag = new DirectedEdgeBag();
             var posCapBag = new DirectedEdgeBag();
 
-            void AddSideTri(bool toNeg, int a, int b, int c)
+            void AddSideTri(bool toNeg, int a, int b, int c, int gid)
             {
                 if (toNeg) {
                     negTris.Add(new Index3i(a, b, c));
+                    if (trackGroups) negGroups.Add(gid);
                     if (GetNodeSide(a) == 0 && GetNodeSide(b) == 0) negCapBag.Toggle(b, a);
                     if (GetNodeSide(b) == 0 && GetNodeSide(c) == 0) negCapBag.Toggle(c, b);
                     if (GetNodeSide(c) == 0 && GetNodeSide(a) == 0) negCapBag.Toggle(a, c);
                 } else {
                     posTris.Add(new Index3i(a, b, c));
+                    if (trackGroups) posGroups.Add(gid);
                     if (GetNodeSide(a) == 0 && GetNodeSide(b) == 0) posCapBag.Toggle(b, a);
                     if (GetNodeSide(b) == 0 && GetNodeSide(c) == 0) posCapBag.Toggle(c, b);
                     if (GetNodeSide(c) == 0 && GetNodeSide(a) == 0) posCapBag.Toggle(a, c);
@@ -311,6 +318,7 @@ namespace gs
 
             foreach (int tid in piece.TriangleIndices()) {
                 Index3i t = piece.GetTriangle(tid);
+                int gid = trackGroups ? piece.GetTriangleGroup(tid) : 0;
                 sbyte sa = side[t.a], sb = side[t.b], sc = side[t.c];
 
                 if (sa == 0 && sb == 0 && sc == 0) {
@@ -325,18 +333,18 @@ namespace gs
                     BigInteger nzT = ux * vy - uy * vx;
                     int dotSign = (nxT * pAx + nyT * pAy + nzT * pAz).Sign;
                     if (dotSign > 0)
-                        AddSideTri(true, t.a, t.b, t.c);
+                        AddSideTri(true, t.a, t.b, t.c, gid);
                     else if (dotSign < 0)
-                        AddSideTri(false, t.a, t.b, t.c);
+                        AddSideTri(false, t.a, t.b, t.c, gid);
                     continue;
                 }
 
                 if (sa <= 0 && sb <= 0 && sc <= 0) {
-                    AddSideTri(true, t.a, t.b, t.c);
+                    AddSideTri(true, t.a, t.b, t.c, gid);
                     continue;
                 }
                 if (sa >= 0 && sb >= 0 && sc >= 0) {
-                    AddSideTri(false, t.a, t.b, t.c);
+                    AddSideTri(false, t.a, t.b, t.c, gid);
                     continue;
                 }
 
@@ -347,8 +355,8 @@ namespace gs
                     if (sb == 0) { a = t.b; b = t.c; c = t.a; sa = sb; sb = side[b]; sc = side[c]; }
                     else if (sc == 0) { a = t.c; b = t.a; c = t.b; sa = sc; sb = side[b]; sc = side[c]; }
                     int m = GetOrCreateEdgeCut(b, c);
-                    AddSideTri(sb < 0, a, b, m);
-                    AddSideTri(sc < 0, a, m, c);
+                    AddSideTri(sb < 0, a, b, m, gid);
+                    AddSideTri(sc < 0, a, m, c, gid);
                 } else {
                     // 1 vertex strictly on one side, 2 vertices strictly on the opposite side.
                     int negCount = (sa < 0 ? 1 : 0) + (sb < 0 ? 1 : 0) + (sc < 0 ? 1 : 0);
@@ -357,15 +365,15 @@ namespace gs
                     else if (sc == isoSide) { a = t.c; b = t.a; c = t.b; sa = sc; }
                     int mab = GetOrCreateEdgeCut(a, b);
                     int mac = GetOrCreateEdgeCut(a, c);
-                    AddSideTri(isoSide < 0, a, mab, mac);
+                    AddSideTri(isoSide < 0, a, mab, mac, gid);
                     bool pairToNeg = isoSide > 0;
                     // Deterministic quad split (mab, b, c, mac) using smaller endpoint id diagonal
                     if (b < c) {
-                        AddSideTri(pairToNeg, mab, b, c);
-                        AddSideTri(pairToNeg, mab, c, mac);
+                        AddSideTri(pairToNeg, mab, b, c, gid);
+                        AddSideTri(pairToNeg, mab, c, mac, gid);
                     } else {
-                        AddSideTri(pairToNeg, mab, b, mac);
-                        AddSideTri(pairToNeg, b, c, mac);
+                        AddSideTri(pairToNeg, mab, b, mac, gid);
+                        AddSideTri(pairToNeg, b, c, mac, gid);
                     }
                 }
             }
@@ -394,17 +402,23 @@ namespace gs
                         Index3i ct = capTris[i];
                         negTris.Add(ct);
                         posTris.Add(new Index3i(ct.a, ct.c, ct.b));
+                        if (trackGroups) {
+                            negGroups.Add(CutCapTriangleGroup);
+                            posGroups.Add(CutCapTriangleGroup);
+                        }
                     }
                 } else {
                     if (negCapBag.Count > 0) {
                         if (!TriangulateCapBagExact(negCapBag, maxVertId, GetNodeExact, GetNodeDouble, axU, axV, projSign, out List<Index3i> negCap, out error))
                             return false;
                         negTris.AddRange(negCap);
+                        if (trackGroups) for (int i = 0; i < negCap.Count; ++i) negGroups.Add(CutCapTriangleGroup);
                     }
                     if (posCapBag.Count > 0) {
                         if (!TriangulateCapBagExact(posCapBag, maxVertId, GetNodeExact, GetNodeDouble, axU, axV, -projSign, out List<Index3i> posCap, out error))
                             return false;
                         posTris.AddRange(posCap);
+                        if (trackGroups) for (int i = 0; i < posCap.Count; ++i) posGroups.Add(CutCapTriangleGroup);
                     }
                 }
             }
@@ -418,8 +432,8 @@ namespace gs
                 ? roundingDegenerateArea
                 : 1e-12;
 
-            neg = BuildHalfMesh(negTris, maxVertId, GetNodeDouble, out bool[] negOrig);
-            pos = BuildHalfMesh(posTris, maxVertId, GetNodeDouble, out bool[] posOrig);
+            neg = BuildHalfMesh(negTris, negGroups, maxVertId, GetNodeDouble, out bool[] negOrig);
+            pos = BuildHalfMesh(posTris, posGroups, maxVertId, GetNodeDouble, out bool[] posOrig);
 
             if (!EnsureCleanHalf(ref neg, negOrig, effMaxDisp, effDegenArea, out double negBeyond, out error)) {
                 error = "neg half not clean: " + error;
@@ -512,16 +526,22 @@ namespace gs
             }.Apply();
         }
 
-        static DMesh3 BuildHalfMesh(List<Index3i> tris, int origMaxVertId, Func<int, Vector3d> getPos, out bool[] isOrig)
+        static DMesh3 BuildHalfMesh(List<Index3i> tris, List<int> groups, int origMaxVertId, Func<int, Vector3d> getPos, out bool[] isOrig)
         {
             var mesh = DMesh3.WithoutNormals();
+            if (groups != null)
+                mesh.EnableTriangleGroups(0);
             var remap = new Dictionary<int, int>();
             var origList = new List<bool>();
             for (int i = 0; i < tris.Count; ++i) {
                 Index3i t = tris[i];
                 int a = MapV(t.a), b = MapV(t.b), c = MapV(t.c);
-                if (a != b && b != c && c != a)
-                    mesh.AppendTriangle(a, b, c);
+                if (a != b && b != c && c != a) {
+                    if (groups != null)
+                        mesh.AppendTriangle(a, b, c, groups[i]);
+                    else
+                        mesh.AppendTriangle(a, b, c);
+                }
             }
             isOrig = origList.ToArray();
             return mesh;

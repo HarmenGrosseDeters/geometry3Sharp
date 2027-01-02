@@ -101,7 +101,8 @@ namespace gs
     /// Decomposes a clean, closed, consistently oriented, self-intersection-free solid mesh into strictly convex
     /// bounding hulls and matching watertight, clean solid cut parts using:
     /// <list type="bullet">
-    /// <item>a centered exact power-of-two working frame for <c>2^k</c> bit-identity and UTM precision (falling back to exact power-of-two scaling without centering only if centering breaks cleanliness or caller-frame checks fail; a model that still fails can take two to three times as long as before because of this second run),</item>
+    /// <item>a centered exact power-of-two working frame for <c>2^k</c> bit-identity and UTM precision (if centering breaks cleanliness, the scale-only frame without centering runs first and the centered frame is tried only if that fails; if centering stays clean and caller-frame checks fail, the scale-only frame runs as a retry; a model that still fails can take two to three times as long as before because of the second run),</item>
+    /// <item>passenger grouping for multi-solid inputs (small solids up to 1 % of a host's volume within 0.25 of the concavity threshold of the host's convex hull travel with their host; inputs without passengers take the standard path unchanged),</item>
     /// <item>canonical area-weighted PCA (3-regime spectral symmetry + analytic skewness sign) plus concave-edge planes,</item>
     /// <item>fast uncapped Tier-1 plane probing inside CoACD-style MCTS look-ahead search,</item>
     /// <item>direct exact Tier-2 general-plane cutting (<c>ExactPlaneCut</c>, Option 1B) with <see cref="ExactTriangulation2"/> caps,</item>
@@ -322,11 +323,39 @@ namespace gs
             uncenteredFrame = false;
             callerFrameFailed = false;
             lastCenteredWorkMesh = null;
+            usePassengers = false;
+            passengerMargin = 0.0;
+            inputPassengerCount = 0;
             StageProgressReporter prevProgress = activeProgress;
             activeProgress = StageProgressReporter.Create(Progress);
             progressStageSuffix = string.Empty;
             splitProgressCount = 0;
             try {
+                // If centering (p - center) introduces defects in a clean input mesh, run the exact scale-only
+                // (uncentered) frame first and try the centered frame only if that fails.
+                if (!IsCancelled() && ValidateOptions(out _) && IsCenteredWorkingMeshUnclean(Mesh)) {
+                    uncenteredFrame = true;
+                    if (RunWithOverlapFallback("_uncentered")) {
+                        UsedUncenteredFrame = true;
+                        return true;
+                    }
+                    if (Status == ConvexDecompositionStatus.Cancelled
+                        || Status == ConvexDecompositionStatus.InvalidInput
+                        || Status == ConvexDecompositionStatus.NotCleanInput
+                        || IsCancelled())
+                        return false;
+                    var firstUnc = (MeshConvexDecomposition)MemberwiseClone();
+                    uncenteredFrame = false;
+                    UsedOverlapFallback = false;
+                    bool okCent = RunWithOverlapFallback(string.Empty);
+                    var timesUnc = SumTimes(firstUnc.PhaseMilliseconds, PhaseMilliseconds);
+                    if (!okCent && Status != ConvexDecompositionStatus.Cancelled) {
+                        CopyResult(firstUnc);
+                        UsedOverlapFallback = firstUnc.UsedOverlapFallback;
+                    }
+                    PhaseMilliseconds = timesUnc;
+                    return okCent;
+                }
                 if (RunWithOverlapFallback(string.Empty))
                     return true;
                 if (Status == ConvexDecompositionStatus.Cancelled
@@ -361,7 +390,40 @@ namespace gs
                 uncenteredFrame = false;
                 callerFrameFailed = false;
                 lastCenteredWorkMesh = null;
+                usePassengers = false;
+                passengerMargin = 0.0;
+                inputPassengerCount = 0;
             }
+        }
+
+        static bool IsCenteredWorkingMeshUnclean(DMesh3 mesh)
+        {
+            if (mesh == null || mesh.TriangleCount == 0)
+                return false;
+            foreach (int vid in mesh.VertexIndices())
+                if (!IsFinite(mesh.GetVertex(vid)))
+                    return false;
+            AxisAlignedBox3d bounds = UsedBounds(mesh);
+            if (bounds.Max.x < bounds.Min.x || !IsFinite(bounds.Min) || !IsFinite(bounds.Max))
+                return false;
+            var center = new Vector3d(
+                ExactPoint3.ScaleB(bounds.Min.x, -1) + ExactPoint3.ScaleB(bounds.Max.x, -1),
+                ExactPoint3.ScaleB(bounds.Min.y, -1) + ExactPoint3.ScaleB(bounds.Max.y, -1),
+                ExactPoint3.ScaleB(bounds.Min.z, -1) + ExactPoint3.ScaleB(bounds.Max.z, -1));
+            if (center == Vector3d.Zero)
+                return false;
+            Vector3d ext = new Vector3d(bounds.Max.x - bounds.Min.x, bounds.Max.y - bounds.Min.y, bounds.Max.z - bounds.Min.z);
+            double maxDim = Math.Max(ext.x, Math.Max(ext.y, ext.z));
+            if (maxDim <= 0.0 || !IsFinite(maxDim))
+                return false;
+            int frameExp = BinaryExponent(maxDim);
+            DMesh3 centeredWork = ToWorkingFrame(mesh, center, frameExp);
+            foreach (int vid in UsedVertexIdsSorted(centeredWork))
+                if (!IsFinite(centeredWork.GetVertex(vid)))
+                    return false;
+            if (string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(centeredWork, checkSelfIntersections: true)))
+                return false;
+            return string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true));
         }
 
         bool RunWithOverlapFallback(string stagePrefix)
@@ -426,6 +488,11 @@ namespace gs
         bool cutPastFilms;
         internal bool filmsCut;
 
+        // Passenger state: enabled for a run only when the input has at least one passenger solid.
+        bool usePassengers;
+        double passengerMargin;
+        int inputPassengerCount;
+
         void CopyResult(MeshConvexDecomposition from)
         {
             Status = from.Status;
@@ -451,6 +518,9 @@ namespace gs
             ResetState();
             overlapBlamed = false;
             callerFrameFailed = false;
+            usePassengers = false;
+            passengerMargin = 0.0;
+            inputPassengerCount = 0;
             var swTotal = Stopwatch.StartNew();
 
             if (!ValidateOptions(out string optErr))
@@ -538,6 +608,11 @@ namespace gs
             var initialSolids = SplitCavityAwareSolids(workMesh);
             if (initialSolids.Count == 0)
                 return Fail(ConvexDecompositionStatus.NotCleanInput, "no positive-volume solid components found");
+
+            passengerMargin = PassengerMarginShare * tauWork;
+            if (initialSolids.Count > 1)
+                initialSolids = AttachPassengersFull(initialSolids, passengerMargin, out inputPassengerCount);
+            usePassengers = inputPassengerCount > 0;
 
             if (rep != null) {
                 rep.CompleteStage(validateStage, 2);
@@ -828,6 +903,7 @@ namespace gs
             Counts["convex_early_exits"] = run.ConvexEarlyExits;
             Counts["certified_checks"] = run.CertifiedChecks;
             Counts["hull_count"] = outPieces.Count;
+            Counts["input_passengers"] = inputPassengerCount;
 
             swTotal.Stop();
             PhaseMilliseconds["total"] = swTotal.ElapsedMilliseconds;
@@ -1100,7 +1176,8 @@ namespace gs
                     bool cutOk = TryCommitExactCut(
                         pieceMesh, ranked, VolumeWeight,
                         out List<DMesh3> negComps, out List<DMesh3> posComps,
-                        out int fallbackIdx, out string cutErr, ref run.ExactCutAttempts, cutPastFilms);
+                        out int fallbackIdx, out string cutErr, ref run.ExactCutAttempts, cutPastFilms,
+                        usePassengers, passengerMargin);
                     filmsCut |= cutOk && LeavesFilm(pieceMesh, negComps, posComps);
                     swCut.Stop();
                     run.CutMs += swCut.ElapsedMilliseconds;
