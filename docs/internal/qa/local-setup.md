@@ -19,6 +19,8 @@ As an environment setup script, this line makes every session start with a worki
 needs no Mono or Windows: it takes its reference assemblies from the `Microsoft.NETFramework.ReferenceAssemblies`
 package, which is restored like any other. Running the net48 tests needs Windows (the `netstandard` job in CI).
 
+Local builds skip the trimming, AOT and single-file analyzers; set `CI=true` to run them.
+
 Culture-sensitive regressions are exercised explicitly with `de-DE` and `en-US`, independently of the host's
 locale. The Triangle CLI fixture formats hole seeds invariantly, and `TriangleWriters_AreCultureIndependent`
 checks the production `.node` / `.poly` / `.ele` writers and read-back. The production writers already used
