@@ -464,5 +464,141 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TetMeshReadStatus.UnsupportedFormat, r.Status);
             Assert.Null(r.Mesh);
         }
+
+        [Fact]
+        public void RepeatedSections_CountedCumulativelyAcrossMeditAndGmsh()
+        {
+            // 1. Medit: repeated Tetrahedra, Triangles, and skipped Corners sections.
+            string meditRepTets =
+                "MeshVersionFormatted 2\nDimension 3\nVertices\n4\n" +
+                "0 0 0 0\n1 0 0 0\n0 1 0 0\n0 0 1 0\n" +
+                "Tetrahedra\n2\n1 2 3 4 11\n1 2 3 4 12\n" +
+                "Tetrahedra\n2\n1 2 3 4 13\n1 2 3 4 14\n" +
+                "End\n";
+            TetMeshReadResult mTetOver = TetMeshReader.Read(new StringReader(meditRepTets), TetMeshWriter.Format.Medit,
+                new TetMeshReadOptions { MaxTets = 3 });
+            Assert.Equal(TetMeshReadStatus.TooLarge, mTetOver.Status);
+            Assert.Null(mTetOver.Mesh);
+            TetMeshReadResult mTetOk = TetMeshReader.Read(new StringReader(meditRepTets), TetMeshWriter.Format.Medit,
+                new TetMeshReadOptions { MaxTets = 4 });
+            Assert.True(mTetOk.Ok, mTetOk.Message);
+            Assert.Equal(4, mTetOk.Mesh.Tets.Count);
+            Assert.Equal(new[] { 11, 12, 13, 14 }, mTetOk.TetRefs);
+
+            string meditRepTris =
+                "MeshVersionFormatted 2\nDimension 3\nVertices\n4\n" +
+                "0 0 0 0\n1 0 0 0\n0 1 0 0\n0 0 1 0\n" +
+                "Triangles\n2\n1 2 3 5\n1 3 4 6\n" +
+                "Triangles\n2\n2 3 4 7\n1 2 4 8\n" +
+                "End\n";
+            TetMeshReadResult mTriOver = TetMeshReader.Read(new StringReader(meditRepTris), TetMeshWriter.Format.Medit,
+                new TetMeshReadOptions { MaxBoundaryTriangles = 3 });
+            Assert.Equal(TetMeshReadStatus.TooLarge, mTriOver.Status);
+            Assert.Null(mTriOver.Mesh);
+            TetMeshReadResult mTriOk = TetMeshReader.Read(new StringReader(meditRepTris), TetMeshWriter.Format.Medit,
+                new TetMeshReadOptions { MaxBoundaryTriangles = 4 });
+            Assert.True(mTriOk.Ok, mTriOk.Message);
+            Assert.Equal(4, mTriOk.Mesh.BoundaryTriangles.Count);
+            Assert.Equal(new[] { 5, 6, 7, 8 }, mTriOk.BoundaryRefs);
+
+            string meditRepSkipped =
+                "MeshVersionFormatted 2\nDimension 3\nVertices\n4\n" +
+                "0 0 0 0\n1 0 0 0\n0 1 0 0\n0 0 1 0\n" +
+                "Corners\n3\n1 2 3\n" +
+                "Corners\n3\n1 2 3\n" +
+                "End\n";
+            TetMeshReadResult mSkipOver = TetMeshReader.Read(new StringReader(meditRepSkipped), TetMeshWriter.Format.Medit,
+                new TetMeshReadOptions { MaxVertices = 4, MaxTets = 4 });
+            Assert.Equal(TetMeshReadStatus.TooLarge, mSkipOver.Status);
+            TetMeshReadResult mSkipOk = TetMeshReader.Read(new StringReader(meditRepSkipped), TetMeshWriter.Format.Medit,
+                new TetMeshReadOptions { MaxVertices = 6, MaxTets = 4 });
+            Assert.True(mSkipOk.Ok, mSkipOk.Message);
+            Assert.Equal(4, mSkipOk.Mesh.Vertices.Count);
+
+            // 2. Gmsh 2.2: repeated $Nodes and repeated $Elements (tets and ignored point elements).
+            string msh22RepNodes =
+                "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n" +
+                "$Nodes\n2\n1 0 0 0\n2 1 0 0\n$EndNodes\n" +
+                "$Nodes\n2\n3 0 1 0\n4 0 0 1\n$EndNodes\n" +
+                "$Elements\n1\n1 4 2 7 1 1 2 3 4\n$EndElements\n";
+            TetMeshReadResult g22NodeOver = TetMeshReader.Read(new StringReader(msh22RepNodes), TetMeshWriter.Format.Msh22,
+                new TetMeshReadOptions { MaxVertices = 3 });
+            Assert.Equal(TetMeshReadStatus.TooLarge, g22NodeOver.Status);
+            Assert.Null(g22NodeOver.Mesh);
+            TetMeshReadResult g22NodeOk = TetMeshReader.Read(new StringReader(msh22RepNodes), TetMeshWriter.Format.Msh22,
+                new TetMeshReadOptions { MaxVertices = 4 });
+            Assert.True(g22NodeOk.Ok, g22NodeOk.Message);
+            Assert.Equal(4, g22NodeOk.Mesh.Vertices.Count);
+            Assert.Single(g22NodeOk.Mesh.Tets);
+            Assert.Equal(new[] { 7 }, g22NodeOk.TetRefs);
+
+            string msh22RepElems =
+                "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n" +
+                "$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 0 1 0\n4 0 0 1\n$EndNodes\n" +
+                "$Elements\n2\n1 4 2 10 1 1 2 3 4\n2 15 0 1\n$EndElements\n" +
+                "$Elements\n2\n3 4 2 20 1 1 2 3 4\n4 15 0 2\n$EndElements\n";
+            TetMeshReadResult g22ElemOver = TetMeshReader.Read(new StringReader(msh22RepElems), TetMeshWriter.Format.Msh22,
+                new TetMeshReadOptions { MaxTets = 2, MaxBoundaryTriangles = 1 }); // maxElems = 3 < 4
+            Assert.Equal(TetMeshReadStatus.TooLarge, g22ElemOver.Status);
+            Assert.Null(g22ElemOver.Mesh);
+            TetMeshReadResult g22ElemOk = TetMeshReader.Read(new StringReader(msh22RepElems), TetMeshWriter.Format.Msh22,
+                new TetMeshReadOptions { MaxTets = 2, MaxBoundaryTriangles = 2 }); // maxElems = 4
+            Assert.True(g22ElemOk.Ok, g22ElemOk.Message);
+            Assert.Equal(2, g22ElemOk.Mesh.Tets.Count);
+            Assert.Equal(new[] { 10, 20 }, g22ElemOk.TetRefs);
+
+            // 3. Gmsh 4.1 and 4.2: repeated $Nodes and repeated $Elements (tets and ignored point elements).
+            foreach (string ver in new[] { "4.1", "4.2" }) {
+                string msh4RepNodes =
+                    "$MeshFormat\n" + ver + " 0 8\n$EndMeshFormat\n" +
+                    "$Nodes\n1 2 1 2\n3 1 0 2\n1\n2\n0 0 0\n1 0 0\n$EndNodes\n" +
+                    "$Nodes\n1 2 3 4\n3 1 0 2\n3\n4\n0 1 0\n0 0 1\n$EndNodes\n" +
+                    "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n";
+                TetMeshReadResult g4NodeOver = TetMeshReader.Read(new StringReader(msh4RepNodes), TetMeshWriter.Format.Msh41,
+                    new TetMeshReadOptions { MaxVertices = 3 });
+                Assert.Equal(TetMeshReadStatus.TooLarge, g4NodeOver.Status);
+                Assert.Null(g4NodeOver.Mesh);
+                TetMeshReadResult g4NodeOk = TetMeshReader.Read(new StringReader(msh4RepNodes), TetMeshWriter.Format.Msh41,
+                    new TetMeshReadOptions { MaxVertices = 4 });
+                Assert.True(g4NodeOk.Ok, g4NodeOk.Message);
+                Assert.Equal(4, g4NodeOk.Mesh.Vertices.Count);
+                Assert.Single(g4NodeOk.Mesh.Tets);
+
+                string msh4RepElems =
+                    "$MeshFormat\n" + ver + " 0 8\n$EndMeshFormat\n" +
+                    "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n" +
+                    "$Elements\n2 2 1 2\n3 1 4 1\n1 1 2 3 4\n0 1 15 1\n2 1\n$EndElements\n" +
+                    "$Elements\n2 2 3 4\n3 1 4 1\n3 1 2 3 4\n0 2 15 1\n4 2\n$EndElements\n";
+                TetMeshReadResult g4ElemOver = TetMeshReader.Read(new StringReader(msh4RepElems), TetMeshWriter.Format.Msh41,
+                    new TetMeshReadOptions { MaxTets = 2, MaxBoundaryTriangles = 1 }); // maxElems = 3 < 4
+                Assert.Equal(TetMeshReadStatus.TooLarge, g4ElemOver.Status);
+                Assert.Null(g4ElemOver.Mesh);
+                TetMeshReadResult g4ElemOk = TetMeshReader.Read(new StringReader(msh4RepElems), TetMeshWriter.Format.Msh41,
+                    new TetMeshReadOptions { MaxTets = 2, MaxBoundaryTriangles = 2 }); // maxElems = 4
+                Assert.True(g4ElemOk.Ok, g4ElemOk.Message);
+                Assert.Equal(2, g4ElemOk.Mesh.Tets.Count);
+            }
+        }
+
+        [Fact]
+        public void Medit_SkippedSections_ThreeRepeatedSectionsSumCumulatively()
+        {
+            const string header =
+                "MeshVersionFormatted 2\nDimension 3\nVertices\n4\n" +
+                "0 0 0 0\n1 0 0 0\n0 1 0 0\n0 0 1 0\n";
+            const string edges2 = "Edges\n2\n1 2 0\n2 3 0\n";
+            var opts = new TetMeshReadOptions { MaxVertices = 4, MaxTets = 3 };
+
+            string twoSections = header + edges2 + edges2 + "End\n";
+            TetMeshReadResult ok = TetMeshReader.Read(new StringReader(twoSections), TetMeshWriter.Format.Medit, opts);
+            Assert.Equal(TetMeshReadStatus.Ok, ok.Status);
+            Assert.NotNull(ok.Mesh);
+            Assert.Equal(4, ok.Mesh.Vertices.Count);
+
+            string threeSections = header + edges2 + edges2 + edges2 + "End\n";
+            TetMeshReadResult tooLarge = TetMeshReader.Read(new StringReader(threeSections), TetMeshWriter.Format.Medit, opts);
+            Assert.Equal(TetMeshReadStatus.TooLarge, tooLarge.Status);
+            Assert.Null(tooLarge.Mesh);
+        }
     }
 }

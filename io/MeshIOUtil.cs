@@ -551,21 +551,80 @@ namespace g3
 		/// <summary>
 		/// Read ascii or binary PLY with the faces kept whole, see the class remarks. mesh is null if the result is not Ok.
 		/// A PLY file without a face element gives a mesh with vertices only.
+		/// Honours <see cref="ReadOptions.Limits"/> (element caps and cancellation). <see cref="MeshReadLimits.MaxTriangles"/>
+		/// and <see cref="MeshReadLimits.MaxElements"/> count polygon faces, not triangles or corners; corners are bounded only
+		/// by <see cref="MeshReadLimits.MaxFileBytes"/>, which this reader overload does not apply.
 		/// </summary>
 		public static IOReadResult ReadPLY(BinaryReader reader, ReadOptions options, out DPolyMesh mesh, ParsingMessagesHandler warnings = null)
 		{
-			PLYReader plyReader = new PLYReader();
-			if (warnings != null) plyReader.warningEvent += warnings;
-			DPolyMeshBuilder builder = new DPolyMeshBuilder();
-			IOReadResult r = plyReader.Read(reader, options, builder);
-			mesh = (r.code == IOCode.Ok) ? builder.Mesh : null;
-			return r;
+			mesh = null;
+			MeshReadLimits limits = options != null ? options.Limits : null;
+			if (limits != null)
+				limits.BeginRead();
+			try {
+				if (limits != null && limits.Cancel.IsCancellationRequested)
+					return limits.CancelRead();
+				PLYReader plyReader = new PLYReader();
+				if (warnings != null) plyReader.warningEvent += warnings;
+				DPolyMeshBuilder builder = new DPolyMeshBuilder();
+				IOReadResult r = plyReader.Read(reader, options, builder);
+				if (limits != null) {
+					if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+						return limits.CancelRead();
+					if (limits.LimitExceeded && (r.code == IOCode.Ok || r.code == IOCode.GenericReaderError))
+						return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? r.message);
+				}
+				mesh = (r.code == IOCode.Ok) ? builder.Mesh : null;
+				return r;
+			} catch (Exception e) {
+				if (limits != null) {
+					if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+						return limits.CancelRead();
+					if (limits.LimitExceeded)
+						return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+				}
+				throw;
+			} finally {
+				if (limits != null)
+					limits.EndRead();
+			}
 		}
 
-		/// <summary> Read OBJ text with the faces kept whole, see the class remarks. mesh is null if the result is not Ok. </summary>
+		/// <summary>
+		/// Read OBJ text with the faces kept whole, see the class remarks. mesh is null if the result is not Ok.
+		/// Honours <see cref="ReadOptions.Limits"/> (<see cref="MeshReadLimits.MaxVertices"/>, <see cref="MeshReadLimits.MaxTriangles"/>,
+		/// <see cref="MeshReadLimits.MaxElements"/>, and <see cref="MeshReadLimits.Cancel"/>). <see cref="MeshReadLimits.MaxTriangles"/>
+		/// and <see cref="MeshReadLimits.MaxElements"/> count polygon faces, not triangles or corners; corners are bounded only
+		/// by <see cref="MeshReadLimits.MaxFileBytes"/>, which this reader overload does not apply.
+		/// </summary>
 		public static IOReadResult ReadOBJ(TextReader reader, ReadOptions options, out DPolyMesh mesh, ParsingMessagesHandler warnings = null)
 		{
 			mesh = null;
+			MeshReadLimits limits = options != null ? options.Limits : null;
+			if (limits != null)
+				limits.BeginRead();
+			try {
+				return read_obj_impl(reader, options, limits, out mesh, warnings);
+			} catch (Exception e) {
+				if (limits != null) {
+					if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+						return limits.CancelRead();
+					if (limits.LimitExceeded)
+						return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+				}
+				throw;
+			} finally {
+				if (limits != null)
+					limits.EndRead();
+			}
+		}
+
+		static IOReadResult read_obj_impl(TextReader reader, ReadOptions options, MeshReadLimits limits, out DPolyMesh mesh, ParsingMessagesHandler warnings)
+		{
+			mesh = null;
+			if (limits != null && limits.Cancel.IsCancellationRequested)
+				return limits.CancelRead();
+
 			List<double> xyz = new List<double>();
 			List<int> counts = new List<int>(), idx = new List<int>(), faceGroups = new List<int>();
 			Dictionary<string, int> names = new Dictionary<string, int>();
@@ -575,6 +634,8 @@ namespace g3
 			char[] ws = null;
 			string line;
 			while ((line = reader.ReadLine()) != null) {
+				if (limits != null && (lineNo & 63) == 0 && limits.Cancel.IsCancellationRequested)
+					return limits.CancelRead();
 				int firstLine = ++lineNo;
 				int iFirst = 0;
 				while (iFirst < line.Length && char.IsWhiteSpace(line[iFirst]))
@@ -589,6 +650,13 @@ namespace g3
 					if (tokens.Length >= 4 && MeshIOUtil.TryParseDouble(tokens[1], out x) && MeshIOUtil.TryParseDouble(tokens[2], out y) && MeshIOUtil.TryParseDouble(tokens[3], out z)) {
 						if (ReadOptions.RejectsPosition(options, x, y, z))
 							return ReadOptions.NonFinitePosition(x, y, z);
+						if (limits != null) {
+							long nVerts = (long)(xyz.Count / 3) + 1;
+							if (limits.HasVerticesLimit && nVerts > limits.EffectiveVerticesCap)
+								return limits.Exceed("OBJ vertex count ({0}) exceeds MaxVertices ({1})", nVerts, limits.EffectiveVerticesCap);
+							if (limits.MaxElements > 0 && nVerts + counts.Count > limits.MaxElements)
+								return limits.Exceed("OBJ element count ({0}) exceeds MaxElements ({1})", nVerts + counts.Count, limits.MaxElements);
+						}
 						xyz.Add(x); xyz.Add(y); xyz.Add(z);
 					} else
 						return new IOReadResult(IOCode.FileParsingError, "OBJ line " + firstLine + ": a vertex needs 3 coordinates: " + line);
@@ -596,6 +664,8 @@ namespace g3
 					face.Clear();
 					bool ok = tokens.Length >= 4;
 					for (int t = 1; ok && t < tokens.Length; ++t) {
+						if (limits != null && (t & 255) == 0 && limits.Cancel.IsCancellationRequested)
+							return limits.CancelRead();
 						int slash = tokens[t].IndexOf('/');
 						string s = slash < 0 ? tokens[t] : tokens[t].Substring(0, slash);
 						int v;
@@ -603,6 +673,13 @@ namespace g3
 						face.Add(v > 0 ? v - 1 : xyz.Count / 3 + v);
 					}
 					if (!ok) { skipped++; continue; }
+					if (limits != null) {
+						long nFaces = (long)counts.Count + 1;
+						if (limits.HasTrianglesLimit && nFaces > limits.EffectiveTrianglesCap)
+							return limits.Exceed("OBJ face count ({0}) exceeds MaxTriangles ({1})", nFaces, limits.EffectiveTrianglesCap);
+						if (limits.MaxElements > 0 && (long)(xyz.Count / 3) + nFaces > limits.MaxElements)
+							return limits.Exceed("OBJ element count ({0}) exceeds MaxElements ({1})", (long)(xyz.Count / 3) + nFaces, limits.MaxElements);
+					}
 					counts.Add(face.Count); idx.AddRange(face); faceGroups.Add(group);
 				} else if (key == "g") {
 					string name = MeshIOUtil.OBJGroupName(tokens);
@@ -621,12 +698,17 @@ namespace g3
 				}
 			}
 
+			if (limits != null && limits.Cancel.IsCancellationRequested)
+				return limits.CancelRead();
+
 			// faces beyond the vertices are dropped
 			int nv = xyz.Count / 3;
 			DPolyMesh m = new DPolyMesh(nv, counts.Count, idx.Count);
 			m.AppendVertices(xyz);
 			int at = 0;
 			for (int f = 0; f < counts.Count; ++f) {
+				if (limits != null && (f & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+					return limits.CancelRead();
 				bool ok = true;
 				for (int k = 0; k < counts[f]; ++k)
 					if (idx[at + k] < 0 || idx[at + k] >= nv) { ok = false; break; }
@@ -664,7 +746,10 @@ namespace g3
 
 		/// <summary>
 		/// Read a file by its extension: ".obj" or ".ply". Returns FormatNotSupportedError for other extensions and
-		/// FileAccessError if the file cannot be opened.
+		/// FileAccessError if the file cannot be opened. Honours <see cref="ReadOptions.Limits"/> (including
+		/// <see cref="MeshReadLimits.MaxFileBytes"/>, element caps, and <see cref="MeshReadLimits.Cancel"/>).
+		/// <see cref="MeshReadLimits.MaxTriangles"/> and <see cref="MeshReadLimits.MaxElements"/> count polygon faces,
+		/// not triangles or corners; corners are bounded only by <see cref="MeshReadLimits.MaxFileBytes"/>.
 		/// </summary>
 		public static IOReadResult ReadFile(string path, ReadOptions options, out DPolyMesh mesh, ParsingMessagesHandler warnings = null)
 		{
@@ -672,16 +757,53 @@ namespace g3
 			string ext = Path.GetExtension(path).ToLowerInvariant();
 			if (ext != ".obj" && ext != ".ply")
 				return new IOReadResult(IOCode.FormatNotSupportedError, "unsupported extension " + ext);
-			Stream stream;
+
+			MeshReadLimits limits = options != null ? options.Limits : null;
+			if (limits != null)
+				limits.BeginRead();
 			try {
-				stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-			} catch (Exception e) {
-				return new IOReadResult(IOCode.FileAccessError, e.Message);
-			}
-			using (stream) {
-				if (ext == ".ply")
-					return ReadPLY(new BinaryReader(stream), options, out mesh, warnings);
-				return ReadOBJ(new StreamReader(stream, Encoding.UTF8), options, out mesh, warnings);
+				if (limits != null && limits.Cancel.IsCancellationRequested)
+					return limits.CancelRead();
+
+				Stream stream;
+				try {
+					stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+				} catch (Exception e) {
+					return new IOReadResult(IOCode.FileAccessError, e.Message);
+				}
+				using (stream) {
+					if (limits != null) {
+						if (limits.HasFileBytesLimit && stream.CanSeek && stream.Length > limits.EffectiveFileBytesCap)
+							return limits.Exceed("File size ({0} bytes) exceeds MaxFileBytes ({1} bytes).", stream.Length, limits.EffectiveFileBytesCap);
+						try {
+							using (var bounded = new BoundedMeshIO.NonClosingBoundedStream(stream, limits.EffectiveFileBytesCap, limits.Cancel, limits, unlimitedWhenZero: !limits.StrictZeroFileBytes)) {
+								DPolyMesh localMesh;
+								IOReadResult res = ext == ".ply"
+									? ReadPLY(new BinaryReader(bounded), options, out localMesh, warnings)
+									: ReadOBJ(new StreamReader(bounded, Encoding.UTF8), options, out localMesh, warnings);
+								if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+									return limits.CancelRead();
+								if (limits.LimitExceeded && (res.code == IOCode.Ok || res.code == IOCode.GenericReaderError))
+									return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? res.message);
+								if (res.code == IOCode.Ok)
+									mesh = localMesh;
+								return res;
+							}
+						} catch (Exception e) {
+							if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+								return limits.CancelRead();
+							if (limits.LimitExceeded)
+								return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+							return new IOReadResult(IOCode.GenericReaderError, "Error reading file " + path + " : " + e.Message);
+						}
+					}
+					if (ext == ".ply")
+						return ReadPLY(new BinaryReader(stream), options, out mesh, warnings);
+					return ReadOBJ(new StreamReader(stream, Encoding.UTF8), options, out mesh, warnings);
+				}
+			} finally {
+				if (limits != null)
+					limits.EndRead();
 			}
 		}
 	}

@@ -2408,6 +2408,142 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void BoundedMeshIO_StricterReadOptionsLimitsAndCancel_EnforcedEverywhere()
+        {
+            DMesh3 box = MakeBox(Vector3d.Zero, Vector3d.One); // 8 vertices, 12 triangles
+            byte[] objBytes;
+            using (var outMs = new MemoryStream()) {
+                IOWriteResult wr = BoundedMeshIO.WriteMeshToStream(outMs, ".obj", box, WriteOptions.Defaults);
+                Assert.Equal(IOCode.Ok, wr.code);
+                objBytes = outMs.ToArray();
+            }
+            Assert.True(objBytes.Length > 100);
+
+            // 1. Stricter ReadOptions.Limits.MaxFileBytes wins on seekable stream, non-seekable stream, and path read.
+            var stricterFileOpts = new BoundedIOOptions {
+                MaxFileBytes = 1024 * 1024,
+                ReadOptions = new ReadOptions { Limits = new MeshReadLimits { MaxFileBytes = 32 } }
+            };
+            using (var ms = new MemoryStream(objBytes, false)) {
+                MeshReadDiagnostics d = BoundedMeshIO.ReadMeshesWithDiagnostics(ms, ".obj", stricterFileOpts);
+                Assert.False(d.Ok);
+                Assert.True(d.LimitExceeded);
+                Assert.Equal(IOCode.FileParsingError, d.Result.code);
+                Assert.Contains("MaxFileBytes", d.Error);
+                Assert.Empty(d.Meshes);
+            }
+            using (var ns = new UnseekableTestStream(new MemoryStream(objBytes, false))) {
+                MeshReadDiagnostics d = BoundedMeshIO.ReadMeshesWithDiagnostics(ns, ".obj", stricterFileOpts);
+                Assert.False(d.Ok);
+                Assert.True(d.LimitExceeded);
+                Assert.Equal(IOCode.FileParsingError, d.Result.code);
+                Assert.Contains("MaxFileBytes", d.Error);
+                Assert.Empty(d.Meshes);
+            }
+            string dir = MeshFormatTestUtil.TempDir();
+            try {
+                string objPath = Path.Combine(dir, "box.obj");
+                File.WriteAllBytes(objPath, objBytes);
+                MeshReadDiagnostics pathDiag = BoundedMeshIO.ReadMeshesWithDiagnostics(objPath, stricterFileOpts);
+                Assert.False(pathDiag.Ok);
+                Assert.True(pathDiag.LimitExceeded);
+                Assert.Equal(IOCode.FileParsingError, pathDiag.Result.code);
+                Assert.Contains("MaxFileBytes", pathDiag.Error);
+                Assert.Empty(pathDiag.Meshes);
+
+                // 2. Stricter ReadOptions.Limits.MaxVertices and MaxTriangles enforced in builder.
+                var stricterVerts = new BoundedIOOptions {
+                    MaxVertices = 1000, MaxTriangles = 1000,
+                    ReadOptions = new ReadOptions { Limits = new MeshReadLimits { MaxVertices = 4 } }
+                };
+                MeshReadDiagnostics dv = BoundedMeshIO.ReadMeshesWithDiagnostics(objPath, stricterVerts);
+                Assert.False(dv.Ok);
+                Assert.True(dv.LimitExceeded);
+                Assert.Equal(IOCode.FileParsingError, dv.Result.code);
+                Assert.Contains("MaxVertices", dv.Error);
+
+                var stricterTris = new BoundedIOOptions {
+                    MaxVertices = 1000, MaxTriangles = 1000,
+                    ReadOptions = new ReadOptions { Limits = new MeshReadLimits { MaxTriangles = 4 } }
+                };
+                MeshReadDiagnostics dt = BoundedMeshIO.ReadMeshesWithDiagnostics(objPath, stricterTris);
+                Assert.False(dt.Ok);
+                Assert.True(dt.LimitExceeded);
+                Assert.Equal(IOCode.FileParsingError, dt.Result.code);
+                Assert.Contains("MaxTriangles", dt.Error);
+
+                // 3. Stricter BoundedIOOptions still wins over looser ReadOptions.Limits.
+                var stricterOuter = new BoundedIOOptions {
+                    MaxVertices = 4, MaxTriangles = 1000,
+                    ReadOptions = new ReadOptions { Limits = new MeshReadLimits { MaxVertices = 1000, MaxTriangles = 1000 } }
+                };
+                MeshReadDiagnostics dov = BoundedMeshIO.ReadMeshesWithDiagnostics(objPath, stricterOuter);
+                Assert.False(dov.Ok);
+                Assert.True(dov.LimitExceeded);
+                Assert.Contains("MaxVertices", dov.Error);
+
+                // 4. Zero keeps its present meaning: 0 on BoundedIOOptions = strict zero; 0 on ReadOptions.Limits = unlimited.
+                MeshReadDiagnostics zeroOuterFile = BoundedMeshIO.ReadMeshesWithDiagnostics(objPath, new BoundedIOOptions {
+                    MaxFileBytes = 0,
+                    ReadOptions = new ReadOptions { Limits = new MeshReadLimits { MaxFileBytes = 1024 * 1024 } }
+                });
+                Assert.False(zeroOuterFile.Ok);
+                Assert.True(zeroOuterFile.LimitExceeded);
+
+                MeshReadDiagnostics zeroOuterTris = BoundedMeshIO.ReadMeshesWithDiagnostics(objPath, new BoundedIOOptions {
+                    MaxTriangles = 0,
+                    ReadOptions = new ReadOptions { Limits = new MeshReadLimits { MaxTriangles = 1000 } }
+                });
+                Assert.False(zeroOuterTris.Ok);
+                Assert.True(zeroOuterTris.LimitExceeded);
+
+                MeshReadDiagnostics zeroInnerUnlimited = BoundedMeshIO.ReadMeshesWithDiagnostics(objPath, new BoundedIOOptions {
+                    MaxFileBytes = 1024 * 1024, MaxVertices = 100, MaxTriangles = 100,
+                    ReadOptions = new ReadOptions { Limits = new MeshReadLimits { MaxFileBytes = 0, MaxVertices = 0, MaxTriangles = 0 } }
+                });
+                Assert.True(zeroInnerUnlimited.Ok, zeroInnerUnlimited.Error);
+                Assert.Equal(8, Assert.Single(zeroInnerUnlimited.Meshes).VertexCount);
+                Assert.Equal(12, zeroInnerUnlimited.Meshes[0].TriangleCount);
+
+                // 5. ReadOptions.Limits.Cancel cancels both ReadMeshesWithDiagnostics and ReadMergedMeshWithDiagnostics.
+                using (var cts = new CancellationTokenSource()) {
+                    cts.Cancel();
+                    var cancelOpts = new BoundedIOOptions {
+                        ReadOptions = new ReadOptions { Limits = new MeshReadLimits { Cancel = cts.Token } }
+                    };
+                    MeshReadDiagnostics dc = BoundedMeshIO.ReadMeshesWithDiagnostics(objPath, cancelOpts);
+                    Assert.False(dc.Ok);
+                    Assert.True(dc.Cancelled);
+                    Assert.Equal(IOCode.GenericReaderError, dc.Result.code);
+
+                    MeshReadDiagnostics dcm = BoundedMeshIO.ReadMergedMeshWithDiagnostics(objPath, cancelOpts);
+                    Assert.False(dcm.Ok);
+                    Assert.True(dcm.Cancelled);
+                    Assert.Equal(IOCode.GenericReaderError, dcm.Result.code);
+                }
+            } finally {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        sealed class UnseekableTestStream : Stream
+        {
+            readonly Stream inner;
+            public UnseekableTestStream(Stream inner) { this.inner = inner; }
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() => inner.Flush();
+            public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
+        }
+
         sealed class CancellingMeshBuilder : DMesh3Builder, IMeshBuilder
         {
             readonly CancellationTokenSource _cts;

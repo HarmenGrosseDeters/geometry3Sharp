@@ -12,6 +12,8 @@ namespace g3
     /// Resource limits, cancellation, and format options for <see cref="BoundedMeshIO"/>.
     /// Caps are strict upper bounds (&gt;= 0); setting a cap to 0 allows zero bytes, entries, vertices, or triangles.
     /// (By contrast, <see cref="MeshReadLimits"/> on <see cref="ReadOptions.Limits"/> treats &lt;= 0 as unlimited.)
+    /// When <see cref="ReadOptions.Limits"/> also sets a positive cap, the stricter of the two caps applies everywhere
+    /// (early size check, stream, builder, and format readers), and either cancellation token cancels the read.
     /// </summary>
     public sealed class BoundedIOOptions
     {
@@ -219,7 +221,7 @@ namespace g3
         {
             BoundedIOOptions effectiveOptions = ValidateOptions(options);
             MeshReadDiagnostics diag = ReadMeshesWithDiagnostics(path, effectiveOptions);
-            return MergeDiagnostics(diag, effectiveOptions.Cancel);
+            return MergeDiagnostics(diag, effectiveOptions);
         }
 
         /// <summary>
@@ -233,7 +235,7 @@ namespace g3
         {
             BoundedIOOptions effectiveOptions = ValidateOptions(options);
             MeshReadDiagnostics diag = ReadMeshesWithDiagnostics(stream, formatExtension, effectiveOptions);
-            return MergeDiagnostics(diag, effectiveOptions.Cancel);
+            return MergeDiagnostics(diag, effectiveOptions);
         }
 
         /// <summary>
@@ -371,11 +373,31 @@ namespace g3
             string ext,
             BoundedIOOptions options)
         {
-            if (options.Cancel.IsCancellationRequested)
-                return CancelledDiagnostics(Array.Empty<string>(), 0);
+            ReadOptions srcRead = options.ReadOptions ?? ReadOptions.Defaults;
+            MeshReadLimits? srcLimits = srcRead.Limits;
+            CancellationTokenSource? linkedCts = null;
+            CancellationToken cancel = options.Cancel;
+            if (srcLimits != null && srcLimits.Cancel.CanBeCanceled) {
+                if (cancel.CanBeCanceled) {
+                    linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancel, srcLimits.Cancel);
+                    cancel = linkedCts.Token;
+                } else {
+                    cancel = srcLimits.Cancel;
+                }
+            }
 
             FileStream? openedFile = null;
             try {
+                if (cancel.IsCancellationRequested)
+                    return CancelledDiagnostics(Array.Empty<string>(), 0);
+
+                long limFile = options.MaxFileBytes == 0 ? 0L : StricterPositiveCap(options.MaxFileBytes, srcLimits != null ? srcLimits.MaxFileBytes : 0);
+                long limDecomp = options.MaxDecompressedBytes == 0 ? 0L : StricterPositiveCap(options.MaxDecompressedBytes, srcLimits != null ? srcLimits.MaxDecompressedBytes : 0);
+                int limEntries = options.MaxEntries == 0 ? 0 : StricterPositiveCap(options.MaxEntries, srcLimits != null ? srcLimits.MaxEntries : 0);
+                long limVerts = options.MaxVertices == 0 ? 0L : StricterPositiveCap(options.MaxVertices, srcLimits != null ? srcLimits.MaxVertices : 0);
+                long limTris = options.MaxTriangles == 0 ? 0L : StricterPositiveCap(options.MaxTriangles, srcLimits != null ? srcLimits.MaxTriangles : 0);
+                long limElems = srcLimits != null ? srcLimits.MaxElements : 0;
+
                 Stream inputStream;
                 if (stream != null) {
                     inputStream = stream;
@@ -400,140 +422,117 @@ namespace g3
                             new IOReadResult(IOCode.FileAccessError, "Could not inspect stream length: " + e.Message),
                             Array.Empty<string>(), false, false, 0);
                     }
-                    if (remainingLength > options.MaxFileBytes) {
+                    if (remainingLength > limFile) {
                         string label = stream != null ? "Stream size" : "File size";
                         string msg = string.Format(
                             CultureInfo.InvariantCulture,
                             "{0} ({1} bytes) exceeds MaxFileBytes ({2} bytes).",
                             label,
                             remainingLength,
-                            options.MaxFileBytes);
+                            limFile);
                         return FailureDiagnostics(
                             new IOReadResult(IOCode.FileParsingError, msg),
                             Array.Empty<string>(), false, true, 0);
                     }
                 }
 
-                ReadOptions srcRead = options.ReadOptions ?? ReadOptions.Defaults;
-                MeshReadLimits? srcLimits = srcRead.Limits;
-                CancellationTokenSource? linkedCts = null;
-                CancellationToken cancel = options.Cancel;
-                if (srcLimits != null && srcLimits.Cancel.CanBeCanceled) {
-                    if (cancel.CanBeCanceled) {
-                        linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancel, srcLimits.Cancel);
-                        cancel = linkedCts.Token;
-                    } else {
-                        cancel = srcLimits.Cancel;
-                    }
-                }
+                var limits = new MeshReadLimits {
+                    MaxFileBytes = limFile,
+                    MaxDecompressedBytes = limDecomp,
+                    MaxEntries = limEntries,
+                    MaxVertices = limVerts,
+                    MaxTriangles = limTris,
+                    MaxElements = limElems,
+                    StrictZeroFileBytes = options.MaxFileBytes == 0,
+                    StrictZeroDecompressedBytes = options.MaxDecompressedBytes == 0,
+                    StrictZeroEntries = options.MaxEntries == 0,
+                    StrictZeroVertices = options.MaxVertices == 0,
+                    StrictZeroTriangles = options.MaxTriangles == 0,
+                    Cancel = cancel
+                };
 
+                var readOptions = new ReadOptions {
+                    ReadMaterials = srcRead.ReadMaterials,
+                    CustomFlags = srcRead.CustomFlags,
+                    AllowNonFiniteCoordinates = srcRead.AllowNonFiniteCoordinates,
+                    Limits = limits
+                };
+
+                var warnings = new List<string>();
+                var boundedBuilder = new BoundedDMesh3Builder(limVerts, limTris, cancel);
+                var meshReader = new StandardMeshReader {
+                    MeshBuilder = boundedBuilder
+                };
+                meshReader.warningEvent += (msg, _) => {
+                    if (!string.IsNullOrEmpty(msg) && warnings.Count < MaxWarnings)
+                        warnings.Add(msg);
+                };
+
+                var boundedStream = new NonClosingBoundedStream(inputStream, limFile, cancel, limits, unlimitedWhenZero: false);
+                IOReadResult readResult;
                 try {
-                    long limFile = options.MaxFileBytes == 0 ? 0L : StricterPositiveCap(options.MaxFileBytes, srcLimits != null ? srcLimits.MaxFileBytes : 0);
-                    long limDecomp = options.MaxDecompressedBytes == 0 ? 0L : StricterPositiveCap(options.MaxDecompressedBytes, srcLimits != null ? srcLimits.MaxDecompressedBytes : 0);
-                    int limEntries = options.MaxEntries == 0 ? 0 : StricterPositiveCap(options.MaxEntries, srcLimits != null ? srcLimits.MaxEntries : 0);
-                    long limVerts = options.MaxVertices == 0 ? 0L : StricterPositiveCap(options.MaxVertices, srcLimits != null ? srcLimits.MaxVertices : 0);
-                    long limTris = options.MaxTriangles == 0 ? 0L : StricterPositiveCap(options.MaxTriangles, srcLimits != null ? srcLimits.MaxTriangles : 0);
-                    long limElems = srcLimits != null ? srcLimits.MaxElements : 0;
-
-                    var limits = new MeshReadLimits {
-                        MaxFileBytes = limFile,
-                        MaxDecompressedBytes = limDecomp,
-                        MaxEntries = limEntries,
-                        MaxVertices = limVerts,
-                        MaxTriangles = limTris,
-                        MaxElements = limElems,
-                        StrictZeroFileBytes = options.MaxFileBytes == 0,
-                        StrictZeroDecompressedBytes = options.MaxDecompressedBytes == 0,
-                        StrictZeroEntries = options.MaxEntries == 0,
-                        StrictZeroVertices = options.MaxVertices == 0,
-                        StrictZeroTriangles = options.MaxTriangles == 0,
-                        Cancel = cancel
-                    };
-
-                    var readOptions = new ReadOptions {
-                        ReadMaterials = srcRead.ReadMaterials,
-                        CustomFlags = srcRead.CustomFlags,
-                        AllowNonFiniteCoordinates = srcRead.AllowNonFiniteCoordinates,
-                        Limits = limits
-                    };
-
-                    var warnings = new List<string>();
-                    var boundedBuilder = new BoundedDMesh3Builder(options.MaxVertices, options.MaxTriangles, cancel);
-                    var meshReader = new StandardMeshReader {
-                        MeshBuilder = boundedBuilder
-                    };
-                    meshReader.warningEvent += (msg, _) => {
-                        if (!string.IsNullOrEmpty(msg) && warnings.Count < MaxWarnings)
-                            warnings.Add(msg);
-                    };
-
-                    var boundedStream = new NonClosingBoundedStream(inputStream, options.MaxFileBytes, cancel, limits, unlimitedWhenZero: false);
-                    IOReadResult readResult;
-                    try {
-                        if (stream != null) {
-                            readResult = meshReader.Read(boundedStream, ext, readOptions);
-                        } else {
-                            readResult = meshReader.ReadPreOpened(path!, boundedStream, ext, readOptions);
-                        }
-                    } catch (OperationCanceledException) when (
-                        limits.Cancelled ||
-                        boundedBuilder.Cancelled ||
-                        boundedStream.Cancelled ||
-                        cancel.IsCancellationRequested) {
-                        return CancelledDiagnostics(warnings.AsReadOnly(), limits.BytesRead);
-                    } catch (IOByteLimitException e) {
-                        return FailureDiagnostics(
-                            new IOReadResult(IOCode.FileParsingError, e.Message),
-                            warnings.AsReadOnly(), false, true, limits.BytesRead);
-                    } catch (IOElementLimitException e) {
-                        return FailureDiagnostics(
-                            new IOReadResult(IOCode.FileParsingError, e.Message),
-                            warnings.AsReadOnly(), false, true, limits.BytesRead);
-                    } catch (Exception e) {
-                        if (limits.Cancelled || boundedBuilder.Cancelled || boundedStream.Cancelled || cancel.IsCancellationRequested)
-                            return CancelledDiagnostics(warnings.AsReadOnly(), limits.BytesRead);
-                        if (limits.LimitExceeded || boundedBuilder.ElementLimitExceeded || boundedStream.ByteLimitExceeded) {
-                            string msg = boundedBuilder.LimitMessage ?? boundedStream.LimitMessage ?? limits.LimitMessage ?? e.Message;
-                            return FailureDiagnostics(
-                                new IOReadResult(IOCode.FileParsingError, msg),
-                                warnings.AsReadOnly(), false, true, limits.BytesRead);
-                        }
-                        return FailureDiagnostics(
-                            new IOReadResult(IOCode.GenericReaderError, "Unknown error : exception : " + e.Message),
-                            warnings.AsReadOnly(), false, false, limits.BytesRead);
+                    if (stream != null) {
+                        readResult = meshReader.Read(boundedStream, ext, readOptions);
+                    } else {
+                        readResult = meshReader.ReadPreOpened(path!, boundedStream, ext, readOptions);
                     }
-
-                    long bytesRead = limits.BytesRead;
+                } catch (OperationCanceledException) when (
+                    limits.Cancelled ||
+                    boundedBuilder.Cancelled ||
+                    boundedStream.Cancelled ||
+                    cancel.IsCancellationRequested) {
+                    return CancelledDiagnostics(warnings.AsReadOnly(), limits.BytesRead);
+                } catch (IOByteLimitException e) {
+                    return FailureDiagnostics(
+                        new IOReadResult(IOCode.FileParsingError, e.Message),
+                        warnings.AsReadOnly(), false, true, limits.BytesRead);
+                } catch (IOElementLimitException e) {
+                    return FailureDiagnostics(
+                        new IOReadResult(IOCode.FileParsingError, e.Message),
+                        warnings.AsReadOnly(), false, true, limits.BytesRead);
+                } catch (Exception e) {
                     if (limits.Cancelled || boundedBuilder.Cancelled || boundedStream.Cancelled || cancel.IsCancellationRequested)
-                        return CancelledDiagnostics(warnings.AsReadOnly(), bytesRead);
-
+                        return CancelledDiagnostics(warnings.AsReadOnly(), limits.BytesRead);
                     if (limits.LimitExceeded || boundedBuilder.ElementLimitExceeded || boundedStream.ByteLimitExceeded) {
-                        string msg = boundedBuilder.LimitMessage ?? boundedStream.LimitMessage ?? limits.LimitMessage ?? readResult.message;
-                        IOCode code = readResult.code == IOCode.Ok || readResult.code == IOCode.GenericReaderError
-                            ? IOCode.FileParsingError
-                            : readResult.code;
+                        string msg = boundedBuilder.LimitMessage ?? boundedStream.LimitMessage ?? limits.LimitMessage ?? e.Message;
                         return FailureDiagnostics(
-                            new IOReadResult(code, msg),
-                            warnings.AsReadOnly(), false, true, bytesRead);
+                            new IOReadResult(IOCode.FileParsingError, msg),
+                            warnings.AsReadOnly(), false, true, limits.BytesRead);
                     }
-
-                    if (readResult.code != IOCode.Ok)
-                        return FailureDiagnostics(readResult, warnings.AsReadOnly(), false, false, bytesRead);
-
-                    DMesh3[] meshes = boundedBuilder.Meshes.ToArray();
-                    return new MeshReadDiagnostics(
-                        readResult,
-                        Array.AsReadOnly(meshes),
-                        warnings.AsReadOnly(),
-                        cancelled: false,
-                        limitExceeded: false,
-                        bytesRead: bytesRead,
-                        error: string.Empty);
-                } finally {
-                    linkedCts?.Dispose();
+                    return FailureDiagnostics(
+                        new IOReadResult(IOCode.GenericReaderError, "Unknown error : exception : " + e.Message),
+                        warnings.AsReadOnly(), false, false, limits.BytesRead);
                 }
+
+                long bytesRead = limits.BytesRead;
+                if (limits.Cancelled || boundedBuilder.Cancelled || boundedStream.Cancelled || cancel.IsCancellationRequested)
+                    return CancelledDiagnostics(warnings.AsReadOnly(), bytesRead);
+
+                if (limits.LimitExceeded || boundedBuilder.ElementLimitExceeded || boundedStream.ByteLimitExceeded) {
+                    string msg = boundedBuilder.LimitMessage ?? boundedStream.LimitMessage ?? limits.LimitMessage ?? readResult.message;
+                    IOCode code = readResult.code == IOCode.Ok || readResult.code == IOCode.GenericReaderError
+                        ? IOCode.FileParsingError
+                        : readResult.code;
+                    return FailureDiagnostics(
+                        new IOReadResult(code, msg),
+                        warnings.AsReadOnly(), false, true, bytesRead);
+                }
+
+                if (readResult.code != IOCode.Ok)
+                    return FailureDiagnostics(readResult, warnings.AsReadOnly(), false, false, bytesRead);
+
+                DMesh3[] meshes = boundedBuilder.Meshes.ToArray();
+                return new MeshReadDiagnostics(
+                    readResult,
+                    Array.AsReadOnly(meshes),
+                    warnings.AsReadOnly(),
+                    cancelled: false,
+                    limitExceeded: false,
+                    bytesRead: bytesRead,
+                    error: string.Empty);
             } finally {
                 openedFile?.Dispose();
+                linkedCts?.Dispose();
             }
         }
 
@@ -551,26 +550,41 @@ namespace g3
             return Math.Min(a, b);
         }
 
-        static MeshReadDiagnostics MergeDiagnostics(MeshReadDiagnostics diag, CancellationToken cancel)
+        static MeshReadDiagnostics MergeDiagnostics(MeshReadDiagnostics diag, BoundedIOOptions options)
         {
-            if (cancel.IsCancellationRequested)
-                return CancelledDiagnostics(diag.Warnings, diag.BytesRead);
+            MeshReadLimits? srcLimits = options.ReadOptions?.Limits;
+            CancellationTokenSource? linkedCts = null;
+            CancellationToken cancel = options.Cancel;
+            if (srcLimits != null && srcLimits.Cancel.CanBeCanceled) {
+                if (cancel.CanBeCanceled) {
+                    linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancel, srcLimits.Cancel);
+                    cancel = linkedCts.Token;
+                } else {
+                    cancel = srcLimits.Cancel;
+                }
+            }
+            try {
+                if (cancel.IsCancellationRequested)
+                    return CancelledDiagnostics(diag.Warnings, diag.BytesRead);
 
-            if (!diag.Ok || diag.Meshes.Count <= 1)
-                return diag;
+                if (!diag.Ok || diag.Meshes.Count <= 1)
+                    return diag;
 
-            DMesh3? merged = MergeDeterministic(diag.Meshes, cancel);
-            if (merged == null || cancel.IsCancellationRequested)
-                return CancelledDiagnostics(diag.Warnings, diag.BytesRead);
+                DMesh3? merged = MergeDeterministic(diag.Meshes, cancel);
+                if (merged == null || cancel.IsCancellationRequested)
+                    return CancelledDiagnostics(diag.Warnings, diag.BytesRead);
 
-            return new MeshReadDiagnostics(
-                diag.Result,
-                Array.AsReadOnly(new[] { merged }),
-                diag.Warnings,
-                cancelled: false,
-                limitExceeded: false,
-                bytesRead: diag.BytesRead,
-                error: diag.Error);
+                return new MeshReadDiagnostics(
+                    diag.Result,
+                    Array.AsReadOnly(new[] { merged }),
+                    diag.Warnings,
+                    cancelled: false,
+                    limitExceeded: false,
+                    bytesRead: diag.BytesRead,
+                    error: diag.Error);
+            } finally {
+                linkedCts?.Dispose();
+            }
         }
 
         static DMesh3? MergeDeterministic(IReadOnlyList<DMesh3> parts, CancellationToken cancel)

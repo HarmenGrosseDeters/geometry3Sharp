@@ -374,5 +374,75 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(cfBase.SingularFaces, cf.SingularFaces);
             }
         }
+
+        [Fact]
+        public void TinyConstraintWeight_ScalesAndSucceedsWithFiniteField()
+        {
+            // Small positive ConstraintWeight (e.g. 1e-200) previously underflowed |z|^2 to 0 in Gauge(),
+            // returning CrossFieldStatus.Success with NaN angles, magnitudes, and directions (#4691).
+            DMesh3 m = CrossFieldShapes.OpenPatch(4);
+            foreach (double weight in new[] { 1e-200, 1e-300, 1e-320, double.Epsilon }) {
+                var cf = new CrossField(m) { AlignBoundary = true, ConstraintWeight = weight };
+                Assert.Equal(CrossFieldStatus.Success, cf.Compute());
+                CheckResult(cf);
+                Assert.True(MathUtil.IsFinite(cf.Eigenvalue));
+                foreach (int v in m.VertexIndices()) {
+                    Assert.True(MathUtil.IsFinite(cf.VertexAngle(v)));
+                    Assert.True(MathUtil.IsFinite(cf.VertexMagnitude(v)) && cf.VertexMagnitude(v) >= 0);
+                }
+            }
+
+            // Power-of-two scale invariance holds for tiny weights as well.
+            var cfBase = Run(m, 0, c => { c.AlignBoundary = true; c.ConstraintWeight = 1e-200; });
+            foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
+                var cfScaled = Run(Invariance.Transformed(m, s), 0, c => { c.AlignBoundary = true; c.ConstraintWeight = 1e-200; });
+                foreach (int v in m.VertexIndices())
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(cfBase.VertexAngle(v)), BitConverter.DoubleToInt64Bits(cfScaled.VertexAngle(v)));
+            }
+
+            // Reuse: invalid option clears outputs, then tiny weight succeeds cleanly on the same instance.
+            var reused = new CrossField(m) { AlignBoundary = true, ConstraintWeight = 0 };
+            Assert.Equal(CrossFieldStatus.InvalidInput, reused.Compute());
+            Assert.False(reused.HasField(m.VertexIndices().First()));
+            reused.ConstraintWeight = 1e-200;
+            Assert.Equal(CrossFieldStatus.Success, reused.Compute());
+            AssertSame(cfBase, reused);
+
+            // Subnormal precision check: on a rotated patch where constraint directions have non-trivial mantissas,
+            // pre-solve power-of-two RHS scaling keeps 2^-700 and double.Epsilon (2^-1074) bit-identical rather than
+            // truncating termRe/termIm to 1-bit subnormals before the linear solve.
+            DMesh3 rot = Invariance.Transformed(m, Similarity.Rotated);
+            var cfPow700 = Run(rot, 0, c => { c.AlignBoundary = true; c.ConstraintWeight = Math.Pow(2, -700); });
+            var cfEps = Run(rot, 0, c => { c.AlignBoundary = true; c.ConstraintWeight = double.Epsilon; });
+            AssertSame(cfPow700, cfEps);
+        }
+
+        [Theory]
+        [InlineData(-230, 1.01e-100)]
+        [InlineData(-230, 2e-100)]
+        [InlineData(-260, 1e-90)]
+        public void SmallPatchAndSmallWeight_ProductExponentTriggersGaugeScaling(int edgeLog2, double weight)
+        {
+            // An open 7x7 patch scaled to edge length 2^edgeLog2 has mass ~ 2^(2*edgeLog2) and |z| ~ weight,
+            // neither crossing the individual thresholds (1e-250 / 1e-100), yet mass * |z|^2 underflows to 0
+            // unless Gauge() checks 2 * FloorLog2(maxX) + FloorLog2(maxMass) against [-900, 900].
+            const int n = 7;
+            double scale = n * Math.Pow(2.0, edgeLog2);
+            DMesh3 m = CrossFieldShapes.OpenPatch(n);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) * scale);
+
+            var cfRef = new CrossField(m) { AlignBoundary = true, ConstraintWeight = 1e-50 };
+            Assert.Equal(CrossFieldStatus.Success, cfRef.Compute());
+
+            var cf = new CrossField(m) { AlignBoundary = true, ConstraintWeight = weight };
+            Assert.Equal(CrossFieldStatus.Success, cf.Compute());
+            CheckResult(cf);
+            Assert.True(MathUtil.IsFinite(cf.Eigenvalue));
+            foreach (int v in m.VertexIndices()) {
+                double diff = Math.Abs(CrossField.WrapOdd(4.0 * (cf.VertexAngle(v) - cfRef.VertexAngle(v))) / 4.0);
+                Assert.True(diff < 1e-9, $"vertex {v}: angle diff {diff} >= 1e-9");
+            }
+        }
     }
 }
