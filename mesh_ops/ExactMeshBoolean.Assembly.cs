@@ -14,10 +14,15 @@ namespace g3
             PreparedInput[] prepared = currentPrepared;
             // (sub-steps in microseconds, "assembly.<step>_us" in PhaseMilliseconds)
             var steps = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
-            var tris = new List<Index3i>(arr.Output.Count);
-            var source = new List<int>(arr.Output.Count);
-            var flipped = new List<bool>(arr.Output.Count);
-            for (int i = 0; i < arr.Output.Count; ++i) {
+            int outCount = arr.Output.Count;
+            int keptCount = 0;
+            for (int i = 0; i < outCount; ++i)
+                if (keep[i])
+                    keptCount++;
+            var tris = new List<Index3i>(keptCount);
+            var source = new List<int>(keptCount);
+            var flipped = new List<bool>(keptCount);
+            for (int i = 0; i < outCount; ++i) {
                 if (keep[i] == false)
                     continue;
                 var ot = arr.Output[i];
@@ -502,7 +507,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        void join_pieces(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative, bool keepNonRepStacks, long[] edgeKeys, int[] edgeTri, int[] parent, List<long> joins)
+        void join_pieces(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative, bool keepNonRepStacks, long[] edgeKeys, int[] edgeTri, int[] parent, List<long> joins, CompactPieceStacks cStack = null)
         {
             byte[] safeEdge = safeSurfaceEdges;
             int m = edgeKeys.Length;
@@ -541,9 +546,11 @@ namespace g3
                         // A dropped stack is null like "no stack", so the pair is skipped; nothing is lost, because equal stacks mean both pieces are representatives or neither is.
                         if (keepNonRepStacks == false && (representative[a] == false || representative[bb] == false))
                             continue;
-                        if (same_stack(stack[a], stack[bb]) == false)
+                        bool sameSt = cStack != null ? cStack.SameStack(a, bb) : same_stack(stack[a], stack[bb]);
+                        if (sameSt == false)
                             continue;
-                        if (stack[a] == null) {
+                        bool noSt = cStack != null ? !cStack.HasStack(a) : (stack[a] == null);
+                        if (noSt) {
                             if (joins != null) {
                                 if (myJoins == null)
                                     myJoins = new List<long>();

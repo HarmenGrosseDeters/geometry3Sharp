@@ -775,8 +775,20 @@ namespace g3
                 edgeLines = RecordEdgeLines ? new Dictionary<long, int[]>[Triangles.Count] : null;
                 // (a culled triangle has no pairs, so it is not split: it stays one piece, which the output leaves out)
                 gParallel.ForRangeCapped(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
-                    if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
+                    if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti])) {
                         triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
+                        if (ReleaseTouchAfterTriangulation && triTouch != null) {
+                            var tt = triTouch[ti];
+                            if (tt != null) {
+                                tt.Segments = null;
+                                tt.Points = null;
+                                tt.Partners = null;
+                                tt.Aliases = null;
+                                if (tt.Coplanar == null)
+                                    triTouch[ti] = null;
+                            }
+                        }
+                    }
                 }, TriLoopMaxChunk);
                 touchedPoints = null;
                 if (ReleaseTouchAfterTriangulation)
@@ -795,14 +807,19 @@ namespace g3
                     InputTriangle t = Triangles[ti];
                     if (is_culled(ti) || triangulated(t) == false)
                         continue;
-                    if (pieces[ti] != null)
+                    if (pieces[ti] != null) {
                         Output.AddRange(pieces[ti]);
-                    else if (t.Degenerate == false)
+                        pieces[ti] = null;
+                    } else if (t.Degenerate == false)
                         Output.Add(new OutputTriangle() { Mesh = t.Mesh, Source = ti, A = t.Corners[0], B = t.Corners[1], C = t.Corners[2] });
-                    if (constraints[ti] != null)
+                    if (constraints[ti] != null) {
                         foreach (long key in constraints[ti])
                             ConstraintEdges.Add(key);
+                        constraints[ti] = null;
+                    }
                 }
+                pieces = null;
+                constraints = null;
                 total.Lap("triangulation");
             } finally {
                 inCompute = prevInCompute;
@@ -1646,19 +1663,23 @@ namespace g3
                             if (p.P == p.Q) X.AddPoint(p.P);
                             else X.AddSegment(new Segment(p.P, p.Q, 4 * other));
                         }
-                        X.AddPartner(other);
+                        if (ReleaseTouchAfterTriangulation == false)
+                            X.AddPartner(other);
                     }
                 }
             } else {
+                bool recordPartners = ReleaseTouchAfterTriangulation == false;
                 lock (T.Lock) {
                     T.AddSegment(new Segment(lo, hi, 4 * ui));
-                    T.AddPartner(ui);
+                    if (recordPartners)
+                        T.AddPartner(ui);
                     if (crossMeshMask != null && T.Mesh != U.Mesh)
                         crossMeshMask[ti] |= 1UL << U.Mesh;
                 }
                 lock (U.Lock) {
                     U.AddSegment(new Segment(lo, hi, 4 * ti));
-                    U.AddPartner(ti);
+                    if (recordPartners)
+                        U.AddPartner(ti);
                     if (crossMeshMask != null && T.Mesh != U.Mesh)
                         crossMeshMask[ui] |= 1UL << T.Mesh;
                 }

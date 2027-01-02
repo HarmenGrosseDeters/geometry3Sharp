@@ -109,13 +109,17 @@ namespace g3
         {
             List<ExactMeshArrangement.OutputTriangle> output = arr.Output;
             int n = output.Count;
-            keep = new bool[n];
-            flip = new bool[n];
+            bool deferKeepFlip = !RecordCertificate && !RetainClassification;
+            keep = deferKeepFlip ? null : new bool[n];
+            flip = deferKeepFlip ? null : new bool[n];
 
             // stacks: the input triangles that contain a piece (its source, and coplanar overlapping triangles);
             // the piece is output only from the stack's first triangle
             var steps = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
-            var stack = new List<int>[n];
+            bool keepNonRepStacks = RecordStacks || RetainClassification || any_generalized();
+            bool useCompactStack = !keepNonRepStacks && sheetRole == null;
+            List<int>[] stack = useCompactStack ? null : new List<int>[n];
+            CompactPieceStacks cStack = null;
             bool[] representative = new bool[n];
             double[] coplanarBoxes = coplanar_boxes();
             // (#1630: the sources that are walked; their pieces are not scanned one by one)
@@ -127,11 +131,14 @@ namespace g3
                     for (int i = walks[w]; i < walks[w + 1]; ++i)
                         walked[i] = true;
             }
-            bool keepNonRepStacks = RecordStacks || RetainClassification || any_generalized();
-            gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(i, output[i], coplanarBoxes, out stack[i], keepNonRepStacks); });
-            if (walked != null)
-                gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack, keepNonRepStacks));
+            if (useCompactStack)
+                cStack = build_compact_stacks(output, coplanarBoxes, walks, walked, representative);
+            else
+                build_stacks(output, coplanarBoxes, walks, walked, representative, stack, keepNonRepStacks);
             arr.ReleaseEdgeLines();       // (#1630: the edge planes are read by the walk only)
+            walked = null;
+            coplanarBoxes = null;
+            walks = null;
             StacksPerPiece = (RecordStacks || RetainClassification) ? stack : null;
             steps.LapMicroseconds("classification.stacks");
 
@@ -149,7 +156,9 @@ namespace g3
             // (L1: the pairs of pieces without stacks joined across an edge, the adjacency of the patches)
             List<long> joins = PerPatchOpenWinding && TracedOpenWinding == false && ExactWinding != null && any_generalized() ? new List<long>() : null;
             safeSurfaceEdges = TracedSurfaceCarry && TracedOpenWinding && arr.CulledCount == 0 && ExactWinding != null && any_generalized() ? new byte[3 * n] : null;
-            join_pieces(output, stack, representative, keepNonRepStacks, edgeKeys, edgeTri, parent, joins);
+            join_pieces(output, stack, representative, keepNonRepStacks, edgeKeys, edgeTri, parent, joins, cStack);
+            if (!KeepArrangementTouch && !RetainClassification && !RecordCertificate)
+                arr.ConstraintEdges = null;
 
             steps.LapMicroseconds("classification.patches");
             // winding numbers in front of each patch, sparse (the nonzero ones, as pairs mesh, winding number):
@@ -225,6 +234,7 @@ namespace g3
             for (int i = 0; i < n; ++i)
                 parent[i] = representative[i] ? -(parent[i] + 2) : -1;
             int[] piecePatch = parent;
+            parent = null;
             var patchWinding = new int[firsts.Count][];
             for (int k = 0; k < firsts.Count; ++k)
                 patchWinding[k] = noWinding;
@@ -241,24 +251,30 @@ namespace g3
             if (hasClosedMesh) {
                 bool cellGraphFits = nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
                     && openMeshes.Count == 0 && sheetRole == null && CoverMesh == null;
-                if (cellGraphFits && arr.CulledCount > 0 && MaxPieces <= 0 && rays_cost_more_than_the_cull_saves(n, stack, firsts, closedTree, noOpen)) {
+                if (cellGraphFits && arr.CulledCount > 0 && MaxPieces <= 0 && rays_cost_more_than_the_cull_saves(n, stack, cStack, firsts, closedTree, noOpen)) {
                     dropCull = true;
                     return;
                 }
                 if (cellGraphFits && arr.CulledCount == 0) {     // (the cell graph needs every wall)
                     UsedCellGraph = true;
-                    classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, firsts, patchWinding, closedTree, noOpen, nm);
+                    classify_cell_graph(output, stack, cStack, representative, ref edgeKeys, ref edgeTri, firsts, patchWinding, closedTree, noOpen, nm);
                     PatchWindingEvaluated = CellGraphAnchorRays;
                 } else {
+                    edgeKeys = null;
+                    edgeTri = null;
                     gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
                         if (Cancellation.IsCancellationRequested)
                             return;
                         int i = firsts[k];
-                        patchWinding[k] = patch_winding(i, stack[i], closedTree, noOpen, candidates);
+                        List<int> st = cStack != null ? cStack.ToListOrNull(i) : stack[i];
+                        patchWinding[k] = patch_winding(i, st, closedTree, noOpen, candidates);
                     });
                     if (Cancellation.IsCancellationRequested == false)
                         PatchWindingEvaluated = firsts.Count;
                 }
+            } else {
+                edgeKeys = null;
+                edgeTri = null;
             }
             steps.LapMicroseconds("classification.winding");
             if (Cancellation.IsCancellationRequested) {
@@ -300,8 +316,77 @@ namespace g3
                     return;
             }
 
-            classify_decisions(output, stack, representative, piecePatch, patchWinding, openWinding, sheetFront, sheetBack, nm, keep, flip);
+            if (keep == null) {
+                keep = new bool[n];
+                flip = new bool[n];
+            }
+            if (cStack != null)
+                classify_decisions_compact(output, cStack, representative, piecePatch, patchWinding, nm, keep, flip);
+            else
+                classify_decisions(output, stack, representative, piecePatch, patchWinding, openWinding, sheetFront, sheetBack, nm, keep, flip);
             steps.LapMicroseconds("classification.decisions");
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void build_stacks(List<ExactMeshArrangement.OutputTriangle> output, double[] coplanarBoxes, List<int> walks, bool[] walked,
+            bool[] representative, List<int>[] stack, bool keepNonRepStacks)
+        {
+            int n = output.Count;
+            gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(i, output[i], coplanarBoxes, out stack[i], keepNonRepStacks); });
+            if (walked != null)
+                gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack, keepNonRepStacks));
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        CompactPieceStacks build_compact_stacks(List<ExactMeshArrangement.OutputTriangle> output, double[] coplanarBoxes, List<int> walks, bool[] walked,
+            bool[] representative)
+        {
+            int n = output.Count;
+            if (n == 0)
+                return CompactPieceStacks.None;
+            int nBlocks = ExactMeshEdgeGroups.Blocks(n);
+            if (nBlocks == 1 && n >= 64)
+                nBlocks = Math.Min(32, (n + 31) / 32);
+            int nPer = ExactMeshEdgeGroups.Per(n, nBlocks);
+            var blkPieces = new List<int>[nBlocks];
+            var blkData = new List<int>[nBlocks];
+            ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
+                int lo = b * nPer, hi = Math.Min(n, lo + nPer);
+                List<int> myPieces = null, myData = null;
+                List<int> tmpStack = null, tmpCands = null;
+                int[] mergeBuf = null;
+                long blockTests = 0;
+                for (int i = lo; i < hi; ++i) {
+                    if (walked != null && walked[i])
+                        continue;
+                    bool rep = coplanar_stack_buf(i, output[i], coplanarBoxes, ref tmpStack, ref tmpCands, ref mergeBuf, ref blockTests);
+                    representative[i] = rep;
+                    if (rep && tmpStack != null && tmpStack.Count > 0) {
+                        if (myPieces == null) { myPieces = new List<int>(); myData = new List<int>(); }
+                        myPieces.Add(i);
+                        myData.Add(tmpStack.Count);
+                        for (int k = 0; k < tmpStack.Count; ++k)
+                            myData.Add(tmpStack[k]);
+                    }
+                }
+                if (blockTests > 0)
+                    System.Threading.Interlocked.Add(ref coplanarTests, blockTests);
+                blkPieces[b] = myPieces;
+                blkData[b] = myData;
+            });
+            List<int>[] walkPieces = null, walkData = null;
+            if (walked != null) {
+                int nw = walks.Count / 2;
+                walkPieces = new List<int>[nw];
+                walkData = new List<int>[nw];
+                gParallel.ForRange(nw, (w) => {
+                    List<int> wp, wd;
+                    coplanar_walk_compact(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, out wp, out wd);
+                    walkPieces[w] = wp;
+                    walkData[w] = wd;
+                });
+            }
+            return CompactPieceStacks.Build(n, blkPieces, blkData, walkPieces, walkData);
         }
 
         [MethodImpl(JitHints.Optimize)]
@@ -896,6 +981,100 @@ namespace g3
             return representative;
         }
 
+        // Allocation-free variant of coplanar_stack for CompactPieceStacks (keepNonRep == false).
+        [MethodImpl(JitHints.Optimize)]
+        bool coplanar_stack_buf(int piece, ExactMeshArrangement.OutputTriangle ot, double[] boxes,
+            ref List<int> stackOut, ref List<int> cands, ref int[] mergeBuf, ref long testsAcc)
+        {
+            if (stackOut != null)
+                stackOut.Clear();
+            var src = arr.Triangles[ot.Source];
+            if (arr.IsOnActiveCoplanarPlane(ot.Source)) {
+                double sx0, sy0, sz0, sx1, sy1, sz1;
+                piece_box(ot, out sx0, out sy0, out sz0, out sx1, out sy1, out sz1);
+                var sc = new ExactMeshArrangement.CentroidQuery(arr, ot.A, ot.B, ot.C);
+                if (cands == null) cands = new List<int>(8);
+                else cands.Clear();
+                arr.QueryActiveCoplanarPartners(ot.Source, ref sc, sx0, sy0, sz0, sx1, sy1, sz1, cands);
+                bool sFilter = CoplanarBoxFilter && boxes != null;
+                foreach (int ui in src.Coplanar) {
+                    if (sFilter && boxes_meet(boxes, ui, sx0, sy0, sz0, sx1, sy1, sz1) == false)
+                        continue;
+                    cands.Add(ui);
+                }
+                if (cands.Count == 0)
+                    return true;
+                if (cands.Count > 1) {
+                    if (mergeBuf == null || mergeBuf.Length < cands.Count)
+                        mergeBuf = new int[Math.Max(cands.Count, 16)];
+                    ExactMeshArrangement.MergeSortInts(cands, mergeBuf, 0, cands.Count);
+                }
+                bool sRep = true;
+                int prev = -1;
+                for (int i = 0; i < cands.Count; ++i) {
+                    int ui = cands[i];
+                    if (ui == prev || ui == ot.Source)
+                        continue;
+                    prev = ui;
+                    ++testsAcc;
+                    if (inside_coplanar(src, arr.Triangles[ui], ref sc)) {
+                        if (ui < ot.Source)
+                            sRep = false;
+                        if (sRep == false) {
+                            if (stackOut != null)
+                                stackOut.Clear();
+                            continue;
+                        }
+                        if (stackOut == null)
+                            stackOut = new List<int>(8);
+                        if (stackOut.Count == 0)
+                            stackOut.Add(ot.Source);
+                        stackOut.Add(ui);
+                    }
+                }
+                return sRep;
+            }
+            if (src.Coplanar.Count == 0)
+                return true;
+            double x0 = 0, y0 = 0, z0 = 0, x1 = 0, y1 = 0, z1 = 0;
+            bool filter = CoplanarBoxFilter;
+            if (filter) {
+                piece_box(ot, out x0, out y0, out z0, out x1, out y1, out z1);
+                bool any = false;
+                foreach (int ui in src.Coplanar)
+                    if (boxes_meet(boxes, ui, x0, y0, z0, x1, y1, z1)) {
+                        any = true;
+                        break;
+                    }
+                if (any == false)
+                    return true;
+            }
+            bool representative = true;
+            var c = new ExactMeshArrangement.CentroidQuery(arr, ot.A, ot.B, ot.C);
+            foreach (int ui in src.Coplanar) {
+                if (filter && boxes_meet(boxes, ui, x0, y0, z0, x1, y1, z1) == false)
+                    continue;
+                ++testsAcc;
+                if (inside_coplanar(src, arr.Triangles[ui], ref c)) {
+                    if (CoverMesh != null && on_left_out_edge(ot, src, ui, ref c) == false)
+                        continue;
+                    if (ui < ot.Source)
+                        representative = false;
+                    if (representative == false) {
+                        if (stackOut != null)
+                            stackOut.Clear();
+                        continue;
+                    }
+                    if (stackOut == null)
+                        stackOut = new List<int>(8);
+                    if (stackOut.Count == 0)
+                        stackOut.Add(ot.Source);
+                    stackOut.Add(ui);
+                }
+            }
+            return representative;
+        }
+
         // RegionClipping: the stack lists every input triangle that contains the piece's centroid; a centroid on a flat edge of a region is in two
         // triangles of it, which are one member (one crossing of the stack): true if an earlier entry of the stack is in the region of triangle ti
         // (the source, the first entry, stands for its own region)
@@ -903,6 +1082,19 @@ namespace g3
         {
             int r = arr.RegionKey(ti);
             foreach (int x in stack) {
+                if (x == ti)
+                    return false;
+                if (arr.RegionKey(x) == r)
+                    return true;
+            }
+            return false;
+        }
+
+        bool region_listed_before(int[] buf, int start, int count, int ti)
+        {
+            int r = arr.RegionKey(ti);
+            for (int k = 0; k < count; ++k) {
+                int x = buf[start + k];
                 if (x == ti)
                     return false;
                 if (arr.RegionKey(x) == r)
@@ -931,6 +1123,18 @@ namespace g3
             return runs;
         }
 
+        [MethodImpl(JitHints.Optimize)]
+        void coplanar_walk_compact(List<ExactMeshArrangement.OutputTriangle> output, int s, int e, double[] boxes, bool[] representative, out List<int> outPieces, out List<int> outData)
+        {
+            outPieces = new List<int>();
+            outData = new List<int>();
+            coplanar_walk(output, s, e, boxes, representative, null, false, outPieces, outData);
+            if (outPieces.Count == 0) {
+                outPieces = null;
+                outData = null;
+            }
+        }
+
         /// <summary>
         /// #1630: the coplanar stacks of the pieces output[s .. e) of one input triangle: the first piece by the scan (coplanar_stack), the others from a neighbour across a
         /// shared edge. A coplanar triangle u contains a piece's centroid or not; two pieces that share an edge are on the same side of the boundary of u unless the
@@ -940,7 +1144,7 @@ namespace g3
         /// the edge tested again at the new centroid. The lists are built in ascending order as the scan builds them.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        void coplanar_walk(List<ExactMeshArrangement.OutputTriangle> output, int s, int e, double[] boxes, bool[] representative, List<int>[] stack, bool keepNonRep)
+        void coplanar_walk(List<ExactMeshArrangement.OutputTriangle> output, int s, int e, double[] boxes, bool[] representative, List<int>[] stack, bool keepNonRep, List<int> outPieces = null, List<int> outData = null)
         {
             int count = e - s, source = output[s].Source;
             var src = arr.Triangles[source];
@@ -1054,9 +1258,21 @@ namespace g3
                 }
             }
             if (keepNonRep == false) {
-                for (int i = 0; i < count; ++i)
-                    if (representative[s + i])
-                        stack[s + i] = walkStack[i];
+                if (stack != null) {
+                    for (int i = 0; i < count; ++i)
+                        if (representative[s + i])
+                            stack[s + i] = walkStack[i];
+                } else if (outPieces != null) {
+                    for (int i = 0; i < count; ++i) {
+                        if (representative[s + i] && walkStack[i] != null) {
+                            List<int> ws = walkStack[i];
+                            outPieces.Add(s + i);
+                            outData.Add(ws.Count);
+                            for (int m = 0; m < ws.Count; ++m)
+                                outData.Add(ws[m]);
+                        }
+                    }
+                }
             }
             System.Threading.Interlocked.Add(ref coplanarTests, tests);
         }
@@ -1141,14 +1357,15 @@ namespace g3
         // (#3507) the plane sides of the rays of 64 patches spread over firsts, scaled to all patches, against
         // CullDropSidesPerPiece per piece of the culled arrangement plus per triangle and box pair that the cull left out
         // (what the run without it has to pay on top); serial, so the same answer on every run
-        bool rays_cost_more_than_the_cull_saves(int pieces, List<int>[] stack, List<int> firsts, TriangleBoxTree closedTree, List<int> noOpen)
+        bool rays_cost_more_than_the_cull_saves(int pieces, List<int>[] stack, CompactPieceStacks cStack, List<int> firsts, TriangleBoxTree closedTree, List<int> noOpen)
         {
             int samples = Math.Min(64, firsts.Count);
             long before = windingSides, beforeExact = windingExactSides;
             var candidates = new List<int>();
             for (int j = 0; j < samples; ++j) {
                 int i = firsts[(int)((long)j * firsts.Count / samples)];
-                patch_winding(i, stack[i], closedTree, noOpen, candidates);
+                List<int> st = cStack != null ? cStack.ToListOrNull(i) : stack[i];
+                patch_winding(i, st, closedTree, noOpen, candidates);
             }
             long sides = windingSides - before;
             windingSides = before;
@@ -1199,6 +1416,348 @@ namespace g3
                 }
             }
             return sparse.ToArray();
+        }
+
+        // Compact-stack counterpart of classify_decisions for closed inputs without open meshes, sheets, RecordStacks, or RetainClassification.
+        // Mirrors classify_decisions identically while reading representative stacks from CompactPieceStacks without allocating List<int>[n].
+        [MethodImpl(JitHints.Optimize)]
+        void classify_decisions_compact(List<ExactMeshArrangement.OutputTriangle> output, CompactPieceStacks cStack, bool[] representative,
+            int[] piecePatch, int[][] patchWinding, int nm, bool[] keep, bool[] flip)
+        {
+            int n = output.Count;
+            bool[] outsideZeroOne = new bool[nm];
+            int[][] front = RecordCertificate ? new int[n][] : null;
+            bool[] alone = new bool[nm];
+            bool askInsideOut = RefuseInsideOutInputs && WindingPredicate is null && TriangleWeights == null;
+            insideOutEffect = null;
+
+            int blocks = (WindingPredicate is null) ? ExactMeshEdgeGroups.Blocks(n) : 1;
+            int per = ExactMeshEdgeGroups.Per(n, blocks);
+            var blkOutside = new bool[blocks][];
+            var blkAlone = new bool[blocks][];
+            var blkInsideOut = (blocks > 1 && askInsideOut) ? new List<int>[blocks] : null;
+            bool recordFront = front != null;
+            bool parallel = blocks > 1;
+
+            ExactMeshEdgeGroups.ForBlocks(blocks, [MethodImpl(JitHints.Optimize)] (int b) => {
+                int lo = b * per, hi = Math.Min(n, lo + per);
+                int[] winding = new int[nm];
+                bool[] isTouched = new bool[nm];
+                var touched = new List<int>();
+                bool[] bOutside = parallel ? new bool[nm] : outsideZeroOne;
+                bool[] bAlone = parallel ? new bool[nm] : alone;
+                var negative = askInsideOut ? new List<int>() : null;
+                int[] given = askInsideOut ? new int[nm] : null;
+                int[] changeFront = (!parallel && askInsideOut) ? new int[nm] : null;
+                int[] changeBack = (!parallel && askInsideOut) ? new int[nm] : null;
+                List<int> bInsideOut = null;
+
+                for (int i = lo; i < hi; ++i) {
+                    if (representative[i] == false)
+                        continue;
+                    var ot = output[i];
+                    int[] w = patchWinding[piecePatch[i]];
+                    for (int k = 0; k < w.Length; k += 2)
+                        dec_add(winding, isTouched, touched, w[k], w[k + 1]);
+                    if (recordFront)
+                        front[i] = (int[])winding.Clone();
+                    foreach (int m in touched)
+                        if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1)) {
+                            bOutside[m] = true;
+                            if (askInsideOut && winding[m] < 0 && negative.Contains(m) == false)
+                                negative.Add(m);
+                        }
+                    bool inFront = inside(winding, touched);
+                    int negativeInFront = askInsideOut ? negative.Count : 0;
+                    bool frontTurned = negativeInFront > 0 ? dec_inside_turned(winding, touched, negative, given) : inFront;
+                    if (frontTurned != inFront)
+                        dec_note_alone(winding, isTouched, touched, negative, bAlone, inFront);
+
+                    int[] sBuf; int sStart, sCount;
+                    if (!cStack.TryGet(i, out sBuf, out sStart, out sCount)) {
+                        dec_add(winding, isTouched, touched, ot.Mesh, arr.WeightOf(ot.Source));
+                    } else {
+                        for (int sk = 0; sk < sCount; ++sk) {
+                            int ti = sBuf[sStart + sk];
+                            var U = arr.Triangles[ti];
+                            if (RegionClipping && region_listed_before(sBuf, sStart, sCount, ti))
+                                continue;
+                            int dot = same_plane_normal_dot_sign(ot.Source, ti);
+                            dec_add(winding, isTouched, touched, U.Mesh, (dot > 0) ? arr.WeightOf(ti) : -arr.WeightOf(ti));
+                        }
+                    }
+                    foreach (int m in touched)
+                        if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1)) {
+                            bOutside[m] = true;
+                            if (askInsideOut && winding[m] < 0 && negative.Contains(m) == false)
+                                negative.Add(m);
+                        }
+                    bool inBack = inside(winding, touched);
+                    keep[i] = inFront != inBack;
+                    flip[i] = inFront;
+                    if (askInsideOut && negative.Count > 0) {
+                        bool backTurned = dec_inside_turned(winding, touched, negative, given);
+                        if (backTurned != inBack)
+                            dec_note_alone(winding, isTouched, touched, negative, bAlone, inBack);
+                        if (frontTurned != inFront || backTurned != inBack) {
+                            if (parallel) {
+                                (bInsideOut ?? (bInsideOut = new List<int>())).Add(i);
+                            } else {
+                                int changedFront = (frontTurned ? 1 : 0) - (inFront ? 1 : 0), changedBack = (backTurned ? 1 : 0) - (inBack ? 1 : 0);
+                                for (int k = 0; k < negative.Count; ++k) {
+                                    changeFront[negative[k]] = k < negativeInFront ? changedFront : 0;
+                                    changeBack[negative[k]] = winding[negative[k]] < 0 ? changedBack : 0;
+                                }
+                                add_inside_out_effect(ot, cStack.ToListOrNull(i), changeFront, changeBack, negative, bAlone);
+                            }
+                        }
+                        negative.Clear();
+                    }
+                    foreach (int m in touched) {
+                        winding[m] = 0;
+                        isTouched[m] = false;
+                    }
+                    touched.Clear();
+                }
+
+                if (parallel) {
+                    blkOutside[b] = bOutside;
+                    blkAlone[b] = bAlone;
+                    if (blkInsideOut != null)
+                        blkInsideOut[b] = bInsideOut;
+                }
+            });
+
+            if (parallel) {
+                for (int b = 0; b < blocks; ++b) {
+                    bool[] bo = blkOutside[b], ba = blkAlone[b];
+                    for (int m = 0; m < nm; ++m) {
+                        if (bo[m]) outsideZeroOne[m] = true;
+                        if (ba[m]) alone[m] = true;
+                    }
+                }
+                if (blkInsideOut != null) {
+                    bool anyIo = false;
+                    for (int b = 0; b < blocks; ++b)
+                        if (blkInsideOut[b] != null) { anyIo = true; break; }
+                    if (anyIo) {
+                        int[] winding = new int[nm];
+                        bool[] isTouched = new bool[nm];
+                        var touched = new List<int>();
+                        var negative = new List<int>();
+                        int[] given = new int[nm], changeFront = new int[nm], changeBack = new int[nm];
+                        for (int b = 0; b < blocks; ++b) {
+                            List<int> list = blkInsideOut[b];
+                            if (list == null)
+                                continue;
+                            for (int li = 0; li < list.Count; ++li) {
+                                int i = list[li];
+                                var ot = output[i];
+                                int[] w = patchWinding[piecePatch[i]];
+                                for (int k = 0; k < w.Length; k += 2)
+                                    dec_add(winding, isTouched, touched, w[k], w[k + 1]);
+                                foreach (int m in touched)
+                                    if (ExactWinding[m] && winding[m] < 0 && negative.Contains(m) == false)
+                                        negative.Add(m);
+                                bool inFront = inside(winding, touched);
+                                int negativeInFront = negative.Count;
+                                bool frontTurned = negativeInFront > 0 ? dec_inside_turned(winding, touched, negative, given) : inFront;
+                                int[] sBuf; int sStart, sCount;
+                                if (!cStack.TryGet(i, out sBuf, out sStart, out sCount)) {
+                                    dec_add(winding, isTouched, touched, ot.Mesh, arr.WeightOf(ot.Source));
+                                } else {
+                                    for (int sk = 0; sk < sCount; ++sk) {
+                                        int ti = sBuf[sStart + sk];
+                                        var U = arr.Triangles[ti];
+                                        if (RegionClipping && region_listed_before(sBuf, sStart, sCount, ti))
+                                            continue;
+                                        int dot = same_plane_normal_dot_sign(ot.Source, ti);
+                                        dec_add(winding, isTouched, touched, U.Mesh, (dot > 0) ? arr.WeightOf(ti) : -arr.WeightOf(ti));
+                                    }
+                                }
+                                foreach (int m in touched)
+                                    if (ExactWinding[m] && winding[m] < 0 && negative.Contains(m) == false)
+                                        negative.Add(m);
+                                bool inBack = inside(winding, touched);
+                                bool backTurned = dec_inside_turned(winding, touched, negative, given);
+                                int changedFront = (frontTurned ? 1 : 0) - (inFront ? 1 : 0), changedBack = (backTurned ? 1 : 0) - (inBack ? 1 : 0);
+                                for (int k = 0; k < negative.Count; ++k) {
+                                    changeFront[negative[k]] = k < negativeInFront ? changedFront : 0;
+                                    changeBack[negative[k]] = winding[negative[k]] < 0 ? changedBack : 0;
+                                }
+                                add_inside_out_effect(ot, cStack.ToListOrNull(i), changeFront, changeBack, negative, alone);
+                                negative.Clear();
+                                foreach (int m in touched) {
+                                    winding[m] = 0;
+                                    isTouched[m] = false;
+                                }
+                                touched.Clear();
+                            }
+                        }
+                    }
+                }
+            }
+
+            classifiedWithoutEffect = new List<int>();
+            CertificateFront = front;
+            WindingOutsideZeroOneOfInput = outsideZeroOne;
+        }
+    }
+
+    /// <summary>
+    /// Compact primitive-array storage for per-piece coplanar stacks (replaces List&lt;int&gt;[n] and per-piece List&lt;int&gt; heap objects).
+    /// Uses a sparse lookup dictionary when fewer than 1/16 of pieces have stacks, or a flat int[n] offset table otherwise,
+    /// backed by a single flat int[] slab of length-prefixed stack slices.
+    /// </summary>
+    internal sealed class CompactPieceStacks
+    {
+        public readonly bool Empty;
+        readonly int[] denseOff;
+        readonly Dictionary<int, int> sparseOff;
+        readonly int[] data;
+
+        CompactPieceStacks()
+        {
+            Empty = true;
+        }
+
+        CompactPieceStacks(int[] denseOff, Dictionary<int, int> sparseOff, int[] data)
+        {
+            this.denseOff = denseOff;
+            this.sparseOff = sparseOff;
+            this.data = data;
+            Empty = false;
+        }
+
+        public static readonly CompactPieceStacks None = new CompactPieceStacks();
+
+        public bool IsSparse => sparseOff != null;
+
+        public static CompactPieceStacks Build(int n, List<int>[] blkPieces, List<int>[] blkData, List<int>[] walkPieces, List<int>[] walkData)
+        {
+            int totalNonNull = 0;
+            int totalInts = 0;
+            if (blkPieces != null) {
+                for (int b = 0; b < blkPieces.Length; ++b) {
+                    if (blkPieces[b] != null) {
+                        totalNonNull += blkPieces[b].Count;
+                        totalInts += blkData[b].Count;
+                    }
+                }
+            }
+            if (walkPieces != null) {
+                for (int w = 0; w < walkPieces.Length; ++w) {
+                    if (walkPieces[w] != null) {
+                        totalNonNull += walkPieces[w].Count;
+                        totalInts += walkData[w].Count;
+                    }
+                }
+            }
+            if (totalNonNull == 0)
+                return None;
+
+            var data = new int[totalInts];
+            bool useSparse = n >= 4096 && (long)totalNonNull * 16L < n;
+            int[] dense = useSparse ? null : new int[n];
+            Dictionary<int, int> sparse = useSparse ? new Dictionary<int, int>(totalNonNull) : null;
+            if (dense != null) {
+                for (int i = 0; i < n; ++i)
+                    dense[i] = -1;
+            }
+
+            int cur = 0;
+            if (blkPieces != null) {
+                for (int b = 0; b < blkPieces.Length; ++b) {
+                    List<int> bp = blkPieces[b];
+                    if (bp == null || bp.Count == 0)
+                        continue;
+                    List<int> bd = blkData[b];
+                    int di = 0;
+                    for (int k = 0; k < bp.Count; ++k) {
+                        int p = bp[k];
+                        int len = bd[di];
+                        if (dense != null) dense[p] = cur;
+                        else sparse[p] = cur;
+                        data[cur++] = len;
+                        for (int j = 0; j < len; ++j)
+                            data[cur++] = bd[di + 1 + j];
+                        di += 1 + len;
+                    }
+                }
+            }
+            if (walkPieces != null) {
+                for (int w = 0; w < walkPieces.Length; ++w) {
+                    List<int> wp = walkPieces[w];
+                    if (wp == null || wp.Count == 0)
+                        continue;
+                    List<int> wd = walkData[w];
+                    int di = 0;
+                    for (int k = 0; k < wp.Count; ++k) {
+                        int p = wp[k];
+                        int len = wd[di];
+                        if (dense != null) dense[p] = cur;
+                        else sparse[p] = cur;
+                        data[cur++] = len;
+                        for (int j = 0; j < len; ++j)
+                            data[cur++] = wd[di + 1 + j];
+                        di += 1 + len;
+                    }
+                }
+            }
+            return new CompactPieceStacks(dense, sparse, data);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int OffsetOf(int piece)
+        {
+            if (Empty) return -1;
+            if (denseOff != null) return denseOff[piece];
+            int off;
+            return sparseOff.TryGetValue(piece, out off) ? off : -1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool HasStack(int piece) => OffsetOf(piece) >= 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool TryGet(int piece, out int[] buf, out int start, out int count)
+        {
+            int off = OffsetOf(piece);
+            if (off < 0) {
+                buf = null; start = 0; count = 0;
+                return false;
+            }
+            buf = data;
+            count = data[off];
+            start = off + 1;
+            return true;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        public bool SameStack(int a, int b)
+        {
+            if (Empty) return true;
+            int oa = OffsetOf(a);
+            int ob = OffsetOf(b);
+            if (oa < 0 && ob < 0) return true;
+            if (oa < 0 || ob < 0) return false;
+            int len = data[oa];
+            if (len != data[ob]) return false;
+            for (int k = 1; k <= len; ++k)
+                if (data[oa + k] != data[ob + k])
+                    return false;
+            return true;
+        }
+
+        public List<int> ToListOrNull(int piece)
+        {
+            int[] buf; int start, count;
+            if (!TryGet(piece, out buf, out start, out count))
+                return null;
+            var res = new List<int>(count);
+            for (int k = 0; k < count; ++k)
+                res.Add(buf[start + k]);
+            return res;
         }
     }
 }

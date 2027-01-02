@@ -346,30 +346,53 @@ namespace g3
             }
         }
 
-        // Canonical sorted sparse wall delta for representative piece i:
-        // null represents the common single-entry [(output[i].Mesh, +1)];
-        // noWinding (length 0) represents an empty net delta (e.g. two opposite coplanar faces of one mesh cancelling);
-        // otherwise alternating [m0, d0, m1, d1, ...] in strictly ascending mesh order with d_k != 0.
+        // Computes canonical sorted sparse wall delta for representative piece i into scratchM/scratchD.
+        // Sets kind: -1 = default single-entry [(output[i].Mesh, +1)], 0 = empty net delta, 1 = custom in scratchM/scratchD[0..nz-1].
         [MethodImpl(JitHints.Optimize)]
-        int[] cg_canonical_delta(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, int i, ref List<int> scratchM, ref List<int> scratchD)
+        int cg_canonical_delta_raw(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, CompactPieceStacks cStack,
+            int i, ref List<int> scratchM, ref List<int> scratchD, out int kind)
         {
-            List<int> st = stack[i];
-            if (st == null) {
+            int[] sBuf = null;
+            int sStart = 0, sCount = 0;
+            List<int> st = null;
+            bool hasStack;
+            if (cStack != null) {
+                hasStack = cStack.TryGet(i, out sBuf, out sStart, out sCount);
+            } else {
+                st = stack[i];
+                hasStack = st != null;
+                sCount = hasStack ? st.Count : 0;
+            }
+            if (!hasStack) {
                 int often = arr.WeightOf(output[i].Source);
-                return often == 1 ? null : new int[] { output[i].Mesh, often };
+                if (often == 1) {
+                    kind = -1;
+                    return 0;
+                }
+                if (scratchM == null) { scratchM = new List<int>(4); scratchD = new List<int>(4); }
+                else { scratchM.Clear(); scratchD.Clear(); }
+                scratchM.Add(output[i].Mesh);
+                scratchD.Add(often);
+                kind = 1;
+                return 1;
             }
             if (scratchM == null) {
-                scratchM = new List<int>(st.Count);
-                scratchD = new List<int>(st.Count);
+                scratchM = new List<int>(sCount);
+                scratchD = new List<int>(sCount);
             } else {
                 scratchM.Clear();
                 scratchD.Clear();
             }
             int srcIdx = output[i].Source;
-            for (int k = 0; k < st.Count; ++k) {
-                int ti = st[k];
-                if (RegionClipping && region_listed_before(st, ti))
-                    continue;
+            for (int k = 0; k < sCount; ++k) {
+                int ti = sBuf != null ? sBuf[sStart + k] : st[k];
+                if (RegionClipping) {
+                    bool listed = sBuf != null
+                        ? region_listed_before(sBuf, sStart, sCount, ti)
+                        : region_listed_before(st, ti);
+                    if (listed)
+                        continue;
+                }
                 var U = arr.Triangles[ti];
                 int s = same_plane_normal_dot_sign(srcIdx, ti) > 0 ? arr.WeightOf(ti) : -arr.WeightOf(ti);
                 int m = U.Mesh;
@@ -390,34 +413,63 @@ namespace g3
                     nz++;
                 }
             }
-            if (nz == 0)
-                return noWinding;
-            if (nz == 1 && scratchM[0] == output[i].Mesh && scratchD[0] == 1)
-                return null;
-            var res = new int[2 * nz];
-            for (int k = 0; k < nz; ++k) {
-                res[2 * k] = scratchM[k];
-                res[2 * k + 1] = scratchD[k];
+            if (nz == 0) {
+                kind = 0;
+                return 0;
             }
-            return res;
+            if (nz == 1 && scratchM[0] == output[i].Mesh && scratchD[0] == 1) {
+                kind = -1;
+                return 0;
+            }
+            kind = 1;
+            return nz;
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static bool cg_same_delta(List<ExactMeshArrangement.OutputTriangle> output, int[][] deltas, int a, int b)
+        CompactPieceDeltas cg_build_deltas(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, CompactPieceStacks cStack, bool[] representative)
         {
-            int[] da = deltas[a], db = deltas[b];
-            if (da == null && db == null)
-                return output[a].Mesh == output[b].Mesh;
-            if (da == null)
-                return db.Length == 2 && db[0] == output[a].Mesh && db[1] == 1;
-            if (db == null)
-                return da.Length == 2 && da[0] == output[b].Mesh && da[1] == 1;
-            if (da.Length != db.Length)
-                return false;
-            for (int k = 0; k < da.Length; ++k)
-                if (da[k] != db[k])
-                    return false;
-            return true;
+            if (cStack != null && cStack.Empty && TriangleWeights == null)
+                return CompactPieceDeltas.AllDefaultInstance;
+            int n = output.Count;
+            int nBlocks = ExactMeshEdgeGroups.Blocks(n);
+            int nPer = ExactMeshEdgeGroups.Per(n, nBlocks);
+            var blkIds = new List<int>[nBlocks];
+            var blkKind = new List<int>[nBlocks];
+            var blkData = new List<int>[nBlocks];
+            ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
+                int lo = b * nPer, hi = Math.Min(n, lo + nPer);
+                List<int> scratchM = null, scratchD = null;
+                List<int> myIds = null, myKind = null, myData = null;
+                for (int i = lo; i < hi; ++i) {
+                    if (!representative[i])
+                        continue;
+                    bool hasSt = cStack != null ? cStack.HasStack(i) : (stack[i] != null);
+                    if (!hasSt && TriangleWeights == null)
+                        continue;
+                    int kind;
+                    int nz = cg_canonical_delta_raw(output, stack, cStack, i, ref scratchM, ref scratchD, out kind);
+                    if (kind == -1)
+                        continue;
+                    if (myIds == null) {
+                        myIds = new List<int>();
+                        myKind = new List<int>();
+                        myData = new List<int>();
+                    }
+                    myIds.Add(i);
+                    myKind.Add(kind);
+                    if (kind == 1) {
+                        myData.Add(2 * nz);
+                        for (int k = 0; k < nz; ++k) {
+                            myData.Add(scratchM[k]);
+                            myData.Add(scratchD[k]);
+                        }
+                    }
+                }
+                blkIds[b] = myIds;
+                blkKind[b] = myKind;
+                blkData[b] = myData;
+            });
+            return CompactPieceDeltas.Build(n, blkIds, blkKind, blkData);
         }
 
         [MethodImpl(JitHints.Optimize)]
@@ -617,31 +669,6 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static void cg_apply_delta(List<ExactMeshArrangement.OutputTriangle> output, int[] firstPiece, int[][] patchDeltas,
-            int[] w, ref int nonZeroCount, int pid, int sign)
-        {
-            int[] d = patchDeltas[pid];
-            if (d == null) {
-                int m = output[firstPiece[pid]].Mesh;
-                int oldV = w[m];
-                int newV = oldV + sign;
-                w[m] = newV;
-                if (oldV == 0 && newV != 0) nonZeroCount++;
-                else if (oldV != 0 && newV == 0) nonZeroCount--;
-                return;
-            }
-            for (int k = 0; k < d.Length; k += 2) {
-                int m = d[k];
-                int dv = d[k + 1] * sign;
-                int oldV = w[m];
-                int newV = oldV + dv;
-                w[m] = newV;
-                if (oldV == 0 && newV != 0) nonZeroCount++;
-                else if (oldV != 0 && newV == 0) nonZeroCount--;
-            }
-        }
-
-        [MethodImpl(JitHints.Optimize)]
         static void cg_emit_cell(int cell, int[] w, int nonZeroCount, int nm,
             int[] cellRootOff, int[] cellRootIds, int[][] patchWinding)
         {
@@ -667,15 +694,30 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static int cg_chain_next(int eIdx, int v, int[] bndVertDeg, int[] bndVertEdge0, int[] bndVertEdge1,
-            bool[] isChainable, int[] k0, int[] k1, int[] k2, int[] k3)
+        static void cg_edge_chain_key(int eIdx, int[] beStart, int[] bePieces, int[] cgPatch,
+            out int p0, out int p1, out int p2, out int p3)
+        {
+            int st = beStart[eIdx];
+            p0 = cgPatch[bePieces[st]];
+            p1 = cgPatch[bePieces[st + 1]];
+            p2 = cgPatch[bePieces[st + 2]];
+            p3 = cgPatch[bePieces[st + 3]];
+            cg_sort4(ref p0, ref p1, ref p2, ref p3);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static int cg_chain_next_compact(int eIdx, int v, int k0, int k1, int k2, int k3,
+            byte[] bndVertDeg, int[] bndVertEdge0, int[] bndVertEdge1,
+            byte[] chainState, int[] beStart, int[] bePieces, int[] cgPatch)
         {
             if (bndVertDeg[v] != 2)
                 return -1;
             int nextE = (bndVertEdge0[v] == eIdx) ? bndVertEdge1[v] : bndVertEdge0[v];
-            if (isChainable[nextE] == false
-                || k0[nextE] != k0[eIdx] || k1[nextE] != k1[eIdx]
-                || k2[nextE] != k2[eIdx] || k3[nextE] != k3[eIdx])
+            if ((chainState[nextE] & 4) == 0)
+                return -1;
+            int q0, q1, q2, q3;
+            cg_edge_chain_key(nextE, beStart, bePieces, cgPatch, out q0, out q1, out q2, out q3);
+            if (q0 != k0 || q1 != k1 || q2 != k2 || q3 != k3)
                 return -1;
             return nextE;
         }
@@ -709,34 +751,12 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        void classify_cell_graph(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative,
-            long[] edgeKeys, int[] edgeTri, List<int> firsts, int[][] patchWinding,
-            TriangleBoxTree closedTree, List<int> noOpen, int nm)
+        void cg_scan_edges_all(List<ExactMeshArrangement.OutputTriangle> output, bool[] representative, CompactPieceDeltas cDeltas, int[] cgParent,
+            ref long[] edgeKeys, ref int[] edgeTri, out int numBnd, out int[] beU, out int[] beV, out int[] beStart, out int[] bePieces)
         {
-            int n = output.Count;
-            // 1. Canonical stack deltas for representative pieces (§2.3), parallel over disjoint piece ranges.
-            var deltas = new int[n][];
-            int nBlocks = ExactMeshEdgeGroups.Blocks(n);
-            int nPer = ExactMeshEdgeGroups.Per(n, nBlocks);
-            ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
-                int lo = b * nPer, hi = Math.Min(n, lo + nPer);
-                List<int> scratchM = null, scratchD = null;
-                for (int i = lo; i < hi; ++i)
-                    if (representative[i] && (stack[i] != null || TriangleWeights != null))
-                        deltas[i] = cg_canonical_delta(output, stack, i, ref scratchM, ref scratchD);
-            });
-
-            // 2. Build cell-graph patches (cgPatch) by merging across degree-2 representative-piece edges with
-            //    opposite half-edge directions and identical canonical stack deltas; record all remaining edges as
-            //    patch-boundary edges (§2.3). Block-parallel scan + atomic min-root union-find (order-independent roots).
-            var cgParent = new int[n];
-            ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
-                int lo = b * nPer, hi = Math.Min(n, lo + nPer);
-                for (int i = lo; i < hi; ++i)
-                    cgParent[i] = i;
-            });
-
-            int mEdges = edgeKeys.Length;
+            long[] ek = edgeKeys;
+            int[] et = edgeTri;
+            int mEdges = ek.Length;
             int eBlocks = ExactMeshEdgeGroups.Blocks(mEdges);
             int ePer = ExactMeshEdgeGroups.Per(mEdges, eBlocks);
             bool atomicCg = eBlocks > 1;
@@ -747,7 +767,7 @@ namespace g3
 
             ExactMeshEdgeGroups.ForBlocks(eBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
                 int hi = Math.Min(mEdges, (b + 1) * ePer), g0 = b * ePer;
-                while (g0 > 0 && g0 < hi && edgeKeys[g0] == edgeKeys[g0 - 1])
+                while (g0 > 0 && g0 < hi && ek[g0] == ek[g0 - 1])
                     g0++;
                 var bU = new List<int>();
                 var bV = new List<int>();
@@ -755,14 +775,14 @@ namespace g3
                 var bPieces = new List<int>();
                 var repAtEdge = new List<int>(8);
                 for (int g1; g0 < hi; g0 = g1) {
-                    long key = edgeKeys[g0];
+                    long key = ek[g0];
                     g1 = g0 + 1;
-                    while (g1 < mEdges && edgeKeys[g1] == key) g1++;
+                    while (g1 < mEdges && ek[g1] == key) g1++;
 
                     repAtEdge.Clear();
                     int prev = -1;
                     for (int g = g0; g < g1; ++g) {
-                        int t = edgeTri[g];
+                        int t = et[g];
                         if (representative[t] && t != prev) {
                             repAtEdge.Add(t);
                             prev = t;
@@ -781,7 +801,7 @@ namespace g3
                         // patch would have no consistent front side and would glue the cells on both sides of the wall into one;
                         // the guard keeps every cell-graph patch oriented (EXACT_MESH_PARTITION.md section 2.3,
                         // ExactBooleanCellGraphTests.DegreeTwoSameDirection_ZeroNetStacks_StayApartAndMatchPerPatch))
-                        if (runs_piece(output[a], u, v) != runs_piece(output[bb], u, v) && cg_same_delta(output, deltas, a, bb)) {
+                        if (runs_piece(output[a], u, v) != runs_piece(output[bb], u, v) && cDeltas.SameDelta(output, a, bb)) {
                             ExactMeshEdgeGroups.Union(cgParent, a, bb, atomicCg);
                             continue;
                         }
@@ -801,19 +821,24 @@ namespace g3
                 blkPieces[b] = bPieces;
             });
 
+            // Release the full 3n edge arrays before allocating the boundary-edge arrays.
+            ek = null;
+            et = null;
+            edgeKeys = null;
+            edgeTri = null;
+
             var beEdgeOff = new int[eBlocks + 1];
             var bePieceOff = new int[eBlocks + 1];
             for (int b = 0; b < eBlocks; ++b) {
                 beEdgeOff[b + 1] = beEdgeOff[b] + blkU[b].Count;
                 bePieceOff[b + 1] = bePieceOff[b] + blkPieces[b].Count;
             }
-            int numBnd = beEdgeOff[eBlocks];
+            numBnd = beEdgeOff[eBlocks];
             int totalBndPieces = bePieceOff[eBlocks];
-            var beU = new int[numBnd];
-            var beV = new int[numBnd];
-            var beStart = new int[numBnd];
-            var beLen = new int[numBnd];
-            var bePieces = new int[totalBndPieces];
+            var outU = new int[numBnd];
+            var outV = new int[numBnd];
+            var outStart = new int[numBnd + 1];
+            var outPieces = new int[totalBndPieces];
 
             ExactMeshEdgeGroups.ForBlocks(eBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
                 var bU = blkU[b];
@@ -825,44 +850,76 @@ namespace g3
                 int pCur = pOff;
                 for (int k = 0; k < cnt; ++k) {
                     int idx = eOff + k;
-                    beU[idx] = bU[k];
-                    beV[idx] = bV[k];
-                    beStart[idx] = pCur;
-                    int d = bLen[k];
-                    beLen[idx] = d;
-                    pCur += d;
+                    outU[idx] = bU[k];
+                    outV[idx] = bV[k];
+                    outStart[idx] = pCur;
+                    pCur += bLen[k];
                 }
                 int pCnt = bPieces.Count;
                 for (int k = 0; k < pCnt; ++k)
-                    bePieces[pOff + k] = bPieces[k];
+                    outPieces[pOff + k] = bPieces[k];
                 blkU[b] = null;
                 blkV[b] = null;
                 blkLen[b] = null;
                 blkPieces[b] = null;
             });
-            blkU = null;
-            blkV = null;
-            blkLen = null;
-            blkPieces = null;
+            outStart[numBnd] = totalBndPieces;
+            beU = outU;
+            beV = outV;
+            beStart = outStart;
+            bePieces = outPieces;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void classify_cell_graph(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, CompactPieceStacks cStack, bool[] representative,
+            ref long[] edgeKeys, ref int[] edgeTri, List<int> firsts, int[][] patchWinding,
+            TriangleBoxTree closedTree, List<int> noOpen, int nm)
+        {
+            int n = output.Count;
+            // 1. Canonical stack deltas for representative pieces (§2.3), compactly stored in CompactPieceDeltas.
+            CompactPieceDeltas cDeltas = cg_build_deltas(output, stack, cStack, representative);
+
+            // 2. Build cell-graph patches (cgPatch) by merging across degree-2 representative-piece edges with
+            //    opposite half-edge directions and identical canonical stack deltas; record all remaining edges as
+            //    patch-boundary edges (§2.3). Block-parallel scan + atomic min-root union-find (order-independent roots).
+            int nBlocks = ExactMeshEdgeGroups.Blocks(n);
+            int nPer = ExactMeshEdgeGroups.Per(n, nBlocks);
+            var cgParent = new int[n];
+            ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
+                int lo = b * nPer, hi = Math.Min(n, lo + nPer);
+                for (int i = lo; i < hi; ++i)
+                    cgParent[i] = i;
+            });
+
+            int numBnd;
+            int[] beU, beV, beStart, bePieces;
+            cg_scan_edges_all(output, representative, cDeltas, cgParent, ref edgeKeys, ref edgeTri, out numBnd, out beU, out beV, out beStart, out bePieces);
 
             int numPoints = arr.PointCount;
-            var bndVertDeg = new int[numPoints];
+            // Boundary vertex degree clamped at 3 (only == 0, == 1, == 2 are distinguished; clamping avoids byte wrap-around at 256).
+            var bndVertDeg = new byte[numPoints];
             var bndVertEdge0 = new int[numPoints];
             var bndVertEdge1 = new int[numPoints];
             for (int eIdx = 0; eIdx < numBnd; ++eIdx) {
                 int u = beU[eIdx], v = beV[eIdx];
-                int du = bndVertDeg[u];
-                if (du == 0) bndVertEdge0[u] = eIdx;
-                else if (du == 1) bndVertEdge1[u] = eIdx;
-                bndVertDeg[u] = du + 1;
+                byte du = bndVertDeg[u];
+                if (du == 0) { bndVertEdge0[u] = eIdx; bndVertDeg[u] = 1; }
+                else if (du == 1) { bndVertEdge1[u] = eIdx; bndVertDeg[u] = 2; }
+                else if (du == 2) { bndVertDeg[u] = 3; }
 
-                int dv = bndVertDeg[v];
-                if (dv == 0) bndVertEdge0[v] = eIdx;
-                else if (dv == 1) bndVertEdge1[v] = eIdx;
-                bndVertDeg[v] = dv + 1;
+                byte dv = bndVertDeg[v];
+                if (dv == 0) { bndVertEdge0[v] = eIdx; bndVertDeg[v] = 1; }
+                else if (dv == 1) { bndVertEdge1[v] = eIdx; bndVertDeg[v] = 2; }
+                else if (dv == 2) { bndVertDeg[v] = 3; }
             }
 
-            // Compact cgPatch ids deterministically by lowest representative piece index (3-pass parallel compaction).
+            // Compact cgParent -> cgPatch in-place deterministically by lowest representative piece index (zero extra int[n] allocation).
+            // ExactMeshEdgeGroups.Union links larger ids under smaller ids (0 <= cgParent[i] <= i), so one forward pass flattens to depth 1.
+            for (int i = 0; i < n; ++i) {
+                int p = cgParent[i];
+                if (p != i)
+                    cgParent[i] = cgParent[p];
+            }
             var patchBlockStart = new int[nBlocks + 1];
             ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
                 int lo = b * nPer, hi = Math.Min(n, lo + nPer), c = 0;
@@ -875,31 +932,44 @@ namespace g3
                 patchBlockStart[b + 1] += patchBlockStart[b];
             int numCgPatches = patchBlockStart[nBlocks];
             CellGraphPatches = numCgPatches;
-            var cgPatch = new int[n];
             var firstPiece = new int[numCgPatches];
+            // Encode representative roots as -(pid + 2) and non-representative roots as -1; non-roots keep root >= 0.
             ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
                 int lo = b * nPer, hi = Math.Min(n, lo + nPer), next = patchBlockStart[b];
                 for (int i = lo; i < hi; ++i) {
-                    if (representative[i] == false) {
-                        cgPatch[i] = -1;
-                    } else if (cgParent[i] == i) {
-                        cgPatch[i] = next;
-                        firstPiece[next++] = i;
+                    if (cgParent[i] == i) {
+                        if (representative[i]) {
+                            cgParent[i] = -(next + 2);
+                            firstPiece[next++] = i;
+                        } else {
+                            cgParent[i] = -1;
+                        }
                     }
                 }
             });
+            // Resolve non-roots from encoded roots (roots are all < 0 and read-only here).
             ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
                 int lo = b * nPer, hi = Math.Min(n, lo + nPer);
-                for (int i = lo; i < hi; ++i)
-                    if (representative[i] && cgParent[i] != i)
-                        cgPatch[i] = cgPatch[ExactMeshEdgeGroups.Find(cgParent, i)];
+                for (int i = lo; i < hi; ++i) {
+                    int r = cgParent[i];
+                    if (r >= 0)
+                        cgParent[i] = cgParent[r];
+                }
             });
+            // Decode -(pid + 2) -> pid (leaving -1 intact).
+            ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
+                int lo = b * nPer, hi = Math.Min(n, lo + nPer);
+                for (int i = lo; i < hi; ++i) {
+                    int v = cgParent[i];
+                    if (v <= -2)
+                        cgParent[i] = -(v + 2);
+                }
+            });
+            int[] cgPatch = cgParent;
             cgParent = null;
             patchBlockStart = null;
-            var patchDeltas = new int[numCgPatches][];
-            for (int pid = 0; pid < numCgPatches; ++pid)
-                patchDeltas[pid] = deltas[firstPiece[pid]];
-            deltas = null;
+            CompactPieceDeltas cPatchDeltas = cDeltas.RemapToPatches(firstPiece);
+            cDeltas = null;
 
             // 3. Patch-boundary radial sort, connected-chain dedup, and cell union-find (§2.4, §2.6).
             int numSides = 2 * numCgPatches;
@@ -914,40 +984,36 @@ namespace g3
 
             int bBlocks = ExactMeshEdgeGroups.Blocks(numBnd);
             int bPer = ExactMeshEdgeGroups.Per(numBnd, bBlocks);
-            bool[] isChainable = CellGraphChainDedup ? new bool[numBnd] : null;
-            int[] chainKey0 = CellGraphChainDedup ? new int[numBnd] : null;
-            int[] chainKey1 = CellGraphChainDedup ? new int[numBnd] : null;
-            int[] chainKey2 = CellGraphChainDedup ? new int[numBnd] : null;
-            int[] chainKey3 = CellGraphChainDedup ? new int[numBnd] : null;
-            byte[] chainMask = CellGraphChainDedup ? new byte[numBnd] : null;
+            // chainState is immutable during Pass 3b-ii: bit 0 = step via u, bit 1 = step via v, bit 2 = isChainable.
+            // chainVisited is write-only (disjoint per open chain) during Pass 3b-ii and read serially in Pass 3b-iii.
+            byte[] chainState = CellGraphChainDedup ? new byte[numBnd] : null;
             byte[] chainVisited = CellGraphChainDedup ? new byte[numBnd] : null;
 
             if (CellGraphChainDedup) {
                 ExactMeshEdgeGroups.ForBlocks(bBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
                     int lo = b * bPer, hi = Math.Min(numBnd, lo + bPer);
                     for (int eIdx = lo; eIdx < hi; ++eIdx) {
-                        if (beLen[eIdx] != 4)
+                        if (beStart[eIdx + 1] - beStart[eIdx] != 4)
                             continue;
-                        int st = beStart[eIdx];
-                        int p0 = cgPatch[bePieces[st]], p1 = cgPatch[bePieces[st + 1]], p2 = cgPatch[bePieces[st + 2]], p3 = cgPatch[bePieces[st + 3]];
-                        cg_sort4(ref p0, ref p1, ref p2, ref p3);
-                        if (p0 != p1 && p1 != p2 && p2 != p3) {
-                            isChainable[eIdx] = true;
-                            chainKey0[eIdx] = p0; chainKey1[eIdx] = p1; chainKey2[eIdx] = p2; chainKey3[eIdx] = p3;
-                        }
+                        int p0, p1, p2, p3;
+                        cg_edge_chain_key(eIdx, beStart, bePieces, cgPatch, out p0, out p1, out p2, out p3);
+                        if (p0 != p1 && p1 != p2 && p2 != p3)
+                            chainState[eIdx] = 4;
                     }
                 });
                 ExactMeshEdgeGroups.ForBlocks(bBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
                     int lo = b * bPer, hi = Math.Min(numBnd, lo + bPer);
                     for (int eIdx = lo; eIdx < hi; ++eIdx) {
-                        if (isChainable[eIdx] == false)
+                        if ((chainState[eIdx] & 4) == 0)
                             continue;
+                        int k0, k1, k2, k3;
+                        cg_edge_chain_key(eIdx, beStart, bePieces, cgPatch, out k0, out k1, out k2, out k3);
                         byte mask = 0;
-                        if (cg_chain_next(eIdx, beU[eIdx], bndVertDeg, bndVertEdge0, bndVertEdge1, isChainable, chainKey0, chainKey1, chainKey2, chainKey3) >= 0)
+                        if (cg_chain_next_compact(eIdx, beU[eIdx], k0, k1, k2, k3, bndVertDeg, bndVertEdge0, bndVertEdge1, chainState, beStart, bePieces, cgPatch) >= 0)
                             mask |= 1;
-                        if (cg_chain_next(eIdx, beV[eIdx], bndVertDeg, bndVertEdge0, bndVertEdge1, isChainable, chainKey0, chainKey1, chainKey2, chainKey3) >= 0)
+                        if (cg_chain_next_compact(eIdx, beV[eIdx], k0, k1, k2, k3, bndVertDeg, bndVertEdge0, bndVertEdge1, chainState, beStart, bePieces, cgPatch) >= 0)
                             mask |= 2;
-                        chainMask[eIdx] = mask;
+                        chainState[eIdx] = (byte)(4 | mask);
                     }
                 });
             }
@@ -965,10 +1031,11 @@ namespace g3
                 for (int eIdx = lo; eIdx < hi; ++eIdx) {
                     if ((eIdx & 63) == 0 && Cancellation.IsCancellationRequested)
                         return;
-                    int deg = beLen[eIdx];
+                    int st = beStart[eIdx];
+                    int deg = beStart[eIdx + 1] - st;
                     if (deg < 2)
                         continue;
-                    int u = beU[eIdx], v = beV[eIdx], st = beStart[eIdx];
+                    int u = beU[eIdx], v = beV[eIdx];
                     if (deg == 2) {
                         int a = bePieces[st], bb = bePieces[st + 1];
                         int da = runs_piece(output[a], u, v) ? 1 : -1;
@@ -979,8 +1046,8 @@ namespace g3
                         continue;
                     }
                     if (deg == 4) {
-                        if (CellGraphChainDedup && isChainable[eIdx]) {
-                            byte mask = chainMask[eIdx];
+                        if (CellGraphChainDedup && (chainState[eIdx] & 4) != 0) {
+                            byte mask = (byte)(chainState[eIdx] & 3);
                             if (mask == 3)
                                 continue; // interior of open chain or closed loop (closed loops run in Pass 3b-iii)
                             if (mask == 0) {
@@ -999,9 +1066,11 @@ namespace g3
                             int curV = (mask == 2) ? v : u;
                             chainVerts.Add(startV);
                             chainVerts.Add(curV);
+                            int ck0, ck1, ck2, ck3;
+                            cg_edge_chain_key(eIdx, beStart, bePieces, cgPatch, out ck0, out ck1, out ck2, out ck3);
                             int curE = eIdx;
                             while (true) {
-                                int nextE = cg_chain_next(curE, curV, bndVertDeg, bndVertEdge0, bndVertEdge1, isChainable, chainKey0, chainKey1, chainKey2, chainKey3);
+                                int nextE = cg_chain_next_compact(curE, curV, ck0, ck1, ck2, ck3, bndVertDeg, bndVertEdge0, bndVertEdge1, chainState, beStart, bePieces, cgPatch);
                                 if (nextE < 0)
                                     break;
                                 int nextV = (beU[nextE] == curV) ? beV[nextE] : beU[nextE];
@@ -1066,14 +1135,14 @@ namespace g3
                 totRfb += blkRadFb[b];
             }
 
-            // Pass 3b-iii: closed degree-4 chains (every edge has chainMask == 3 and was not visited by an open chain).
+            // Pass 3b-iii: closed degree-4 chains (every edge has mask == 3 and was not visited by an open chain).
             if (CellGraphChainDedup) {
                 var loopEdges = new List<int>();
                 var loopVerts = new List<int>();
                 var loopEdgeOff = new List<int>();
                 var loopVertOff = new List<int>();
                 for (int eIdx = 0; eIdx < numBnd; ++eIdx) {
-                    if (chainMask[eIdx] != 3 || chainVisited[eIdx] != 0)
+                    if ((chainState[eIdx] & 3) != 3 || chainVisited[eIdx] != 0)
                         continue;
                     if (Cancellation.IsCancellationRequested)
                         return;
@@ -1084,9 +1153,11 @@ namespace g3
                     loopVerts.Add(u);
                     loopVerts.Add(v);
                     chainVisited[eIdx] = 1;
+                    int ck0, ck1, ck2, ck3;
+                    cg_edge_chain_key(eIdx, beStart, bePieces, cgPatch, out ck0, out ck1, out ck2, out ck3);
                     int curE = eIdx, curV = v;
                     while (true) {
-                        int nextE = cg_chain_next(curE, curV, bndVertDeg, bndVertEdge0, bndVertEdge1, isChainable, chainKey0, chainKey1, chainKey2, chainKey3);
+                        int nextE = cg_chain_next_compact(curE, curV, ck0, ck1, ck2, ck3, bndVertDeg, bndVertEdge0, bndVertEdge1, chainState, beStart, bePieces, cgPatch);
                         if (nextE < 0 || nextE == eIdx)
                             break;
                         chainVisited[nextE] = 1;
@@ -1173,12 +1244,11 @@ namespace g3
             int numCells = ExactMeshEdgeGroups.NumberClasses(cellParent, out int[] sideCell, out _);
             CellGraphCells = numCells;
             cellParent = null;
-            isChainable = null;
-            chainKey0 = chainKey1 = chainKey2 = chainKey3 = null;
-            chainMask = null;
+            chainState = null;
             chainVisited = null;
-            beU = beV = beStart = beLen = bePieces = null;
-            bndVertDeg = bndVertEdge0 = bndVertEdge1 = null;
+            beU = beV = beStart = bePieces = null;
+            bndVertDeg = null;
+            bndVertEdge0 = bndVertEdge1 = null;
 
             // 5. Build deterministic per-cell CSR adjacency sorted by (patchId, side) and lowest-index front anchor patch (§2.6).
             // Because every patch pid connects its front side (2*pid) and back side (2*pid+1) in the same connected component
@@ -1235,6 +1305,7 @@ namespace g3
                 int c = sideCell[2 * cgPatch[r]];
                 cellRootIds[cellRootWrite[c]++] = k;
             }
+            cgPatch = null;
 
             // 6. Exact per-component anchoring (1 patch_winding ray per connected cell-graph component) + iterative DFS (§2.6).
             //    6a. The components and their start cells (the lowest cell of each), serially; integers only.
@@ -1260,7 +1331,7 @@ namespace g3
                 }
             }
             //    6b. One exact anchor ray per component, the components in parallel (as the per-patch path casts its rays).
-            int[][] anchorWinding = cg_anchor_rays(compStart, anchorPatch, firstPiece, stack, closedTree, noOpen);
+            int[][] anchorWinding = cg_anchor_rays(compStart, anchorPatch, firstPiece, stack, cStack, closedTree, noOpen);
             if (Cancellation.IsCancellationRequested)
                 return;
             CellGraphAnchorRays = compStart.Count;
@@ -1304,7 +1375,7 @@ namespace g3
                             continue;
                         int crossPatch = adjPatch[pos];
                         int crossSign = adjSign[pos];
-                        cg_apply_delta(output, firstPiece, patchDeltas, w, ref nonZeroCount, crossPatch, crossSign);
+                        cPatchDeltas.ApplyDelta(output, firstPiece, w, ref nonZeroCount, crossPatch, crossSign);
                         visited[nextCell] = true;
                         cg_emit_cell(nextCell, w, nonZeroCount, nm, cellRootOff, cellRootIds, patchWinding);
                         dfsStack[sp++] = new CellDfsFrame {
@@ -1316,7 +1387,7 @@ namespace g3
                     } else {
                         int undoP = dfsStack[idx].UndoPatch;
                         if (undoP >= 0)
-                            cg_apply_delta(output, firstPiece, patchDeltas, w, ref nonZeroCount, undoP, dfsStack[idx].UndoSign);
+                            cPatchDeltas.ApplyDelta(output, firstPiece, w, ref nonZeroCount, undoP, dfsStack[idx].UndoSign);
                         sp--;
                     }
                 }
@@ -1336,7 +1407,7 @@ namespace g3
         // to its own slot (exact integers, no reduction across threads), with a candidate list per worker; the same
         // evaluation the per-patch path runs in parallel, one per patch. Many disjoint components (one anchor each) would
         // otherwise cast their rays serially.
-        int[][] cg_anchor_rays(List<int> compStart, int[] anchorPatch, int[] firstPiece, List<int>[] stack,
+        int[][] cg_anchor_rays(List<int> compStart, int[] anchorPatch, int[] firstPiece, List<int>[] stack, CompactPieceStacks cStack,
             TriangleBoxTree closedTree, List<int> noOpen)
         {
             var anchorWinding = new int[compStart.Count][];
@@ -1344,7 +1415,8 @@ namespace g3
                 if (Cancellation.IsCancellationRequested)
                     return;
                 int fp = firstPiece[anchorPatch[compStart[k]]];
-                anchorWinding[k] = patch_winding(fp, stack[fp], closedTree, noOpen, candidates);
+                List<int> st = cStack != null ? cStack.ToListOrNull(fp) : stack[fp];
+                anchorWinding[k] = patch_winding(fp, st, closedTree, noOpen, candidates);
             });
             return anchorWinding;
         }
@@ -1362,5 +1434,198 @@ namespace g3
         internal bool SimplifyKernelEars = true;
         /// <summary> tests and benchmarks: false runs ExactPlanarSimplify in ComparePoints order (Step A) instead of dynamic min-degree order (Step B) </summary>
         internal bool SimplifyMinDegreeOrder = true;
+    }
+
+    /// <summary>
+    /// Compact primitive-array storage for canonical CellGraph wall deltas (replaces int[n][] and int[numCgPatches][]).
+    /// Sentinel offsets: DefaultOff (-1) = default single-entry (Mesh, +1); EmptyDeltaOff (-2) = zero net delta; >= 0 = offset into flat int[] data.
+    /// </summary>
+    internal sealed class CompactPieceDeltas
+    {
+        public const int DefaultOff = -1;
+        public const int EmptyDeltaOff = -2;
+
+        static readonly int[] emptyData = new int[0];
+
+        public readonly bool AllDefault;
+        readonly int[] denseOff;
+        readonly Dictionary<int, int> sparseOff;
+        readonly int[] data;
+
+        CompactPieceDeltas()
+        {
+            AllDefault = true;
+        }
+
+        CompactPieceDeltas(int[] denseOff, Dictionary<int, int> sparseOff, int[] data)
+        {
+            this.denseOff = denseOff;
+            this.sparseOff = sparseOff;
+            this.data = data;
+            AllDefault = false;
+        }
+
+        public static readonly CompactPieceDeltas AllDefaultInstance = new CompactPieceDeltas();
+
+        public bool IsSparse => sparseOff != null;
+
+        public static CompactPieceDeltas Build(int n, List<int>[] blkIds, List<int>[] blkKind, List<int>[] blkData)
+        {
+            int totalNonDefault = 0;
+            int totalInts = 0;
+            for (int b = 0; b < blkIds.Length; ++b) {
+                if (blkIds[b] != null) {
+                    totalNonDefault += blkIds[b].Count;
+                    totalInts += blkData[b].Count;
+                }
+            }
+            if (totalNonDefault == 0)
+                return AllDefaultInstance;
+
+            var data = totalInts > 0 ? new int[totalInts] : emptyData;
+            bool useSparse = n >= 4096 && (long)totalNonDefault * 16L < n;
+            int[] dense = useSparse ? null : new int[n];
+            Dictionary<int, int> sparse = useSparse ? new Dictionary<int, int>(totalNonDefault) : null;
+            if (dense != null) {
+                for (int i = 0; i < n; ++i)
+                    dense[i] = DefaultOff;
+            }
+
+            int cur = 0;
+            for (int b = 0; b < blkIds.Length; ++b) {
+                List<int> ids = blkIds[b];
+                if (ids == null || ids.Count == 0)
+                    continue;
+                List<int> kinds = blkKind[b];
+                List<int> bd = blkData[b];
+                int di = 0;
+                for (int k = 0; k < ids.Count; ++k) {
+                    int id = ids[k];
+                    int kind = kinds[k];
+                    int off;
+                    if (kind == 0) {
+                        off = EmptyDeltaOff;
+                    } else {
+                        off = cur;
+                        int len = bd[di];
+                        data[cur++] = len;
+                        for (int j = 0; j < len; ++j)
+                            data[cur++] = bd[di + 1 + j];
+                        di += 1 + len;
+                    }
+                    if (dense != null) dense[id] = off;
+                    else sparse[id] = off;
+                }
+            }
+            return new CompactPieceDeltas(dense, sparse, data);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int OffsetOf(int id)
+        {
+            if (AllDefault) return DefaultOff;
+            if (denseOff != null) return denseOff[id];
+            int off;
+            return sparseOff.TryGetValue(id, out off) ? off : DefaultOff;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        public bool SameDelta(List<ExactMeshArrangement.OutputTriangle> output, int a, int b)
+        {
+            if (AllDefault)
+                return output[a].Mesh == output[b].Mesh;
+            int oa = OffsetOf(a);
+            int ob = OffsetOf(b);
+            if (oa == DefaultOff && ob == DefaultOff)
+                return output[a].Mesh == output[b].Mesh;
+            if (oa == DefaultOff)
+                return ob >= 0 && data[ob] == 2 && data[ob + 1] == output[a].Mesh && data[ob + 2] == 1;
+            if (ob == DefaultOff)
+                return oa >= 0 && data[oa] == 2 && data[oa + 1] == output[b].Mesh && data[oa + 2] == 1;
+            if (oa == EmptyDeltaOff || ob == EmptyDeltaOff)
+                return oa == ob;
+            int len = data[oa];
+            if (len != data[ob])
+                return false;
+            for (int k = 1; k <= len; ++k)
+                if (data[oa + k] != data[ob + k])
+                    return false;
+            return true;
+        }
+
+        public CompactPieceDeltas RemapToPatches(int[] firstPiece)
+        {
+            if (AllDefault)
+                return AllDefaultInstance;
+            int np = firstPiece.Length;
+            int nonDef = 0;
+            int totalInts = 0;
+            for (int pid = 0; pid < np; ++pid) {
+                int off = OffsetOf(firstPiece[pid]);
+                if (off != DefaultOff) {
+                    nonDef++;
+                    if (off >= 0)
+                        totalInts += 1 + data[off];
+                }
+            }
+            if (nonDef == 0)
+                return AllDefaultInstance;
+            var pData = totalInts > 0 ? new int[totalInts] : emptyData;
+            bool useSparse = np >= 4096 && (long)nonDef * 16L < np;
+            int[] dense = useSparse ? null : new int[np];
+            Dictionary<int, int> sparse = useSparse ? new Dictionary<int, int>(nonDef) : null;
+            if (dense != null) {
+                for (int i = 0; i < np; ++i)
+                    dense[i] = DefaultOff;
+            }
+            int cur = 0;
+            for (int pid = 0; pid < np; ++pid) {
+                int off = OffsetOf(firstPiece[pid]);
+                if (off == DefaultOff)
+                    continue;
+                int dstOff;
+                if (off == EmptyDeltaOff) {
+                    dstOff = EmptyDeltaOff;
+                } else {
+                    dstOff = cur;
+                    int len = data[off];
+                    pData[cur++] = len;
+                    for (int j = 0; j < len; ++j)
+                        pData[cur++] = data[off + 1 + j];
+                }
+                if (dense != null) dense[pid] = dstOff;
+                else sparse[pid] = dstOff;
+            }
+            return new CompactPieceDeltas(dense, sparse, pData);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        public void ApplyDelta(List<ExactMeshArrangement.OutputTriangle> output, int[] firstPiece,
+            int[] w, ref int nonZeroCount, int pid, int sign)
+        {
+            int off = OffsetOf(pid);
+            if (off == DefaultOff) {
+                int m = output[firstPiece[pid]].Mesh;
+                int oldV = w[m];
+                int newV = oldV + sign;
+                w[m] = newV;
+                if (oldV == 0 && newV != 0) nonZeroCount++;
+                else if (oldV != 0 && newV == 0) nonZeroCount--;
+                return;
+            }
+            if (off == EmptyDeltaOff)
+                return;
+            int len = data[off];
+            int s = off + 1;
+            for (int k = 0; k < len; k += 2) {
+                int m = data[s + k];
+                int dv = data[s + k + 1] * sign;
+                int oldV = w[m];
+                int newV = oldV + dv;
+                w[m] = newV;
+                if (oldV == 0 && newV != 0) nonZeroCount++;
+                else if (oldV != 0 && newV == 0) nonZeroCount--;
+            }
+        }
     }
 }
