@@ -161,7 +161,11 @@ static partial class Program
         }
         var reported = new HashSet<int>(a.UnsupportedMinimumVertexIds);
         double diag = m.Diag();
-        int undecided = 0, checkedCount = 0, missedMin = 0, extraMin = 0;
+        int undecided = 0, checkedCount = 0, missedMin = 0, extraMin = 0, buried = 0;
+        // bodies of the file: a lowest point of one body can lie inside another
+        int[] body = Enumerable.Range(0, m.V.Count).ToArray();
+        int Body(int x) { while (body[x] != x) x = body[x] = body[body[x]]; return x; }
+        foreach (var (i, j) in edges) body[Body(i)] = Body(j);
         foreach (var plateau in used.GroupBy(Find).Where(g => !lower.Contains(g.Key))) {
             if (m.V[plateau.Key].z - minZ <= 2 * tol) continue;
             if (checkedCount >= 100) break;
@@ -178,10 +182,14 @@ static partial class Program
             bool air = w.All(x => x < 0.25), solid = w.All(x => x > 0.75);
             bool rep = set.Any(reported.Contains);
             if (air && !rep) missedMin++;
-            else if (solid && rep) extraMin++;
+            else if (solid && rep) {
+                extraMin++;
+                var own = new Tris { V = m.V, T = m.T.Where(t => Body(t.a) == Body(plateau.Key)).ToList() };
+                if (Winding(own, probes[0] - new Vector3d(0, 0, 1e-6 * diag)) < 0.25) buried++;
+            }
             else if (!air && !solid) undecided++;
         }
-        if (missedMin + extraMin > 0) return Verdict.Wrong(ms, $"unsupported lowest points: {missedMin} missing, {extraMin} on solid material, of {checkedCount}");
+        if (missedMin + extraMin > 0) return Verdict.Wrong(ms, $"unsupported lowest points: {missedMin} missing, {extraMin} on solid material (of these {buried} inside another body of the file), of {checkedCount}");
         return Verdict.Right(ms, $"triangles and {checkedCount - undecided} lowest points right ({undecided} undecided)");
     }
 
