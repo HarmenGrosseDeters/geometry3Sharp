@@ -634,7 +634,7 @@ namespace gs
         internal const double MinCleanVolumeRatio = 0.90;
         /// <summary> upper volume-ratio bound accepted by the clean-result volume fallback (#2535) </summary>
         internal const double MaxVolumeFallbackRatio = 1.10;
-        /// <summary> minimum reduction in |1 - VolumeRatio| required for the clean-result volume fallback to replace the first result (#2535) </summary>
+        /// <summary> minimum reduction in |1 - VolumeRatio| required for the clean-result volume fallback to replace the earlier result (#2535) </summary>
         internal const double MinVolumeFallbackImprovement = 0.02;
         /// <summary> minimum and maximum face count relative to surfaceArea / TargetEdgeLength^2 accepted by the clean-result volume fallback (#2535) </summary>
         internal const double MinVolumeFallbackDensity = 0.5;
@@ -886,12 +886,12 @@ namespace gs
         }
 
         /// <summary>
-        /// Volume-preserving fallback on closed inputs whose clean Success result lost more than 10 % of the input's volume
+        /// Volume-preserving fallback on closed inputs whose clean Success result (including one rescued by TryCreaseAlignedCopyClean) lost more than 10 % of the input's volume
         /// (VolumeRatio below MinCleanVolumeRatio): tries all TryCreaseAlignedCopyClean variants on one shared wall-keeping copy
         /// and picks the candidate whose volume is closest to the original (tie-break: smaller ResultDistance, then variant order),
         /// accepted only if clean, manifold with identical component topology, crossing-free, within [0.75, 1.10] volume, at least
-        /// 0.02 closer to 1.0 than the first result, within MaxResultDistance, and within [0.5, 2.0] times the target face count.
-        /// Otherwise the first result stays unchanged bit for bit.
+        /// 0.02 closer to 1.0 than the earlier result, within MaxResultDistance, and within [0.5, 2.0] times the target face count
+        /// (computed from SizeFunction on the copy when set). Otherwise the earlier result stays unchanged bit for bit.
         /// </summary>
         internal static bool MeasureWithoutVolumeFallback;   // MEASUREMENT ONLY (review of PR 4842, not for master)
         bool TryVolumeCopyClean()
@@ -921,6 +921,11 @@ namespace gs
             DMesh3 copy = RemeshedCopy(Mesh, 0.5 * TargetEdgeLength, featureAngle, keepWalls: true, parallel: Parallel, cancel: default(CancellationToken), userCancel: Cancellation);
             double copySec = sw.Elapsed.TotalSeconds;
             if (copy == null || Cancellation.IsCancellationRequested) return false;
+            if (SizeFunction != null) {
+                targetFaces = 0;
+                foreach (int t in copy.TriangleIndices()) { double size = SizeFunction(copy.GetTriCentroid(t)); targetFaces += copy.GetTriArea(t) / (size * size); }
+                if (!(targetFaces > 0) || double.IsInfinity(targetFaces)) return false;
+            }
 
             int[] inputCompEulers = ComponentEulers(Mesh);
             double baseVolErr = Math.Abs(1.0 - VolumeRatio);
@@ -945,12 +950,13 @@ namespace gs
                 if (candidate == null || candidate.FaceCount == 0) return false;
                 if (RemeshedRefusal(candidate, Mesh, OpenReason(candidate)) != null) return false;
                 if (!PolyMeshMetrics.Compute(candidate).IsManifold) return false;
-                if (inputCompEulers.Length > 1) {
-                    DMesh3 candTris = candidate.ToDMesh3(out int[] _);
-                    if (!SameInts(inputCompEulers, ComponentEulers(candTris))) return false;
-                }
+                DMesh3 candTris = candidate.ToDMesh3(out int[] _);
+                if (inputCompEulers.Length > 1 && !SameInts(inputCompEulers, ComponentEulers(candTris))) return false;
                 double density = candidate.FaceCount / targetFaces;
                 if (!(density >= MinVolumeFallbackDensity && density <= MaxVolumeFallbackDensity)) return false;
+
+                double early = RatioOfVolumes(candTris, Mesh), earlyErr = Math.Abs(1.0 - early);
+                if (!(early >= MinFallbackVolumeRatio && early <= MaxVolumeFallbackRatio && baseVolErr - earlyErr >= MinVolumeFallbackImprovement) || best != null && earlyErr > bestVolErr) return false;
 
                 var eval = (QuadRemesher)runner.MemberwiseClone();
                 eval.Result = candidate;

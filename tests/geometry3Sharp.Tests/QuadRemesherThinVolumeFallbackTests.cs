@@ -58,13 +58,8 @@ namespace geometry3Sharp.Tests
             return p;
         }
 
-        static DMesh3 MakeLWall(double w, double h)
+        static DMesh3 MakeExtrudedPolygon(Vector2d[] p, int[] caps, double h)
         {
-            var p = new[] {
-                new Vector2d(0, 0), new Vector2d(1.0, 0), new Vector2d(1.0, w),
-                new Vector2d(w, w), new Vector2d(w, 0.7), new Vector2d(0, 0.7)
-            };
-            int[] caps = { 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5 };
             var m = new DMesh3();
             int n = p.Length;
             foreach (double z in new[] { 0.0, h })
@@ -82,6 +77,26 @@ namespace geometry3Sharp.Tests
             Assert.True(Invariance.Volume(m) > 0);
             return m;
         }
+
+        static DMesh3 MakeLWall(double w, double h, double legY = 0.7)
+            => MakeExtrudedPolygon(
+                new[] {
+                    new Vector2d(0, 0), new Vector2d(1.0, 0), new Vector2d(1.0, w),
+                    new Vector2d(w, w), new Vector2d(w, legY), new Vector2d(0, legY)
+                },
+                new[] { 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5 },
+                h);
+
+        static DMesh3 MakeUWall(double w, double h)
+            => MakeExtrudedPolygon(
+                new[] {
+                    new Vector2d(0, 0), new Vector2d(1.0, 0), new Vector2d(1.0, 0.5),
+                    new Vector2d(1.0 - w, 0.5), new Vector2d(1.0 - w, w), new Vector2d(w, w),
+                    new Vector2d(w, 0.5), new Vector2d(0, 0.5)
+                },
+                // Three non-overlapping rectangles: left wall (0,5,6,7), base (0,1,4,5), right wall (1,2,3,4)
+                new[] { 0, 1, 4, 0, 4, 5, 1, 2, 3, 1, 3, 4, 5, 6, 7, 5, 7, 0 },
+                h);
 
         static DMesh3 MakeTwoBodiesOneThin()
         {
@@ -439,6 +454,94 @@ namespace geometry3Sharp.Tests
             };
             Assert.Equal(QuadRemeshStatus.Success, qrValid.Compute());
             Assert.Equal(Hash(validBox), Hash(qrValid.Result));
+        }
+
+        // ---- 5b. The gates "clean" and "no crossings": a candidate with the right volume that breaks exactly one of them ----
+
+        static DPolyMesh Joined(params DPolyMesh[] parts)
+        {
+            var r = new DPolyMesh();
+            foreach (DPolyMesh q in parts) {
+                int b = r.VertexCount;
+                for (int v = 0; v < q.VertexCount; ++v) r.AppendVertex(q.GetVertex(v));
+                for (int f = 0; f < q.FaceCount; ++f) r.AppendFace(Array.ConvertAll(q.GetFace(f), v => v + b), 0);
+            }
+            return r;
+        }
+
+        static (QuadRemesher Base, QuadRemesher With) WithCandidate(DMesh3 m, double edge, DPolyMesh candidate)
+        {
+            var without = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge, EnabledCleanFallbacks = QuadRemesher.CleanFallbackSteps.None };
+            Assert.Equal(QuadRemeshStatus.Success, without.Compute());
+            Assert.True(without.NotCleanReason == null && without.VolumeRatio < 0.89, without.NotCleanReason + " " + without.VolumeRatio);
+            int seen = 0;
+            var with = new QuadRemesher(new DMesh3(m)) {
+                TargetEdgeLength = edge, EnabledCleanFallbacks = QuadRemesher.CleanFallbackSteps.CreasePlain,
+                CleanFallbackCandidateProbe = (_, _) => { ++seen; return candidate; }
+            };
+            Assert.Equal(QuadRemeshStatus.Success, with.Compute());
+            Assert.True(seen > 0, "no candidate was asked for");
+            return (without, with);
+        }
+
+        [Fact]
+        public void RejectionGates_TooFarAway_IsRefused()
+        {
+            // the exact bar, moved by 1.2 edges: volume, faces and topology are right
+            var (without, with) = WithCandidate(MakeBox(1.0, 0.18, 0.18), 0.14, MakeBoxPoly(1.0, 0.18, 0.18, 6, 2, 2, new Vector3d(0, 1.2 * 0.14, 0)));
+            AssertBitIdentical(without, with);
+        }
+
+        [Fact]
+        public void RejectionGates_CrossingParts_AreRefused()
+        {
+            // two plates with a narrow gap; the candidate has both, moved into each other: the volume is right, nothing is folded or far away
+            DMesh3 m = MakeBox(1.0, 0.5, 0.03);
+            DMesh3 other = MakeBox(1.0, 0.5, 0.03);
+            MeshTransforms.Translate(other, new Vector3d(0, 0, 0.05));
+            MeshEditor.Append(m, other);
+            DPolyMesh apart = Joined(MakeBoxPoly(1.0, 0.5, 0.03, 7, 4, 1), MakeBoxPoly(1.0, 0.5, 0.03, 7, 4, 1, new Vector3d(0, 0, 0.05)));
+            DPolyMesh crossed = Joined(MakeBoxPoly(1.0, 0.5, 0.03, 7, 4, 1), MakeBoxPoly(1.0, 0.5, 0.03, 7, 4, 1, new Vector3d(0.02, 0.02, 0.02)));
+            var (without, with) = WithCandidate(m, 0.14, crossed);
+            AssertBitIdentical(without, with);
+            Assert.Same(apart, WithCandidate(m, 0.14, apart).With.Result);     // (only the crossing was wrong)
+        }
+
+        // ---- 5c. Rescued unclean results and SizeFunction target face count (PR #4842 review) ----
+
+        [Fact]
+        public void ExtrudedU_RescuedResultBelow90_IsCheckedByVolumeFallback()
+        {
+            DMesh3 u = MakeUWall(w: 0.04, h: 0.3);
+            double edge = 0.14;
+            var qr = new QuadRemesher(new DMesh3(u)) { TargetEdgeLength = edge };
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            Assert.Null(qr.NotCleanReason);
+            Assert.Equal(0, qr.FoldedFaces);
+            Assert.Equal(0, qr.SelfIntersections);
+            Assert.True(qr.VolumeRatio >= 0.90, $"expected extruded U VolumeRatio >= 0.90, got {qr.VolumeRatio}");
+            Assert.True(qr.ResultDistance <= qr.MaxResultDistance, $"ResultDistance={qr.ResultDistance}");
+            Assert.Equal(2, PolyMeshMetrics.Compute(qr.Result).EulerCharacteristic);
+            Assert.True(PolyMeshMetrics.Compute(qr.Result).IsManifold);
+        }
+
+        [Fact]
+        public void ExtrudedL_WithSizeFunction_CountsTargetFacesFromSizeFunction()
+        {
+            DMesh3 l = MakeLWall(w: 0.04, h: 0.3, legY: 0.6);
+            double edge = 0.14;
+            var qr = new QuadRemesher(new DMesh3(l)) {
+                TargetEdgeLength = edge,
+                SizeFunction = _ => 0.6 * edge
+            };
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            Assert.Null(qr.NotCleanReason);
+            Assert.Equal(0, qr.FoldedFaces);
+            Assert.Equal(0, qr.SelfIntersections);
+            Assert.True(qr.VolumeRatio >= 0.90, $"expected extruded L with SizeFunction VolumeRatio >= 0.90, got {qr.VolumeRatio}");
+            Assert.True(qr.ResultDistance <= qr.MaxResultDistance, $"ResultDistance={qr.ResultDistance}");
+            Assert.Equal(2, PolyMeshMetrics.Compute(qr.Result).EulerCharacteristic);
+            Assert.True(PolyMeshMetrics.Compute(qr.Result).IsManifold);
         }
 
         // ---- 6. Tie-breaking: equal volume prefers smaller distance, then fixed variant order ----
