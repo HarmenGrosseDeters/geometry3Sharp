@@ -493,7 +493,7 @@ static partial class Program
             var g = Outline(m);
             if (g == null) continue;
             var b = g.Outer.GetBounds();
-            double scale = (10 + 20 * rnd.NextDouble()) / b.MaxDim;
+            double scale = (25 + 35 * rnd.NextDouble()) / b.MaxDim;   // large enough that a set needs several sheets
             Polygon2d Move(Polygon2d p) => new Polygon2d(p.Vertices.Select(v => (v - b.Min) * scale).ToArray());
             var r = new GeneralPolygon2d(Move(g.Outer));
             foreach (var h in g.Holes) { try { r.AddHole(Move(h), true, false); } catch (Exception) { } }

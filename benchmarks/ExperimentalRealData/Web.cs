@@ -231,7 +231,7 @@ static partial class Program
         var prims = glb.Primitives().Where(p => p.Uv != null && p.Nrm != null).ToList();
         if (prims.Count == 0) return Verdict.Skip("no primitive with texture coordinates and normals");
         long ms = 0;
-        int corners = 0, bad = 0, degenerate = 0, withRef = 0, agreeRef = 0, total = 0;
+        int corners = 0, bad = 0, degenerate = 0, withRef = 0, agreeRef = 0, refDir = 0, refSign = 0, badFlipped = 0, total = 0;
         string worst = "";
         foreach (var p in prims) {
             if ((total += p.Idx.Length / 3) > 200_000) break;
@@ -277,17 +277,21 @@ static partial class Program
                     if (pu.Length <= 1e-6 * du.Length) continue;
                     corners++;
                     double sign = n.Cross(pu).Dot(up) >= 0 ? 1 : -1;
-                    if (pu.Dot(tg) <= 0 || sign != g.w) { bad++; worst = pu.Dot(tg) <= 0 ? "points against growing u" : "handedness reversed"; }
+                    if (pu.Dot(tg) <= 0 || sign != g.w) {
+                        bad++; worst = pu.Dot(tg) <= 0 ? "points against growing u" : "handedness reversed";
+                        if (e1.Cross(e2).Normalized.Dot(n) < 0) badFlipped++;
+                    }
                     if (p.Tan != null) {
                         int i = src[3 * tri + k];
                         var r = new Vector3d(p.Tan[4 * i], p.Tan[4 * i + 1], p.Tan[4 * i + 2]);
-                        if (r.Length > 0.5) { withRef++; if (r.Normalized.Dot(tg) > Math.Cos(10 * Math.PI / 180) && Math.Sign(p.Tan[4 * i + 3]) == Math.Sign(g.w)) agreeRef++; }
+                        if (r.Length > 0.5) { withRef++; if (r.Normalized.Dot(tg) > Math.Cos(10 * Math.PI / 180)) refDir++; if (Math.Sign(p.Tan[4 * i + 3]) == Math.Sign(g.w)) refSign++; if (r.Normalized.Dot(tg) > Math.Cos(10 * Math.PI / 180) && Math.Sign(p.Tan[4 * i + 3]) == Math.Sign(g.w)) agreeRef++; }
                     }
                 }
             }
         }
         if (corners == 0) return Verdict.Skip("no corner with usable texture coordinates");
-        string d = $"{corners} corners, {bad} against the texture direction, {degenerate} on degenerate triangles" + (withRef > 0 ? $", {100.0 * agreeRef / withRef:f1} % within 10 degrees of the file's tangents" : "");
+        string d = $"{corners} corners, {bad} against the texture direction, {degenerate} on degenerate triangles" + (withRef > 0 ? $", {100.0 * agreeRef / withRef:f1} % within 10 degrees of the file's tangents (direction {100.0 * refDir / withRef:f1} %, sign {100.0 * refSign / withRef:f1} %)" : "");
+        if (bad > 0) d += $", of the corners against it {badFlipped} have a normal pointing away from the face";
         // vertex averaging can turn a few corners; more than 1 in 100 is a visible fault
         return bad > 0.01 * corners ? Verdict.Wrong(ms, d + " (" + worst + ")") : Verdict.Right(ms, d);
     }
