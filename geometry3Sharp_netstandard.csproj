@@ -55,6 +55,15 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
+  <!-- the trimming, AOT and single-file analyzers take most of the compile time of this library, so local builds skip
+       them. They run on GitHub (CI=true) and in dotnet pack. IsAotCompatible stays true above, so the assembly carries
+       the same metadata either way. To run them locally: CI=true dotnet build ... -->
+  <PropertyGroup Condition="'$(CI)' != 'true' And '$(_IsPacking)' != 'true'">
+    <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>false</EnableAotAnalyzer>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+
   <ItemGroup>
     <Compile Remove="Properties\AssemblyInfo.cs" />
     <Compile Remove="tests\**" />
