@@ -413,16 +413,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TheFlatMesh_SetsTheNormalsOfTheRimAndOfItsVertices()
+        public void TheFlatMesh_SetsTheNormalsOfItsNewVerticesAndKeepsRimNormals()
         {
             DMesh3 m = Tube(400, 0.5);
             m.EnableVertexNormals(Vector3f.AxisX);
+            foreach (int v in m.VertexIndices())
+                m.SetVertexNormal(v, Vector3f.AxisX);
             EdgeLoop hole = Hole(m);
             var f = new SmoothedHoleFill(m, hole);
             Assert.True(f.Apply());
             Assert.True(f.FilledInPlane);
-            foreach (int v in f.FillVertices.Concat(hole.Vertices))
+            Assert.NotEmpty(f.FillVertices);
+            foreach (int v in f.FillVertices)
                 Assert.True(m.GetVertexNormal(v).z > 0.99f);
+            foreach (int v in hole.Vertices)
+                Assert.Equal(Vector3f.AxisX, m.GetVertexNormal(v));
         }
 
         [Fact]

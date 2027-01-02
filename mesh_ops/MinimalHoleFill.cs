@@ -392,7 +392,10 @@ namespace gs
             FillTriangles = regionop.CurrentBaseTriangles;
             FillVertices = regionop.CurrentBaseInteriorVertices().ToArray();
 
-            return finish_checked(aroundBefore);
+            if (!finish_checked(aroundBefore))
+                return false;
+            HoleFillNormals.SetNewVertexNormals(Mesh, FillVertices, FillTriangles);
+            return true;
 
         }
 

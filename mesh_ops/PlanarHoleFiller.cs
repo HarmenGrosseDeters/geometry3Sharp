@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -274,11 +274,16 @@ namespace g3
                 }
 
                 // (without the merge nothing is joined that could run the wrong way: no failure, as before)
-                rimsDisagree |= (orient_like_rim(FillMesh, mergeMapV) == false && MergeFillBoundary);
+                bool reversed = false;
+                rimsDisagree |= (orient_like_rim(FillMesh, mergeMapV, out reversed) == false && MergeFillBoundary);
                 if (MergeFillBoundary)
                     flip_taken_diagonals(FillMesh, mergeMapV);
                 else
                     mergeMapV = new IndexMap(true);
+                Vector3d planeNormalHint = PlaneX.Cross(PlaneY);
+                if (reversed)
+                    planeNormalHint = -planeNormalHint;
+                HoleFillNormals.SetNewVertexNormals(FillMesh, FillMesh.VertexIndices(), FillMesh.TriangleIndices(), planeNormalHint);
                 fills.Add((FillMesh, mergeMapV));
 
                 // [TODO] should verify that we actually merged all the loops. If there are bad_indices
@@ -350,8 +355,9 @@ namespace g3
 
         // Turns the fill if it runs like the rim triangles (two neighbours run their shared edge in opposite
         // directions). False if some rim edges say turn and others do not.
-        bool orient_like_rim(DMesh3 fill, IndexMap merge)
+        bool orient_like_rim(DMesh3 fill, IndexMap merge, out bool reversed)
         {
+            reversed = false;
             int like = 0, against = 0;
             foreach (int eid in fill.BoundaryEdgeIndices()) {
                 Index2i e = fill.GetOrientedBoundaryEdgeV(eid);
@@ -365,8 +371,10 @@ namespace g3
                 else
                     against++;
             }
-            if (like > 0 && against == 0)
+            if (like > 0 && against == 0) {
                 fill.ReverseOrientation();
+                reversed = true;
+            }
             return like == 0 || against == 0;
         }
 

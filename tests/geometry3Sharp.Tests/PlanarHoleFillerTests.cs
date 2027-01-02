@@ -370,5 +370,118 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(walls + 2, mesh.TriangleCount);
             }
         }
+
+        [Fact]
+        public void PlanarHoleFillerToAttributeBaker_PlusXFace_ProducesPlusXNormalsAndOpenAO()
+        {
+            var gen = new TrivialBox3Generator {
+                Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                NoSharedVertices = false
+            };
+            DMesh3 high = gen.Generate().MakeDMesh();
+            Assert.True(high.HasVertexNormals);
+
+            var toRemove = new List<int>();
+            foreach (int tid in high.TriangleIndices()) {
+                if (high.GetTriCentroid(tid).x > 0.99)
+                    toRemove.Add(tid);
+            }
+            Assert.Equal(2, toRemove.Count);
+            foreach (int tid in toRemove)
+                high.RemoveTriangle(tid);
+
+            var loops = new MeshBoundaryLoops(high);
+            Assert.Equal(1, loops.Count);
+
+            var filler = new PlanarHoleFiller(high) { FillTargetEdgeLen = 0.25 };
+            filler.SetPlane(new Vector3d(1, 0.5, 0.5), Vector3d.AxisX);
+            filler.AddFillLoop(loops[0]);
+            Assert.True(filler.Fill());
+            Assert.True(high.IsClosed());
+
+            var low = new DMesh3(MeshComponents.VertexNormals | MeshComponents.VertexUVs);
+            int l0 = low.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0)) { bHaveN = true, n = Vector3f.AxisX, bHaveUV = true, uv = new Vector2f(0, 0) });
+            int l1 = low.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0)) { bHaveN = true, n = Vector3f.AxisX, bHaveUV = true, uv = new Vector2f(1, 0) });
+            int l2 = low.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 1)) { bHaveN = true, n = Vector3f.AxisX, bHaveUV = true, uv = new Vector2f(1, 1) });
+            int l3 = low.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 1)) { bHaveN = true, n = Vector3f.AxisX, bHaveUV = true, uv = new Vector2f(0, 1) });
+            low.AppendTriangle(l0, l1, l2);
+            low.AppendTriangle(l0, l2, l3);
+
+            var baker = new MeshAttributeBaker {
+                HighPoly = high,
+                LowPoly = low,
+                Width = 16,
+                Height = 16,
+                DilationPixels = 0,
+                Channels = BakeChannels.ObjectSpaceNormal | BakeChannels.AmbientOcclusion
+            };
+            Assert.True(baker.Compute());
+            Assert.Equal(MeshAttributeBakerStatus.Success, baker.Status);
+
+            int px = 8 * 16 + 8;
+            float nx = baker.ObjectSpaceNormals[px * 3 + 0];
+            float ny = baker.ObjectSpaceNormals[px * 3 + 1];
+            float ao = baker.AmbientOcclusion[px];
+            Assert.True(nx > 0.9f && ao > 0.9f,
+                $"Expected outward normal (+1,0,0) and open AO=1.0 on filled +X face, got normal=({nx},{ny},...), AO={ao}");
+        }
+
+        [Theory]
+        [InlineData(1, true)]
+        [InlineData(-1, true)]
+        [InlineData(1, false)]
+        [InlineData(-1, false)]
+        public void Fill_SlantedFace_SetsFilledSurfaceNormalsAndPreservesOldNormals(int planeSign, bool merge)
+        {
+            Quaterniond rot = Quaterniond.AxisAngleD(new Vector3d(1, 2, -1).Normalized, 37.0);
+            Vector3d nSlant = (rot * Vector3d.AxisZ).Normalized;
+            Vector3d planePt = rot * new Vector3d(2, 2, 4);
+            Vector3f sentinel = new Vector3f(0.26726124f, 0.5345225f, 0.8017837f);
+
+            DMesh3 mesh = OpenBox(new Vector3d(4, 4, 4));
+            foreach (int v in mesh.VertexIndices().ToList())
+                mesh.SetVertex(v, rot * mesh.GetVertex(v));
+            mesh.EnableVertexNormals(sentinel);
+            foreach (int v in mesh.VertexIndices())
+                mesh.SetVertexNormal(v, sentinel);
+            var oldVerts = new HashSet<int>(mesh.VertexIndices());
+
+            var filler = new PlanarHoleFiller(mesh) {
+                MergeFillBoundary = merge,
+                FillTargetEdgeLen = 1.0
+            };
+            filler.AddFillLoop(new MeshBoundaryLoops(mesh)[0]);
+            filler.SetPlane(planePt, planeSign * nSlant);
+            Assert.True(filler.Fill());
+            if (merge)
+                AssertClosedOriented(mesh);
+
+            int newCount = 0;
+            foreach (int v in mesh.VertexIndices()) {
+                if (oldVerts.Contains(v)) {
+                    Assert.Equal(sentinel, mesh.GetVertexNormal(v));
+                } else {
+                    ++newCount;
+                    Vector3f actual = mesh.GetVertexNormal(v);
+                    Assert.True(actual.IsFinite && Math.Abs(actual.Length - 1.0f) < 1e-3f);
+                    Assert.True(actual.Dot((Vector3f)nSlant) > 0.999f,
+                        $"Expected slanted outward normal {nSlant}, got {actual} (sign={planeSign}, merge={merge})");
+                }
+            }
+            Assert.True(newCount > 0);
+        }
+
+        [Fact]
+        public void Fill_MeshWithoutNormals_LeavesNormalsDisabled()
+        {
+            DMesh3 mesh = new DMesh3(OpenBox(new Vector3d(4, 4, 4)), false, MeshComponents.None);
+            Assert.False(mesh.HasVertexNormals);
+            var filler = new PlanarHoleFiller(mesh) { FillTargetEdgeLen = 1.0 };
+            filler.AddFillLoop(new MeshBoundaryLoops(mesh)[0]);
+            filler.SetPlane(new Vector3d(2, 2, 4), Vector3d.AxisZ);
+            Assert.True(filler.Fill());
+            Assert.False(mesh.HasVertexNormals);
+            AssertClosedOriented(mesh);
+        }
     }
 }

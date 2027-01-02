@@ -158,13 +158,22 @@ namespace geometry3Sharp.Tests
         public void TheNormals_FitTheNewFill()
         {
             DMesh3 m = Ellipsoid(Vector3d.AxisX, 0.45, out EdgeLoop l);
-            m.EnableVertexNormals(Vector3f.AxisZ);          // (deliberately wrong, so a change outside the loop shows)
+            m.EnableVertexNormals(Vector3f.AxisZ);          // (deliberately wrong, so any change to an old vertex shows)
             var input = new DMesh3(m);
             SmoothedHoleFill f = Fill(m, l);
             Assert.True(f.Apply() && f.RefinedAndFaired);
-            var changed = new HashSet<int>(f.FillVertices.Concat(l.Vertices));
-            foreach (int v in m.VertexIndices())
-                Assert.Equal(changed.Contains(v) ? (Vector3f)MeshNormals.QuickCompute(m, v) : input.GetVertexNormal(v), m.GetVertexNormal(v));
+            Assert.NotEmpty(f.FillVertices);
+            var added = new HashSet<int>(f.FillVertices);
+            foreach (int v in m.VertexIndices()) {
+                if (added.Contains(v)) {
+                    Vector3f actual = m.GetVertexNormal(v);
+                    Vector3f expected = (Vector3f)MeshNormals.QuickCompute(m, v);
+                    Assert.True(actual.IsFinite && actual.Length > 0.99f);
+                    Assert.True(actual.Dot(expected) > 0.99f);
+                } else {
+                    Assert.Equal(input.GetVertexNormal(v), m.GetVertexNormal(v));
+                }
+            }
         }
 
         public static IEnumerable<object[]> Frames() => Similarity.All().SelectMany(s => new[] { new object[] { s.Name, -1 }, new object[] { s.Name, 2 }, new object[] { s.Name, 15 } });
@@ -377,6 +386,435 @@ namespace geometry3Sharp.Tests
             Assert.Equal(fa.FillVertices, fb.FillVertices);
             double worst = fa.FillVertices.Max(v => (b.GetVertex(v) - far).Distance(a.GetVertex(v)));
             Assert.True(worst < 1e-7, "worst " + worst);
+        }
+
+        [Fact]
+        public void SmoothedHoleFillToAttributeBaker_BottomFaceHole_ProducesOutwardNormalsAndOpenAO()
+        {
+            // Subdivided unit cube [0,1]^3 with outward unit normals (exact (0,-1,0) on y = 0):
+            var gen = new GridBox3Generator {
+                Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                EdgeVertices = 7
+            };
+            DMesh3 high = gen.Generate().MakeDMesh();
+            Assert.True(high.HasVertexNormals);
+
+            var toRemove = new List<int>();
+            foreach (int tid in high.TriangleIndices()) {
+                Vector3d c = high.GetTriCentroid(tid);
+                if (Math.Abs(c.y) < 1e-6 && c.x > 1.0 / 6.0 && c.x < 5.0 / 6.0 && c.z > 1.0 / 6.0 && c.z < 5.0 / 6.0)
+                    toRemove.Add(tid);
+            }
+            Assert.Equal(32, toRemove.Count);
+            foreach (int tid in toRemove)
+                high.RemoveTriangle(tid);
+
+            var oldNormals = new Dictionary<int, Vector3f>();
+            foreach (int v in high.VertexIndices())
+                oldNormals[v] = high.GetVertexNormal(v);
+
+            var loops = new MeshBoundaryLoops(high);
+            Assert.Equal(1, loops.Count);
+
+            var filler = new SmoothedHoleFill(high, loops[0]);
+            Assert.True(filler.Apply());
+            Assert.False(filler.SmoothingFailed);
+            Assert.True(high.IsClosed());
+            Assert.NotEmpty(filler.FillVertices);
+
+            var fillSet = new HashSet<int>(filler.FillVertices);
+            foreach (int v in high.VertexIndices()) {
+                Vector3f n = high.GetVertexNormal(v);
+                Assert.True(n.IsFinite && Math.Abs(n.Length - 1.0f) < 1e-3f);
+                if (fillSet.Contains(v))
+                    Assert.True(n.y < -0.95f, $"Expected outward -Y normal on new vertex {v}, got {n}");
+                else if (oldNormals.TryGetValue(v, out Vector3f oldN))
+                    Assert.Equal(oldN, n);
+            }
+
+            // UV-mapped low-poly quad on y = 0 facing outward -Y:
+            var low = new DMesh3(MeshComponents.VertexNormals | MeshComponents.VertexUVs);
+            int l0 = low.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0)) { bHaveN = true, n = -Vector3f.AxisY, bHaveUV = true, uv = new Vector2f(0, 0) });
+            int l1 = low.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0)) { bHaveN = true, n = -Vector3f.AxisY, bHaveUV = true, uv = new Vector2f(1, 0) });
+            int l2 = low.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 1)) { bHaveN = true, n = -Vector3f.AxisY, bHaveUV = true, uv = new Vector2f(1, 1) });
+            int l3 = low.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 1)) { bHaveN = true, n = -Vector3f.AxisY, bHaveUV = true, uv = new Vector2f(0, 1) });
+            low.AppendTriangle(l0, l1, l2);
+            low.AppendTriangle(l0, l2, l3);
+
+            var baker = new MeshAttributeBaker {
+                HighPoly = high,
+                LowPoly = low,
+                Width = 16,
+                Height = 16,
+                DilationPixels = 0,
+                AoMaxDistance = 1.5,
+                Channels = BakeChannels.ObjectSpaceNormal | BakeChannels.AmbientOcclusion
+            };
+            Assert.True(baker.Compute());
+            Assert.Equal(MeshAttributeBakerStatus.Success, baker.Status);
+
+            int px = 8 * 16 + 8;
+            float ny = baker.ObjectSpaceNormals[px * 3 + 1];
+            float ao = baker.AmbientOcclusion[px];
+            Assert.True(ny < -0.9f && ao > 0.9f,
+                $"Expected outward normal (0,-1,0) and open AO=1.0 on filled bottom face, got normal.y={ny}, AO={ao}");
+        }
+
+        static DMesh3 SlantedOpenCube(int edgeVertices, bool withNormals, Vector3f sentinel, out Vector3d planeOrigin, out Vector3d planeNormal, out Quaterniond rot)
+        {
+            rot = Quaterniond.AxisAngleD(new Vector3d(1, 2, -1).Normalized, 37.0);
+            planeNormal = (rot * Vector3d.AxisZ).Normalized;
+            planeOrigin = rot * new Vector3d(0.5, 0.5, 1.0);
+
+            DMesh3 m;
+            if (edgeVertices <= 2) {
+                m = new TrivialBox3Generator {
+                    Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                    NoSharedVertices = false
+                }.Generate().MakeDMesh();
+                foreach (int tid in m.TriangleIndices().ToList())
+                    if (m.GetTriCentroid(tid).z > 0.99)
+                        m.RemoveTriangle(tid);
+            } else {
+                m = new GridBox3Generator {
+                    Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                    EdgeVertices = edgeVertices
+                }.Generate().MakeDMesh();
+                double step = 1.0 / (edgeVertices - 1);
+                foreach (int tid in m.TriangleIndices().ToList()) {
+                    Vector3d c = m.GetTriCentroid(tid);
+                    if (Math.Abs(c.z - 1.0) < 1e-6 && c.x > step && c.x < 1.0 - step && c.y > step && c.y < 1.0 - step)
+                        m.RemoveTriangle(tid);
+                }
+            }
+
+            if (!withNormals)
+                m = new DMesh3(m, false, MeshComponents.None);
+            else {
+                m.EnableVertexNormals(sentinel);
+                foreach (int v in m.VertexIndices())
+                    m.SetVertexNormal(v, sentinel);
+            }
+
+            foreach (int v in m.VertexIndices().ToList())
+                m.SetVertex(v, rot * m.GetVertex(v));
+            return m;
+        }
+
+        [Fact]
+        public void HoleFillers_SlantedFace_SetFilledSurfaceNormalsAndPreserveOldNormals()
+        {
+            Vector3f sentinel = new Vector3f(0.26726124f, 0.5345225f, 0.8017837f);
+
+            // 1. SimpleHoleFiller on a slanted face
+            {
+                DMesh3 m = SlantedOpenCube(2, true, sentinel, out _, out Vector3d nSlant, out _);
+                var oldVerts = new HashSet<int>(m.VertexIndices());
+                var filler = new SimpleHoleFiller(m, new MeshBoundaryLoops(m)[0]);
+                Assert.True(filler.Fill());
+                Assert.True(m.IsClosed());
+                Assert.True(filler.NewVertex != DMesh3.InvalidID);
+                Vector3f actual = m.GetVertexNormal(filler.NewVertex);
+                Assert.True(actual.IsFinite && Math.Abs(actual.Length - 1.0f) < 1e-4f);
+                Assert.True(actual.Dot((Vector3f)nSlant) > 0.999f, $"SimpleHoleFiller normal {actual} vs {nSlant}");
+                foreach (int v in oldVerts)
+                    Assert.Equal(sentinel, m.GetVertexNormal(v));
+            }
+
+            // 2. SmoothedHoleFill (constrained, unconstrained, and offset) on a slanted face
+            foreach (int mode in new[] { 0, 1, 2 }) {
+                DMesh3 m = SlantedOpenCube(7, true, sentinel, out _, out Vector3d nSlant, out _);
+                var oldVerts = new HashSet<int>(m.VertexIndices());
+                EdgeLoop loop = new MeshBoundaryLoops(m)[0];
+                var filler = new SmoothedHoleFill(m, loop) {
+                    ConstrainToHoleInterior = (mode == 0),
+                    KeepSurroundings = (mode == 0),
+                    OffsetDistance = (mode == 2) ? 0.05 : 0.0,
+                    OffsetDirection = nSlant
+                };
+                Assert.True(filler.Apply());
+                Assert.True(m.IsClosed());
+                Assert.NotEmpty(filler.FillVertices);
+                var addedSet = new HashSet<int>(filler.FillVertices);
+                foreach (int v in filler.FillVertices) {
+                    Vector3f actual = m.GetVertexNormal(v);
+                    Assert.True(actual.IsFinite && Math.Abs(actual.Length - 1.0f) < 1e-3f);
+                    Vector3f local = (Vector3f)MeshNormals.QuickCompute(m, v);
+                    Assert.True(actual.Dot(local) > 0.95f, $"SmoothedHoleFill(mode={mode}) normal {actual} vs local {local}");
+                    if (mode < 2)
+                        Assert.True(actual.Dot((Vector3f)nSlant) > 0.98f, $"SmoothedHoleFill(mode={mode}) normal {actual} vs {nSlant}");
+                }
+                foreach (int v in oldVerts)
+                    if (m.IsVertex(v) && !addedSet.Contains(v))
+                        Assert.Equal(sentinel, m.GetVertexNormal(v));
+            }
+
+            // 3. BiharmonicHoleFill on a slanted face
+            {
+                DMesh3 m = SlantedOpenCube(7, true, sentinel, out _, out Vector3d nSlant, out _);
+                var oldVerts = new HashSet<int>(m.VertexIndices());
+                var filler = new BiharmonicHoleFill(m, new MeshBoundaryLoops(m)[0]);
+                Assert.True(filler.Apply());
+                Assert.True(m.IsClosed());
+                Assert.NotEmpty(filler.FillVertices);
+                foreach (int v in filler.FillVertices) {
+                    Vector3f actual = m.GetVertexNormal(v);
+                    Assert.True(actual.IsFinite && Math.Abs(actual.Length - 1.0f) < 1e-3f);
+                    Assert.True(actual.Dot((Vector3f)nSlant) > 0.98f, $"BiharmonicHoleFill normal {actual} vs {nSlant}");
+                }
+                foreach (int v in oldVerts)
+                    Assert.Equal(sentinel, m.GetVertexNormal(v));
+            }
+
+            // 4. HoleFillFairing (via LiepaHoleFill) on a slanted face
+            {
+                DMesh3 m = SlantedOpenCube(7, true, sentinel, out _, out Vector3d nSlant, out _);
+                var oldVerts = new HashSet<int>(m.VertexIndices());
+                EdgeLoop loop = new MeshBoundaryLoops(m)[0];
+                var liepa = new LiepaHoleFill(m, loop) { CheckFill = false };
+                Assert.True(liepa.Apply());
+                var fairing = new HoleFillFairing();
+                Assert.True(fairing.Apply(m, loop.Vertices, liepa.FillTriangles));
+                Assert.True(m.IsClosed());
+                Assert.NotEmpty(fairing.FillVertices);
+                foreach (int v in fairing.FillVertices) {
+                    Vector3f actual = m.GetVertexNormal(v);
+                    Assert.True(actual.IsFinite && Math.Abs(actual.Length - 1.0f) < 1e-3f);
+                    Assert.True(actual.Dot((Vector3f)nSlant) > 0.98f, $"HoleFillFairing normal {actual} vs {nSlant}");
+                }
+                foreach (int v in oldVerts)
+                    Assert.Equal(sentinel, m.GetVertexNormal(v));
+            }
+
+            // 5. MinimalHoleFill when BackPropropagate splits an existing diagonal (creates interior FillVertex)
+            {
+                DMesh3 m = new DMesh3(MeshComponents.VertexNormals);
+                Quaterniond rot = Quaterniond.AxisAngleD(new Vector3d(1, 2, -1).Normalized, 37.0);
+                Vector3d nSlant = (rot * Vector3d.AxisZ).Normalized;
+                foreach (Vector3d p in new[] {
+                    new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(4, 4, 0),
+                    new Vector3d(0, 4, 0), new Vector3d(1, 1, -2), new Vector3d(3, 3, -2)
+                }) {
+                    m.AppendVertex(new NewVertexInfo(rot * p) { bHaveN = true, n = sentinel });
+                }
+                // Two pyramids meeting along diagonal 1-3 so MinimalHoleFill's diagonal collides with base edge 1-3:
+                foreach (var t in new[] {
+                    new Index3i(1, 4, 3), new Index3i(1, 0, 4), new Index3i(3, 4, 0),
+                    new Index3i(3, 5, 1), new Index3i(3, 2, 5), new Index3i(1, 5, 2)
+                })
+                    Assert.True(m.AppendTriangle(t) >= 0);
+                // Add an extra triangle on edge 0-2 outside so BOTH diagonals 1-3 and 0-2 exist in base mesh:
+                int apex = m.AppendVertex(new NewVertexInfo(rot * new Vector3d(2, 2, -4)) { bHaveN = true, n = sentinel });
+                Assert.True(m.AppendTriangle(0, 2, apex) >= 0);
+                var oldVerts = new HashSet<int>(m.VertexIndices());
+                EdgeLoop hole = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Length == 4);
+                var minimal = new MinimalHoleFill(m, hole) { CheckFill = false };
+                Assert.True(minimal.Apply());
+                Assert.NotEmpty(minimal.FillVertices);
+                foreach (int v in minimal.FillVertices) {
+                    Vector3f actual = m.GetVertexNormal(v);
+                    Assert.True(actual.IsFinite && Math.Abs(actual.Length - 1.0f) < 1e-3f);
+                    Assert.True(actual.Dot((Vector3f)nSlant) > 0.99f, $"MinimalHoleFill normal {actual} vs {nSlant}");
+                }
+                foreach (int v in oldVerts)
+                    Assert.Equal(sentinel, m.GetVertexNormal(v));
+            }
+
+            // 6. PlanarSpansFiller on a slanted face
+            {
+                DMesh3 m = SlantedOpenCube(2, true, sentinel, out Vector3d planePt, out Vector3d nSlant, out _);
+                var oldVerts = new HashSet<int>(m.VertexIndices());
+                EdgeLoop loop = new MeshBoundaryLoops(m)[0];
+                var spanA = new EdgeSpan(m, new[] { loop.Vertices[0], loop.Vertices[1], loop.Vertices[2] }, new[] { loop.Edges[0], loop.Edges[1] }, true);
+                var spanB = new EdgeSpan(m, new[] { loop.Vertices[2], loop.Vertices[3], loop.Vertices[0] }, new[] { loop.Edges[2], loop.Edges[3] }, true);
+                var filler = new PlanarSpansFiller(m, new List<EdgeSpan> { spanA, spanB }) {
+                    MergeFillBoundary = false,
+                    FillTargetEdgeLen = 0.4
+                };
+                filler.SetPlane(planePt, nSlant);
+                Assert.True(filler.Fill());
+                int newCount = 0;
+                foreach (int v in m.VertexIndices()) {
+                    if (oldVerts.Contains(v)) {
+                        Assert.Equal(sentinel, m.GetVertexNormal(v));
+                    } else {
+                        ++newCount;
+                        Vector3f actual = m.GetVertexNormal(v);
+                        Assert.True(actual.IsFinite && Math.Abs(actual.Length - 1.0f) < 1e-3f);
+                        Assert.True(Math.Abs(actual.Dot((Vector3f)nSlant)) > 0.999f, $"PlanarSpansFiller normal {actual} vs {nSlant}");
+                    }
+                }
+                Assert.True(newCount > 4);
+            }
+
+            // 7. MeshLoopClosure (Close and CloseStraight) on a slanted opening
+            foreach (bool straight in new[] { false, true }) {
+                DMesh3 m = SlantedOpenCube(2, true, sentinel, out Vector3d planePt, out Vector3d nSlant, out _);
+                var oldVerts = new HashSet<int>(m.VertexIndices());
+                EdgeLoop loop = new MeshBoundaryLoops(m)[0];
+                Vector3d targetPt = planePt + 0.3 * nSlant;
+                var frame = new Frame3f((Vector3f)targetPt, (Vector3f)nSlant, 1);
+                var closure = new MeshLoopClosure(m, loop) { FlatClosePlane = frame };
+                if (straight)
+                    Assert.True(closure.CloseStraight());
+                else
+                    Assert.True(closure.Close());
+                Assert.True(m.IsClosed());
+                int newCount = 0;
+                foreach (int v in m.VertexIndices()) {
+                    if (oldVerts.Contains(v)) {
+                        Assert.Equal(sentinel, m.GetVertexNormal(v));
+                    } else {
+                        ++newCount;
+                        Vector3f actual = m.GetVertexNormal(v);
+                        Vector3f local = (Vector3f)MeshNormals.QuickCompute(m, v);
+                        Assert.True(actual.IsFinite && Math.Abs(actual.Length - 1.0f) < 1e-3f);
+                        Assert.True(actual.Dot(local) > 0.9f, $"MeshLoopClosure(straight={straight}) normal {actual} vs local {local}");
+                    }
+                }
+                Assert.True(newCount > 0);
+            }
+
+            // 8. MeshPlaneCut.FillHoles on a slanted plane cut
+            {
+                var gen = new TrivialBox3Generator {
+                    Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                    NoSharedVertices = false
+                };
+                DMesh3 m = gen.Generate().MakeDMesh();
+                Quaterniond rot = Quaterniond.AxisAngleD(new Vector3d(1, 2, -1).Normalized, 37.0);
+                Vector3d nSlant = (rot * Vector3d.AxisZ).Normalized;
+                foreach (int v in m.VertexIndices().ToList())
+                    m.SetVertex(v, rot * m.GetVertex(v));
+                m.EnableVertexNormals(sentinel);
+                foreach (int v in m.VertexIndices())
+                    m.SetVertexNormal(v, sentinel);
+
+                var cut = new MeshPlaneCut(m, rot * new Vector3d(0.5, 0.5, 0.5), nSlant);
+                Assert.True(cut.Cut());
+                var preFillVerts = new HashSet<int>(m.VertexIndices());
+                var preFillNormals = preFillVerts.ToDictionary(v => v, v => m.GetVertexNormal(v));
+                Assert.True(cut.FillHoles());
+                Assert.True(m.IsClosed());
+                int newCount = 0;
+                foreach (int v in m.VertexIndices()) {
+                    if (preFillNormals.TryGetValue(v, out Vector3f oldN)) {
+                        Assert.Equal(oldN, m.GetVertexNormal(v));
+                    } else {
+                        ++newCount;
+                        Vector3f actual = m.GetVertexNormal(v);
+                        Assert.True(actual.IsFinite && Math.Abs(actual.Length - 1.0f) < 1e-3f);
+                        Assert.True(actual.Dot((Vector3f)nSlant) > 0.999f, $"MeshPlaneCut normal {actual} vs {nSlant}");
+                    }
+                }
+                Assert.True(newCount > 0);
+            }
+        }
+
+        [Fact]
+        public void HoleFillers_MeshWithoutNormals_LeaveVertexNormalsDisabled()
+        {
+            // SimpleHoleFiller
+            {
+                DMesh3 m = SlantedOpenCube(2, false, Vector3f.Zero, out _, out _, out _);
+                Assert.False(m.HasVertexNormals);
+                Assert.True(new SimpleHoleFiller(m, new MeshBoundaryLoops(m)[0]).Fill());
+                Assert.False(m.HasVertexNormals);
+                Assert.True(m.IsClosed());
+            }
+
+            // MinimalHoleFill
+            {
+                DMesh3 m = SlantedOpenCube(2, false, Vector3f.Zero, out _, out _, out _);
+                Assert.True(new MinimalHoleFill(m, new MeshBoundaryLoops(m)[0]).Apply());
+                Assert.False(m.HasVertexNormals);
+                Assert.True(m.IsClosed());
+            }
+
+            // SmoothedHoleFill
+            {
+                DMesh3 m = SlantedOpenCube(7, false, Vector3f.Zero, out _, out _, out _);
+                Assert.True(new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]).Apply());
+                Assert.False(m.HasVertexNormals);
+                Assert.True(m.IsClosed());
+            }
+
+            // BiharmonicHoleFill
+            {
+                DMesh3 m = SlantedOpenCube(7, false, Vector3f.Zero, out _, out _, out _);
+                Assert.True(new BiharmonicHoleFill(m, new MeshBoundaryLoops(m)[0]).Apply());
+                Assert.False(m.HasVertexNormals);
+                Assert.True(m.IsClosed());
+            }
+
+            // HoleFillFairing
+            {
+                DMesh3 m = SlantedOpenCube(7, false, Vector3f.Zero, out _, out _, out _);
+                EdgeLoop loop = new MeshBoundaryLoops(m)[0];
+                var liepa = new LiepaHoleFill(m, loop) { CheckFill = false };
+                Assert.True(liepa.Apply());
+                Assert.True(new HoleFillFairing().Apply(m, loop.Vertices, liepa.FillTriangles));
+                Assert.False(m.HasVertexNormals);
+                Assert.True(m.IsClosed());
+            }
+
+            // PlanarSpansFiller
+            {
+                DMesh3 m = SlantedOpenCube(2, false, Vector3f.Zero, out Vector3d planePt, out Vector3d nSlant, out _);
+                EdgeLoop loop = new MeshBoundaryLoops(m)[0];
+                var spanA = new EdgeSpan(m, new[] { loop.Vertices[0], loop.Vertices[1], loop.Vertices[2] }, new[] { loop.Edges[0], loop.Edges[1] }, true);
+                var spanB = new EdgeSpan(m, new[] { loop.Vertices[2], loop.Vertices[3], loop.Vertices[0] }, new[] { loop.Edges[2], loop.Edges[3] }, true);
+                var filler = new PlanarSpansFiller(m, new List<EdgeSpan> { spanA, spanB }) { MergeFillBoundary = false, FillTargetEdgeLen = 0.5 };
+                filler.SetPlane(planePt, nSlant);
+                Assert.True(filler.Fill());
+                Assert.False(m.HasVertexNormals);
+            }
+
+            // MeshLoopClosure
+            {
+                DMesh3 m = SlantedOpenCube(2, false, Vector3f.Zero, out Vector3d planePt, out Vector3d nSlant, out _);
+                var closure = new MeshLoopClosure(m, new MeshBoundaryLoops(m)[0]) {
+                    FlatClosePlane = new Frame3f((Vector3f)(planePt + 0.3 * nSlant), (Vector3f)nSlant, 1)
+                };
+                Assert.True(closure.CloseStraight());
+                Assert.False(m.HasVertexNormals);
+                Assert.True(m.IsClosed());
+            }
+
+            // MeshPlaneCut
+            {
+                DMesh3 m = new DMesh3(new TrivialBox3Generator {
+                    Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                    NoSharedVertices = false
+                }.Generate().MakeDMesh(), false, MeshComponents.None);
+                var cut = new MeshPlaneCut(m, new Vector3d(0.5, 0.5, 0.5), Vector3d.AxisZ);
+                Assert.True(cut.Cut());
+                Assert.True(cut.FillHoles());
+                Assert.False(m.HasVertexNormals);
+                Assert.True(m.IsClosed());
+            }
+        }
+
+        [Fact]
+        public void HoleFillNormals_PowerOfTwoScaleInvarianceAndDeterminism()
+        {
+            Vector3f sentinel = Vector3f.AxisX;
+            DMesh3 baseMesh = SlantedOpenCube(2, true, sentinel, out _, out _, out _);
+
+            Vector3f RunSimple(double scale)
+            {
+                var m = new DMesh3(baseMesh);
+                foreach (int v in m.VertexIndices().ToList())
+                    m.SetVertex(v, m.GetVertex(v) * scale);
+                var filler = new SimpleHoleFiller(m, new MeshBoundaryLoops(m)[0]);
+                Assert.True(filler.Fill());
+                return m.GetVertexNormal(filler.NewVertex);
+            }
+
+            Vector3f n1 = RunSimple(1.0);
+            Assert.Equal(n1, RunSimple(1.0));
+            foreach (double scale in new[] { 1.0 / 1024.0, 1.0 / 16.0, 16.0, 1024.0, 1048576.0 })
+                Assert.Equal(n1, RunSimple(scale));
         }
     }
 }

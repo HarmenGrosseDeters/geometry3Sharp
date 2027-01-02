@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -636,8 +636,10 @@ namespace g3
 				SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, CutLoops[i]);
 				int gid = (constantGroupID >= 0) ? constantGroupID : Mesh.AllocateTriangleGroup();
 				if ( filler.Fill(gid) ) {
-					if ( filler.NewVertex != DMesh3.InvalidID )
+					if ( filler.NewVertex != DMesh3.InvalidID ) {
 						Mesh.SetVertex(filler.NewVertex, middle_on_plane(CutLoops[i], Mesh.GetVertex(filler.NewVertex)));
+						HoleFillNormals.SetNewVertexNormal(Mesh, filler.NewVertex, filler.NewTriangles);
+					}
 					LoopFillTriangles.Add(filler.NewTriangles);
 				} else {
 					bAllOk = false;
@@ -706,6 +708,8 @@ namespace g3
 					added.Add(copy);
 				}
 			}
+			if (centers.Count > 0)
+				HoleFillNormals.SetNewVertexNormals(Mesh, centers.Values, added);
 			// (all in the first entry: which loop a triangle fills is not needed here)
 			LoopFillTriangles = new List<int[]>();
 			for (int i = 0; i < CutLoops.Count; ++i)

@@ -14,10 +14,12 @@ namespace g3
     /// Every node of the default scene that references a mesh becomes one mesh (if there is no scene, all root
     /// nodes are used; if there are no nodes, every glTF mesh is read once). Node transforms (matrix or TRS,
     /// including parents) are applied to positions and normals unless ApplyNodeTransforms is false.
-    /// All primitives of a glTF mesh are combined; if there is more than one primitive,
-    /// the primitive index is stored as face group. The glTF mesh name is stored as "name" metadata if the
-    /// builder supports it. Reads POSITION, NORMAL, COLOR_0 (RGB) and TEXCOORD_0, including sparse and
-    /// normalized-integer accessors. Triangle lists, strips and fans are read; point and line primitives are skipped.
+    /// All primitives of a glTF mesh are combined; primitives that reference the exact same attribute accessors
+    /// share vertices after loading, while primitives with any different accessor keep separate vertices (nothing is
+    /// welded by position). If there is more than one primitive, the primitive index is stored as face group. The glTF
+    /// mesh name is stored as "name" metadata if the builder supports it. Reads POSITION, NORMAL, COLOR_0 (RGB) and
+    /// TEXCOORD_0, including sparse and normalized-integer accessors. Triangle lists, strips and fans are read; point
+    /// and line primitives are skipped.
     /// Materials are ignored unless <see cref="ReadMaterials"/> or <see cref="ReadOptions.ReadMaterials"/> is true (when
     /// enabled, PBR metallic-roughness parameters, external image URIs, and embedded <c>bufferView</c> or <c>data:</c>
     /// URI images are built as <see cref="PbrMaterial"/> with raw <see cref="PbrImageData"/> bytes); animations are
@@ -127,6 +129,7 @@ namespace g3
             public List<Index3i> Triangles;
             public Dictionary<string, object> Attributes;     // for JOINTS_n and WEIGHTS_n
             public int MaterialIndex = -1;
+            public int VertexSetId = -1;
         }
 
 
@@ -317,10 +320,19 @@ namespace g3
                 }
                 if (limits != null) {
                     long instVerts = 0, instTris = 0;
+                    HashSet<int> countedSets = null;
                     foreach (Primitive p in prims) {
-                        if (limits.HasVerticesLimit && p.Positions.Length > limits.EffectiveVerticesCap - totalVerts - instVerts)
-                            throw_limit("glTF vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
-                        instVerts += p.Positions.Length;
+                        bool countVerts = p.VertexSetId < 0;
+                        if (!countVerts) {
+                            if (countedSets == null)
+                                countedSets = new HashSet<int>();
+                            countVerts = countedSets.Add(p.VertexSetId);
+                        }
+                        if (countVerts) {
+                            if (limits.HasVerticesLimit && p.Positions.Length > limits.EffectiveVerticesCap - totalVerts - instVerts)
+                                throw_limit("glTF vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
+                            instVerts += p.Positions.Length;
+                        }
                         if (limits.HasTrianglesLimit && p.Triangles.Count > limits.EffectiveTrianglesCap - totalTris - instTris)
                             throw_limit("glTF triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
                         instTris += p.Triangles.Count;
@@ -332,7 +344,14 @@ namespace g3
                     totalElems += instVerts + instTris;
                 }
                 placed.Add(new KeyValuePair<List<Primitive>, Affine3d>(prims, xform));
+                HashSet<int> checkedSets = null;
                 foreach (Primitive p in prims) {
+                    if (p.VertexSetId >= 0) {
+                        if (checkedSets == null)
+                            checkedSets = new HashSet<int>();
+                        if (!checkedSets.Add(p.VertexSetId))
+                            continue;
+                    }
                     Vector3d[] positions = p.Positions;
                     for (int pi = 0; pi < positions.Length; ++pi) {
                         if (limits != null && (pi & 1023) == 0) check_cancel();
@@ -644,9 +663,33 @@ namespace g3
                 throw_limit("glTF {0} accessor count ({1}) exceeds MaxElements ({2})", name, count, limits.MaxElements);
         }
 
+        string attribute_key(Dictionary<string, object> attribs)
+        {
+            if (attribs == null || attribs.Count == 0)
+                return null;
+            List<string> keys = new List<string>(attribs.Count);
+            foreach (string k in attribs.Keys)
+                keys.Add(k);
+            keys.Sort(StringComparer.Ordinal);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < keys.Count; ++i) {
+                string k = keys[i];
+                if (!try_to_int(attribs[k], out int ai))
+                    return null;
+                if (i > 0)
+                    sb.Append('\n');
+                sb.Append(k);
+                sb.Append('=');
+                sb.Append(ai.ToString(CultureInfo.InvariantCulture));
+            }
+            return sb.ToString();
+        }
+
         List<Primitive> read_mesh(Dictionary<string, object> mesh)
         {
             List<Primitive> result = new List<Primitive>();
+            Dictionary<string, Primitive> sharedVerts = new Dictionary<string, Primitive>(StringComparer.Ordinal);
+            int nextVertexSetId = 0;
             int nSkipped = 0;
             long meshVerts = 0, meshTris = 0;
             if (get_list(mesh, "primitives").Count == 0)
@@ -663,25 +706,9 @@ namespace g3
                 if (attribs == null || attribs.ContainsKey("POSITION") == false)
                     throw new FormatException("primitive has no POSITION attribute");
 
-                int posAccIdx = to_int(attribs["POSITION"]);
-                if (limits != null) {
-                    List<object> accsPre = get_list(root, "accessors");
-                    if (posAccIdx >= 0 && posAccIdx < accsPre.Count) {
-                        Dictionary<string, object> posAcc = accsPre[posAccIdx] as Dictionary<string, object>;
-                        int posCount = get_int(posAcc, "count", 0);
-                        if (posCount >= 0) {
-                            if (limits.HasVerticesLimit && posCount > limits.EffectiveVerticesCap - meshVerts)
-                                throw_limit("glTF vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
-                            if (limits.MaxElements > 0 && posCount > limits.MaxElements - meshVerts - meshTris)
-                                throw_limit("glTF element count exceeds MaxElements ({0})", limits.MaxElements);
-                        }
-                    }
-                    check_attr_limit(attribs, "NORMAL");
-                    check_attr_limit(attribs, "COLOR_0");
-                    check_attr_limit(attribs, "TEXCOORD_0");
-                    check_attr_limit(attribs, "JOINTS_0");
-                    check_attr_limit(attribs, "WEIGHTS_0");
-                }
+                string attrKey = attribute_key(attribs);
+                Primitive sharedSrc = null;
+                bool reuseVerts = attrKey != null && sharedVerts.TryGetValue(attrKey, out sharedSrc);
 
                 Primitive prim = new Primitive();
                 prim.Attributes = attribs;
@@ -694,36 +721,72 @@ namespace g3
                         emit_warning("glTF primitive references invalid or skipped material index; keeping mesh without material");
                     }
                 }
-                double[] pos = read_accessor(posAccIdx, 3);
-                prim.Positions = new Vector3d[pos.Length / 3];
-                for (int i = 0; i < prim.Positions.Length; ++i)
-                    prim.Positions[i] = new Vector3d(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]);
-                int nv = prim.Positions.Length;
 
-                if (attribs.ContainsKey("NORMAL")) {
-                    double[] n = read_accessor(to_int(attribs["NORMAL"]), 3);
-                    if (n.Length == 3 * nv) {
-                        prim.Normals = new Vector3f[nv];
-                        for (int i = 0; i < nv; ++i)
-                            prim.Normals[i] = new Vector3f(n[3 * i], n[3 * i + 1], n[3 * i + 2]);
+                int nv;
+                if (reuseVerts) {
+                    prim.Positions = sharedSrc.Positions;
+                    prim.Normals = sharedSrc.Normals;
+                    prim.Colors = sharedSrc.Colors;
+                    prim.UVs = sharedSrc.UVs;
+                    prim.VertexSetId = sharedSrc.VertexSetId;
+                    nv = prim.Positions.Length;
+                } else {
+                    int posAccIdx = to_int(attribs["POSITION"]);
+                    if (limits != null) {
+                        List<object> accsPre = get_list(root, "accessors");
+                        if (posAccIdx >= 0 && posAccIdx < accsPre.Count) {
+                            Dictionary<string, object> posAcc = accsPre[posAccIdx] as Dictionary<string, object>;
+                            int posCount = get_int(posAcc, "count", 0);
+                            if (posCount >= 0) {
+                                if (limits.HasVerticesLimit && posCount > limits.EffectiveVerticesCap - meshVerts)
+                                    throw_limit("glTF vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
+                                if (limits.MaxElements > 0 && posCount > limits.MaxElements - meshVerts - meshTris)
+                                    throw_limit("glTF element count exceeds MaxElements ({0})", limits.MaxElements);
+                            }
+                        }
+                        check_attr_limit(attribs, "NORMAL");
+                        check_attr_limit(attribs, "COLOR_0");
+                        check_attr_limit(attribs, "TEXCOORD_0");
+                        check_attr_limit(attribs, "JOINTS_0");
+                        check_attr_limit(attribs, "WEIGHTS_0");
                     }
-                }
-                if (attribs.ContainsKey("COLOR_0")) {
-                    int comps;
-                    double[] c = read_accessor(to_int(attribs["COLOR_0"]), -1, out comps);
-                    if (comps >= 3 && c.Length == comps * nv) {
-                        prim.Colors = new Vector3f[nv];
-                        for (int i = 0; i < nv; ++i)
-                            prim.Colors[i] = new Vector3f(c[comps * i], c[comps * i + 1], c[comps * i + 2]);
+
+                    double[] pos = read_accessor(posAccIdx, 3);
+                    prim.Positions = new Vector3d[pos.Length / 3];
+                    for (int i = 0; i < prim.Positions.Length; ++i)
+                        prim.Positions[i] = new Vector3d(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]);
+                    nv = prim.Positions.Length;
+
+                    if (attribs.ContainsKey("NORMAL")) {
+                        double[] n = read_accessor(to_int(attribs["NORMAL"]), 3);
+                        if (n.Length == 3 * nv) {
+                            prim.Normals = new Vector3f[nv];
+                            for (int i = 0; i < nv; ++i)
+                                prim.Normals[i] = new Vector3f(n[3 * i], n[3 * i + 1], n[3 * i + 2]);
+                        }
                     }
-                }
-                if (attribs.ContainsKey("TEXCOORD_0")) {
-                    double[] uv = read_accessor(to_int(attribs["TEXCOORD_0"]), 2);
-                    if (uv.Length == 2 * nv) {
-                        prim.UVs = new Vector2f[nv];
-                        for (int i = 0; i < nv; ++i)
-                            prim.UVs[i] = new Vector2f(uv[2 * i], uv[2 * i + 1]);
+                    if (attribs.ContainsKey("COLOR_0")) {
+                        int comps;
+                        double[] c = read_accessor(to_int(attribs["COLOR_0"]), -1, out comps);
+                        if (comps >= 3 && c.Length == comps * nv) {
+                            prim.Colors = new Vector3f[nv];
+                            for (int i = 0; i < nv; ++i)
+                                prim.Colors[i] = new Vector3f(c[comps * i], c[comps * i + 1], c[comps * i + 2]);
+                        }
                     }
+                    if (attribs.ContainsKey("TEXCOORD_0")) {
+                        double[] uv = read_accessor(to_int(attribs["TEXCOORD_0"]), 2);
+                        if (uv.Length == 2 * nv) {
+                            prim.UVs = new Vector2f[nv];
+                            for (int i = 0; i < nv; ++i)
+                                prim.UVs[i] = new Vector2f(uv[2 * i], uv[2 * i + 1]);
+                        }
+                    }
+
+                    prim.VertexSetId = nextVertexSetId++;
+                    if (attrKey != null)
+                        sharedVerts[attrKey] = prim;
+                    meshVerts += nv;
                 }
 
                 int[] indices;
@@ -740,7 +803,7 @@ namespace g3
                             long estTris = mode == 4 ? idxCount / 3L : (idxCount >= 3 ? idxCount - 2L : 0L);
                             if (limits.HasTrianglesLimit && estTris > limits.EffectiveTrianglesCap - meshTris)
                                 throw_limit("glTF triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
-                            if (limits.MaxElements > 0 && estTris > limits.MaxElements - meshVerts - meshTris - nv)
+                            if (limits.MaxElements > 0 && estTris > limits.MaxElements - meshVerts - meshTris)
                                 throw_limit("glTF element count exceeds MaxElements ({0})", limits.MaxElements);
                         }
                     }
@@ -753,7 +816,7 @@ namespace g3
                         long estTris = mode == 4 ? nv / 3L : (nv >= 3 ? nv - 2L : 0L);
                         if (limits.HasTrianglesLimit && estTris > limits.EffectiveTrianglesCap - meshTris)
                             throw_limit("glTF triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
-                        if (limits.MaxElements > 0 && estTris > limits.MaxElements - meshVerts - meshTris - nv)
+                        if (limits.MaxElements > 0 && estTris > limits.MaxElements - meshVerts - meshTris)
                             throw_limit("glTF element count exceeds MaxElements ({0})", limits.MaxElements);
                     }
                     indices = new int[nv];
@@ -778,7 +841,6 @@ namespace g3
                     for (int i = 1; i + 1 < indices.Length; ++i)
                         prim.Triangles.Add(new Index3i(indices[0], indices[i], indices[i + 1]));
                 }
-                meshVerts += nv;
                 meshTris += prim.Triangles.Count;
                 result.Add(prim);
             }
@@ -1019,9 +1081,10 @@ namespace g3
                     reader.check_cancel();
                     Affine3d[] joints = joint_matrices(to_int(skin));      // (a bad number is a skin that cannot be applied)
                     var result = new List<Primitive>(prims.Count);
+                    var posedSets = new Dictionary<int, (Vector3d[] Positions, Vector3f[] Normals, bool[] Mirrored)>();
                     foreach (Primitive p in prims) {
                         reader.check_cancel();
-                        result.Add(pose(p, joints));
+                        result.Add(pose(p, joints, posedSets));
                     }
                     return result;
                 } catch (GLTFLimitException) {
@@ -1033,56 +1096,70 @@ namespace g3
                 }
             }
 
-            Primitive pose(Primitive p, Affine3d[] joints)
+            Primitive pose(Primitive p, Affine3d[] joints, Dictionary<int, (Vector3d[] Positions, Vector3f[] Normals, bool[] Mirrored)> posedSets)
             {
                 int nv = p.Positions.Length;
-                var sum = new double[nv];
-                var linear0 = new Vector3d[nv];
-                var linear1 = new Vector3d[nv];
-                var linear2 = new Vector3d[nv];
-                var shift = new Vector3d[nv];
-                for (int set = 0; set == 0 || p.Attributes.ContainsKey("JOINTS_" + set); ++set) {
-                    reader.check_cancel();
-                    double[] j = reader.read_accessor(to_int(p.Attributes["JOINTS_" + set]), 4);
-                    double[] w = reader.read_accessor(to_int(p.Attributes["WEIGHTS_" + set]), 4);
-                    if (j.Length != 4 * nv || w.Length != 4 * nv)
-                        throw new FormatException("joints or weights do not match the vertices");
-                    for (int i = 0; i < 4 * nv; ++i) {
-                        if ((i & 1023) == 0)
-                            reader.check_cancel();
-                        double weight = w[i];
-                        if (weight == 0)
-                            continue;
-                        Affine3d m = joints[(int)j[i]];
-                        int v = i / 4;
-                        sum[v] += weight;
-                        linear0[v] += weight * m.Linear.Row0;
-                        linear1[v] += weight * m.Linear.Row1;
-                        linear2[v] += weight * m.Linear.Row2;
-                        shift[v] += weight * m.T;
+                Vector3d[] posedPos;
+                Vector3f[] posedNorm;
+                bool[] mirrored;
+                if (p.VertexSetId >= 0 && posedSets.TryGetValue(p.VertexSetId, out var cached)) {
+                    posedPos = cached.Positions;
+                    posedNorm = cached.Normals;
+                    mirrored = cached.Mirrored;
+                } else {
+                    var sum = new double[nv];
+                    var linear0 = new Vector3d[nv];
+                    var linear1 = new Vector3d[nv];
+                    var linear2 = new Vector3d[nv];
+                    var shift = new Vector3d[nv];
+                    for (int set = 0; set == 0 || p.Attributes.ContainsKey("JOINTS_" + set); ++set) {
+                        reader.check_cancel();
+                        double[] j = reader.read_accessor(to_int(p.Attributes["JOINTS_" + set]), 4);
+                        double[] w = reader.read_accessor(to_int(p.Attributes["WEIGHTS_" + set]), 4);
+                        if (j.Length != 4 * nv || w.Length != 4 * nv)
+                            throw new FormatException("joints or weights do not match the vertices");
+                        for (int i = 0; i < 4 * nv; ++i) {
+                            if ((i & 1023) == 0)
+                                reader.check_cancel();
+                            double weight = w[i];
+                            if (weight == 0)
+                                continue;
+                            Affine3d m = joints[(int)j[i]];
+                            int v = i / 4;
+                            sum[v] += weight;
+                            linear0[v] += weight * m.Linear.Row0;
+                            linear1[v] += weight * m.Linear.Row1;
+                            linear2[v] += weight * m.Linear.Row2;
+                            shift[v] += weight * m.T;
+                        }
                     }
+
+                    posedPos = new Vector3d[nv];
+                    posedNorm = p.Normals != null ? new Vector3f[nv] : null;
+                    mirrored = new bool[nv];
+                    for (int v = 0; v < nv; ++v) {
+                        if ((v & 1023) == 0)
+                            reader.check_cancel();
+                        if (!(sum[v] > 0))
+                            throw new FormatException("a vertex has no joint weight");
+                        var linear = new Matrix3d(linear0[v] / sum[v], linear1[v] / sum[v], linear2[v] / sum[v], true);
+                        Vector3d pos = linear * p.Positions[v] + shift[v] / sum[v];
+                        if (!pos.IsFinite)
+                            throw new FormatException("a posed vertex is not finite");
+                        posedPos[v] = pos;
+                        mirrored[v] = linear.Determinant < 0;
+                        if (p.Normals != null)
+                            posedNorm[v] = turned_normal(normal_matrix(linear), p.Normals[v]);
+                    }
+                    if (p.VertexSetId >= 0)
+                        posedSets[p.VertexSetId] = (posedPos, posedNorm, mirrored);
                 }
 
                 var posed = new Primitive() {
-                    Positions = new Vector3d[nv], Normals = p.Normals != null ? new Vector3f[nv] : null,
+                    Positions = posedPos, Normals = posedNorm,
                     Colors = p.Colors, UVs = p.UVs, Triangles = new List<Index3i>(p.Triangles.Count),
-                    MaterialIndex = p.MaterialIndex
+                    MaterialIndex = p.MaterialIndex, VertexSetId = p.VertexSetId
                 };
-                var mirrored = new bool[nv];
-                for (int v = 0; v < nv; ++v) {
-                    if ((v & 1023) == 0)
-                        reader.check_cancel();
-                    if (!(sum[v] > 0))
-                        throw new FormatException("a vertex has no joint weight");
-                    var linear = new Matrix3d(linear0[v] / sum[v], linear1[v] / sum[v], linear2[v] / sum[v], true);
-                    Vector3d pos = linear * p.Positions[v] + shift[v] / sum[v];
-                    if (!pos.IsFinite)
-                        throw new FormatException("a posed vertex is not finite");
-                    posed.Positions[v] = pos;
-                    mirrored[v] = linear.Determinant < 0;
-                    if (p.Normals != null)
-                        posed.Normals[v] = turned_normal(normal_matrix(linear), p.Normals[v]);
-                }
                 int ti = 0;
                 foreach (Index3i t in p.Triangles) {    // (a mirroring joint turns its triangles round, as a mirroring node does)
                     if ((ti++ & 1023) == 0)
@@ -1166,8 +1243,17 @@ namespace g3
             int meshID = builder.AppendNewMesh(bNormals, bColors, bUVs, bGroups);
             if (builder is DMesh3Builder dmb) {
                 long totalV = 0, totalT = 0;
+                HashSet<int> reservedSets = null;
                 for (int pi = 0; pi < prims.Count; ++pi) {
-                    totalV += prims[pi].Positions.Length;
+                    int vsid = prims[pi].VertexSetId;
+                    bool addV = vsid < 0;
+                    if (!addV) {
+                        if (reservedSets == null)
+                            reservedSets = new HashSet<int>();
+                        addV = reservedSets.Add(vsid);
+                    }
+                    if (addV)
+                        totalV += prims[pi].Positions.Length;
                     totalT += prims[pi].Triangles.Count;
                 }
                 if (totalV <= int.MaxValue && totalT <= int.MaxValue)
@@ -1200,29 +1286,35 @@ namespace g3
             bool bFlip = linear.Determinant < 0;
             Matrix3d normalXform = normal_matrix(linear);
 
+            Dictionary<int, int[]> vertexMaps = new Dictionary<int, int[]>();
             int nInvalid = 0;
             for (int pi = 0; pi < prims.Count; ++pi) {
                 Primitive p = prims[pi];
-                int[] map = new int[p.Positions.Length];
-                for (int i = 0; i < p.Positions.Length; ++i) {
-                    if (limits != null && (i & 1023) == 0) check_cancel();
-                    Vector3d pos = xform.TransformPoint(p.Positions[i]);
-                    if (ReadOptions.RejectsPosition(readOptions, pos.x, pos.y, pos.z))
-                        throw new FormatException(ReadOptions.NonFinitePosition(pos.x, pos.y, pos.z).message);
-                    NewVertexInfo info = new NewVertexInfo(pos);
-                    if (bNormals) {
-                        info.bHaveN = true;
-                        info.n = (p.Normals != null) ? turned_normal(normalXform, p.Normals[i]) : Vector3f.AxisY;
+                int[] map;
+                if (p.VertexSetId < 0 || !vertexMaps.TryGetValue(p.VertexSetId, out map)) {
+                    map = new int[p.Positions.Length];
+                    for (int i = 0; i < p.Positions.Length; ++i) {
+                        if (limits != null && (i & 1023) == 0) check_cancel();
+                        Vector3d pos = xform.TransformPoint(p.Positions[i]);
+                        if (ReadOptions.RejectsPosition(readOptions, pos.x, pos.y, pos.z))
+                            throw new FormatException(ReadOptions.NonFinitePosition(pos.x, pos.y, pos.z).message);
+                        NewVertexInfo info = new NewVertexInfo(pos);
+                        if (bNormals) {
+                            info.bHaveN = true;
+                            info.n = (p.Normals != null) ? turned_normal(normalXform, p.Normals[i]) : Vector3f.AxisY;
+                        }
+                        if (bColors) {
+                            info.bHaveC = true;
+                            info.c = (p.Colors != null) ? p.Colors[i] : Vector3f.One;
+                        }
+                        if (bUVs) {
+                            info.bHaveUV = true;
+                            info.uv = (p.UVs != null) ? p.UVs[i] : Vector2f.Zero;
+                        }
+                        map[i] = builder.AppendVertex(info);
                     }
-                    if (bColors) {
-                        info.bHaveC = true;
-                        info.c = (p.Colors != null) ? p.Colors[i] : Vector3f.One;
-                    }
-                    if (bUVs) {
-                        info.bHaveUV = true;
-                        info.uv = (p.UVs != null) ? p.UVs[i] : Vector2f.Zero;
-                    }
-                    map[i] = builder.AppendVertex(info);
+                    if (p.VertexSetId >= 0)
+                        vertexMaps[p.VertexSetId] = map;
                 }
                 for (int ti = 0; ti < p.Triangles.Count; ++ti) {
                     if (limits != null && (ti & 1023) == 0) check_cancel();

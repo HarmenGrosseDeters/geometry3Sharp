@@ -380,21 +380,8 @@ namespace gs
                 return fail("the fill is degenerate, intersects the mesh, or folds over the loop");
             }
 
-            // Compute scale-safe unit normals for new interior vertices if the mesh carries vertex normals.
-            if (Mesh.HasVertexNormals) {
-                foreach (int vid in addedVerts) {
-                    Vector3d nsum = Vector3d.Zero;
-                    foreach (int tid in Mesh.VtxTrianglesItr(vid))
-                        nsum += UnitTriNormal(Mesh, tid);
-                    double nm = Math.Max(Math.Abs(nsum.x), Math.Max(Math.Abs(nsum.y), Math.Abs(nsum.z)));
-                    if (nm > 0) {
-                        nsum *= pow2_inv(nm);
-                        double len = nsum.Length;
-                        if (len > 0 && MathUtil.IsFinite(len))
-                            Mesh.SetVertexNormal(vid, (Vector3f)(nsum / len));
-                    }
-                }
-            }
+            // Compute scale-safe filled-surface normals for new interior vertices if the mesh carries vertex normals.
+            HoleFillNormals.SetNewVertexNormals(Mesh, addedVerts, addedTris);
 
             // no success that brings the first triangle below the degenerate area of NotCleanReason into the mesh (#3789): the
             // check above knows only the hole's own frame. The triangulation of LiepaHoleFill without one, or refuse. Where the

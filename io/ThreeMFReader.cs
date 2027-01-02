@@ -119,7 +119,7 @@ namespace g3
         /// If true, <c>b:beamlattice</c> objects are also tessellated into the builder via
         /// <see cref="BeamLattice3.ToDMesh3"/> (bounded by remaining <see cref="MaxTriangles"/>,
         /// <see cref="MaxVertices"/>, and <see cref="MaxElements"/> headroom). Default false keeps beam lattices
-        /// only in <see cref="Extensions"/>.
+        /// and their beam-only nodes only in <see cref="Extensions"/> without adding isolated vertices to the built mesh.
         /// </summary>
         public bool TessellateBeamLattices = false;
 
@@ -189,6 +189,7 @@ namespace g3
             public List<RawTriangleProp> TriangleProps;
             public List<RawTriangleSet> TriangleSets;
             public BeamLattice3 BeamLattice;
+            public bool[] BeamOnlyVertex;
         }
 
         class Component3MF
@@ -1378,8 +1379,6 @@ namespace g3
                                 "3MF b:beamlattice minlength is invalid; defaulting to 0");
                             lat.MinLength = 0.0;
                         }
-                        lat.Nodes.Clear();
-                        lat.Nodes.AddRange(mesh.Vertices);
                         int writeBeam = 0;
                         for (int bi = 0; bi < lat.Beams.Count; ++bi) {
                             BeamLatticeBeam b = lat.Beams[bi];
@@ -1392,6 +1391,49 @@ namespace g3
                         }
                         if (writeBeam < lat.Beams.Count)
                             lat.Beams.RemoveRange(writeBeam, lat.Beams.Count - writeBeam);
+
+                        lat.Nodes.Clear();
+                        if (mesh.Triangles.Count > 0 && lat.Beams.Count > 0) {
+                            bool[] usedByTri = new bool[mesh.Vertices.Count];
+                            for (int ti = 0; ti < mesh.Triangles.Count; ++ti) {
+                                Index3i t = mesh.Triangles[ti];
+                                if (t.a >= 0 && t.b >= 0 && t.c >= 0 && t.a < mesh.Vertices.Count && t.b < mesh.Vertices.Count && t.c < mesh.Vertices.Count
+                                    && t.a != t.b && t.b != t.c && t.a != t.c) {
+                                    usedByTri[t.a] = true;
+                                    usedByTri[t.b] = true;
+                                    usedByTri[t.c] = true;
+                                }
+                            }
+                            bool[] usedByBeam = new bool[mesh.Vertices.Count];
+                            for (int bi = 0; bi < lat.Beams.Count; ++bi) {
+                                BeamLatticeBeam b = lat.Beams[bi];
+                                usedByBeam[b.V1] = true;
+                                usedByBeam[b.V2] = true;
+                            }
+                            bool[] beamOnly = new bool[mesh.Vertices.Count];
+                            bool anyBeamOnly = false;
+                            int[] nodeMap = new int[mesh.Vertices.Count];
+                            for (int vi = 0; vi < mesh.Vertices.Count; ++vi) {
+                                if (usedByBeam[vi]) {
+                                    nodeMap[vi] = lat.Nodes.Count;
+                                    lat.Nodes.Add(mesh.Vertices[vi]);
+                                    if (!usedByTri[vi]) {
+                                        beamOnly[vi] = true;
+                                        anyBeamOnly = true;
+                                    }
+                                } else {
+                                    nodeMap[vi] = -1;
+                                }
+                            }
+                            for (int bi = 0; bi < lat.Beams.Count; ++bi) {
+                                BeamLatticeBeam b = lat.Beams[bi];
+                                lat.Beams[bi] = new BeamLatticeBeam(nodeMap[b.V1], nodeMap[b.V2], b.R1, b.R2, b.Cap1, b.Cap2);
+                            }
+                            mesh.BeamOnlyVertex = anyBeamOnly ? beamOnly : null;
+                        } else {
+                            lat.Nodes.AddRange(mesh.Vertices);
+                            mesh.BeamOnlyVertex = null;
+                        }
                     }
                 }
             }
@@ -1738,9 +1780,17 @@ namespace g3
             if (obj.Mesh != null) {
                 Mesh3MF mesh = obj.Mesh;
                 bool hasTriangles = mesh.Triangles.Count > 0;
-                bool skipRawVertices = TessellateBeamLattices && mesh.BeamLattice != null && mesh.BeamLattice.Beams.Count > 0 && !hasTriangles;
+                bool skipRawVertices = hasBeams && !hasTriangles;
 
-                if (!skipRawVertices) {
+                if (skipRawVertices) {
+                    for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                        if ((i & 4095) == 0)
+                            throw_if_cancelled();
+                        Vector3d p = scale * transform.Apply(mesh.Vertices[i]);
+                        if (ReadOptions.RejectsPosition(readOptions, p.x, p.y, p.z))
+                            return ReadOptions.NonFinitePosition(p.x, p.y, p.z);
+                    }
+                } else {
                     // Optional deterministic integer-accumulated per-vertex color transfer (canonical triangle order, double divide).
                     long[] colSumR = null, colSumG = null, colSumB = null;
                     int[] colCount = null;
@@ -1769,8 +1819,17 @@ namespace g3
                         }
                     }
 
-                    if (builder is DMesh3Builder dmb)
-                        dmb.ReserveActiveMesh(mesh.Vertices.Count, mesh.Triangles.Count);
+                    bool[] beamOnly = mesh.BeamOnlyVertex;
+                    if (builder is DMesh3Builder dmb) {
+                        int reserveVerts = mesh.Vertices.Count;
+                        if (beamOnly != null) {
+                            reserveVerts = 0;
+                            for (int i = 0; i < beamOnly.Length; ++i)
+                                if (!beamOnly[i])
+                                    reserveVerts++;
+                        }
+                        dmb.ReserveActiveMesh(reserveVerts, mesh.Triangles.Count);
+                    }
                     int[] map = new int[mesh.Vertices.Count];
                     for (int i = 0; i < mesh.Vertices.Count; ++i) {
                         if ((i & 4095) == 0)
@@ -1778,6 +1837,10 @@ namespace g3
                         Vector3d p = scale * transform.Apply(mesh.Vertices[i]);
                         if (ReadOptions.RejectsPosition(readOptions, p.x, p.y, p.z))
                             return ReadOptions.NonFinitePosition(p.x, p.y, p.z);
+                        if (beamOnly != null && beamOnly[i]) {
+                            map[i] = -1;
+                            continue;
+                        }
                         NewVertexInfo vinfo = new NewVertexInfo(p);
                         if (colCount != null && colCount[i] > 0) {
                             vinfo.bHaveC = true;
