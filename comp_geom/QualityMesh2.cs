@@ -355,39 +355,48 @@ namespace g3
             };
 
             bool hasExtraHull = hullFrom < segments.Count;
-            var result = ConstrainedDelaunayMesh2.Snapped(input, snapTolerance, cancellationToken, (snapped, snap) => {
-                var builder = new ConstrainedDelaunayMesh2.Builder(snapped, ResolveCrossings, cancellationToken) {
-                    OuterRingsCollapsed = snap?.OuterRingsCollapsed ?? false,
-                    SnapRounded = snap != null
-                };
-                if (snap == null) {
-                    if (useSavedSources) {
-                        builder.PreloadedSources = mesh.SavedSources;
-                        builder.SegmentSourceIds = segSourceIds;
+            ConstrainedTriangulation2Result RunOnce(bool peelHullSlivers) =>
+                ConstrainedDelaunayMesh2.Snapped(input, snapTolerance, cancellationToken, (snapped, snap) => {
+                    var builder = new ConstrainedDelaunayMesh2.Builder(snapped, ResolveCrossings, cancellationToken) {
+                        OuterRingsCollapsed = snap?.OuterRingsCollapsed ?? false,
+                        SnapRounded = snap != null
+                    };
+                    if (snap == null) {
+                        if (useSavedSources) {
+                            builder.PreloadedSources = mesh.SavedSources;
+                            builder.SegmentSourceIds = segSourceIds;
+                        }
+                        if (mesh.ExistedBeforeRefinement != null) builder.PreloadedBeforeRefinement = mesh.ExistedBeforeRefinement;
+                        if (hasExtraHull) builder.ExtraHullFrom = hullFrom;
+                    } else if (hasExtraHull) {
+                        if (willRefine) {
+                            builder.HullSegmentsFrom = snap.SegmentChainStart[hullFrom];
+                            builder.HullSegmentsTo = snap.SegmentChainStart[input.Segments.Count];
+                        } else {
+                            builder.ExtraHullFrom = snap.SegmentChainStart[hullFrom];
+                        }
                     }
-                    if (mesh.ExistedBeforeRefinement != null) builder.PreloadedBeforeRefinement = mesh.ExistedBeforeRefinement;
-                    if (hasExtraHull) builder.ExtraHullFrom = hullFrom;
-                } else if (hasExtraHull) {
-                    if (willRefine) {
-                        builder.HullSegmentsFrom = snap.SegmentChainStart[hullFrom];
-                        builder.HullSegmentsTo = snap.SegmentChainStart[input.Segments.Count];
-                    } else {
-                        builder.ExtraHullFrom = snap.SegmentChainStart[hullFrom];
-                    }
-                }
-                int classifyHint = -1;
-                builder.ClassifyTriangle = (pa, pb, pc) => {
-                    if (!mesh.TryLocateCentroidMinArea(pa, pb, pc, null, ref classifyHint, out _, out int origT)) return -1;
-                    int label = mesh.TriangleLabels[origT];
-                    return label == 0 ? 0 : labelToTag[label];
-                };
-                var areaMap = areas == null ? null : new TriangleAreaMap(mesh, areas);
-                var refiner = new Refiner(this, builder, snap, areaMap);
-                builder.refine = refiner.Run;
-                builder.IsBad = refiner.BelowAngle;
-                builder.IsInputAngleExempted = refiner.InputAngleExempted;
-                return builder.Run();
-            }, decimalPlaces);
+                    int classifyHint = -1;
+                    builder.ClassifyTriangle = (pa, pb, pc) => {
+                        if (!mesh.TryLocateCentroidMinArea(pa, pb, pc, null, ref classifyHint, out _, out int origT)) return -1;
+                        int label = mesh.TriangleLabels[origT];
+                        return label == 0 ? 0 : labelToTag[label];
+                    };
+                    var areaMap = areas == null ? null : new TriangleAreaMap(mesh, areas);
+                    var refiner = new Refiner(this, builder, snap, areaMap, peelHullSlivers);
+                    builder.refine = refiner.Run;
+                    builder.IsBad = refiner.BelowAngle;
+                    builder.IsInputAngleExempted = refiner.InputAngleExempted;
+                    return builder.Run();
+                }, decimalPlaces);
+
+            var result = RunOnce(peelHullSlivers: false);
+            if (result.Status == Triangulation2Status.PointLimit && snapTolerance == 0
+                && CanPeelRefineMesh(hasExtraHull, hullFrom, segSourceIds, useSavedSources ? mesh.SavedSources : null)) {
+                var peeled = RunOnce(peelHullSlivers: true);
+                if (peeled.Status == Triangulation2Status.Success && peeled.Mesh != null && peeled.Mesh.PeeledHullTriangleCount > 0)
+                    result = peeled;
+            }
 
             if (result.Mesh == null) return result;
             var composedMap = new int[mesh.InputCount];
@@ -397,6 +406,24 @@ namespace g3
             }
             var mappedMesh = result.Mesh.WithInputMapping(mesh.InputCount, composedMap, keepMetadata: snapTolerance == 0);
             return new ConstrainedTriangulation2Result(result.Status, result.FailureKind, mappedMesh, result.Diagnostics, result.ProblemCoordinate, result.FailureDetail);
+        }
+
+        static bool CanPeelRefineMesh(bool hasExtraHull, int hullFrom, List<int[]> segSourceIds, ConstrainedDelaunayMesh2.Source[] savedSources)
+        {
+            if (hullFrom == 0) return false;
+            if (savedSources == null || segSourceIds == null) return hasExtraHull;
+            bool hasHullOnly = hasExtraHull;
+            bool hasReal = false;
+            for (int i = 0; i < hullFrom; ++i) {
+                var ids = segSourceIds[i];
+                if (ids == null || ids.Length == 0) { hasReal = true; continue; }
+                bool allHull = true;
+                for (int j = 0; j < ids.Length; ++j)
+                    if (!savedSources[ids[j]].Hull) { allHull = false; break; }
+                if (allHull) hasHullOnly = true;
+                else hasReal = true;
+            }
+            return hasHullOnly && hasReal;
         }
 
         ConstrainedTriangulation2Result RefineEmptyMesh(IReadOnlyList<Vector2d> vertices, int inputCount, IReadOnlyList<int> inputToVertex, IReadOnlyList<double> heights, double snapTolerance, int decimalPlaces, CancellationToken cancellationToken)
@@ -478,7 +505,33 @@ namespace g3
             return any ? copy : null;
         }
 
+        static bool CanPeelHullInput(ConstrainedMesh2Input input)
+        {
+            if (input.Rings != null) {
+                for (int i = 0; i < input.Rings.Count; ++i)
+                    if (input.Rings[i] != null && !input.Rings[i].Hole) return false;
+            }
+            if (input.Segments != null && input.Segments.Count > 0) return true;
+            if (input.Rings != null && input.Rings.Count > 0) return true;
+            if (input.Regions != null) {
+                for (int i = 0; i < input.Regions.Count; ++i)
+                    if (input.Regions[i]?.Ring != null && input.Regions[i].Ring.Length > 0) return true;
+            }
+            return false;
+        }
+
         ConstrainedTriangulation2Result ComputeCore(ConstrainedMesh2Input input, TriangleAreaMap triangleAreas, double snapTolerance, int decimalPlaces, CancellationToken cancellationToken)
+        {
+            var first = ComputeCoreSingle(input, triangleAreas, snapTolerance, decimalPlaces, peelHullSlivers: false, cancellationToken);
+            if (first.Status != Triangulation2Status.PointLimit || snapTolerance > 0 || !CanPeelHullInput(input))
+                return first;
+            var second = ComputeCoreSingle(input, triangleAreas, snapTolerance, decimalPlaces, peelHullSlivers: true, cancellationToken);
+            if (second.Status == Triangulation2Status.Success && second.Mesh != null && second.Mesh.PeeledHullTriangleCount > 0)
+                return second;
+            return first;
+        }
+
+        ConstrainedTriangulation2Result ComputeCoreSingle(ConstrainedMesh2Input input, TriangleAreaMap triangleAreas, double snapTolerance, int decimalPlaces, bool peelHullSlivers, CancellationToken cancellationToken)
         {
             // On the grid, a hull domain's hull edges are snap-rounded with the segments (owner decision 2026-11-02, option C of
             // MESHING2D_HULL_GRID.md): appended as segments, their chains through hot pixels become the hull sources, so refinement
@@ -499,7 +552,7 @@ namespace g3
             return ConstrainedDelaunayMesh2.Snapped(input, snapTolerance, cancellationToken, (snapped, snap) => {
                 var builder = new ConstrainedDelaunayMesh2.Builder(snapped, ResolveCrossings, cancellationToken) { OuterRingsCollapsed = snap?.OuterRingsCollapsed ?? false, SnapRounded = snap != null };
                 if (hullFrom >= 0) { builder.HullSegmentsFrom = snap.SegmentChainStart[hullFrom]; builder.HullSegmentsTo = snap.SegmentChainStart[input.Segments.Count]; }
-                var refiner = new Refiner(this, builder, snap, triangleAreas);
+                var refiner = new Refiner(this, builder, snap, triangleAreas, peelHullSlivers);
                 builder.refine = refiner.Run;
                 builder.IsBad = refiner.BelowAngle;
                 builder.IsInputAngleExempted = refiner.InputAngleExempted;
@@ -736,10 +789,12 @@ namespace g3
             internal long GridBlocked;
             /// <summary> subsegments with no valid split point on the grid </summary>
             internal long GridUnsplittable;
+            /// <summary> retry pass after PointLimit on a hull domain: peel exterior hull slivers with length/height >= HullSliverRatio </summary>
+            readonly bool peelHullSlivers;
 
-            internal Refiner(QualityMesh2 options, ConstrainedDelaunayMesh2.Builder builder, SnapRounding2 snap = null, TriangleAreaMap triangleAreas = null)
+            internal Refiner(QualityMesh2 options, ConstrainedDelaunayMesh2.Builder builder, SnapRounding2 snap = null, TriangleAreaMap triangleAreas = null, bool peelHullSlivers = false)
             {
-                this.options = options; b = builder; this.snap = snap; grid = snap?.Grid; this.triangleAreas = triangleAreas;
+                this.options = options; b = builder; this.snap = snap; grid = snap?.Grid; this.triangleAreas = triangleAreas; this.peelHullSlivers = peelHullSlivers;
                 double s = Math.Sin(options.MinAngle * Math.PI / 180);
                 sin2Min = s * s;
                 hasMax = options.MaxAngle.HasValue && options.MaxAngle.Value < 180;
@@ -810,6 +865,9 @@ namespace g3
                 var domainBefore = grid == null ? DomainVertices() : null;
                 var hullFailure = ConstrainHull();
                 if (hullFailure != null) return hullFailure;
+                // On a peel retry, if nothing qualified to peel there is no point re-running refinement: return immediately so the caller returns the first result.
+                if (peelHullSlivers && b.PeeledHullTriangleCount == 0)
+                    return new ConstrainedTriangulation2Result(Triangulation2Status.PointLimit, Triangulation2FailureKind.None, null, null);
                 // (Q17: what snapping already collapsed, to tell it apart from what refinement pinches; taken before the carve, which
                 // lifts such pieces when the outside lies on both sides of them)
                 var collapsedBySnapping = grid != null ? SegmentsWithoutArea() : null;

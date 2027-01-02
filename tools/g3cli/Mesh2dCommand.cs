@@ -506,6 +506,8 @@ namespace g3cli
                 o["area_relative"] = MeshReport.Num(areaRelative);
                 o["bad_triangles"] = m2.BadTriangles.Count;
                 o["steiner_limit_reached"] = m2.SteinerLimitReached;
+                o["peeled_hull_triangles"] = m2.PeeledHullTriangleCount;
+                o["peeled_hull_area"] = MeshReport.Num(m2.PeeledHullArea);
                 // (the effective options and the triangles below the angle bound, for an agent that reads the result and not the call)
                 o["conforming"] = quality && args.Has("conforming") && args.Bool("conforming");
                 o["resolve_crossings"] = args.Bool("resolve_crossings");

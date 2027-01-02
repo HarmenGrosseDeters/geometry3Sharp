@@ -69,7 +69,9 @@ namespace Meshing2Acceptance
             InputToVertex = (int[])o.InputToVertex?.Clone(),
             Subsegments = o.Subsegments?.Select(s => new SubsegmentOutput(s.A, s.B, s.Marker)).ToList(),
             TriangleLabels = (int[])o.TriangleLabels?.Clone(), BadTriangles = (int[])o.BadTriangles?.Clone(),
-            SteinerLimitReached = o.SteinerLimitReached, IdentityRules = o.IdentityRules, Locate = o.Locate
+            SteinerLimitReached = o.SteinerLimitReached,
+            PeeledHullTriangleCount = o.PeeledHullTriangleCount, PeeledHullArea = o.PeeledHullArea,
+            IdentityRules = o.IdentityRules, Locate = o.Locate
         };
 
         /// <summary>Replaces the first interior edge of a convex quad by the other diagonal; the result is a valid triangulation.</summary>
@@ -1166,6 +1168,7 @@ namespace Meshing2Acceptance
             cross.Segments.Add(new SegmentInput(6, 7, 2));
             CrossingAcceptance(Must, cross);
             WedgeAcceptance(Must);
+            PeeledHullAcceptance(Must);
 
             // locked segment, split at a free point, on the Steiner grid baseline
             var (steinerIn, steinerOut) = Grid(true);
@@ -2880,6 +2883,158 @@ namespace Meshing2Acceptance
             var driftRep = Oracle.Check(driftIn, driftOut, expect);
             must("reject: iterated-image drift exceeding 2.5 + WedgeTolerance/SnapTolerance fails BoundaryOutsideTube",
                 driftRep.Violations.Any(v => v.Kind == Violation.BoundaryOutsideTube && v.Detail.Contains("iterated image")), driftRep.ToString());
+        }
+
+        static void PeeledHullAcceptance(Action<string, bool, string> must)
+        {
+            // Hull domain [0,10]^2 with a concave dent (0,0)-(5,0.5)-(10,0) on the bottom edge; points 0..4.
+            // Peeling the exterior triangle (0,1,4) removes area 0.5 * 10 * 0.5 = 2.5.
+            // The remaining 3 triangles (0,4,3), (4,2,3), (4,1,2) form a valid triangulation with min angle > 20 deg and exact area 97.5.
+            Mesh2Input MakeDentInput(bool withBottomHullSeg = false, bool withInteriorSegInPocket = false, bool withOuterRing = false)
+            {
+                var inp = new Mesh2Input {
+                    X = new[] { 0.0, 10.0, 10.0, 0.0, 5.0 },
+                    Y = new[] { 0.0, 0.0, 10.0, 10.0, 0.5 },
+                    MinAngleDeg = 10,
+                    ConstrainedQuality = true
+                };
+                if (withOuterRing) {
+                    inp.Rings.Add(new RingInput(new[] { 0, 1, 2, 3 }, false));
+                } else {
+                    inp.Segments.Add(new SegmentInput(0, 4));
+                    inp.Segments.Add(new SegmentInput(4, 1));
+                    inp.Segments.Add(new SegmentInput(1, 2));
+                    inp.Segments.Add(new SegmentInput(2, 3));
+                    inp.Segments.Add(new SegmentInput(3, 0));
+                    if (withBottomHullSeg) inp.Segments.Add(new SegmentInput(0, 1));
+                }
+                if (withInteriorSegInPocket) {
+                    // Add an extra segment (2, 0.1)-(8, 0.1) strictly inside the peeled pocket (0,0)-(10,0)-(5,0.5).
+                    var xs = inp.X.ToList(); var ys = inp.Y.ToList();
+                    xs.Add(2.0); ys.Add(0.1);
+                    xs.Add(8.0); ys.Add(0.1);
+                    inp.X = xs.ToArray(); inp.Y = ys.ToArray();
+                    inp.Segments.Add(new SegmentInput(5, 6));
+                }
+                return inp;
+            }
+
+            Mesh2Output MakePeeledDentOutput(int peeledCount, double peeledArea, bool includeBottomSubseg = false)
+            {
+                var tris = new[] { new[] { 0, 4, 3 }, new[] { 4, 2, 3 }, new[] { 4, 1, 2 } };
+                var subs = new List<SubsegmentOutput> {
+                    new SubsegmentOutput(0, 4), new SubsegmentOutput(4, 1),
+                    new SubsegmentOutput(1, 2), new SubsegmentOutput(2, 3), new SubsegmentOutput(3, 0)
+                };
+                if (includeBottomSubseg) subs.Add(new SubsegmentOutput(0, 1));
+                return new Mesh2Output {
+                    Status = Mesh2Status.Success,
+                    VX = new[] { 0.0, 10.0, 10.0, 0.0, 5.0 },
+                    VY = new[] { 0.0, 0.0, 10.0, 10.0, 0.5 },
+                    InputToVertex = new[] { 0, 1, 2, 3, 4 },
+                    Triangles = tris,
+                    Neighbours = NeighboursOf(tris),
+                    Subsegments = subs,
+                    TriangleLabels = new[] { 0, 0, 0 },
+                    BadTriangles = new int[0],
+                    PeeledHullTriangleCount = peeledCount,
+                    PeeledHullArea = peeledArea
+                };
+            }
+
+            var dentIn = MakeDentInput();
+            var okOut = MakePeeledDentOutput(1, 2.5);
+            var okRep = Oracle.Check(dentIn, okOut, M3());
+            must("accept: valid peeled hull strip with exact reported area passes Oracle", okRep.Ok, okRep.ToString());
+
+            // Without peeling flags, the old strict area rule rejects the missing area.
+            var unflaggedRep = Oracle.Check(dentIn, MakePeeledDentOutput(0, 0), M3());
+            must("reject: missing hull area without peeled report fails AreaMismatch", unflaggedRep.Has(Violation.AreaMismatch), unflaggedRep.ToString());
+
+            // Wrong reported area fails AreaMismatch even with exact zero tube.
+            var wrongAreaRep = Oracle.Check(dentIn, MakePeeledDentOutput(1, 2.4), M3());
+            must("reject: peeled hull with wrong reported area fails AreaMismatch", wrongAreaRep.Has(Violation.AreaMismatch), wrongAreaRep.ToString());
+
+            // Pocket sealed on the hull by an input segment does not lie outside the shape -> AreaMismatch.
+            var sealedRep = Oracle.Check(MakeDentInput(withBottomHullSeg: true), MakePeeledDentOutput(1, 2.5), M3());
+            must("reject: peeled region sealed on hull by input segment fails AreaMismatch", sealedRep.Has(Violation.AreaMismatch), sealedRep.ToString());
+
+            // Input segment crossing through the interior of the peeled pocket -> AreaMismatch.
+            var crossPocketIn = MakeDentInput(withInteriorSegInPocket: true);
+            var crossPocketOut = MakePeeledDentOutput(1, 2.5);
+            crossPocketOut.VX = (double[])crossPocketIn.X.Clone();
+            crossPocketOut.VY = (double[])crossPocketIn.Y.Clone();
+            crossPocketOut.InputToVertex = new[] { 0, 1, 2, 3, 4, 5, 6 };
+            var crossPocketRep = Oracle.Check(crossPocketIn, crossPocketOut, M3());
+            must("reject: peeled pocket containing interior of input segment fails AreaMismatch", crossPocketRep.Has(Violation.AreaMismatch), crossPocketRep.ToString());
+
+            // Dropped top triangle sealed by input segment (2,3) touching at pinch vertex 4 fails AreaMismatch.
+            var dropTopOut = MakePeeledDentOutput(1, 2.5 + 47.5);
+            dropTopOut.Triangles = new[] { new[] { 0, 4, 3 }, new[] { 4, 1, 2 } };
+            dropTopOut.Neighbours = NeighboursOf(dropTopOut.Triangles);
+            dropTopOut.TriangleLabels = new[] { 0, 0 };
+            var dropTopRep = Oracle.Check(dentIn, dropTopOut, M3());
+            must("reject: dropped top triangle touching pinch vertex alongside peeled hull fails AreaMismatch", dropTopRep.Has(Violation.AreaMismatch), dropTopRep.ToString());
+
+            // Genuine strictly interior cavity (CW hole cycle surrounded by mesh on all sides) hidden alongside valid peel fails AreaMismatch.
+            // Subdivide (4,2,3) around an interior triangle (5,6,7) = (3,6),(7,6),(5,8) of area 4.0 and drop (5,6,7).
+            var cavIn = MakeDentInput();
+            var cavVx = new[] { 0.0, 10.0, 10.0, 0.0, 5.0, 3.0, 7.0, 5.0 };
+            var cavVy = new[] { 0.0, 0.0, 10.0, 10.0, 0.5, 6.0, 6.0, 8.0 };
+            var cavTris = new[] {
+                new[] { 0, 4, 3 }, new[] { 4, 1, 2 },
+                new[] { 4, 6, 5 }, new[] { 4, 2, 6 }, new[] { 6, 2, 7 }, new[] { 7, 2, 3 }, new[] { 5, 7, 3 }, new[] { 4, 5, 3 }
+            };
+            var cavOut = new Mesh2Output {
+                Status = Mesh2Status.Success, VX = cavVx, VY = cavVy,
+                InputToVertex = new[] { 0, 1, 2, 3, 4 },
+                Triangles = cavTris, Neighbours = NeighboursOf(cavTris),
+                Subsegments = new List<SubsegmentOutput> {
+                    new SubsegmentOutput(0, 4), new SubsegmentOutput(4, 1),
+                    new SubsegmentOutput(1, 2), new SubsegmentOutput(2, 3), new SubsegmentOutput(3, 0)
+                },
+                TriangleLabels = new int[cavTris.Length],
+                BadTriangles = new int[0],
+                PeeledHullTriangleCount = 1,
+                PeeledHullArea = 2.5 + 4.0
+            };
+            var cavRep = Oracle.Check(cavIn, cavOut, M3());
+            must("reject: dropped strictly interior cavity hidden alongside peeled hull fails AreaMismatch", cavRep.Has(Violation.AreaMismatch), cavRep.ToString());
+
+            // Invalid peeled-flag contexts fail StatusInconsistent.
+            var ringRep = Oracle.Check(MakeDentInput(withOuterRing: true), MakePeeledDentOutput(1, 2.5), M3());
+            must("reject: peeled hull reported on outer-ring domain fails StatusInconsistent", ringRep.Has(Violation.StatusInconsistent), ringRep.ToString());
+
+            var m2Rep = Oracle.Check(dentIn, MakePeeledDentOutput(1, 2.5), M2());
+            must("reject: peeled hull reported at M2 fails StatusInconsistent", m2Rep.Has(Violation.StatusInconsistent), m2Rep.ToString());
+
+            var limOut = MakePeeledDentOutput(1, 2.5);
+            limOut.SteinerLimitReached = true;
+            var limRep = Oracle.Check(dentIn, limOut, M3());
+            must("reject: peeled hull reported together with SteinerLimitReached fails StatusInconsistent", limRep.Has(Violation.StatusInconsistent), limRep.ToString());
+
+            var ptOnlyIn = new Mesh2Input { X = (double[])dentIn.X.Clone(), Y = (double[])dentIn.Y.Clone(), MinAngleDeg = 10, ConstrainedQuality = true };
+            var ptOnlyRep = Oracle.Check(ptOnlyIn, MakePeeledDentOutput(1, 2.5), M3());
+            must("reject: peeled hull reported without input constraints fails StatusInconsistent", ptOnlyRep.Has(Violation.StatusInconsistent), ptOnlyRep.ToString());
+
+            // Synthetic peeled hull chord (fork-bridge style): edge (4, 1) is NOT an input segment, only constrained as a synthetic hull boundary (marker 0).
+            var forkIn = new Mesh2Input {
+                X = new[] { 0.0, 10.0, 10.0, 0.0, 5.0 },
+                Y = new[] { 0.0, 0.0, 10.0, 10.0, 0.5 },
+                MinAngleDeg = 10,
+                ConstrainedQuality = true,
+                Segments = new List<SegmentInput> {
+                    new SegmentInput(0, 4), new SegmentInput(1, 2), new SegmentInput(2, 3), new SegmentInput(3, 0)
+                }
+            };
+            var forkOk = Oracle.Check(forkIn, MakePeeledDentOutput(1, 2.5), M3());
+            must("accept: synthetic peeled hull boundary chord (marker 0) passes Oracle", forkOk.Ok, forkOk.ToString());
+
+            // Leaving the synthetic peeled hull chord unconstrained fails BoundaryNotConstrained.
+            var forkUnconstrained = MakePeeledDentOutput(1, 2.5);
+            forkUnconstrained.Subsegments.RemoveAll(s => s.A == 4 && s.B == 1);
+            var forkUnconstrainedRep = Oracle.Check(forkIn, forkUnconstrained, M3());
+            must("reject: unconstrained peeled hull boundary chord fails BoundaryNotConstrained", forkUnconstrainedRep.Has(Violation.BoundaryNotConstrained), forkUnconstrainedRep.ToString());
         }
     }
 }

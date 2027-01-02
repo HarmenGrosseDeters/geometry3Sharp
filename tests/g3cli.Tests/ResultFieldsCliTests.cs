@@ -915,6 +915,8 @@ namespace g3cli.Tests
             Assert.False(B(plain["conforming"]));
             Assert.True(B(plain["resolve_crossings"]));
             Assert.Null(plain["steiner_limit"]);                                // not given: the library's default applies
+            Assert.Equal(0, I(plain["peeled_hull_triangles"]));
+            Assert.Equal(0.0, D(plain["peeled_hull_area"]));
             Assert.Empty(plain["bad_triangle_ids"].AsArray());
             var (e2, conf) = Run("mesh2d", "--geometry", geometry, "--output", m.Path_("q2.obj"), "--conforming", "--steiner-limit", "500", "--no-resolve-crossings", "--compact");
             Assert.Equal(0, e2);
@@ -925,6 +927,22 @@ namespace g3cli.Tests
             Assert.Equal(0, e3);
             Assert.False(B(cdt["conforming"]));
             Assert.Null(cdt["steiner_limit"]);
+            Assert.Equal(0, I(cdt["peeled_hull_triangles"]));
+            Assert.Equal(0.0, D(cdt["peeled_hull_area"]));
+        }
+
+        [Fact]
+        public void Mesh2d_HullSliver_ReportsPeeledFieldsAndWarning()
+        {
+            const string geometry = "{\"points\": [[0,0],[25,0.0001],[50,0.0002],[75,0.0001],[100,0],[100,100],[0,100]], \"segments\": [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,0]]}";
+            string output = m.Path_("peeled.obj");
+            var (exit, r) = Run("mesh2d", "--geometry", geometry, "--output", output, "--min-angle", "20", "--steiner-limit", "4000", "--compact");
+            Assert.Equal(0, exit);
+            Assert.False(B(r["steiner_limit_reached"]));
+            Assert.True(I(r["peeled_hull_triangles"]) >= 3);
+            Assert.True(Math.Abs(D(r["peeled_hull_area"]) - 0.01) <= 1e-12);
+            Assert.Contains("hull slivers peeled", r["warnings"].ToJsonString(), StringComparison.OrdinalIgnoreCase);
+            Assert.True(D(r["smallest_angle"]) >= 20.0 - 1e-5);
         }
 
         [Fact]
