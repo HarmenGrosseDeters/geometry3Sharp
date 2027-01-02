@@ -103,7 +103,7 @@ triangulation rounds only move edges within the plane, and each input edge is jo
 checked with integers; a plane that fails, or gains nothing, keeps its triangles.
 
 New corners are marked, so that the clean-up of flat regions removes them like points of the arrangement. With `TrackSegmentGroups` nothing is merged, because the
-groups need the walls apart.
+groups need the walls apart. `ExactMeshPlaneNet` allocates its vertex-welding tables only for the duration of `Apply()` and clears them in a `finally` block so `LastPlaneNet` does not keep them alive across the boolean resolve.
 
 **Weights in the boolean.** A triangle with the weight $n$ stands for $n$ copies of itself. The weight enters wherever the winding number changes by a crossing: the
 rays, the walls of the cell graph, the two sides of a kept piece, and the test that the input is closed. Everything else reads geometry only. Two pieces of the

@@ -47,8 +47,8 @@ namespace g3
             TrianglesBefore += o.TrianglesBefore; TrianglesAfter += o.TrianglesAfter; Slivers += o.Slivers;
         }
 
-        readonly List<Vector3d> pos = new List<Vector3d>();
-        readonly Dictionary<Vector3d, int> index = new Dictionary<Vector3d, int>();
+        List<Vector3d> pos;
+        Dictionary<Vector3d, int> index;
         // the coordinates in the plane are ax and ay; axis is the third one, constant unless slanted (a plane along ax that is normal to no axis)
         int axis, ax, ay;
         bool slanted;
@@ -66,71 +66,78 @@ namespace g3
         /// <summary> the cycle with its planes replaced (triangles with three vertices of their own); the same mesh if no plane was replaced </summary>
         public DMesh3 Apply(DMesh3 cycle)
         {
-            var tris = new List<Index3i>(cycle.TriangleCount);
-            foreach (int t in cycle.TriangleIndices()) {
-                Index3i v = cycle.GetTriangle(t);
-                tris.Add(new Index3i(point(cycle.GetVertex(v.a)), point(cycle.GetVertex(v.b)), point(cycle.GetVertex(v.c))));
-            }
-            int given = pos.Count;
-            // the planes in the order of their first triangle
-            var planeOf = new Dictionary<(int, double), int>();
-            var wallOf = new Dictionary<(int, Vector2d, Vector2d), int>();
-            var planes = new List<List<int>>();
-            var axes = new List<int>();
-            for (int i = 0; i < tris.Count; ++i) {
-                Vector3d a = pos[tris[i].a], b = pos[tris[i].b], c = pos[tris[i].c];
-                int p = -1;
-                for (int k = 0; k < 3 && p < 0; ++k) {
-                    if (a[k] != b[k] || a[k] != c[k]) continue;
-                    if (planeOf.TryGetValue((k, a[k]), out p) == false) {
-                        planeOf[(k, a[k])] = p = planes.Count;
-                        planes.Add(new List<int>());
-                        axes.Add(k);
-                    }
+            pos = new List<Vector3d>();
+            index = new Dictionary<Vector3d, int>();
+            try {
+                var tris = new List<Index3i>(cycle.TriangleCount);
+                foreach (int t in cycle.TriangleIndices()) {
+                    Index3i v = cycle.GetTriangle(t);
+                    tris.Add(new Index3i(point(cycle.GetVertex(v.a)), point(cycle.GetVertex(v.b)), point(cycle.GetVertex(v.c))));
                 }
-                for (int k = 0; k < 3 && p < 0; ++k) {
-                    Vector2d from, to;
-                    if (seen_along(k, a, b, c, out from, out to) == false) continue;
-                    if (wallOf.TryGetValue((k, from, to), out p) == false) {
-                        wallOf[(k, from, to)] = p = planes.Count;
-                        planes.Add(new List<int>());
-                        axes.Add(3 + k);
+                int given = pos.Count;
+                // the planes in the order of their first triangle
+                var planeOf = new Dictionary<(int, double), int>();
+                var wallOf = new Dictionary<(int, Vector2d, Vector2d), int>();
+                var planes = new List<List<int>>();
+                var axes = new List<int>();
+                for (int i = 0; i < tris.Count; ++i) {
+                    Vector3d a = pos[tris[i].a], b = pos[tris[i].b], c = pos[tris[i].c];
+                    int p = -1;
+                    for (int k = 0; k < 3 && p < 0; ++k) {
+                        if (a[k] != b[k] || a[k] != c[k]) continue;
+                        if (planeOf.TryGetValue((k, a[k]), out p) == false) {
+                            planeOf[(k, a[k])] = p = planes.Count;
+                            planes.Add(new List<int>());
+                            axes.Add(k);
+                        }
                     }
+                    for (int k = 0; k < 3 && p < 0; ++k) {
+                        Vector2d from, to;
+                        if (seen_along(k, a, b, c, out from, out to) == false) continue;
+                        if (wallOf.TryGetValue((k, from, to), out p) == false) {
+                            wallOf[(k, from, to)] = p = planes.Count;
+                            planes.Add(new List<int>());
+                            axes.Add(3 + k);
+                        }
+                    }
+                    if (p >= 0) planes[p].Add(i);
                 }
-                if (p >= 0) planes[p].Add(i);
+                var gone = new bool[tris.Count];
+                var added = new List<(Index3i t, int often)>();
+                for (int p = 0; p < planes.Count; ++p) {
+                    if (planes[p].Count < MinTriangles) continue;
+                    Cancellation.ThrowIfCancellationRequested();
+                    Planes++;
+                    var chain = new List<Index3i>(planes[p].Count);
+                    foreach (int i in planes[p]) chain.Add(tris[i]);
+                    slanted = axes[p] >= 3;
+                    axis = slanted ? (axes[p] + 2) % 3 : axes[p];
+                    ax = (axis + 1) % 3; ay = (axis + 2) % 3;
+                    List<(Index3i t, int often)> r = net(chain);
+                    if (r == null) continue;
+                    PlanesReplaced++;
+                    TrianglesBefore += chain.Count; TrianglesAfter += r.Count;
+                    foreach (int i in planes[p]) gone[i] = true;
+                    added.AddRange(r);
+                }
+                if (PlanesReplaced == 0) return cycle;
+                var result = DMesh3.WithoutNormals();
+                for (int i = 0; i < tris.Count; ++i)
+                    if (gone[i] == false) append(result, tris[i]);
+                foreach (var t in added) append(result, t.t);
+                AddedVertices = new bool[result.MaxVertexID];
+                Weights = new int[result.MaxTriangleID];
+                int kept = result.TriangleCount - added.Count;
+                for (int i = 0; i < kept; ++i) Weights[i] = 1;
+                for (int i = 0; i < added.Count; ++i) {
+                    Weights[kept + i] = added[i].often;
+                    for (int k = 0; k < 3; ++k) AddedVertices[3 * (kept + i) + k] = added[i].t[k] >= given;
+                }
+                return result;
+            } finally {
+                pos = null;
+                index = null;
             }
-            var gone = new bool[tris.Count];
-            var added = new List<(Index3i t, int often)>();
-            for (int p = 0; p < planes.Count; ++p) {
-                if (planes[p].Count < MinTriangles) continue;
-                Cancellation.ThrowIfCancellationRequested();
-                Planes++;
-                var chain = new List<Index3i>(planes[p].Count);
-                foreach (int i in planes[p]) chain.Add(tris[i]);
-                slanted = axes[p] >= 3;
-                axis = slanted ? (axes[p] + 2) % 3 : axes[p];
-                ax = (axis + 1) % 3; ay = (axis + 2) % 3;
-                List<(Index3i t, int often)> r = net(chain);
-                if (r == null) continue;
-                PlanesReplaced++;
-                TrianglesBefore += chain.Count; TrianglesAfter += r.Count;
-                foreach (int i in planes[p]) gone[i] = true;
-                added.AddRange(r);
-            }
-            if (PlanesReplaced == 0) return cycle;
-            var result = DMesh3.WithoutNormals();
-            for (int i = 0; i < tris.Count; ++i)
-                if (gone[i] == false) append(result, tris[i]);
-            foreach (var t in added) append(result, t.t);
-            AddedVertices = new bool[result.MaxVertexID];
-            Weights = new int[result.MaxTriangleID];
-            int kept = result.TriangleCount - added.Count;
-            for (int i = 0; i < kept; ++i) Weights[i] = 1;
-            for (int i = 0; i < added.Count; ++i) {
-                Weights[kept + i] = added[i].often;
-                for (int k = 0; k < 3; ++k) AddedVertices[3 * (kept + i) + k] = added[i].t[k] >= given;
-            }
-            return result;
         }
 
         // the triangle is in a plane along axis k: seen along k it is the segment from - to

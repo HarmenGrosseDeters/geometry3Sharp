@@ -109,8 +109,9 @@ namespace g3
         {
             List<ExactMeshArrangement.OutputTriangle> output = arr.Output;
             int n = output.Count;
-            keep = new bool[n];
-            flip = new bool[n];
+            bool deferKeepFlip = !RecordCertificate && !RetainClassification;
+            keep = deferKeepFlip ? null : new bool[n];
+            flip = deferKeepFlip ? null : new bool[n];
 
             // stacks: the input triangles that contain a piece (its source, and coplanar overlapping triangles);
             // the piece is output only from the stack's first triangle
@@ -128,10 +129,11 @@ namespace g3
                         walked[i] = true;
             }
             bool keepNonRepStacks = RecordStacks || RetainClassification || any_generalized();
-            gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(i, output[i], coplanarBoxes, out stack[i], keepNonRepStacks); });
-            if (walked != null)
-                gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack, keepNonRepStacks));
+            build_stacks(output, coplanarBoxes, walks, walked, representative, stack, keepNonRepStacks);
             arr.ReleaseEdgeLines();       // (#1630: the edge planes are read by the walk only)
+            walked = null;
+            coplanarBoxes = null;
+            walks = null;
             StacksPerPiece = (RecordStacks || RetainClassification) ? stack : null;
             steps.LapMicroseconds("classification.stacks");
 
@@ -150,6 +152,8 @@ namespace g3
             List<long> joins = PerPatchOpenWinding && TracedOpenWinding == false && ExactWinding != null && any_generalized() ? new List<long>() : null;
             safeSurfaceEdges = TracedSurfaceCarry && TracedOpenWinding && arr.CulledCount == 0 && ExactWinding != null && any_generalized() ? new byte[3 * n] : null;
             join_pieces(output, stack, representative, keepNonRepStacks, edgeKeys, edgeTri, parent, joins);
+            if (!KeepArrangementTouch && !RetainClassification && !RecordCertificate)
+                arr.ConstraintEdges = null;
 
             steps.LapMicroseconds("classification.patches");
             // winding numbers in front of each patch, sparse (the nonzero ones, as pairs mesh, winding number):
@@ -225,6 +229,7 @@ namespace g3
             for (int i = 0; i < n; ++i)
                 parent[i] = representative[i] ? -(parent[i] + 2) : -1;
             int[] piecePatch = parent;
+            parent = null;
             var patchWinding = new int[firsts.Count][];
             for (int k = 0; k < firsts.Count; ++k)
                 patchWinding[k] = noWinding;
@@ -247,9 +252,11 @@ namespace g3
                 }
                 if (cellGraphFits && arr.CulledCount == 0) {     // (the cell graph needs every wall)
                     UsedCellGraph = true;
-                    classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, firsts, patchWinding, closedTree, noOpen, nm);
+                    classify_cell_graph(output, stack, representative, ref edgeKeys, ref edgeTri, firsts, patchWinding, closedTree, noOpen, nm);
                     PatchWindingEvaluated = CellGraphAnchorRays;
                 } else {
+                    edgeKeys = null;
+                    edgeTri = null;
                     gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
                         if (Cancellation.IsCancellationRequested)
                             return;
@@ -259,6 +266,9 @@ namespace g3
                     if (Cancellation.IsCancellationRequested == false)
                         PatchWindingEvaluated = firsts.Count;
                 }
+            } else {
+                edgeKeys = null;
+                edgeTri = null;
             }
             steps.LapMicroseconds("classification.winding");
             if (Cancellation.IsCancellationRequested) {
@@ -300,8 +310,22 @@ namespace g3
                     return;
             }
 
+            if (keep == null) {
+                keep = new bool[n];
+                flip = new bool[n];
+            }
             classify_decisions(output, stack, representative, piecePatch, patchWinding, openWinding, sheetFront, sheetBack, nm, keep, flip);
             steps.LapMicroseconds("classification.decisions");
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void build_stacks(List<ExactMeshArrangement.OutputTriangle> output, double[] coplanarBoxes, List<int> walks, bool[] walked,
+            bool[] representative, List<int>[] stack, bool keepNonRepStacks)
+        {
+            int n = output.Count;
+            gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(i, output[i], coplanarBoxes, out stack[i], keepNonRepStacks); });
+            if (walked != null)
+                gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack, keepNonRepStacks));
         }
 
         [MethodImpl(JitHints.Optimize)]

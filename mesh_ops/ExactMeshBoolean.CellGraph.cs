@@ -709,34 +709,12 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        void classify_cell_graph(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative,
-            long[] edgeKeys, int[] edgeTri, List<int> firsts, int[][] patchWinding,
-            TriangleBoxTree closedTree, List<int> noOpen, int nm)
+        void cg_scan_edges_all(List<ExactMeshArrangement.OutputTriangle> output, bool[] representative, int[][] deltas, int[] cgParent,
+            ref long[] edgeKeys, ref int[] edgeTri, out int numBnd, out int[] beU, out int[] beV, out int[] beStart, out int[] beLen, out int[] bePieces)
         {
-            int n = output.Count;
-            // 1. Canonical stack deltas for representative pieces (§2.3), parallel over disjoint piece ranges.
-            var deltas = new int[n][];
-            int nBlocks = ExactMeshEdgeGroups.Blocks(n);
-            int nPer = ExactMeshEdgeGroups.Per(n, nBlocks);
-            ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
-                int lo = b * nPer, hi = Math.Min(n, lo + nPer);
-                List<int> scratchM = null, scratchD = null;
-                for (int i = lo; i < hi; ++i)
-                    if (representative[i] && (stack[i] != null || TriangleWeights != null))
-                        deltas[i] = cg_canonical_delta(output, stack, i, ref scratchM, ref scratchD);
-            });
-
-            // 2. Build cell-graph patches (cgPatch) by merging across degree-2 representative-piece edges with
-            //    opposite half-edge directions and identical canonical stack deltas; record all remaining edges as
-            //    patch-boundary edges (§2.3). Block-parallel scan + atomic min-root union-find (order-independent roots).
-            var cgParent = new int[n];
-            ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
-                int lo = b * nPer, hi = Math.Min(n, lo + nPer);
-                for (int i = lo; i < hi; ++i)
-                    cgParent[i] = i;
-            });
-
-            int mEdges = edgeKeys.Length;
+            long[] ek = edgeKeys;
+            int[] et = edgeTri;
+            int mEdges = ek.Length;
             int eBlocks = ExactMeshEdgeGroups.Blocks(mEdges);
             int ePer = ExactMeshEdgeGroups.Per(mEdges, eBlocks);
             bool atomicCg = eBlocks > 1;
@@ -747,7 +725,7 @@ namespace g3
 
             ExactMeshEdgeGroups.ForBlocks(eBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
                 int hi = Math.Min(mEdges, (b + 1) * ePer), g0 = b * ePer;
-                while (g0 > 0 && g0 < hi && edgeKeys[g0] == edgeKeys[g0 - 1])
+                while (g0 > 0 && g0 < hi && ek[g0] == ek[g0 - 1])
                     g0++;
                 var bU = new List<int>();
                 var bV = new List<int>();
@@ -755,14 +733,14 @@ namespace g3
                 var bPieces = new List<int>();
                 var repAtEdge = new List<int>(8);
                 for (int g1; g0 < hi; g0 = g1) {
-                    long key = edgeKeys[g0];
+                    long key = ek[g0];
                     g1 = g0 + 1;
-                    while (g1 < mEdges && edgeKeys[g1] == key) g1++;
+                    while (g1 < mEdges && ek[g1] == key) g1++;
 
                     repAtEdge.Clear();
                     int prev = -1;
                     for (int g = g0; g < g1; ++g) {
-                        int t = edgeTri[g];
+                        int t = et[g];
                         if (representative[t] && t != prev) {
                             repAtEdge.Add(t);
                             prev = t;
@@ -801,19 +779,25 @@ namespace g3
                 blkPieces[b] = bPieces;
             });
 
+            // Release the full 3n edge arrays before allocating the boundary-edge arrays.
+            ek = null;
+            et = null;
+            edgeKeys = null;
+            edgeTri = null;
+
             var beEdgeOff = new int[eBlocks + 1];
             var bePieceOff = new int[eBlocks + 1];
             for (int b = 0; b < eBlocks; ++b) {
                 beEdgeOff[b + 1] = beEdgeOff[b] + blkU[b].Count;
                 bePieceOff[b + 1] = bePieceOff[b] + blkPieces[b].Count;
             }
-            int numBnd = beEdgeOff[eBlocks];
+            numBnd = beEdgeOff[eBlocks];
             int totalBndPieces = bePieceOff[eBlocks];
-            var beU = new int[numBnd];
-            var beV = new int[numBnd];
-            var beStart = new int[numBnd];
-            var beLen = new int[numBnd];
-            var bePieces = new int[totalBndPieces];
+            var outU = new int[numBnd];
+            var outV = new int[numBnd];
+            var outStart = new int[numBnd];
+            var outLen = new int[numBnd];
+            var outPieces = new int[totalBndPieces];
 
             ExactMeshEdgeGroups.ForBlocks(eBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
                 var bU = blkU[b];
@@ -825,25 +809,59 @@ namespace g3
                 int pCur = pOff;
                 for (int k = 0; k < cnt; ++k) {
                     int idx = eOff + k;
-                    beU[idx] = bU[k];
-                    beV[idx] = bV[k];
-                    beStart[idx] = pCur;
+                    outU[idx] = bU[k];
+                    outV[idx] = bV[k];
+                    outStart[idx] = pCur;
                     int d = bLen[k];
-                    beLen[idx] = d;
+                    outLen[idx] = d;
                     pCur += d;
                 }
                 int pCnt = bPieces.Count;
                 for (int k = 0; k < pCnt; ++k)
-                    bePieces[pOff + k] = bPieces[k];
+                    outPieces[pOff + k] = bPieces[k];
                 blkU[b] = null;
                 blkV[b] = null;
                 blkLen[b] = null;
                 blkPieces[b] = null;
             });
-            blkU = null;
-            blkV = null;
-            blkLen = null;
-            blkPieces = null;
+            beU = outU;
+            beV = outV;
+            beStart = outStart;
+            beLen = outLen;
+            bePieces = outPieces;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void classify_cell_graph(List<ExactMeshArrangement.OutputTriangle> output, List<int>[] stack, bool[] representative,
+            ref long[] edgeKeys, ref int[] edgeTri, List<int> firsts, int[][] patchWinding,
+            TriangleBoxTree closedTree, List<int> noOpen, int nm)
+        {
+            int n = output.Count;
+            // 1. Canonical stack deltas for representative pieces (§2.3), parallel over disjoint piece ranges.
+            var deltas = new int[n][];
+            int nBlocks = ExactMeshEdgeGroups.Blocks(n);
+            int nPer = ExactMeshEdgeGroups.Per(n, nBlocks);
+            ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
+                int lo = b * nPer, hi = Math.Min(n, lo + nPer);
+                List<int> scratchM = null, scratchD = null;
+                for (int i = lo; i < hi; ++i)
+                    if (representative[i] && (stack[i] != null || TriangleWeights != null))
+                        deltas[i] = cg_canonical_delta(output, stack, i, ref scratchM, ref scratchD);
+            });
+
+            // 2. Build cell-graph patches (cgPatch) by merging across degree-2 representative-piece edges with
+            //    opposite half-edge directions and identical canonical stack deltas; record all remaining edges as
+            //    patch-boundary edges (§2.3). Block-parallel scan + atomic min-root union-find (order-independent roots).
+            var cgParent = new int[n];
+            ExactMeshEdgeGroups.ForBlocks(nBlocks, [MethodImpl(JitHints.Optimize)] (int b) => {
+                int lo = b * nPer, hi = Math.Min(n, lo + nPer);
+                for (int i = lo; i < hi; ++i)
+                    cgParent[i] = i;
+            });
+
+            int numBnd;
+            int[] beU, beV, beStart, beLen, bePieces;
+            cg_scan_edges_all(output, representative, deltas, cgParent, ref edgeKeys, ref edgeTri, out numBnd, out beU, out beV, out beStart, out beLen, out bePieces);
 
             int numPoints = arr.PointCount;
             var bndVertDeg = new int[numPoints];
@@ -1235,6 +1253,7 @@ namespace g3
                 int c = sideCell[2 * cgPatch[r]];
                 cellRootIds[cellRootWrite[c]++] = k;
             }
+            cgPatch = null;
 
             // 6. Exact per-component anchoring (1 patch_winding ray per connected cell-graph component) + iterative DFS (§2.6).
             //    6a. The components and their start cells (the lowest cell of each), serially; integers only.

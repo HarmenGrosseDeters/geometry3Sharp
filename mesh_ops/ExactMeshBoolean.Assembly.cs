@@ -14,10 +14,15 @@ namespace g3
             PreparedInput[] prepared = currentPrepared;
             // (sub-steps in microseconds, "assembly.<step>_us" in PhaseMilliseconds)
             var steps = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
-            var tris = new List<Index3i>(arr.Output.Count);
-            var source = new List<int>(arr.Output.Count);
-            var flipped = new List<bool>(arr.Output.Count);
-            for (int i = 0; i < arr.Output.Count; ++i) {
+            int outCount = arr.Output.Count;
+            int keptCount = 0;
+            for (int i = 0; i < outCount; ++i)
+                if (keep[i])
+                    keptCount++;
+            var tris = new List<Index3i>(keptCount);
+            var source = new List<int>(keptCount);
+            var flipped = new List<bool>(keptCount);
+            for (int i = 0; i < outCount; ++i) {
                 if (keep[i] == false)
                     continue;
                 var ot = arr.Output[i];

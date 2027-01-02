@@ -84,7 +84,7 @@ namespace g3
         // no objects for the GC to trace or copy), else as an ExactBox. exactRef[id]: 0 = not computed yet, r > 0 = slot
         // r - 1 of fixedPoints, -1 = exactPoints[id]. It is published with Volatile.Write after its data is written.
         ChunkedList<int> exactRef = new ChunkedList<int>();
-        FixedPointStore fixedPoints = new FixedPointStore();
+        volatile FixedPointStore fixedPoints = new FixedPointStore();
         ChunkedList<ExactBox> exactPoints = new ChunkedList<ExactBox>();
         /// <summary>
         /// for tests: store all exact points as BigInteger (ExactBox), the code before the fixed-width points. Only
@@ -204,6 +204,38 @@ namespace g3
         internal double ApproxError(int id) { return approxErr[id]; }
         internal Vector3d Approx(int id) { return approx[id]; }
 
+        /// <summary> number of materialized fixed-width exact points currently cached in fixedPoints </summary>
+        internal int FixedPointCount
+        {
+            get
+            {
+                FixedPointStore fp = fixedPoints;
+                return fp != null ? fp.Count : 0;
+            }
+        }
+
+        /// <summary>
+        /// Evicts cached non-Rational fixed-width exact points between serial phases while keeping approx, approxErr,
+        /// keys, inputCoords, triPlanes, and ExactBox fallback points intact. Subsequent exact_ref calls lazily and
+        /// thread-safely recompute the identical exact point from its construction key.
+        /// </summary>
+        internal void EvictNonRationalFixedPoints()
+        {
+            FixedPointStore fp = fixedPoints;
+            if (fp == null || fp.Count == 0)
+                return;
+            int pc = PointCount;
+            for (int id = 0; id < pc; ++id) {
+                if (exactRef[id] > 0 && keys[id].Kind == PointKind.Rational)
+                    return; // Rational points have no construction key and cannot be recomputed
+            }
+            for (int id = 0; id < pc; ++id) {
+                if (exactRef[id] > 0)
+                    System.Threading.Volatile.Write(ref exactRef.Ref(id), 0);
+            }
+            fixedPoints = new FixedPointStore();
+        }
+
         int new_id()
         {
             return System.Threading.Interlocked.Increment(ref nextPoint) - 1;
@@ -218,11 +250,14 @@ namespace g3
             exactRef.Set(id, 0);
         }
 
-        // store the exact point x of id and publish it (thread-safe: two threads may store the same value, either
-        // reference is valid); returns its exactRef value
+        // store the exact point x of id and publish it (thread-safe: first writer wins exactRef via CompareExchange,
+        // returning the published reference so every concurrent caller observes the same canonical slot)
         [MethodImpl(JitHints.Optimize)]
         int publish_exact(int id, ExactPoint3 x)
         {
+            int cur = System.Threading.Volatile.Read(ref exactRef.Ref(id));
+            if (cur != 0)
+                return cur;
             FixedPoint3 f;
             int r;
             if (FixedWidthPoints && FixedPoint3.TryCreate(x, out f)) {
@@ -231,15 +266,15 @@ namespace g3
                 exactPoints.Set(id, new ExactBox(x));
                 r = -1;
             }
-            System.Threading.Volatile.Write(ref exactRef.Ref(id), r);
-            return r;
+            int prev = System.Threading.Interlocked.CompareExchange(ref exactRef.Ref(id), r, 0);
+            return (prev != 0) ? prev : r;
         }
         [MethodImpl(JitHints.Optimize)]
         int publish_exact(int id, ref FixedPoint3 f)
         {
             int r = fixedPoints.Add(ref f) + 1;
-            System.Threading.Volatile.Write(ref exactRef.Ref(id), r);
-            return r;
+            int prev = System.Threading.Interlocked.CompareExchange(ref exactRef.Ref(id), r, 0);
+            return (prev != 0) ? prev : r;
         }
 
         /// <summary>

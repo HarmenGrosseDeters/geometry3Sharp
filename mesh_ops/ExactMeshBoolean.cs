@@ -1682,6 +1682,9 @@ namespace g3
             Counts["l3_local_decided"] = arr.LocalFilterDecided;
             Counts["l3_construction_zeros"] = arr.ConstructionZeros;
 
+            if (!RetainClassification && !KeepArrangementTouch && !RecordCertificate && arr.FixedPointCount >= 16384)
+                arr.EvictNonRationalFixedPoints();
+
             var clock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
             bool[] keep, flip;
             windingSides = windingExactSides = 0;
