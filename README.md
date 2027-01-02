@@ -160,12 +160,20 @@ Measured on small random samples, from Thingi10K unless named:
 - the part of it without a wrap, `MeshEnvelopeTetrahedralization`, alone: right on 206 of 212 print files, 94 of 100 CAD
   parts of one library and 159 of 204 web models. The others are nearly all refused, most of them inputs whose faces cross; it can take
   minutes ([Measured](docs/algorithms/ENVELOPE_TET_MESHING.md#measured)).
+- terrain tiles, `TerrainTilePyramid` with its defaults: error bound held and no crack on 100 of 100 elevation windows of
+  512 × 512 nodes without missing data ([#4834](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4834)); `UpdateRegion`
+  has no run on real data;
+- building pads, `TerrainBuildingPad`: 150 pads on 50 windows right (rectangular outlines, balanced level, default slopes; #4834);
+- `LoopSubdivision` and `CatmullClarkSubdivision`, two levels on triangle meshes: 79 of 100 print files right, 21 refused with a
+  reason (neighbouring triangles facing opposite ways, or a bowtie vertex; #4834);
+- `MeshLayoutOptimizer`: 84 of 100 print files right, 16 refused with a reason (the same input faults; it also refuses such a
+  mesh that the reader loads; #4834).
 
 Hole filling, `MeshOffset` (slow at small distances), `Remesher` (use `GuardedRemesh`: `Remesher` does not check its result), `Reducer` (checks for crossings only), deformation (a motion can cross the mesh over itself), tetrahedral meshing of open inputs (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
 
 ### Experimental
 
-`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, sweep of a tool that turns (slow on tools with many triangles), `MeshSkinWeights` (can put vertices on a wrong limb), `MeshSlicer`, `MeshSheetExtension` (refuses most trimmed real sheets, and an accepted extension can miss a curved surface), `OverhangAnalysis`, `Nesting2d`, `CatmullClarkSubdivision`, `LoopSubdivision`, glTF PBR materials (`PbrMaterial`), `MeshTangents`, `MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter, and every other new class without a rate on real data.
+`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, sweep of a tool that turns (slow on tools with many triangles), `MeshSkinWeights` (can put vertices on a wrong limb), `MeshSlicer`, `MeshSheetExtension` (refuses most trimmed real sheets, and an accepted extension can miss a curved surface), `OverhangAnalysis`, `Nesting2d`, glTF PBR materials (`PbrMaterial`), `MeshTangents`, `MeshAttributeBaker`, the Godot adapter, and every other new class without a rate on real data.
 
 The classes whose results are not reliable yet (and did not exist in upstream 1.0.324) carry `[Experimental("G3EXPxxx")]`; a compiler that knows the attribute (.NET 8 SDK or newer) reports an error, whatever the project targets, until you acknowledge the ID. Diagnostic IDs are grouped by area:
 
@@ -174,9 +182,8 @@ The classes whose results are not reliable yet (and did not exist in upstream 1.
 - `G3EXP003` — skin weights (`MeshSkinWeights`)
 - `G3EXP004` — quad remeshing (`QuadRemesher`, `QuadRemeshStatus`, `QuadResultCheckMode`, `SizeAdaptationMode`, `PureQuadStatus`, `PositionField`, `PositionFieldStatus`, `IntegrableFrames`, `IntegrableFramesStatus`)
 - `G3EXP005` — mitered offset (`MeshMiteredOffset`, including its nested `OffsetModes` and `OffsetStatus`)
-- `G3EXP006` — tiled multi-LOD terrain (`TerrainTilePyramid`, `TerrainTile`, `TerrainTilePyramidStatus`, `TerrainTileUpdateResult`, `TerrainTileNormals`, `TerrainTile3DTilesWriter`, `TerrainTile3DTilesResult`, `GodotTerrainTileInterop`)
+- `G3EXP006` — terrain tile exports (`TerrainTileNormals`, `TerrainTile3DTilesWriter`, `TerrainTile3DTilesResult`, `GodotTerrainTileInterop`)
 - `G3EXP007` — PBR texture baking (`TextureWrapMode`, `BakeTexture`, `BakeMaterial`)
-- `G3EXP008` — balanced building pads (`TerrainBuildingPad`, `TerrainBuildingPadStatus`)
 
 To opt into an experimental area at a call site, wrap it in `#pragma warning disable G3EXPxxx` / `#pragma warning restore G3EXPxxx`, or add the ID to `<NoWarn>` in your project file (for example `<NoWarn>$(NoWarn);G3EXP004</NoWarn>`). Other classes labelled experimental in `docs/OPERATIONS.md` are marked in documentation only (no compile error), and upstream 1.0.324 classes are never marked `[Experimental]`.
 
