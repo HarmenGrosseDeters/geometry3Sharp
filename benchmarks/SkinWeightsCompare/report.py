@@ -71,6 +71,7 @@ def sign(a, b):
 
 print('\n== paired (first against second, on the figures both solve): better / worse / same')
 pairs = [('master-plain', 'blender-merged'), ('master-groups', 'blender-merged'), ('pr-plain', 'blender-merged'), ('pr-groups', 'blender-merged'),
+         ('master-plain', 'blender-best'), ('master-groups', 'blender-best'), ('pr-groups', 'blender-best'),
          ('pr-plain', 'master-plain'), ('pr-groups', 'master-groups'), ('master-groups', 'master-plain'), ('blender-merged', 'blender-unmerged')]
 for a, b in pairs:
     use = [u for u in measured if ok(u, a) and ok(u, b)]

@@ -10,6 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = 'https://huggingface.co/datasets/allenai/objaverse/resolve/556637099bf4fa79ea7b239d0d9c328b8a2e9ac8'
 LIMIT = 300  # seconds for one variant of one figure
 ONLY = ''  # a variant name prefix, '' for all
+MODES = ['plain', 'groups']
 
 
 def download(path):
@@ -40,7 +41,7 @@ def variants(uid, fig, work, ours, keep):
         f.write(B.astype('<f8').tobytes())
     np.savez(npz, P=P, F=F, W=W, B=B)
     judged = judge.Figure(P, W, B)
-    commands = [(f'{name}-{mode}', ['dotnet', dll, binary, None, mode]) for name, dll in ours for mode in ('plain', 'groups')]
+    commands = [(f'{name}-{mode}', ['dotnet', dll, binary, None, mode]) for name, dll in ours for mode in MODES]
     commands += [(f'blender-{how}', [sys.executable, os.path.join(HERE, 'blender_weights.py'), npz, None, how]) for how in ('merged', 'unmerged', 'best')]
     commands = [c for c in commands if c[0].startswith(ONLY)]
     for name, command in commands:
@@ -85,9 +86,11 @@ def main():
     a.add_argument('--data')
     a.add_argument('--keep', action='store_true')
     a.add_argument('--only', default='')
+    a.add_argument('--modes', default='plain,groups')
     a = a.parse_args()
     global ONLY
     ONLY = a.only
+    MODES[:] = a.modes.split(',')
     ours = [(x.split('=', 1)[0], os.path.abspath(x.split('=', 1)[1])) for x in a.ours]
     work = a.data or tempfile.mkdtemp()
     os.makedirs(work, exist_ok=True)

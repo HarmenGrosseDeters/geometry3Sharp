@@ -1,4 +1,4 @@
-// MeshSkinWeights on one figure written by run.py. Usage: figure.bin out.w plain|groups
+// MeshSkinWeights on one figure written by run.py. Usage: figure.bin out.w plain|groups|onlygroups|onlyareas
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -25,8 +25,9 @@ for (int b = 0; b < 17; b++)
     bones[b] = new Segment3d(new Vector3d(input.ReadDouble(), input.ReadDouble(), input.ReadDouble()), new Vector3d(input.ReadDouble(), input.ReadDouble(), input.ReadDouble()));
 
 var skin = new MeshSkinWeights(builder, bones);
-if (args[2] == "groups") {
+if (args[2] is "groups" or "onlygroups")
     skin.BoneGroups = Enumerable.Range(0, 17).Select(b => b < 5 ? 0 : 1 + (b - 5) / 3).ToArray();
+if (args[2] is "groups" or "onlyareas") {
     Vector3d lh = bones[8].P0, rh = bones[14].P0, ls = bones[5].P0, rs = bones[11].P0;
     double[] cut = { 0, 0.25, 0.55, 1 };
     var areas = new IReadOnlyList<Triangle3d>[17];

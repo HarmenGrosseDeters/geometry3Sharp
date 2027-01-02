@@ -84,7 +84,7 @@ jobs:
           set -o pipefail
           D=benchmarks/SkinWeightsCompare/bin/Release/net10.0/SkinWeightsCompare.dll
           timeout 1500 python benchmarks/SkinWeightsCompare/run.py --ours master=$D --ours pr="$RUNNER_TEMP/pr/$D" \
-            --only blender-best --shard "$SHARD/4" --data "$RUNNER_TEMP/data" | tee rows.log
+            --only master- --modes onlygroups,onlyareas --shard "$SHARD/4" --data "$RUNNER_TEMP/data" | tee rows.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
