@@ -973,9 +973,22 @@ namespace g3
             ThreeMFReader reader = new ThreeMFReader();
             reader.warningEvent += messages;
             IOReadResult result = reader.Read(stream, options, builder);
-            if (result.code == IOCode.Ok && reader.Extensions.PropertyGroups.Count > 0) {
-                messages?.Invoke("3MF: colours and base materials are not in the meshes read this way; "
-                    + "ThreeMFReader gives them in Extensions", null);
+            if (result.code == IOCode.Ok) {
+                if (reader.Extensions.PropertyGroups.Count > 0) {
+                    messages?.Invoke("3MF: colours and base materials are not in the meshes read this way; "
+                        + "ThreeMFReader gives them in Extensions", null);
+                }
+                bool hasTriangleSets = false;
+                for (int i = 0; i < reader.Extensions.Meshes.Count; ++i) {
+                    if (reader.Extensions.Meshes[i].TriangleSets.Count > 0) {
+                        hasTriangleSets = true;
+                        break;
+                    }
+                }
+                if (hasTriangleSets) {
+                    messages?.Invoke("3MF: triangle sets are not in the meshes read this way; "
+                        + "ThreeMFReader gives them in Extensions", null);
+                }
             }
             return result;
         }

@@ -1982,16 +1982,19 @@ namespace gs
                     center += 0.5 * (mesh.GetVertex(ev.a) + mesh.GetVertex(ev.b));
                 }
                 int c = mesh.AppendVertex(center / loopEdges.Count);
+                List<int> fanTris = new List<int>(loopEdges.Count);
                 foreach (int eid in loopEdges) {
                     Index2i ev = mesh.GetEdgeV(eid);
                     Index3i t = mesh.GetTriangle(mesh.GetEdgeT(eid).a);
                     // the existing triangle traverses the edge a->b or b->a; the new one goes the other way
                     bool aToB = IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref t) != DMesh3.InvalidID;
-                    if (aToB)
-                        mesh.AppendTriangle(ev.b, ev.a, c);
-                    else
-                        mesh.AppendTriangle(ev.a, ev.b, c);
+                    int tid = aToB
+                        ? mesh.AppendTriangle(ev.b, ev.a, c)
+                        : mesh.AppendTriangle(ev.a, ev.b, c);
+                    if (tid >= 0)
+                        fanTris.Add(tid);
                 }
+                HoleFillNormals.SetNewVertexNormal(mesh, c, fanTris);
             }
         }
     }

@@ -498,6 +498,707 @@ namespace geometry3Sharp.Tests
             IOReadResult r = new GLTFReader().Read(new MemoryStream(b.Take(b.Length / 2).ToArray()), ReadOptions.Defaults, builder);
             Assert.Equal(IOCode.FileParsingError, r.code);
         }
+
+        sealed class FuncIndexMap : IIndexMap
+        {
+            readonly Func<int, int> map;
+            public FuncIndexMap(Func<int, int> map) { this.map = map; }
+            public int this[int i] => map(i);
+        }
+
+        static DMesh3 MakeClosedUnitCube(bool wantNormals)
+        {
+            var mesh = new DMesh3(wantNormals ? MeshComponents.VertexNormals : MeshComponents.None);
+            int v0 = mesh.AppendVertex(new Vector3d(0, 0, 0));
+            int v1 = mesh.AppendVertex(new Vector3d(1, 0, 0));
+            int v2 = mesh.AppendVertex(new Vector3d(1, 1, 0));
+            int v3 = mesh.AppendVertex(new Vector3d(0, 1, 0));
+            int v4 = mesh.AppendVertex(new Vector3d(0, 0, 1));
+            int v5 = mesh.AppendVertex(new Vector3d(1, 0, 1));
+            int v6 = mesh.AppendVertex(new Vector3d(1, 1, 1));
+            int v7 = mesh.AppendVertex(new Vector3d(0, 1, 1));
+            int[,] tris = {
+                { v0, v2, v1 }, { v0, v3, v2 },
+                { v4, v5, v6 }, { v4, v6, v7 },
+                { v0, v1, v5 }, { v0, v5, v4 },
+                { v3, v7, v6 }, { v3, v6, v2 },
+                { v0, v4, v7 }, { v0, v7, v3 },
+                { v1, v2, v6 }, { v1, v6, v5 }
+            };
+            for (int i = 0; i < tris.GetLength(0); ++i)
+                mesh.AppendTriangle(tris[i, 0], tris[i, 1], tris[i, 2]);
+            if (wantNormals)
+                MeshNormals.QuickCompute(mesh);
+            return mesh;
+        }
+
+        [Fact]
+        public void Read_MultiMaterialClosedCube_SharedAccessorsKeepEightVerticesAndStayClosed()
+        {
+            DMesh3 cube = MakeClosedUnitCube(wantNormals: false);
+            Assert.Equal(8, cube.VertexCount);
+            Assert.True(cube.IsClosed());
+
+            var mat0 = new PbrMaterial { name = "red", BaseColorFactor = new Vector4f(1, 0, 0, 1) };
+            var mat1 = new PbrMaterial { name = "blue", BaseColorFactor = new Vector4f(0, 0, 1, 1) };
+            var wm = new WriteMesh(cube, "cube") {
+                Materials = new List<GenericMaterial> { mat0, mat1 },
+                TriToMaterialMap = new FuncIndexMap(tid => tid < 6 ? 0 : 1)
+            };
+
+            var ms = new MemoryStream();
+            var wopts = WriteOptions.Defaults;
+            wopts.bWriteMaterials = true;
+            IOWriteResult wr = new GLTFWriter().WriteGLB(ms, new List<WriteMesh> { wm }, wopts);
+            Assert.Equal(IOCode.Ok, wr.code);
+            byte[] glb = ms.ToArray();
+
+            var warnings = new List<string>();
+            List<DMesh3> meshes = StandardMeshReader.ReadMeshes(new MemoryStream(glb), "glb", (msg, _) => warnings.Add(msg));
+            Assert.Single(meshes);
+            DMesh3 loaded = meshes[0];
+
+            Assert.Equal(8, loaded.VertexCount);
+            Assert.Equal(12, loaded.TriangleCount);
+            Assert.True(loaded.IsClosed(),
+                $"Expected closed cube after GLB round-trip, got VertexCount={loaded.VertexCount}, IsClosed={loaded.IsClosed()}, Warnings={warnings.Count}");
+            Assert.True(loaded.HasTriangleGroups);
+            Assert.Equal(6, loaded.TriangleIndices().Count(tid => loaded.GetTriangleGroup(tid) == 0));
+            Assert.Equal(6, loaded.TriangleIndices().Count(tid => loaded.GetTriangleGroup(tid) == 1));
+
+            var cut = new gs.SolidPlaneCut(loaded, new Vector3d(0.5, 0, 0), Vector3d.AxisX);
+            Assert.True(cut.Compute());
+            double vol = MeshMeasurements.VolumeArea(cut.Kept, cut.Kept.TriangleIndices(), cut.Kept.GetVertex).x;
+            Assert.InRange(vol, 0.5 - 1e-4, 0.5 + 1e-4);
+
+            // Also verify materials and per-primitive groups are preserved when ReadMaterials is enabled:
+            var matWarnings = new List<string>();
+            var matBuilder = new DMesh3Builder();
+            var matOpts = ReadOptions.Defaults;
+            matOpts.ReadMaterials = true;
+            var matReader = new GLTFReader();
+            matReader.warningEvent += (msg, _) => matWarnings.Add(msg);
+            IOReadResult mr = matReader.Read(new MemoryStream(glb), matOpts, matBuilder);
+            Assert.Equal(IOCode.Ok, mr.code);
+            DMesh3 matLoaded = Assert.Single(matBuilder.Meshes);
+            Assert.Equal(8, matLoaded.VertexCount);
+            Assert.Equal(2, matBuilder.Materials.Count);
+            Assert.Equal(0, Assert.Single(matBuilder.MaterialAssignment));
+            Assert.Equal(6, matLoaded.TriangleIndices().Count(tid => matLoaded.GetTriangleGroup(tid) == 0));
+            Assert.Equal(6, matLoaded.TriangleIndices().Count(tid => matLoaded.GetTriangleGroup(tid) == 1));
+            Assert.Contains(matWarnings, w => w.IndexOf("multiple distinct materials", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        static string TwoPrimitiveQuadJson(bool shareUvAccessor)
+        {
+            // 4 vertices forming [0,1]x[0,1]x{0}; two triangles (0,1,2) and (0,2,3) in two primitives with 2 materials.
+            byte[] posBytes = Floats(
+                0, 0, 0,
+                1, 0, 0,
+                1, 1, 0,
+                0, 1, 0);
+            byte[] uv0Bytes = Floats(
+                0.0f, 0.0f,
+                0.2f, 0.0f,
+                0.2f, 0.2f,
+                0.0f, 0.2f);
+            byte[] uv1Bytes = Floats(
+                0.5f, 0.5f,
+                0.9f, 0.5f,
+                0.9f, 0.9f,
+                0.5f, 0.9f);
+            byte[] idxBytes = new byte[12];
+            ushort[] indices = { 0, 1, 2, 0, 2, 3 };
+            Buffer.BlockCopy(indices, 0, idxBytes, 0, idxBytes.Length);
+
+            int uv1Accessor = shareUvAccessor ? 1 : 2;
+            int idx0Accessor = shareUvAccessor ? 2 : 3;
+            int idx1Accessor = shareUvAccessor ? 3 : 4;
+
+            var buf = new List<byte>();
+            int posOff = buf.Count; buf.AddRange(posBytes);
+            int uv0Off = buf.Count; buf.AddRange(uv0Bytes);
+            int uv1Off = buf.Count; if (!shareUvAccessor) buf.AddRange(uv1Bytes);
+            int idxOff = buf.Count; buf.AddRange(idxBytes);
+
+            var bv = new StringBuilder();
+            bv.Append($"{{\"buffer\":0,\"byteOffset\":{posOff},\"byteLength\":{posBytes.Length}}},");
+            bv.Append($"{{\"buffer\":0,\"byteOffset\":{uv0Off},\"byteLength\":{uv0Bytes.Length}}},");
+            if (!shareUvAccessor)
+                bv.Append($"{{\"buffer\":0,\"byteOffset\":{uv1Off},\"byteLength\":{uv1Bytes.Length}}},");
+            bv.Append($"{{\"buffer\":0,\"byteOffset\":{idxOff},\"byteLength\":6}},");
+            bv.Append($"{{\"buffer\":0,\"byteOffset\":{idxOff + 6},\"byteLength\":6}}");
+
+            var acc = new StringBuilder();
+            acc.Append("{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},");
+            acc.Append("{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC2\"},");
+            if (!shareUvAccessor)
+                acc.Append("{\"bufferView\":2,\"componentType\":5126,\"count\":4,\"type\":\"VEC2\"},");
+            acc.Append($"{{\"bufferView\":{(shareUvAccessor ? 2 : 3)},\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}},");
+            acc.Append($"{{\"bufferView\":{(shareUvAccessor ? 3 : 4)},\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}}");
+
+            return "{" +
+                "\"asset\":{\"version\":\"2.0\"}," +
+                $"\"buffers\":[{{\"uri\":\"{DataUri(buf.ToArray())}\",\"byteLength\":{buf.Count}}}]," +
+                $"\"bufferViews\":[{bv}]," +
+                $"\"accessors\":[{acc}]," +
+                "\"materials\":[" +
+                    "{\"name\":\"matA\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,0,0,1]}}," +
+                    "{\"name\":\"matB\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0,1,0,1]}}" +
+                "]," +
+                "\"meshes\":[{\"name\":\"quad\",\"primitives\":[" +
+                    $"{{\"attributes\":{{\"POSITION\":0,\"TEXCOORD_0\":1}},\"indices\":{idx0Accessor},\"material\":0}}," +
+                    $"{{\"attributes\":{{\"POSITION\":0,\"TEXCOORD_0\":{uv1Accessor}}},\"indices\":{idx1Accessor},\"material\":1}}" +
+                "]}]," +
+                "\"nodes\":[{\"mesh\":0}]," +
+                "\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
+        }
+
+        [Fact]
+        public void Read_PrimitivesWithSharedPositionsButDifferentUVs_KeepVerticesSeparate()
+        {
+            string json = TwoPrimitiveQuadJson(shareUvAccessor: false);
+            var builder = new DMesh3Builder();
+            var opts = ReadOptions.Defaults;
+            opts.ReadMaterials = true;
+            IOReadResult r = new GLTFReader().Read(new MemoryStream(Encoding.UTF8.GetBytes(json)), opts, builder);
+            Assert.Equal(IOCode.Ok, r.code);
+
+            DMesh3 m = Assert.Single(builder.Meshes);
+            // Shared POSITION accessor but different TEXCOORD_0 accessors must NOT share vertices (no position welding):
+            Assert.Equal(8, m.VertexCount);
+            Assert.Equal(2, m.TriangleCount);
+            Assert.True(m.HasVertexUVs);
+            Assert.True(m.HasTriangleGroups);
+            Assert.Equal(0, m.GetTriangleGroup(0));
+            Assert.Equal(1, m.GetTriangleGroup(1));
+            Assert.Equal(2, builder.Materials.Count);
+            Assert.Equal(0, Assert.Single(builder.MaterialAssignment));
+
+            Index3i t0 = m.GetTriangle(0);
+            Index3i t1 = m.GetTriangle(1);
+            // No shared vertex IDs between primitive 0 and primitive 1:
+            var v0 = new HashSet<int> { t0.a, t0.b, t0.c };
+            Assert.DoesNotContain(t1.a, v0);
+            Assert.DoesNotContain(t1.b, v0);
+            Assert.DoesNotContain(t1.c, v0);
+
+            // Primitive 0 keeps uv0 ([0, 0.2]^2); primitive 1 keeps uv1 ([0.5, 0.9]^2):
+            Assert.Equal(new Vector2f(0.0f, 0.0f), m.GetVertexUV(t0.a));
+            Assert.Equal(new Vector2f(0.2f, 0.0f), m.GetVertexUV(t0.b));
+            Assert.Equal(new Vector2f(0.2f, 0.2f), m.GetVertexUV(t0.c));
+            Assert.Equal(new Vector2f(0.5f, 0.5f), m.GetVertexUV(t1.a));
+            Assert.Equal(new Vector2f(0.9f, 0.9f), m.GetVertexUV(t1.b));
+            Assert.Equal(new Vector2f(0.5f, 0.9f), m.GetVertexUV(t1.c));
+        }
+
+        [Fact]
+        public void Read_SharedAccessors_PreservesMaterialsGroupsAndSupportsReuseAndSimilarityInvariance()
+        {
+            string sharedJson = TwoPrimitiveQuadJson(shareUvAccessor: true);
+            string splitJson = TwoPrimitiveQuadJson(shareUvAccessor: false);
+
+            // Reuse the same GLTFReader across shared -> split -> shared reads:
+            var reader = new GLTFReader { ReadMaterials = true };
+            var b1 = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(Encoding.UTF8.GetBytes(sharedJson)), ReadOptions.Defaults, b1).code);
+            Assert.Equal(4, Assert.Single(b1.Meshes).VertexCount);
+            Assert.Equal(2, b1.Meshes[0].TriangleCount);
+            Assert.Equal(2, b1.Materials.Count);
+            Assert.Equal(0, Assert.Single(b1.MaterialAssignment));
+            Assert.Equal(0, b1.Meshes[0].GetTriangleGroup(0));
+            Assert.Equal(1, b1.Meshes[0].GetTriangleGroup(1));
+
+            var b2 = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(Encoding.UTF8.GetBytes(splitJson)), ReadOptions.Defaults, b2).code);
+            Assert.Equal(8, Assert.Single(b2.Meshes).VertexCount);
+
+            var b3 = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(Encoding.UTF8.GetBytes(sharedJson)), ReadOptions.Defaults, b3).code);
+            Assert.Equal(4, Assert.Single(b3.Meshes).VertexCount);
+            foreach (int v in b1.Meshes[0].VertexIndices()) {
+                Assert.Equal(b1.Meshes[0].GetVertex(v), b3.Meshes[0].GetVertex(v));
+                Assert.Equal(b1.Meshes[0].GetVertexUV(v), b3.Meshes[0].GetVertexUV(v));
+            }
+
+            // Similarity invariance on multi-material closed cube with shared POSITION + NORMAL accessors:
+            DMesh3 baseCube = MakeClosedUnitCube(wantNormals: true);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 transformed = Invariance.Transformed(baseCube, s);
+                MeshNormals.QuickCompute(transformed);
+                var wm = new WriteMesh(transformed, "cube") {
+                    Materials = new List<GenericMaterial> {
+                        new PbrMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                        new PbrMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+                    },
+                    TriToMaterialMap = new FuncIndexMap(tid => tid < 6 ? 0 : 1)
+                };
+                var ms = new MemoryStream();
+                var wopts = WriteOptions.Defaults;
+                wopts.bWriteMaterials = true;
+                Assert.Equal(IOCode.Ok, new GLTFWriter().WriteGLB(ms, new List<WriteMesh> { wm }, wopts).code);
+
+                var b = new DMesh3Builder();
+                Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(ms.ToArray()), ReadOptions.Defaults, b).code);
+                DMesh3 loaded = Assert.Single(b.Meshes);
+                Assert.Equal(8, loaded.VertexCount);
+                Assert.Equal(12, loaded.TriangleCount);
+                Assert.True(loaded.IsClosed());
+                Assert.Equal(2, b.Materials.Count);
+                Assert.Equal(0, Assert.Single(b.MaterialAssignment));
+                Assert.Equal(6, loaded.TriangleIndices().Count(tid => loaded.GetTriangleGroup(tid) == 0));
+                Assert.Equal(6, loaded.TriangleIndices().Count(tid => loaded.GetTriangleGroup(tid) == 1));
+            }
+        }
+
+        static string BuildMultiPrimitiveGltf(Vector3d[] verts, IReadOnlyList<Index3i>[] primTris, bool sharedAccessors)
+        {
+            int nv = verts.Length;
+            byte[] posBytes = new byte[nv * 12];
+            for (int i = 0; i < nv; ++i) {
+                Buffer.BlockCopy(BitConverter.GetBytes((float)verts[i].x), 0, posBytes, i * 12, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes((float)verts[i].y), 0, posBytes, i * 12 + 4, 4);
+                Buffer.BlockCopy(BitConverter.GetBytes((float)verts[i].z), 0, posBytes, i * 12 + 8, 4);
+            }
+
+            var buf = new List<byte>();
+            var bv = new StringBuilder();
+            var acc = new StringBuilder();
+            int bvCount = 0;
+            int accCount = 0;
+
+            int AddBufferView(byte[] data)
+            {
+                while (buf.Count % 4 != 0) buf.Add(0);
+                int off = buf.Count;
+                buf.AddRange(data);
+                if (bvCount > 0) bv.Append(',');
+                bv.Append($"{{\"buffer\":0,\"byteOffset\":{off},\"byteLength\":{data.Length}}}");
+                return bvCount++;
+            }
+
+            int AddAccessor(int bvIdx, int componentType, int count, string type)
+            {
+                if (accCount > 0) acc.Append(',');
+                acc.Append($"{{\"bufferView\":{bvIdx},\"componentType\":{componentType},\"count\":{count},\"type\":\"{type}\"}}");
+                return accCount++;
+            }
+
+            int sharedPosAcc = -1;
+            if (sharedAccessors) {
+                int posBv = AddBufferView(posBytes);
+                sharedPosAcc = AddAccessor(posBv, 5126, nv, "VEC3");
+            }
+
+            var prims = new StringBuilder();
+            var mats = new StringBuilder();
+            for (int pi = 0; pi < primTris.Length; ++pi) {
+                int posAcc = sharedAccessors ? sharedPosAcc : AddAccessor(AddBufferView(posBytes), 5126, nv, "VEC3");
+                IReadOnlyList<Index3i> tris = primTris[pi];
+                byte[] idxBytes = new byte[tris.Count * 6];
+                for (int ti = 0; ti < tris.Count; ++ti) {
+                    Index3i t = tris[ti];
+                    Buffer.BlockCopy(BitConverter.GetBytes((ushort)t.a), 0, idxBytes, ti * 6, 2);
+                    Buffer.BlockCopy(BitConverter.GetBytes((ushort)t.b), 0, idxBytes, ti * 6 + 2, 2);
+                    Buffer.BlockCopy(BitConverter.GetBytes((ushort)t.c), 0, idxBytes, ti * 6 + 4, 2);
+                }
+                int idxAcc = AddAccessor(AddBufferView(idxBytes), 5123, tris.Count * 3, "SCALAR");
+                if (pi > 0) {
+                    prims.Append(',');
+                    mats.Append(',');
+                }
+                prims.Append($"{{\"attributes\":{{\"POSITION\":{posAcc}}},\"indices\":{idxAcc},\"material\":{pi}}}");
+                mats.Append($"{{\"name\":\"m{pi}\",\"pbrMetallicRoughness\":{{\"baseColorFactor\":[{(pi == 0 ? 1 : 0)},{(pi == 1 ? 1 : 0)},{(pi >= 2 ? 1 : 0)},1]}}}}");
+            }
+
+            return "{" +
+                "\"asset\":{\"version\":\"2.0\"}," +
+                $"\"buffers\":[{{\"uri\":\"{DataUri(buf.ToArray())}\",\"byteLength\":{buf.Count}}}]," +
+                $"\"bufferViews\":[{bv}]," +
+                $"\"accessors\":[{acc}]," +
+                $"\"materials\":[{mats}]," +
+                $"\"meshes\":[{{\"name\":\"m\",\"primitives\":[{prims}]}}]," +
+                "\"nodes\":[{\"mesh\":0}]," +
+                "\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
+        }
+
+        static (int TriangleCount, int[] GroupCounts, int TotalParts, int ClosedParts, int OpenEdges) MeasureTopology(DMesh3 m, int numGroups)
+        {
+            int[] groups = new int[numGroups];
+            foreach (int tid in m.TriangleIndices()) {
+                int g = m.HasTriangleGroups ? m.GetTriangleGroup(tid) : 0;
+                Assert.InRange(g, 0, numGroups - 1);
+                groups[g]++;
+            }
+            int openEdges = 0;
+            foreach (int eid in m.EdgeIndices())
+                if (m.IsBoundaryEdge(eid))
+                    openEdges++;
+            var cc = new MeshConnectedComponents(m);
+            cc.FindConnectedT();
+            int closedParts = 0;
+            for (int ci = 0; ci < cc.Count; ++ci) {
+                bool closed = true;
+                foreach (int tid in cc[ci].Indices) {
+                    Index3i te = m.GetTriEdges(tid);
+                    if (m.IsBoundaryEdge(te.a) || m.IsBoundaryEdge(te.b) || m.IsBoundaryEdge(te.c)) {
+                        closed = false;
+                        break;
+                    }
+                }
+                if (closed)
+                    closedParts++;
+            }
+            return (m.TriangleCount, groups, cc.Count, closedParts, openEdges);
+        }
+
+        static void AssertSharedMatchesSeparate(Vector3d[] verts, IReadOnlyList<Index3i>[] primTris,
+            int expectedTriangles, int expectedClosedParts, int expectedOpenEdges)
+        {
+            string sharedJson = BuildMultiPrimitiveGltf(verts, primTris, sharedAccessors: true);
+            string separateJson = BuildMultiPrimitiveGltf(verts, primTris, sharedAccessors: false);
+
+            List<DMesh3> sharedMeshes = ReadJson(sharedJson, out IOReadResult sr);
+            List<DMesh3> separateMeshes = ReadJson(separateJson, out IOReadResult sepr);
+            Assert.Equal(IOCode.Ok, sr.code);
+            Assert.Equal(IOCode.Ok, sepr.code);
+
+            DMesh3 sharedMesh = Assert.Single(sharedMeshes);
+            DMesh3 separateMesh = Assert.Single(separateMeshes);
+            var s = MeasureTopology(sharedMesh, primTris.Length);
+            var sep = MeasureTopology(separateMesh, primTris.Length);
+
+            Assert.Equal(expectedTriangles, sep.TriangleCount);
+            Assert.Equal(expectedClosedParts, sep.ClosedParts);
+            Assert.Equal(expectedOpenEdges, sep.OpenEdges);
+
+            Assert.Equal(sep.TriangleCount, s.TriangleCount);
+            Assert.Equal(sep.GroupCounts, s.GroupCounts);
+            Assert.Equal(sep.TotalParts, s.TotalParts);
+            Assert.Equal(sep.ClosedParts, s.ClosedParts);
+            Assert.Equal(sep.OpenEdges, s.OpenEdges);
+        }
+
+        static (Vector3d[] Verts, Index3i[] Tris) ClosedBoxGeometry(double x0, double y0, double z0, double x1, double y1, double z1)
+        {
+            Vector3d[] v = {
+                new Vector3d(x0, y0, z0), new Vector3d(x1, y0, z0), new Vector3d(x1, y1, z0), new Vector3d(x0, y1, z0),
+                new Vector3d(x0, y0, z1), new Vector3d(x1, y0, z1), new Vector3d(x1, y1, z1), new Vector3d(x0, y1, z1)
+            };
+            Index3i[] t = {
+                new Index3i(0, 2, 1), new Index3i(0, 3, 2), // -Z
+                new Index3i(4, 5, 6), new Index3i(4, 6, 7), // +Z
+                new Index3i(0, 1, 5), new Index3i(0, 5, 4), // -Y
+                new Index3i(2, 3, 7), new Index3i(2, 7, 6), // +Y
+                new Index3i(0, 4, 7), new Index3i(0, 7, 3), // -X
+                new Index3i(1, 2, 6), new Index3i(1, 6, 5)  // +X
+            };
+            return (v, t);
+        }
+
+        [Fact]
+        public void Read_SharedAccessors_ClosedSurfaceAndBackSide_MatchesSeparateAccessors()
+        {
+            var (verts, front) = ClosedBoxGeometry(0, 0, 0, 1, 1, 1);
+            Index3i[] back = front.Select(t => new Index3i(t.a, t.c, t.b)).ToArray();
+            AssertSharedMatchesSeparate(verts, new IReadOnlyList<Index3i>[] { front, back },
+                expectedTriangles: 24, expectedClosedParts: 2, expectedOpenEdges: 0);
+        }
+
+        [Fact]
+        public void Read_SharedAccessors_SameTrianglesWithTwoMaterials_MatchesSeparateAccessors()
+        {
+            var (verts, front) = ClosedBoxGeometry(0, 0, 0, 1, 1, 1);
+            AssertSharedMatchesSeparate(verts, new IReadOnlyList<Index3i>[] { front, front },
+                expectedTriangles: 24, expectedClosedParts: 2, expectedOpenEdges: 0);
+        }
+
+        [Fact]
+        public void Read_SharedAccessors_SecondMaterialOnPartOfSurface_MatchesSeparateAccessors()
+        {
+            var (verts, front) = ClosedBoxGeometry(0, 0, 0, 1, 1, 1);
+            // Primitive 1 repeats the -Z and +Z faces (4 triangles, 8 open boundary edges around the two separate quads).
+            Index3i[] overlay = { front[0], front[1], front[2], front[3] };
+            AssertSharedMatchesSeparate(verts, new IReadOnlyList<Index3i>[] { front, overlay },
+                expectedTriangles: 16, expectedClosedParts: 1, expectedOpenEdges: 8);
+        }
+
+        [Fact]
+        public void Read_SharedAccessors_TwoBoxesWithCommonWall_MatchesSeparateAccessors()
+        {
+            // Box 0: [0,1]x[0,1]x[0,1] (verts 0..7); Box 1: [1,2]x[0,1]x[0,1] sharing wall x=1 (verts 1,2,5,6) + verts 8..11.
+            Vector3d[] verts = {
+                new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0),
+                new Vector3d(0, 0, 1), new Vector3d(1, 0, 1), new Vector3d(1, 1, 1), new Vector3d(0, 1, 1),
+                new Vector3d(2, 0, 0), new Vector3d(2, 1, 0), new Vector3d(2, 0, 1), new Vector3d(2, 1, 1)
+            };
+            var (_, box0) = ClosedBoxGeometry(0, 0, 0, 1, 1, 1);
+            int[] map1 = { 1, 8, 9, 2, 5, 10, 11, 6 };
+            Index3i[] box1 = box0.Select(t => new Index3i(map1[t.a], map1[t.b], map1[t.c])).ToArray();
+            AssertSharedMatchesSeparate(verts, new IReadOnlyList<Index3i>[] { box0, box1 },
+                expectedTriangles: 24, expectedClosedParts: 2, expectedOpenEdges: 0);
+        }
+
+        [Fact]
+        public void Read_SharedAccessors_TwoBoxesWithCommonEdge_MatchesSeparateAccessors()
+        {
+            // Box 0: [0,1]x[0,1]x[0,1] (verts 0..7); Box 1: [1,2]x[1,2]x[0,1] sharing only edge (1,1,0)-(1,1,1) (verts 2,6).
+            Vector3d[] verts = {
+                new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0),
+                new Vector3d(0, 0, 1), new Vector3d(1, 0, 1), new Vector3d(1, 1, 1), new Vector3d(0, 1, 1),
+                new Vector3d(2, 1, 0), new Vector3d(2, 2, 0), new Vector3d(1, 2, 0),
+                new Vector3d(2, 1, 1), new Vector3d(2, 2, 1), new Vector3d(1, 2, 1)
+            };
+            var (_, box0) = ClosedBoxGeometry(0, 0, 0, 1, 1, 1);
+            int[] map1 = { 2, 8, 9, 10, 6, 11, 12, 13 };
+            Index3i[] box1 = box0.Select(t => new Index3i(map1[t.a], map1[t.b], map1[t.c])).ToArray();
+            AssertSharedMatchesSeparate(verts, new IReadOnlyList<Index3i>[] { box0, box1 },
+                expectedTriangles: 24, expectedClosedParts: 2, expectedOpenEdges: 0);
+        }
+
+        [Fact]
+        public void Read_SharedAccessors_SingleTrianglePaintedCap_SharesVerticesAndStaysClosed()
+        {
+            // A 1-triangle second material closing a 3-edge boundary on a tetrahedron meets primitive 0 in 3 plain seams
+            // without being the back of an earlier triangle, so it shares the 4 vertices and stays closed.
+            Vector3d[] verts = {
+                new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1)
+            };
+            Index3i[] p0 = { new Index3i(0, 1, 3), new Index3i(1, 2, 3), new Index3i(2, 0, 3) };
+            Index3i[] p1 = { new Index3i(0, 2, 1) };
+            string json = BuildMultiPrimitiveGltf(verts, new IReadOnlyList<Index3i>[] { p0, p1 }, sharedAccessors: true);
+            List<DMesh3> meshes = ReadJson(json, out IOReadResult r);
+            Assert.Equal(IOCode.Ok, r.code);
+            DMesh3 m = Assert.Single(meshes);
+            Assert.Equal(4, m.VertexCount);
+            Assert.Equal(4, m.TriangleCount);
+            Assert.True(m.IsClosed());
+            Assert.Equal(3, m.TriangleIndices().Count(tid => m.GetTriangleGroup(tid) == 0));
+            Assert.Equal(1, m.TriangleIndices().Count(tid => m.GetTriangleGroup(tid) == 1));
+        }
+
+        [Fact]
+        public void Read_SharedAccessors_TwoThousandRandomFiles_NeverWorseThanSeparateAccessors()
+        {
+            var rng = new Random(202701);
+            var (boxVerts, boxTris) = ClosedBoxGeometry(0, 0, 0, 1, 1, 1);
+            int sharedReused = 0;
+            int fallbackUsed = 0;
+
+            for (int iter = 0; iter < 2000; ++iter) {
+                Vector3d[] verts;
+                IReadOnlyList<Index3i>[] primTris;
+
+                int mode = iter % 4;
+                if (mode == 0) {
+                    // Random subset / partition of a closed box across 2-3 primitives, sometimes with extra duplicate or back-side tris.
+                    verts = boxVerts;
+                    int nPrims = 2 + rng.Next(2);
+                    var lists = new List<Index3i>[nPrims];
+                    for (int pi = 0; pi < nPrims; ++pi) lists[pi] = new List<Index3i>();
+                    for (int ti = 0; ti < boxTris.Length; ++ti) {
+                        if (rng.Next(5) != 0)
+                            lists[rng.Next(nPrims)].Add(boxTris[ti]);
+                    }
+                    int extras = rng.Next(4);
+                    for (int e = 0; e < extras; ++e) {
+                        Index3i t = boxTris[rng.Next(boxTris.Length)];
+                        if (rng.Next(2) == 0) t = new Index3i(t.a, t.c, t.b);
+                        lists[rng.Next(nPrims)].Add(t);
+                    }
+                    primTris = lists;
+                } else {
+                    // Random small triangle soup on 4..8 vertices across 2..4 primitives.
+                    int nv = 4 + rng.Next(5);
+                    verts = new Vector3d[nv];
+                    for (int i = 0; i < nv; ++i)
+                        verts[i] = new Vector3d(rng.NextDouble() * 4.0 - 2.0, rng.NextDouble() * 4.0 - 2.0, rng.NextDouble() * 4.0 - 2.0);
+                    int nPrims = 2 + rng.Next(3);
+                    var lists = new List<Index3i>[nPrims];
+                    var all = new List<Index3i>();
+                    for (int pi = 0; pi < nPrims; ++pi) {
+                        int nt = 1 + rng.Next(4);
+                        var list = new List<Index3i>(nt);
+                        for (int ti = 0; ti < nt; ++ti) {
+                            Index3i t;
+                            if (all.Count > 0 && rng.Next(4) == 0) {
+                                Index3i prev = all[rng.Next(all.Count)];
+                                int kind = rng.Next(3);
+                                if (kind == 0) t = prev;
+                                else if (kind == 1) t = new Index3i(prev.a, prev.c, prev.b);
+                                else {
+                                    int d = rng.Next(nv);
+                                    t = new Index3i(prev.b, prev.a, d);
+                                }
+                            } else {
+                                int a = rng.Next(nv);
+                                int b = (a + 1 + rng.Next(nv - 1)) % nv;
+                                int c = rng.Next(nv);
+                                while (c == a || c == b) c = (c + 1) % nv;
+                                t = new Index3i(a, b, c);
+                            }
+                            list.Add(t);
+                            all.Add(t);
+                        }
+                        lists[pi] = list;
+                    }
+                    primTris = lists;
+                }
+
+                // Ensure at least one primitive has a triangle (avoid degenerate empty-bufferView edge cases).
+                bool anyTri = false;
+                for (int pi = 0; pi < primTris.Length; ++pi)
+                    if (primTris[pi].Count > 0) anyTri = true;
+                if (!anyTri)
+                    ((List<Index3i>)primTris[0]).Add(new Index3i(0, 1, 2));
+                for (int pi = 0; pi < primTris.Length; ++pi)
+                    if (primTris[pi].Count == 0)
+                        ((List<Index3i>)primTris[pi]).Add(new Index3i(0, 1, 2));
+
+                string sharedJson = BuildMultiPrimitiveGltf(verts, primTris, sharedAccessors: true);
+                string separateJson = BuildMultiPrimitiveGltf(verts, primTris, sharedAccessors: false);
+
+                DMesh3 sharedMesh = Assert.Single(ReadJson(sharedJson, out IOReadResult sr));
+                DMesh3 separateMesh = Assert.Single(ReadJson(separateJson, out IOReadResult sepr));
+                Assert.Equal(IOCode.Ok, sr.code);
+                Assert.Equal(IOCode.Ok, sepr.code);
+
+                var s = MeasureTopology(sharedMesh, primTris.Length);
+                var sep = MeasureTopology(separateMesh, primTris.Length);
+
+                Assert.True(s.TriangleCount >= sep.TriangleCount,
+                    $"iter {iter}: shared lost triangles ({s.TriangleCount} < {sep.TriangleCount})");
+                Assert.True(s.TotalParts <= sep.TotalParts,
+                    $"iter {iter}: shared had more parts ({s.TotalParts} > {sep.TotalParts})");
+                Assert.True(s.OpenEdges <= sep.OpenEdges,
+                    $"iter {iter}: shared had more open edges ({s.OpenEdges} > {sep.OpenEdges})");
+
+                if (sharedMesh.VertexCount < separateMesh.VertexCount)
+                    sharedReused++;
+                else if (separateMesh.VertexCount >= verts.Length * 2)
+                    fallbackUsed++;
+            }
+
+            Assert.True(sharedReused > 100, $"Expected shared vertex reuse in random cases, got {sharedReused}");
+            Assert.True(fallbackUsed > 100, $"Expected own-vertex fallback in random cases, got {fallbackUsed}");
+        }
+
+        static string TwoPrimitiveQuadWithAttributeJson(string attrName, float[] attr0, float[] attr1)
+        {
+            byte[] posBytes = Floats(0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0);
+            byte[] a0Bytes = Floats(attr0);
+            byte[] a1Bytes = Floats(attr1);
+            byte[] idxBytes = new byte[12];
+            ushort[] indices = { 0, 1, 2, 0, 2, 3 };
+            Buffer.BlockCopy(indices, 0, idxBytes, 0, idxBytes.Length);
+
+            var buf = new List<byte>();
+            int posOff = buf.Count; buf.AddRange(posBytes);
+            int a0Off = buf.Count; buf.AddRange(a0Bytes);
+            int a1Off = buf.Count; buf.AddRange(a1Bytes);
+            int idxOff = buf.Count; buf.AddRange(idxBytes);
+
+            return "{" +
+                "\"asset\":{\"version\":\"2.0\"}," +
+                $"\"buffers\":[{{\"uri\":\"{DataUri(buf.ToArray())}\",\"byteLength\":{buf.Count}}}]," +
+                "\"bufferViews\":[" +
+                    $"{{\"buffer\":0,\"byteOffset\":{posOff},\"byteLength\":{posBytes.Length}}}," +
+                    $"{{\"buffer\":0,\"byteOffset\":{a0Off},\"byteLength\":{a0Bytes.Length}}}," +
+                    $"{{\"buffer\":0,\"byteOffset\":{a1Off},\"byteLength\":{a1Bytes.Length}}}," +
+                    $"{{\"buffer\":0,\"byteOffset\":{idxOff},\"byteLength\":6}}," +
+                    $"{{\"buffer\":0,\"byteOffset\":{idxOff + 6},\"byteLength\":6}}" +
+                "]," +
+                "\"accessors\":[" +
+                    "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"}," +
+                    "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"}," +
+                    "{\"bufferView\":2,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"}," +
+                    "{\"bufferView\":3,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}," +
+                    "{\"bufferView\":4,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}" +
+                "]," +
+                "\"meshes\":[{\"name\":\"quad\",\"primitives\":[" +
+                    $"{{\"attributes\":{{\"POSITION\":0,\"{attrName}\":1}},\"indices\":3}}," +
+                    $"{{\"attributes\":{{\"POSITION\":0,\"{attrName}\":2}},\"indices\":4}}" +
+                "]}]," +
+                "\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
+        }
+
+        [Fact]
+        public void Read_PrimitivesWithSharedPositionsButDifferentNormals_KeepVerticesSeparate()
+        {
+            string json = TwoPrimitiveQuadWithAttributeJson(
+                "NORMAL",
+                new float[] { 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1 },
+                new float[] { 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0 });
+            DMesh3 m = Assert.Single(ReadJson(json, out IOReadResult r));
+            Assert.Equal(IOCode.Ok, r.code);
+            Assert.Equal(8, m.VertexCount);
+            Assert.Equal(2, m.TriangleCount);
+            Assert.True(m.HasVertexNormals);
+
+            Index3i t0 = m.GetTriangle(0);
+            Index3i t1 = m.GetTriangle(1);
+            foreach (int v in new[] { t0.a, t0.b, t0.c })
+                Assert.True(m.GetVertexNormal(v).Distance(Vector3f.AxisZ) < 1e-6f);
+            foreach (int v in new[] { t1.a, t1.b, t1.c })
+                Assert.True(m.GetVertexNormal(v).Distance(Vector3f.AxisY) < 1e-6f);
+        }
+
+        [Fact]
+        public void Read_PrimitivesWithSharedPositionsButDifferentColors_KeepVerticesSeparate()
+        {
+            string json = TwoPrimitiveQuadWithAttributeJson(
+                "COLOR_0",
+                new float[] { 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0 },
+                new float[] { 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1 });
+            DMesh3 m = Assert.Single(ReadJson(json, out IOReadResult r));
+            Assert.Equal(IOCode.Ok, r.code);
+            Assert.Equal(8, m.VertexCount);
+            Assert.Equal(2, m.TriangleCount);
+            Assert.True(m.HasVertexColors);
+
+            Index3i t0 = m.GetTriangle(0);
+            Index3i t1 = m.GetTriangle(1);
+            foreach (int v in new[] { t0.a, t0.b, t0.c })
+                Assert.True(m.GetVertexColor(v).Distance(new Vector3f(1, 0, 0)) < 1e-6f);
+            foreach (int v in new[] { t1.a, t1.b, t1.c })
+                Assert.True(m.GetVertexColor(v).Distance(new Vector3f(0, 0, 1)) < 1e-6f);
+        }
+
+        [Fact]
+        public void Read_SharedAccessors_MaxVerticesCountsSharedBlockOnce()
+        {
+            // 4 shared vertices across 2 plain-seam primitives must succeed with MaxVertices = 4 and fail with 3.
+            string json = TwoPrimitiveQuadJson(shareUvAccessor: true);
+
+            var okBuilder = new DMesh3Builder();
+            var okOpts = ReadOptions.Defaults;
+            okOpts.Limits = new MeshReadLimits { MaxVertices = 4 };
+            IOReadResult okRes = new GLTFReader().Read(new MemoryStream(Encoding.UTF8.GetBytes(json)), okOpts, okBuilder);
+            Assert.Equal(IOCode.Ok, okRes.code);
+            DMesh3 okMesh = Assert.Single(okBuilder.Meshes);
+            Assert.Equal(4, okMesh.VertexCount);
+            Assert.Equal(2, okMesh.TriangleCount);
+
+            var failBuilder = new DMesh3Builder();
+            var failOpts = ReadOptions.Defaults;
+            failOpts.Limits = new MeshReadLimits { MaxVertices = 3 };
+            IOReadResult failRes = new GLTFReader().Read(new MemoryStream(Encoding.UTF8.GetBytes(json)), failOpts, failBuilder);
+            Assert.Equal(IOCode.FileParsingError, failRes.code);
+            Assert.Contains("MaxVertices", failRes.message);
+            Assert.Empty(failBuilder.Meshes);
+
+            // When the second primitive cannot share (duplicate triangle -> 8 built vertices), MaxVertices = 4 refuses it.
+            Vector3d[] quadVerts = { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0) };
+            Index3i[] dupTri = { new Index3i(0, 1, 2) };
+            string dupJson = BuildMultiPrimitiveGltf(quadVerts, new IReadOnlyList<Index3i>[] { dupTri, dupTri }, sharedAccessors: true);
+            var dupFailBuilder = new DMesh3Builder();
+            var dupFailOpts = ReadOptions.Defaults;
+            dupFailOpts.Limits = new MeshReadLimits { MaxVertices = 4 };
+            IOReadResult dupFail = new GLTFReader().Read(new MemoryStream(Encoding.UTF8.GetBytes(dupJson)), dupFailOpts, dupFailBuilder);
+            Assert.Equal(IOCode.FileParsingError, dupFail.code);
+            Assert.Contains("MaxVertices", dupFail.message);
+            Assert.Empty(dupFailBuilder.Meshes);
+        }
     }
 
 

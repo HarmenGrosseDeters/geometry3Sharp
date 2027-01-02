@@ -51,7 +51,10 @@ namespace gs
             for (int i = 0; i < n; ++i) flat[i] = mesh.GetVertex(added[i]);
             Vector3d[] fair = solve(mesh, loop, FillTriangles, FillVertices);
             if (fair == null) return false;
-            return step_back(mesh, FillTriangles, tris, FillVertices, flat, fair);
+            if (!step_back(mesh, FillTriangles, tris, FillVertices, flat, fair))
+                return false;
+            HoleFillNormals.SetNewVertexNormals(mesh, FillVertices, FillTriangles);
+            return true;
         }
 
 

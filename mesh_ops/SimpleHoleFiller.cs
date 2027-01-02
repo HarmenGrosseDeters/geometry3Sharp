@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -100,9 +100,10 @@ namespace g3
             if ( NewTriangles == null ) {
                 Mesh.RemoveVertex(NewVertex, true, false);
                 NewVertex = DMesh3.InvalidID;
-				return false;
-            } else 
-            	return true;
+                return false;
+            }
+            HoleFillNormals.SetNewVertexNormal(Mesh, NewVertex, NewTriangles);
+            return true;
 
         }
 

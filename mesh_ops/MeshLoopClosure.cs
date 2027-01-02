@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -136,6 +136,39 @@ namespace g3
         }
 
         void close_flat()
+        {
+            Dictionary<int, Vector3f> oldNormals = capture_old_normals();
+            close_flat_core();
+            if (refused_input == null)
+                finalize_closure_normals(oldNormals);
+        }
+
+        Dictionary<int, Vector3f> capture_old_normals()
+        {
+            if (!Mesh.HasVertexNormals)
+                return null;
+            var old = new Dictionary<int, Vector3f>(Mesh.VertexCount);
+            foreach (int vid in Mesh.VertexIndices())
+                old[vid] = Mesh.GetVertexNormal(vid);
+            return old;
+        }
+
+        void finalize_closure_normals(Dictionary<int, Vector3f> oldNormals)
+        {
+            if (oldNormals == null || !Mesh.HasVertexNormals)
+                return;
+            var newVerts = new List<int>();
+            foreach (int vid in Mesh.VertexIndices()) {
+                if (oldNormals.TryGetValue(vid, out Vector3f prev))
+                    Mesh.SetVertexNormal(vid, prev);
+                else
+                    newVerts.Add(vid);
+            }
+            if (newVerts.Count > 0)
+                HoleFillNormals.SetNewVertexNormals(Mesh, newVerts, null, FlatClosePlane.GetAxis(1));
+        }
+
+        void close_flat_core()
         {
             refused_input = null;
             TargetEdgeLenUnused = UnusedLength.None;
@@ -583,6 +616,7 @@ namespace g3
 
             // checked with a wall of one row first; more rows subdivide the same surface, but rounding can still collapse
             // them, so they are checked again
+            Dictionary<int, Vector3f> oldNormals = capture_old_normals();
             DMesh3 before = new DMesh3(Mesh);
             int extrude_group = allocate_wall_group();
             if (!build_straight(border, 1, 0, n, extrude_group, out int[] walls, out int[] cap) || !is_clean(walls, cap, n, eps)) {
@@ -601,6 +635,7 @@ namespace g3
                 }
             }
             FaceGroupUtil.SetGroupToGroup(Mesh, extrude_group, (ExtrudeGroup == -1) ? 0 : ExtrudeGroup);
+            finalize_closure_normals(oldNormals);
             return true;
         }
 

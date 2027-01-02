@@ -1039,5 +1039,48 @@ namespace geometry3Sharp.Tests
             Assert.Equal(CutStatus.InconsistentOrientation, keptOnly.Status);
             AssertRefused(CutStatus.InconsistentOrientation, Inward(Box(0, 0, 0, 1, 1, 1)), center, up);
         }
+
+        [Fact]
+        public void CutBallWithVertexNormals_TiltedPlane_SetsCapCentreNormalsOnBothHalves()
+        {
+            DMesh3 ball = Sphere(1.0);
+            MeshNormals.QuickCompute(ball);
+            Assert.True(ball.HasVertexNormals);
+
+            Vector3d origin = new Vector3d(0.1, -0.05, 0.15);
+            Vector3d normal = new Vector3d(1, 2, 3).Normalized;
+            var cut = new SolidPlaneCut(ball, origin, normal) { ComputeRemoved = true, TagCutFaces = true };
+            Assert.True(cut.Compute(), cut.Error);
+
+            foreach (var (half, side) in new[] { (cut.Kept, 1.0), (cut.Removed, -1.0) }) {
+                Assert.True(half.IsClosed());
+                Assert.True(half.HasVertexNormals);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(half));
+
+                Vector3d expected = side * normal;
+                var capCenters = new List<int>();
+                foreach (int vid in half.VertexIndices()) {
+                    bool any = false, allCap = true;
+                    foreach (int tid in half.VtxTrianglesItr(vid)) {
+                        any = true;
+                        if (half.GetTriangleGroup(tid) != cut.CutGroupID) {
+                            allCap = false;
+                            break;
+                        }
+                    }
+                    if (any && allCap)
+                        capCenters.Add(vid);
+                }
+
+                Assert.NotEmpty(capCenters);
+                foreach (int vid in capCenters) {
+                    Vector3d vn = half.GetVertexNormal(vid);
+                    Assert.True(vn.IsFinite, $"cap center {vid} normal is not finite: {vn}");
+                    Assert.InRange(vn.Length, 1.0 - 1e-5, 1.0 + 1e-5);
+                    Assert.True(vn.Dot(expected) > 0.999,
+                        $"side {side}: cap center {vid} normal {vn} does not match expected plane normal {expected}");
+                }
+            }
+        }
     }
 }

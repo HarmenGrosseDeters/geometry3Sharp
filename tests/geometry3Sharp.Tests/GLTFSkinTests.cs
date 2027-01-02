@@ -173,5 +173,40 @@ namespace geometry3Sharp.Tests
             Assert.Contains("skin", Assert.Single(warnings));
             AssertPlaced(m, p => p + new Vector3d(100, 0, 0), 1e-6);
         }
+
+        [Fact]
+        public void SkinnedQuad_TwoPrimitivesSharingAccessors_KeepsFourVertices()
+        {
+            Vector3d[] quad = {
+                new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0)
+            };
+            var doc = new Doc();
+            int pos = doc.Floats("VEC3", 4, quad.SelectMany(p => new[] { p.x, p.y, p.z }).ToArray());
+            int normal = doc.Floats("VEC3", 4, Enumerable.Range(0, 4).SelectMany(_ => new[] { 0.0, 0.0, 1.0 }).ToArray());
+            int idx0 = doc.Add(new ushort[] { 0, 1, 2 }.SelectMany(BitConverter.GetBytes).ToArray(), 5123, 3, "SCALAR");
+            int idx1 = doc.Add(new ushort[] { 0, 2, 3 }.SelectMany(BitConverter.GetBytes).ToArray(), 5123, 3, "SCALAR");
+            int joints = doc.Add(Enumerable.Range(0, 4).SelectMany(_ => new byte[] { 0, 0, 0, 0 }).ToArray(), 5121, 4, "VEC4");
+            int weights = doc.Floats("VEC4", 4, Enumerable.Range(0, 4).SelectMany(_ => new[] { 1.0, 0.0, 0.0, 0.0 }).ToArray());
+            int inverse = doc.Floats("MAT4", 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+
+            string nodes = "[{\"mesh\":0,\"skin\":0,\"translation\":[100,0,0]},{\"children\":[2]},{" + Joint0 + "}]";
+            string attrs = $"\"POSITION\":{pos},\"NORMAL\":{normal},\"JOINTS_0\":{joints},\"WEIGHTS_0\":{weights}";
+            string meshes = "[{\"primitives\":[" +
+                $"{{\"attributes\":{{{attrs}}},\"indices\":{idx0}}}," +
+                $"{{\"attributes\":{{{attrs}}},\"indices\":{idx1}}}" +
+                "]}]";
+            string json = doc.Json(nodes, meshes, "[{\"joints\":[2],\"inverseBindMatrices\":" + inverse + "}]");
+
+            var warnings = new List<string>();
+            DMesh3 m = Read(json, warnings);
+            Assert.Empty(warnings);
+            Assert.Equal(4, m.VertexCount);
+            Assert.Equal(2, m.TriangleCount);
+            Assert.Equal(4, m.EdgeIndices().Count(eid => m.IsBoundaryEdge(eid)));
+            Assert.Equal(0, m.GetTriangleGroup(0));
+            Assert.Equal(1, m.GetTriangleGroup(1));
+            for (int i = 0; i < 4; ++i)
+                Assert.True(m.GetVertex(i).Distance(quad[i] + new Vector3d(0, 5, 0)) <= 1e-6);
+        }
     }
 }
