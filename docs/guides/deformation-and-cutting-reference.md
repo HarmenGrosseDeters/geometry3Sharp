@@ -72,25 +72,25 @@ Three settings carry what the segments alone do not say:
 
 | Setting | Meaning | Without it |
 |---|---|---|
-| `BoneGroups` | One number per bone: 0 for the trunk, one number per limb. No vertex follows two limbs, and a separate piece of the mesh follows only the limbs that run through it, or, if only the trunk does (a jacket, a vest), the bones that start in it | Legs that touch pull each other, a hand pulls the robe it rests on |
+| `BoneGroups` | One number per bone: 0 for the trunk, one number per limb. No vertex follows two limbs; a separate piece follows only limbs running through it (or starting in it if only the trunk does). Small or mostly single-bone loose pieces move rigidly with their dominant group, and small foreign-limb islands on a limb are refilled from neighbours | Legs that touch pull each other, a hand pulls the robe it rests on, loose hair or held props stick to nearby limbs |
 | `BoneAreas` | Triangles that stand for a bone besides its segment, eg the flat area between shoulders and hips for the trunk | The sides of a wide trunk follow the arms and legs |
-| `AllowedBones` | Which vertex may follow which bone | Long hair that lies on the shoulders follows the arms |
+| `AllowedBones` | Which vertex may follow which bone | Soft loose clothes or drapes near a limb follow that limb |
 
 `Deform(rotations, translations)` moves a copy of the mesh by one rigid motion per bone. `Blending.DualQuaternion` (default; Kavan et al. 2008) keeps the thickness of a joint, `Blending.Linear` is what most game engines do. On six free figures a forearm twisted by 120 degrees keeps 100 % of its thickness at the elbow with dual quaternions and 65 to 71 % with linear blending; an elbow bent by 130 degrees keeps 92 to 99 % and 76 to 82 % (mean distance of the shared vertices from the nearer bone).
 
-**Experimental:** the class may change. The weights can put a vertex on the wrong limb without saying so; look at the bent mesh. Known cases and what to do:
+**Experimental:** the class may change. The weights can put a vertex on the wrong limb without saying so; look at the bent mesh. Known cases and limits:
 
 | Case | What happens | What to do |
 |---|---|---|
-| A vest or jacket and a limb split into several bones | A short bone of the limb can run through the garment, which then follows the whole limb, also a hand in front of it | One bone per upper arm and thigh, or `AllowedBones` for the garment |
-| Limbs that touch (inner thighs) | A vertex on the line of contact can follow the other limb | Set `BoneGroups`; a few vertices on that line can still go to the wrong side. `AllowedBones` decides them |
-| Held or worn objects (sword, bag) | No bone runs through a sword, so its tip follows the body part it comes near | Keep the object a separate piece and allow it only the bone that holds it (`AllowedBones`) |
-| Loose plates (armour, thigh plates) | A plate beside another limb can follow that limb | The same: `AllowedBones` with the bone the plate is fixed to |
+| Limbs that touch (inner thighs, fingers on a thigh) | Small foreign-limb islands and their 2-hop bleed halo on a limb are refilled from neighbours, but fingers touching a thigh can still leave a sharp spike where the solid fuses across the gap | Set `BoneGroups`; `AllowedBones` decides remaining boundary vertices |
+| Clothes overlapping a limb (sleeves, skirts, shoulder pads) | Clothes may follow the limb instead of the trunk when a limb bone passes through or sits closer than the trunk | Keep one bone per upper arm and thigh, or restrict the garment with `AllowedBones` |
+| Soft loose parts (capes, straps, braids, open trouser halves) | Bone-free pieces larger than 10 % of the body span that bend across several bones (or wrap around a bone) keep per-vertex heat weights so they flex, but a loose drape near a limb can still pick up that limb | Restrict the drape with `AllowedBones` if it touches a limb |
+| Rigid held objects, loose plates and hair locks | Separate bone-free pieces that are small (at most 10 % of the mesh span) or mostly follow one bone (at least 55 % share) move rigidly with their dominant group | Keep held objects separate pieces; use `AllowedBones` if the dominant group is wrong |
 | A large body around thin limbs | The body near the limbs follows them | `AllowedBones` with the trunk bones for the body |
 | Gaps and limbs thinner than a cell of the solid | They are not seen | Raise `SolidResolution` (time and memory grow with its square) |
 | Two parts buried in each other | A hidden vertex can take the weights of the other part | Mostly invisible; otherwise `AllowedBones` |
 
-`Deform` has no contact term: the inside of a sharp bend crosses itself. Measured on 20 figures from six makers, posed over a recorded walk with their own bones: on 18 of them 95 % of the vertices end within 4 % of the figure's height of where its own weights put them. The other two are a fruit with thin limbs (13 %) and a robot in a fighting pose (4.3 %). Six of the 20 have some vertices on a wrong limb ([#3714](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3714)).
+`Deform` has no contact term: the inside of a sharp bend crosses itself. Measured on 20 figures from six makers, posed over a recorded walk with their own bones: on 18 of them 95 % of the vertices end within 4 % of the figure's height of where its own weights put them. The other two are a fruit with thin limbs (13 %) and a robot in a fighting pose (4.3 %). Across 21 upright figures with their own bones ([#3714](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3714)), the automatic loose-piece and contact-island steps reduce vertices on a wrong limb from 2231 to 597 (1650 to 126 limb-to-limb).
 
 
 ---
