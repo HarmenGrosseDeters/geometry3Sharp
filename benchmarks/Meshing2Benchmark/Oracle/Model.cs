@@ -97,6 +97,10 @@ namespace Meshing2Acceptance
         public int[] TriangleLabels;
         public int[] BadTriangles;
         public bool SteinerLimitReached;
+        /// <summary> Number of exterior hull-strip triangles peeled before refinement (0 when none were peeled; decision D13). </summary>
+        public int PeeledHullTriangleCount;
+        /// <summary> Reported area of the peeled exterior hull strips (0 when none were peeled; decision D13). </summary>
+        public double PeeledHullArea;
         /// <summary>
         /// Optional, per subsegment (same order as <see cref="Subsegments"/>): the input constraints the producer holds the piece for, in
         /// its order (the first is the one its split points are computed on). A constraint's id is its index in the input's Segments,

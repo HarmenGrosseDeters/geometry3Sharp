@@ -291,9 +291,10 @@ namespace geometry3Sharp.Tests
             double edge = 0.135 * thin.CachedBounds.DiagonalLength;
             Assert.True(Run(thin, edge, QuadResultCheckMode.Report).FoldedFaces > 0 && Run(thin, 0.85 * edge, QuadResultCheckMode.Report).FoldedFaces > 0);
             Assert.Equal(QuadRemeshStatus.NoFaces, Run(thin, 0.75 * edge, QuadResultCheckMode.Report).Status);
-            // (with the copy that keeps walls the run at 0.75 closes too, without a fold: that is taken)
+            // (with the copy that keeps walls the thin plate closes without a fold, and the clean-result volume fallback keeps its volume at FinerScale == 1)
             QuadRemesher walls = Default(thin, edge);
-            Assert.True(walls.Success && walls.FinerScale == 0.75 && walls.FoldedFaces == 0 && walls.NotCleanReason == null, walls.Status + " " + walls.NotCleanReason);
+            Assert.True(walls.Success && walls.FoldedFaces == 0 && walls.NotCleanReason == null && walls.SelfIntersections == 0 && walls.VolumeRatio >= QuadRemesher.MinFallbackVolumeRatio,
+                walls.Status + " " + walls.NotCleanReason + " vol=" + walls.VolumeRatio);
             Assert.True(walls.Result.ToDMesh3(out _).IsClosed());
             QuadRemesher q = Default(thin, edge, x => x.RemeshedCopyKeepsWalls = false);
             Assert.True(q.Status == QuadRemeshStatus.NotClean && q.FinerScale == 1 && q.FoldedFaces > 0, q.Status + " " + q.FinerScale);

@@ -55,7 +55,9 @@ namespace g3
         /// The subset of <see cref="BadTriangles"/> below the minimum angle that is allowed by an input constraint: either the
         /// smallest angle is between two constrained edges, or its short edge spans a small input-angle pair. These triangles are
         /// valid residuals of the input geometry, not evidence that refinement stopped or failed.
-        /// Input angles only: on a snap grid, a triangle kept by the two-pixel angle floor is not listed here (it is a residual of
+        /// Constrained edges are input segments, the edges of the convex hull of a hull domain, and the chords made where hull strips
+        /// were peeled (<see cref="PeeledHullTriangleCount"/>), so such an angle need not lie between two input segments: it is often
+        /// between an input segment and a hull edge or a chord. On a snap grid, a triangle kept by the two-pixel angle floor is not listed here (it is a residual of
         /// the grid, not of the input).
         /// </summary>
         public IReadOnlyList<int> InputAngleExemptedTriangles { get; internal set; } = new int[0];
@@ -64,6 +66,15 @@ namespace g3
         /// (spec O7, Q11). False where the limit is used up and nothing remains that could be split.
         /// </summary>
         public bool SteinerLimitReached { get; internal set; }
+        /// <summary>
+        /// Number of exterior hull-strip triangles peeled before refinement when a hull-domain quality run hit the Steiner limit
+        /// and succeeded on retry (0 when no peeling took place; decision D13).
+        /// </summary>
+        public int PeeledHullTriangleCount { get; internal set; }
+        /// <summary>
+        /// Total area of the exterior hull-strip triangles peeled before refinement (0 when no peeling took place; decision D13).
+        /// </summary>
+        public double PeeledHullArea { get; internal set; }
         /// <summary> input points and segments (indices) that quality refinement left in no triangle: parts of the domain narrower than the
         /// automatic tolerance; reported in the diagnostics too (internal: the tests read them) </summary>
         internal int[] DroppedInputPoints = new int[0], DroppedInputSegments = new int[0];
@@ -236,6 +247,7 @@ namespace g3
                 var same = new ConstrainedMesh2(vertices, inputCount, map, triangles, neighbours, TriangleLabels.ToArray(), Subsegments.ToArray(),
                     Heights?.ToArray(), fullV, fullH, slotId, fullPts, fullSlots, fullVertexCount, infinite) {
                     BadTriangles = BadTriangles, InputAngleExemptedTriangles = InputAngleExemptedTriangles, SteinerLimitReached = SteinerLimitReached,
+                    PeeledHullTriangleCount = PeeledHullTriangleCount, PeeledHullArea = PeeledHullArea,
                     DroppedInputPoints = DroppedInputPoints, DroppedInputSegments = DroppedInputSegments
                 };
                 // (which vertices existed before refinement is kept also when the sources are not: the wedge collapse (O13) and its oracle need it on snap-rounded meshes)
@@ -260,6 +272,7 @@ namespace g3
             var compacted = new ConstrainedMesh2(kept, inputCount, map, tris, neighbours, TriangleLabels.ToArray(), subs,
                 keptHeights, fullV, fullH, slotId, fullPts, fullSlots, fullVertexCount, infinite) {
                 BadTriangles = BadTriangles, InputAngleExemptedTriangles = InputAngleExemptedTriangles, SteinerLimitReached = SteinerLimitReached,
+                PeeledHullTriangleCount = PeeledHullTriangleCount, PeeledHullArea = PeeledHullArea,
                 DroppedInputPoints = DroppedInputPoints, DroppedInputSegments = DroppedInputSegments
             };
             if (ExistedBeforeRefinement != null) {

@@ -256,12 +256,13 @@ namespace g3cli.Tests
         }
 
         [Theory]
-        [InlineData("0.2")]
-        [InlineData("0.3")]
-        public void ThinPlate_IsClean_WithItsVolume(string edge)
+        [InlineData(0.02, "0.2")]
+        [InlineData(0.02, "0.3")]
+        [InlineData(0.03, "0.2")]
+        public void ThinPlate_IsClean_WithItsVolume(double height, string edge)
         {
-            // before the retries on the wall-keeping copy: 0.2 was written with 0.6 times the volume, 0.3 refused
-            var (exit, r) = Quad(Plate("plate_002.obj", 0.02), m.Path_("plate_clean.obj"), "--edge-length", edge);
+            // before the retries on the wall-keeping copy: 0.02@0.2 had 0.6 volume, 0.02@0.3 refused, and 0.03@0.2 lost a third of its volume
+            var (exit, r) = Quad(Plate("plate_" + height.ToString(CultureInfo.InvariantCulture) + ".obj", height), m.Path_("plate_clean_" + height + "_" + edge + ".obj"), "--edge-length", edge);
             Assert.Equal(0, exit);
             Assert.True(r["not_clean_reason"] == null && D(r["result_distance_edges"]) < 1 && D(r["volume_ratio"]) > 0.9 && I(r["result_self_intersections"]) == 0, r.ToJsonString());
             Assert.Empty(r["warnings"].AsArray());
@@ -270,10 +271,13 @@ namespace g3cli.Tests
         [Fact]
         public void LostVolumeAndCrossings_AreReported()
         {
-            // clean and within one edge, but a third of the volume is gone
-            var (exit, r) = Quad(Plate("plate_003.obj", 0.03), m.Path_("plate_slim.obj"), "--edge-length", "0.2");
+            // clean and within one edge, with no accepted fallback variant: final volume stays below 0.9 and warns
+            string barPath = m.Path_("slim_bar.obj");
+            DMesh3 bar = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.09, 0.09)) }.Generate().MakeDMesh();
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(barPath, bar, WriteOptions.Defaults).code);
+            var (exit, r) = Quad(barPath, m.Path_("bar_slim.obj"), "--edge-length", "0.14");
             Assert.Equal(0, exit);
-            Assert.True(r["not_clean_reason"] == null && D(r["volume_ratio"]) < 0.75, r.ToJsonString());
+            Assert.True(r["not_clean_reason"] == null && D(r["volume_ratio"]) < 0.90, r.ToJsonString());
             Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("times the volume of the input"));
             // crosses itself, with about twice the volume
             (exit, r) = Quad(Plate("plate_002.obj", 0.02), m.Path_("plate_crossed.obj"), "--edge-length", "0.35");
