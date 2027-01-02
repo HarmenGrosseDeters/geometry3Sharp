@@ -1,7 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using g3;
 
@@ -11,7 +10,6 @@ namespace gs
     /// Summary returned by <see cref="TerrainTilePyramid.UpdateRegion(int, int, int, int)"/> and
     /// <see cref="TerrainTilePyramid.UpdateRegion(AxisAlignedBox2d)"/>.
     /// </summary>
-    [Experimental("G3EXP006")]
     public sealed class TerrainTileUpdateResult
     {
         /// <summary> Status of the incremental update. </summary>

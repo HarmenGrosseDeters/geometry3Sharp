@@ -1,4 +1,3 @@
-#pragma warning disable G3EXP006
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -12,7 +11,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Tests for <see cref="TerrainTilePyramid"/> (experimental G3EXP006): error guarantee, E2 + synchronous seam rescue,
+    /// Tests for <see cref="TerrainTilePyramid"/>: error guarantee, E2 + synchronous seam rescue,
     /// per-seam common-bottom manifold walls, float32 UTM precision, determinism, reuse, cancellation, and validation.
     /// </summary>
     public class TerrainTilePyramidTests
@@ -2355,4 +2354,3 @@ namespace geometry3Sharp.Tests
         }
     }
 }
-#pragma warning restore G3EXP006
