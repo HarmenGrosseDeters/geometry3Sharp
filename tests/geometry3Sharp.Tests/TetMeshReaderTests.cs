@@ -579,5 +579,26 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(2, g4ElemOk.Mesh.Tets.Count);
             }
         }
+
+        [Fact]
+        public void Medit_SkippedSections_ThreeRepeatedSectionsSumCumulatively()
+        {
+            const string header =
+                "MeshVersionFormatted 2\nDimension 3\nVertices\n4\n" +
+                "0 0 0 0\n1 0 0 0\n0 1 0 0\n0 0 1 0\n";
+            const string edges2 = "Edges\n2\n1 2 0\n2 3 0\n";
+            var opts = new TetMeshReadOptions { MaxVertices = 4, MaxTets = 3 };
+
+            string twoSections = header + edges2 + edges2 + "End\n";
+            TetMeshReadResult ok = TetMeshReader.Read(new StringReader(twoSections), TetMeshWriter.Format.Medit, opts);
+            Assert.Equal(TetMeshReadStatus.Ok, ok.Status);
+            Assert.NotNull(ok.Mesh);
+            Assert.Equal(4, ok.Mesh.Vertices.Count);
+
+            string threeSections = header + edges2 + edges2 + edges2 + "End\n";
+            TetMeshReadResult tooLarge = TetMeshReader.Read(new StringReader(threeSections), TetMeshWriter.Format.Medit, opts);
+            Assert.Equal(TetMeshReadStatus.TooLarge, tooLarge.Status);
+            Assert.Null(tooLarge.Mesh);
+        }
     }
 }

@@ -831,10 +831,44 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void Obj_Reader_MaxElements_CheckedAtVerticesWithoutFaces()
+        {
+            const string obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nv 0 0 1\n";
+            var lim = new MeshReadLimits { MaxElements = 4 };
+            IOReadResult r = PolyMeshIO.ReadOBJ(new StringReader(obj), new ReadOptions { Limits = lim }, out DPolyMesh m);
+            Assert.Equal(IOCode.FileParsingError, r.code);
+            Assert.True(lim.LimitExceeded);
+            Assert.Contains("MaxElements", r.message);
+            Assert.Null(m);
+        }
+
+        [Fact]
+        public void Obj_Reader_CancelInLineLoop_StopsBeforeReadingAllLines()
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < 6000; ++i)
+                sb.Append("v ").Append(i).Append(" 0 0\n");
+            sb.Append("f 1 2 3\n");
+            string obj = sb.ToString();
+
+            using (var cts = new System.Threading.CancellationTokenSource()) {
+                var lim = new MeshReadLimits { Cancel = cts.Token };
+                using (var cr = new CancellingTextReader(obj, cts, cancelAfterLines: 500)) {
+                    IOReadResult r = PolyMeshIO.ReadOBJ(cr, new ReadOptions { Limits = lim }, out DPolyMesh m);
+                    Assert.Equal(IOCode.GenericReaderError, r.code);
+                    Assert.True(lim.Cancelled);
+                    Assert.Null(m);
+                    Assert.True(cr.LinesRead < 1000, $"expected ReadOBJ to stop before line 1000, read {cr.LinesRead} lines");
+                }
+            }
+        }
+
         sealed class CancellingTextReader : StringReader
         {
             readonly System.Threading.CancellationTokenSource cts;
             int remaining;
+            public int LinesRead { get; private set; }
             public CancellingTextReader(string s, System.Threading.CancellationTokenSource cts, int cancelAfterLines) : base(s)
             {
                 this.cts = cts;
@@ -842,8 +876,12 @@ namespace geometry3Sharp.Tests
             }
             public override string ReadLine()
             {
-                if (remaining-- <= 0) cts.Cancel();
-                return base.ReadLine();
+                string line = base.ReadLine();
+                if (line != null) {
+                    LinesRead++;
+                    if (--remaining <= 0) cts.Cancel();
+                }
+                return line;
             }
         }
     }

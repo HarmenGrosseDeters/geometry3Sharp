@@ -551,7 +551,9 @@ namespace g3
 		/// <summary>
 		/// Read ascii or binary PLY with the faces kept whole, see the class remarks. mesh is null if the result is not Ok.
 		/// A PLY file without a face element gives a mesh with vertices only.
-		/// Honours <see cref="ReadOptions.Limits"/> (element caps and cancellation).
+		/// Honours <see cref="ReadOptions.Limits"/> (element caps and cancellation). <see cref="MeshReadLimits.MaxTriangles"/>
+		/// and <see cref="MeshReadLimits.MaxElements"/> count polygon faces, not triangles or corners; corners are bounded only
+		/// by <see cref="MeshReadLimits.MaxFileBytes"/>, which this reader overload does not apply.
 		/// </summary>
 		public static IOReadResult ReadPLY(BinaryReader reader, ReadOptions options, out DPolyMesh mesh, ParsingMessagesHandler warnings = null)
 		{
@@ -590,8 +592,10 @@ namespace g3
 
 		/// <summary>
 		/// Read OBJ text with the faces kept whole, see the class remarks. mesh is null if the result is not Ok.
-		/// Honours <see cref="ReadOptions.Limits"/> (<see cref="MeshReadLimits.MaxVertices"/>, <see cref="MeshReadLimits.MaxTriangles"/>
-		/// for face count, <see cref="MeshReadLimits.MaxElements"/>, and <see cref="MeshReadLimits.Cancel"/>).
+		/// Honours <see cref="ReadOptions.Limits"/> (<see cref="MeshReadLimits.MaxVertices"/>, <see cref="MeshReadLimits.MaxTriangles"/>,
+		/// <see cref="MeshReadLimits.MaxElements"/>, and <see cref="MeshReadLimits.Cancel"/>). <see cref="MeshReadLimits.MaxTriangles"/>
+		/// and <see cref="MeshReadLimits.MaxElements"/> count polygon faces, not triangles or corners; corners are bounded only
+		/// by <see cref="MeshReadLimits.MaxFileBytes"/>, which this reader overload does not apply.
 		/// </summary>
 		public static IOReadResult ReadOBJ(TextReader reader, ReadOptions options, out DPolyMesh mesh, ParsingMessagesHandler warnings = null)
 		{
@@ -744,6 +748,8 @@ namespace g3
 		/// Read a file by its extension: ".obj" or ".ply". Returns FormatNotSupportedError for other extensions and
 		/// FileAccessError if the file cannot be opened. Honours <see cref="ReadOptions.Limits"/> (including
 		/// <see cref="MeshReadLimits.MaxFileBytes"/>, element caps, and <see cref="MeshReadLimits.Cancel"/>).
+		/// <see cref="MeshReadLimits.MaxTriangles"/> and <see cref="MeshReadLimits.MaxElements"/> count polygon faces,
+		/// not triangles or corners; corners are bounded only by <see cref="MeshReadLimits.MaxFileBytes"/>.
 		/// </summary>
 		public static IOReadResult ReadFile(string path, ReadOptions options, out DPolyMesh mesh, ParsingMessagesHandler warnings = null)
 		{

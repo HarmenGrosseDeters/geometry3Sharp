@@ -624,12 +624,22 @@ namespace gs
             var xShift = new int[C]; var mShift = new int[C];
             bool anyXShift = false;
             for (int c = 0; c < C; ++c) {
-                if (maxX[c] > 0 && (maxX[c] < 1e-100 || maxX[c] > 1e100)) {
-                    xShift[c] = -MathUtil.FloorLog2(maxX[c]);
-                    anyXShift = true;
+                bool needScale = (maxX[c] > 0 && (maxX[c] < 1e-100 || maxX[c] > 1e100))
+                    || (maxMass[c] > 0 && (maxMass[c] < 1e-250 || maxMass[c] > 1e250));
+                if (!needScale && maxX[c] > 0 && maxMass[c] > 0) {
+                    int prodExp = 2 * MathUtil.FloorLog2(maxX[c]) + MathUtil.FloorLog2(maxMass[c]);
+                    if (prodExp < -900 || prodExp > 900)
+                        needScale = true;
                 }
-                if (maxMass[c] > 0 && (maxMass[c] < 1e-250 || maxMass[c] > 1e250))
-                    mShift[c] = -MathUtil.FloorLog2(maxMass[c]);
+                if (needScale) {
+                    if (maxX[c] > 0) {
+                        xShift[c] = -MathUtil.FloorLog2(maxX[c]);
+                        if (xShift[c] != 0)
+                            anyXShift = true;
+                    }
+                    if (maxMass[c] > 0)
+                        mShift[c] = -MathUtil.FloorLog2(maxMass[c]);
+                }
             }
             if (anyXShift) {
                 for (int i = 0; i < N; ++i) {

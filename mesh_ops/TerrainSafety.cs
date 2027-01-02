@@ -698,33 +698,47 @@ namespace gs
         {
             Vector2d m = 0.5 * (p + q);
             double half = 0.5 * p.Distance(q);
-            Vector3d p3 = new Vector3d(p.x, p.y, 0), q3 = new Vector3d(q.x, q.y, 0);
-            return min_source_distance(m, radius + half + 0.5 * maxSegLength + MathUtil.Epsilon,
-                (k) => segment_segment_distance(p3, q3, new Vector3d(segments[k].P0.x, segments[k].P0.y, 0), new Vector3d(segments[k].P1.x, segments[k].P1.y, 0)));
+            double mAbs = Math.Max(Math.Abs(m.x), Math.Abs(m.y));
+            double slack = Math.Max(MathUtil.Epsilon, 1e-9 * Math.Max(radius + half, mAbs));
+            return min_source_distance(m, radius + half + 0.5 * maxSegLength + slack,
+                (k) => {
+                    Vector2d p0 = segments[k].P0, p1 = segments[k].P1;
+                    return segment_segment_distance(
+                        new Vector3d(p.x - p0.x, p.y - p0.y, 0),
+                        new Vector3d(q.x - p0.x, q.y - p0.y, 0),
+                        Vector3d.Zero,
+                        new Vector3d(p1.x - p0.x, p1.y - p0.y, 0));
+                });
         }
 
         static bool point_in_triangle_2d(Vector2d p, Vector2d a, Vector2d b, Vector2d c)
         {
+            double area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if (area2 == 0.0)
+                return false;
             double s1 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
             double s2 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
             double s3 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
-            return (s1 <= 0 && s2 <= 0 && s3 <= 0) || (s1 >= 0 && s2 >= 0 && s3 >= 0);
+            return area2 > 0 ? (s1 >= 0 && s2 >= 0 && s3 >= 0) : (s1 <= 0 && s2 <= 0 && s3 <= 0);
         }
 
         double triangle_distance_2d(Vector2d a, Vector2d b, Vector2d c, double radius)
         {
             Vector2d m = (a + b + c) / 3.0;
             double rad = Math.Max(m.Distance(a), Math.Max(m.Distance(b), m.Distance(c)));
-            Vector3d a3 = new Vector3d(a.x, a.y, 0), b3 = new Vector3d(b.x, b.y, 0), c3 = new Vector3d(c.x, c.y, 0);
-            return min_source_distance(m, radius + rad + 0.5 * maxSegLength + MathUtil.Epsilon,
+            double mAbs = Math.Max(Math.Abs(m.x), Math.Abs(m.y));
+            double slack = Math.Max(MathUtil.Epsilon, 1e-9 * Math.Max(radius + rad, mAbs));
+            return min_source_distance(m, radius + rad + 0.5 * maxSegLength + slack,
                 (k) => {
                     Vector2d p0 = segments[k].P0, p1 = segments[k].P1;
-                    if (point_in_triangle_2d(p0, a, b, c) || point_in_triangle_2d(p1, a, b, c))
+                    Vector2d a0 = a - p0, b0 = b - p0, c0 = c - p0, s1 = p1 - p0;
+                    if (point_in_triangle_2d(Vector2d.Zero, a0, b0, c0) || point_in_triangle_2d(s1, a0, b0, c0))
                         return 0.0;
-                    Vector3d s0 = new Vector3d(p0.x, p0.y, 0), s1 = new Vector3d(p1.x, p1.y, 0);
-                    double d0 = segment_segment_distance(a3, b3, s0, s1);
-                    double d1 = segment_segment_distance(b3, c3, s0, s1);
-                    double d2 = segment_segment_distance(c3, a3, s0, s1);
+                    Vector3d a3 = new Vector3d(a0.x, a0.y, 0), b3 = new Vector3d(b0.x, b0.y, 0), c3 = new Vector3d(c0.x, c0.y, 0);
+                    Vector3d s1_3 = new Vector3d(s1.x, s1.y, 0);
+                    double d0 = segment_segment_distance(a3, b3, Vector3d.Zero, s1_3);
+                    double d1 = segment_segment_distance(b3, c3, Vector3d.Zero, s1_3);
+                    double d2 = segment_segment_distance(c3, a3, Vector3d.Zero, s1_3);
                     return Math.Min(d0, Math.Min(d1, d2));
                 });
         }
@@ -733,64 +747,101 @@ namespace gs
         {
             Vector3d m = (a + b + c) / 3.0;
             double rad = Math.Max(m.Distance(a), Math.Max(m.Distance(b), m.Distance(c)));
-            return min_source_distance(m.xy, radius + rad + 0.5 * maxSegLength + MathUtil.Epsilon,
+            double slack = Math.Max(MathUtil.Epsilon, 1e-9 * Math.Max(radius + rad, m.MaxAbs));
+            Vector3d ab = b - a, ac = c - a;
+            double maxE = Math.Max(ab.MaxAbs, Math.Max(ac.MaxAbs, (c - b).MaxAbs));
+            bool degenerate = maxE == 0.0 || !((ab / maxE).Cross(ac / maxE).LengthSquared > 1e-28);
+            return min_source_distance(m.xy, radius + rad + 0.5 * maxSegLength + slack,
                 (k) => {
                     Vector3d p0 = segments3[k].P0, p1 = segments3[k].P1;
-                    var tri = new Triangle3d(a - p0, b - p0, c - p0);
+                    Vector3d a0 = a - p0, b0 = b - p0, c0 = c - p0, s1 = p1 - p0;
+                    if (degenerate) {
+                        double d0 = segment_segment_distance(a0, b0, Vector3d.Zero, s1);
+                        double d1 = segment_segment_distance(b0, c0, Vector3d.Zero, s1);
+                        double d2 = segment_segment_distance(c0, a0, Vector3d.Zero, s1);
+                        return Math.Min(d0, Math.Min(d1, d2));
+                    }
+                    var tri = new Triangle3d(a0, b0, c0);
                     if (p0 == p1) {
                         var dq = new DistPoint3Triangle3(Vector3d.Zero, tri);
                         dq.GetSquared();
                         return dq.TriangleClosest.Length;
                     }
-                    return new DistSegment3Triangle3(new Segment3d(Vector3d.Zero, p1 - p0), tri).Get();
+                    return new DistSegment3Triangle3(new Segment3d(Vector3d.Zero, s1), tri).Get();
                 });
         }
 
-        bool has_missed_contour_2d(DMesh3 mesh, double D, double maxLength)
+        // Same 40-step bisection as MeshIsoCurves (RootMode = Bisection, RootModeSteps = 40), with vIn having field < 0
+        // and vOut having field > 0.
+        static Vector3d bisect_crossing(Vector3d vIn, Vector3d vOut, Func<Vector3d, double> field)
         {
-            for (int i = 0; i < unsplitEdges.Count; ++i) {
-                int eid = unsplitEdges[i].EdgeId;
-                if (!mesh.IsEdge(eid)) continue;
-                Index2i ev = mesh.GetEdgeV(eid);
-                Vector3d a = mesh.GetVertex(ev.a), b = mesh.GetVertex(ev.b);
-                if (a.Distance(b) <= maxLength) continue;
-                if (horizontal_distance(a.xy, 2 * D) >= D && horizontal_distance(b.xy, 2 * D) >= D
-                    && segment_distance_2d(a.xy, b.xy, D) < D)
-                    return true;
-                Index2i et = mesh.GetEdgeT(eid);
-                for (int ti = 0; ti < 2; ++ti) {
-                    int t = (ti == 0) ? et.a : et.b;
-                    if (t < 0) continue;
-                    Vector3d ta = Vector3d.Zero, tb = Vector3d.Zero, tc = Vector3d.Zero;
-                    mesh.GetTriVertices(t, ref ta, ref tb, ref tc);
-                    if (horizontal_distance(ta.xy, 2 * D) >= D && horizontal_distance(tb.xy, 2 * D) >= D && horizontal_distance(tc.xy, 2 * D) >= D
-                        && triangle_distance_2d(ta.xy, tb.xy, tc.xy, D) < D)
-                        return true;
-                }
+            Vector3d a = vIn, b = vOut;
+            for (int k = 0; k < 40; ++k) {
+                Vector3d c = Vector3d.Lerp(a, b, 0.5);
+                if (field(c) < 0) a = c; else b = c;
             }
-            return false;
+            return Vector3d.Lerp(a, b, 0.5);
         }
 
-        bool has_missed_contour_3d(DMesh3 mesh, double level, double maxLength)
+        double safe_triangle_distance(Vector3d a, Vector3d b, Vector3d c, double radius, bool in3d)
         {
+            return in3d ? triangle_distance_3d(a, b, c, radius) : triangle_distance_2d(a.xy, b.xy, c.xy, radius);
+        }
+
+        // Check every incident triangle of an edge in unsplitEdges that still exists and is longer than maxLength:
+        // cut it with the same field, level, and edge bisection as the contour, keep the part outside (field >= 0),
+        // and return true only if its smallest distance to the sources is below the promised distance minPromised
+        // (allowing coordinate-relative rounding so large coordinates such as UTM do not cause false refusals).
+        bool safe_part_violates_distance(DMesh3 mesh, double maxLength, Func<Vector3d, double> field, double minPromised, bool in3d)
+        {
+            if (!(minPromised > 0))
+                return false;
+            var checkedTris = new HashSet<int>();
             for (int i = 0; i < unsplitEdges.Count; ++i) {
                 int eid = unsplitEdges[i].EdgeId;
                 if (!mesh.IsEdge(eid)) continue;
                 Index2i ev = mesh.GetEdgeV(eid);
-                Vector3d a = mesh.GetVertex(ev.a), b = mesh.GetVertex(ev.b);
-                if (a.Distance(b) <= maxLength) continue;
-                if (distance_3d(a, 2 * level) >= level && distance_3d(b, 2 * level) >= level
-                    && segment_distance_3d(a, b, level) < level)
-                    return true;
+                if (mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)) <= maxLength) continue;
                 Index2i et = mesh.GetEdgeT(eid);
                 for (int ti = 0; ti < 2; ++ti) {
                     int t = (ti == 0) ? et.a : et.b;
-                    if (t < 0) continue;
-                    Vector3d ta = Vector3d.Zero, tb = Vector3d.Zero, tc = Vector3d.Zero;
-                    mesh.GetTriVertices(t, ref ta, ref tb, ref tc);
-                    if (distance_3d(ta, 2 * level) >= level && distance_3d(tb, 2 * level) >= level && distance_3d(tc, 2 * level) >= level
-                        && triangle_distance_3d(ta, tb, tc, level) < level)
-                        return true;
+                    if (t < 0 || !checkedTris.Add(t)) continue;
+                    Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+                    mesh.GetTriVertices(t, ref v0, ref v1, ref v2);
+                    double f0 = field(v0), f1 = field(v1), f2 = field(v2);
+                    bool o0 = f0 >= 0, o1 = f1 >= 0, o2 = f2 >= 0;
+                    int nOut = (o0 ? 1 : 0) + (o1 ? 1 : 0) + (o2 ? 1 : 0);
+                    if (nOut == 0) continue;
+                    double coordScale = Math.Max(SafetyDistance, Math.Max(v0.MaxAbs, Math.Max(v1.MaxAbs, v2.MaxAbs)));
+                    double limit = minPromised - 1e-12 * coordScale;
+                    if (!(limit > 0)) continue;
+                    if (nOut == 3) {
+                        if (safe_triangle_distance(v0, v1, v2, minPromised, in3d) < limit)
+                            return true;
+                    } else if (nOut == 1) {
+                        Vector3d vo, vi1, vi2;
+                        double fo;
+                        if (o0) { vo = v0; fo = f0; vi1 = v1; vi2 = v2; }
+                        else if (o1) { vo = v1; fo = f1; vi1 = v2; vi2 = v0; }
+                        else { vo = v2; fo = f2; vi1 = v0; vi2 = v1; }
+                        if (fo == 0) continue; // single vertex touching f == 0; contour leaves the triangle inside
+                        Vector3d c1 = bisect_crossing(vi1, vo, field);
+                        Vector3d c2 = bisect_crossing(vi2, vo, field);
+                        if (safe_triangle_distance(vo, c1, c2, minPromised, in3d) < limit)
+                            return true;
+                    } else {
+                        Vector3d vi, vo1, vo2;
+                        double fo1, fo2;
+                        if (!o0) { vi = v0; vo1 = v1; fo1 = f1; vo2 = v2; fo2 = f2; }
+                        else if (!o1) { vi = v1; vo1 = v2; fo1 = f2; vo2 = v0; fo2 = f0; }
+                        else { vi = v2; vo1 = v0; fo1 = f0; vo2 = v1; fo2 = f1; }
+                        Vector3d c1 = (fo1 == 0) ? vo1 : bisect_crossing(vi, vo1, field);
+                        Vector3d c2 = (fo2 == 0) ? vo2 : bisect_crossing(vi, vo2, field);
+                        if (safe_triangle_distance(vo1, vo2, c2, minPromised, in3d) < limit)
+                            return true;
+                        if (fo1 != 0 && safe_triangle_distance(vo1, c2, c1, minPromised, in3d) < limit)
+                            return true;
+                    }
                 }
             }
             return false;
@@ -883,12 +934,15 @@ namespace gs
             chain_graph(iso.Graph);
             if (unsplitEdges.Count > 0) {
                 double minLineDist2d = double.MaxValue;
+                double lineCoordScale = D;
                 foreach (var line in Lines)
-                    for (int i = 0; i + 1 < line.Count; ++i)
+                    for (int i = 0; i + 1 < line.Count; ++i) {
                         minLineDist2d = Math.Min(minLineDist2d, segment_distance_2d(line[i].xy, line[i + 1].xy, 2 * D));
+                        lineCoordScale = Math.Max(lineCoordScale, Math.Max(line[i].MaxAbs, line[i + 1].MaxAbs));
+                    }
                 double minAllowed = double.IsInfinity(tol) ? 0.5 * Math.Sqrt(3) * D : Math.Max(0.0, D - tol);
-                bool chordTooClose = minLineDist2d < minAllowed - 1e-12 * D;
-                bool missedContour = !chordTooClose && has_missed_contour_2d(RefinedTerrain, D, maxLength);
+                bool chordTooClose = minLineDist2d < minAllowed - 1e-12 * lineCoordScale;
+                bool missedContour = !chordTooClose && safe_part_violates_distance(RefinedTerrain, maxLength, field, minAllowed, in3d: false);
                 if (chordTooClose || missedContour) {
                     string reasons = format_unsplit_reasons();
                     if (chordTooClose)

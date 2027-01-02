@@ -219,7 +219,7 @@ namespace gs
                 return fail(Statuses.NotCertified, "a line lies inside SafetyDistance (MinLineDistance " + MinLineDistance.ToString("R", CultureInfo.InvariantCulture)
                     + " < " + SafetyDistance.ToString("R", CultureInfo.InvariantCulture) + ")" + cause);
             }
-            if (unsplitEdges.Count > 0 && has_missed_contour_3d(RefinedTerrain, level, maxLength)) {
+            if (unsplitEdges.Count > 0 && safe_part_violates_distance(RefinedTerrain, maxLength, field, SafetyDistance, in3d: true)) {
                 set_nothing_bounded();
                 return fail(Statuses.NotCertified, "the safety distance cannot be kept (a contour near the sources may be missed): "
                     + unsplitEdges.Count + " terrain edge(s) near the sources could not be split (" + format_unsplit_reasons() + ")");

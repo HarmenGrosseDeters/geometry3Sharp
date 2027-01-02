@@ -416,5 +416,33 @@ namespace geometry3Sharp.Tests
             var cfEps = Run(rot, 0, c => { c.AlignBoundary = true; c.ConstraintWeight = double.Epsilon; });
             AssertSame(cfPow700, cfEps);
         }
+
+        [Theory]
+        [InlineData(-230, 1.01e-100)]
+        [InlineData(-230, 2e-100)]
+        [InlineData(-260, 1e-90)]
+        public void SmallPatchAndSmallWeight_ProductExponentTriggersGaugeScaling(int edgeLog2, double weight)
+        {
+            // An open 7x7 patch scaled to edge length 2^edgeLog2 has mass ~ 2^(2*edgeLog2) and |z| ~ weight,
+            // neither crossing the individual thresholds (1e-250 / 1e-100), yet mass * |z|^2 underflows to 0
+            // unless Gauge() checks 2 * FloorLog2(maxX) + FloorLog2(maxMass) against [-900, 900].
+            const int n = 7;
+            double scale = n * Math.Pow(2.0, edgeLog2);
+            DMesh3 m = CrossFieldShapes.OpenPatch(n);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) * scale);
+
+            var cfRef = new CrossField(m) { AlignBoundary = true, ConstraintWeight = 1e-50 };
+            Assert.Equal(CrossFieldStatus.Success, cfRef.Compute());
+
+            var cf = new CrossField(m) { AlignBoundary = true, ConstraintWeight = weight };
+            Assert.Equal(CrossFieldStatus.Success, cf.Compute());
+            CheckResult(cf);
+            Assert.True(MathUtil.IsFinite(cf.Eigenvalue));
+            foreach (int v in m.VertexIndices()) {
+                double diff = Math.Abs(CrossField.WrapOdd(4.0 * (cf.VertexAngle(v) - cfRef.VertexAngle(v))) / 4.0);
+                Assert.True(diff < 1e-9, $"vertex {v}: angle diff {diff} >= 1e-9");
+            }
+        }
     }
 }
