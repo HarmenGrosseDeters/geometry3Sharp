@@ -681,6 +681,8 @@ namespace g3
                 mesh.BadTriangles = bad.AsReadOnly();
                 mesh.InputAngleExemptedTriangles = angleExempted.AsReadOnly();
                 mesh.SteinerLimitReached = SteinerLimitReached;
+                mesh.PeeledHullTriangleCount = PeeledHullTriangleCount;
+                mesh.PeeledHullArea = PeeledHullArea;
                 mesh.DroppedInputPoints = DroppedInputPoints; mesh.DroppedInputSegments = DroppedInputSegments;
                 mesh.subsegSourceOffsets = subsegSourceOffsets;
                 mesh.subsegSourceInputs = subsegSourceInputs;

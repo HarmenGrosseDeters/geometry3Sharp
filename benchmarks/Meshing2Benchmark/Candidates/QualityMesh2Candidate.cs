@@ -82,6 +82,8 @@ namespace Meshing2Acceptance
                 output.BadTriangles = new int[result.Mesh.BadTriangles.Count];
                 for (int i = 0; i < output.BadTriangles.Length; ++i) output.BadTriangles[i] = result.Mesh.BadTriangles[i];
                 output.SteinerLimitReached = result.Mesh.SteinerLimitReached;
+                output.PeeledHullTriangleCount = result.Mesh.PeeledHullTriangleCount;
+                output.PeeledHullArea = result.Mesh.PeeledHullArea;
             }
             return output;
         }

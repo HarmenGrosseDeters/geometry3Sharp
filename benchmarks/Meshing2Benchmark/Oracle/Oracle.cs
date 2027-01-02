@@ -290,6 +290,8 @@ namespace Meshing2Acceptance
                 Lap("indices, identity");
                 if (o.Triangles.Length == 0) {
                     if (o.Status != Mesh2Status.Empty) r.Add(Violation.StatusInconsistent, o.Status + " with no triangles");
+                    if (o.PeeledHullTriangleCount != 0 || o.PeeledHullArea != 0)
+                        r.Add(Violation.StatusInconsistent, "peeled hull reported on an empty mesh");
                     // as for the area of a mesh (Coverage): geometry may move by the tube (O11 merges points within it), so a domain whose
                     // twice area is at most 2 * tube * perimeter may vanish (found with the corpus run: earcut's infinite-loop-jhl, a
                     // sliver 1e-28 wide between an outer ring and a hole)
@@ -2720,6 +2722,9 @@ namespace Meshing2Acceptance
                             foreach (var (_, p) in on) { if (p.Equals(from)) continue; hullSources.Add((from, p, 0, id++, false)); from = p; }
                             hullSources.Add((from, b, 0, id++, false));
                         }
+                    if (peeledHullActive && peeledHullChords != null)
+                        foreach (var (ca, cb) in peeledHullChords)
+                            hullSources.Add((ca, cb, 0, id++, false));
                 }
                 hullBox = new double[4 * hullSources.Count];
                 double reach = tube2.Bounds(out _, out double t2) && !double.IsInfinity(t2) ? Math.Sqrt(t2) * (1 + 1e-9) + 1e-300 : double.NaN;
@@ -3014,12 +3019,19 @@ namespace Meshing2Acceptance
                     Snap();
                     r.MeshMinusSnappedArea = (r.Area2 - full.Domain.Area * 2) / (snapPixel * snapPixel * 2);
                 }
-                if (effectiveSeeds.Count == 0) {
-                    Q diff = Q.Abs(r.Area2 - domain.Area * 2);
-                    Q perimeter = domain.Perimeter2Bound * 2;
-                    if (diff * diff > moved2 * perimeter * perimeter) r.Add(Violation.AreaMismatch, "twice the mesh area is " + r.Area2 + ", twice the domain's " + (domain.Area * 2) + ", moved at most sqrt(" + moved2 + ")");
-                } else {
-                    // A seed-only hole removes a cell of the input constraints, which Domain does not compute: the fixture must state the area.
+                peeledHullActive = CheckPeeledHullFlags();
+                if (peeledHullActive) VerifyPeeledHull(domain.Perimeter2Bound * 2);
+                if (!peeledHullActive) {
+                    if (effectiveSeeds.Count == 0) {
+                        Q diff = Q.Abs(r.Area2 - domain.Area * 2);
+                        Q perimeter = domain.Perimeter2Bound * 2;
+                        if (diff * diff > moved2 * perimeter * perimeter) r.Add(Violation.AreaMismatch, "twice the mesh area is " + r.Area2 + ", twice the domain's " + (domain.Area * 2) + ", moved at most sqrt(" + moved2 + ")");
+                    } else {
+                        // A seed-only hole removes a cell of the input constraints, which Domain does not compute: the fixture must state the area.
+                        if (e.StatedArea == null) r.Add(Violation.CannotJudge, "a hole seed outside all hole rings: the case must state the area");
+                        foreach (var p in effectiveSeeds) if (LocateExact(p) >= 0 && !SweptBySnapping(p)) r.Add(Violation.RemovedPointCovered, "hole seed " + p + " is covered");
+                    }
+                } else if (effectiveSeeds.Count > 0) {
                     if (e.StatedArea == null) r.Add(Violation.CannotJudge, "a hole seed outside all hole rings: the case must state the area");
                     foreach (var p in effectiveSeeds) if (LocateExact(p) >= 0 && !SweptBySnapping(p)) r.Add(Violation.RemovedPointCovered, "hole seed " + p + " is covered");
                 }
@@ -3033,7 +3045,8 @@ namespace Meshing2Acceptance
                         // on a hull edge: within the tube of it, so exactly on it if the tube is 0
                         bool hull = DomainEdgesNear(v[a], boundaryTube2).Any(s => Exact.Dist2ToSegmentAtMost(s.a, s.b, v[a], boundaryTube2) && Exact.Dist2ToSegmentAtMost(s.a, s.b, v[b], boundaryTube2))
                             || CutsMergedHullCorners(v[a], v[b]);
-                        if (!hull && !(constrained && SourceCovers(a, b))) r.Add(e.Milestone == Milestone.M1 ? Violation.HullBoundary : Violation.BoundaryNotConstrained,
+                        bool onPeeled = peeledHullActive && constrained && peeledBoundaryEdges != null && peeledBoundaryEdges.Contains(pair.Key);
+                        if (!hull && !(constrained && SourceCovers(a, b)) && !onPeeled) r.Add(e.Milestone == Milestone.M1 ? Violation.HullBoundary : Violation.BoundaryNotConstrained,
                             "boundary edge " + a + "-" + b + " neither on the hull nor on a constraint");
                     } else if (!constrained) r.Add(Violation.BoundaryNotConstrained, "boundary edge " + a + "-" + b + " is no constraint");
                 }
@@ -3044,6 +3057,7 @@ namespace Meshing2Acceptance
                     Q half = new Q(1, 2), sixteenth = new Q(1, 16);
                     foreach (var pair in edges) {
                         if (pair.Value.Count != 1) continue;
+                        if (peeledHullActive && peeledBoundaryEdges != null && peeledBoundaryEdges.Contains(pair.Key)) continue;
                         int ia = pair.Value[0].a, ib = pair.Value[0].b;
                         Pt? probeCache = null;
                         Pt GetProbe()
@@ -5306,7 +5320,8 @@ namespace Meshing2Acceptance
                         FastPathDiffers("the sources covering subsegment " + s.A + "-" + s.B);
                     if (covering.Count == 0) {
                         bool onHull = domain.IsHull && DomainEdgesNear(v[s.A], tube2).Any(h => Exact.Dist2ToSegmentAtMost(h.a, h.b, v[s.A], tube2) && Exact.Dist2ToSegmentAtMost(h.a, h.b, v[s.B], tube2));
-                        if (!onHull) r.Add(Violation.SubsegmentUnsourced, "subsegment " + s.A + "-" + s.B + " lies on no input constraint");
+                        bool onPeeled = peeledHullActive && s.Marker == 0 && peeledBoundaryEdges != null && peeledBoundaryEdges.Contains(Key(s.A, s.B));
+                        if (!onHull && !onPeeled) r.Add(Violation.SubsegmentUnsourced, "subsegment " + s.A + "-" + s.B + " lies on no input constraint");
                         continue;
                     }
                     var markers = covering.Select(c => c.marker).Where(m => m != 0).Distinct().ToList();

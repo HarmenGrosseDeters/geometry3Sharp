@@ -227,6 +227,8 @@ namespace Meshing2Acceptance
             sb.Append("labels ").Append(o.TriangleLabels == null ? "-" : string.Join(" ", new[] { o.TriangleLabels.Length.ToString(CultureInfo.InvariantCulture) }.Concat(o.TriangleLabels.Select(i => i.ToString(CultureInfo.InvariantCulture))))).Append('\n');
             sb.Append("bad ").Append(o.BadTriangles == null ? "-" : string.Join(" ", new[] { o.BadTriangles.Length.ToString(CultureInfo.InvariantCulture) }.Concat(o.BadTriangles.Select(i => i.ToString(CultureInfo.InvariantCulture))))).Append('\n');
             sb.Append("steiner_limit_reached ").Append(o.SteinerLimitReached ? 1 : 0).Append('\n');
+            if (o.PeeledHullTriangleCount > 0)
+                sb.Append("peeled_hull ").Append(o.PeeledHullTriangleCount.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(Token(o.PeeledHullArea)).Append('\n');
             sb.Append("end\n");
             return sb.ToString();
         }
@@ -263,7 +265,14 @@ namespace Meshing2Acceptance
             o.TriangleLabels = List(r.Next(), "labels");
             o.BadTriangles = List(r.Next(), "bad");
             o.SteinerLimitReached = r.Named("steiner_limit_reached", 2)[1] == "1";
-            r.Named("end", 1);
+            var tail = r.Next();
+            if (tail.Length == 3 && tail[0] == "peeled_hull") {
+                o.PeeledHullTriangleCount = Int(tail[1]);
+                o.PeeledHullArea = ParseCoordinate(tail[2]);
+                r.Named("end", 1);
+            } else if (tail.Length != 1 || tail[0] != "end") {
+                throw new FormatException("expected \"end\", got \"" + (tail.Length > 0 ? tail[0] : "") + "\"");
+            }
             o.IdentityRules = o.InputToVertex != null;
             o.NeighboursReported = false;   // the format has no neighbours: R5 is judged in memory only
             return o;
