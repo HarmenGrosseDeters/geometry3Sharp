@@ -47,15 +47,20 @@ bool canary = cb != null && cn != null && rb != null && rn != null && !cb.Losses
     && cb.Hash == cn.Hash && rb.Losses == "None" && rn.Losses == "None" && rb.Hash == rn.Hash;
 Console.WriteLine(canary ? "CANARY PASS" : "CANARY FAIL");
 
-int passed = 0, failed = 0, notRun = 0, warned = 0, warnedUnmarked = 0, dropped = 0, meshDiff = 0, n = 0;
+int passed = 0, failed = 0, notRun = 0, warned = 0, warnedUnmarked = 0, dropped = 0, meshDiff = 0;
 double sumBase = 0, sumNew = 0;
-foreach (var r in list) {
+object gate = new();
+// (two files at once on web models: repair of many takes a minute; the two versions of one file run after each other)
+System.Threading.Tasks.Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(list.Select((r, i) => (r, i)), System.Collections.Concurrent.EnumerablePartitionerOptions.NoBuffering),
+    new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = corpus == "web" ? 2 : 1 }, item => {
+    var (r, index) = item;
     string name = Path.GetFileName(r[2]);
-    if (clock.Elapsed.TotalSeconds > DeadlineS) { notRun++; Console.WriteLine($"ROW pos={r[0]} id={r[1]} NOTRUN"); continue; }
-    bool newFirst = n++ % 2 == 1;
+    if (clock.Elapsed.TotalSeconds > DeadlineS) { lock (gate) { notRun++; Console.WriteLine($"ROW pos={r[0]} id={r[1]} NOTRUN"); } return; }
+    bool newFirst = index % 2 == 1;
     Result one = Repair(newFirst ? "new" : "base", name), two = Repair(newFirst ? "base" : "new", name);
     Result b = newFirst ? two : one, a = newFirst ? one : two;
-    if (a == null || b == null) { failed++; Console.WriteLine($"ROW pos={r[0]} id={r[1]} FAILED base=[{b?.ToString() ?? error.GetValueOrDefault("base")}] new=[{a?.ToString() ?? error.GetValueOrDefault("new")}]"); continue; }
+    lock (gate) {
+    if (a == null || b == null) { failed++; Console.WriteLine($"ROW pos={r[0]} id={r[1]} FAILED base=[{b?.ToString() ?? error.GetValueOrDefault("base" + name)}] new=[{a?.ToString() ?? error.GetValueOrDefault("new" + name)}]"); return; }
     passed++;
     sumBase += b.Seconds; sumNew += a.Seconds;
     var flags = new List<string>();
@@ -64,16 +69,17 @@ foreach (var r in list) {
     if (added.Count > 0) { warned++; flags.Add("NEWWARN:" + string.Join("+", added)); if (b.Losses == "None") { warnedUnmarked++; flags.Add("WAS-UNMARKED"); } }
     if (b.Losses.Split(", ").Except(a.Losses.Split(", ")).Any(x => x != "None")) { dropped++; flags.Add("DROPPED"); }
     Console.WriteLine($"ROW pos={r[0]} id={r[1]} base=[{b}] new=[{a}] {string.Join(' ', flags)}");
-}
+    }
+});
 Console.WriteLine($"COUNTS corpus={corpus} first={first} asked={list.Count} run={passed} failed={failed} notrun={notRun} newwarn={warned} newwarn_unmarked={warnedUnmarked} dropped={dropped} meshdiff={meshDiff} seconds_base={sumBase:F1} seconds_new={sumNew:F1}");
 Console.WriteLine($"REAL-DATA SUMMARY: cases={list.Count} passed={passed}");
 
 Result Repair(string arm, string name)
 {
-    error.Remove(arm);
-    if (!Exec("dotnet", new List<string> { Path.Combine(tmp, "w" + arm, "out", "Worker.dll"), Path.Combine(files, name) }, TimeoutS, out string o)) { error[arm] = o.Contains("TIMEOUT") ? "timeout" : "crash"; return null; }
+    error.TryRemove(arm + name, out _);
+    if (!Exec("dotnet", new List<string> { Path.Combine(tmp, "w" + arm, "out", "Worker.dll"), Path.Combine(files, name) }, TimeoutS, out string o)) { error[arm + name] = o.Contains("TIMEOUT") ? "timeout" : "crash"; return null; }
     string line = o.Split('\n').LastOrDefault(l => l.StartsWith("R|"));
-    if (line == null) { error[arm] = "no result"; return null; }
+    if (line == null) { error[arm + name] = "no result"; return null; }
     var p = line.Trim().Split('|');
     return new Result(p[1] == "True", p[2], p[3], double.Parse(p[4], System.Globalization.CultureInfo.InvariantCulture), double.Parse(p[5], System.Globalization.CultureInfo.InvariantCulture), int.Parse(p[6]), int.Parse(p[7]), p[8], double.Parse(p[9], System.Globalization.CultureInfo.InvariantCulture));
 }
@@ -108,7 +114,7 @@ static void Copy(string from, string to)
             Copy(d, Path.Combine(to, Path.GetFileName(d)));
 }
 
-partial class Program { static readonly Dictionary<string, string> error = new(); }
+partial class Program { static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> error = new(); }
 
 record Result(bool Ok, string Path, string Losses, double Filled, double Lost, int TrisIn, int TrisOut, string Hash, double Seconds)
 {
