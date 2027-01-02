@@ -159,15 +159,15 @@ Measured on small random samples, from Thingi10K unless named:
   ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8172038152));
 - the part of it without a wrap, `MeshEnvelopeTetrahedralization`, alone: right on 206 of 212 print files, 94 of 100 CAD
   parts of one library and 159 of 204 web models. The others are nearly all refused, most of them inputs whose faces cross; it can take
-  minutes ([Measured](docs/algorithms/ENVELOPE_TET_MESHING.md#measured)).
+  minutes ([Measured](docs/algorithms/ENVELOPE_TET_MESHING.md#measured));
 - terrain tiles, `TerrainTilePyramid` with its defaults: error bound held and no crack on 100 of 100 elevation windows of
   512 × 512 nodes without missing data ([#4834](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4834)); after 40 local
   edits on 10 windows `UpdateRegion` gave the tiles of a full rebuild bit for bit (#4834);
 - building pads, `TerrainBuildingPad`: 150 pads on 50 windows right (rectangular outlines, balanced level, default slopes; #4834);
-- `LoopSubdivision` and `CatmullClarkSubdivision`, two levels on triangle meshes: 79 of 100 print files right, 21 refused with a
+- `LoopSubdivision` and `CatmullClarkSubdivision`, two levels on triangle meshes, without creases or limit projection: 79 of 100 print files right, 21 refused with a
   reason (neighbouring triangles facing opposite ways, or a bowtie vertex; #4834);
-- `MeshLayoutOptimizer`: 84 of 100 print files right, 16 refused with a reason (the same input faults; it also refuses such a
-  mesh that the reader loads; #4834).
+- `MeshLayoutOptimizer`: 84 of 100 print files right, 16 refused with a reason (neighbouring triangles
+  facing opposite ways; the reader loads such meshes; #4834).
 
 Hole filling, `MeshOffset` (slow at small distances), `Remesher` (use `GuardedRemesh`: `Remesher` does not check its result), `Reducer` (checks for crossings only), deformation (a motion can cross the mesh over itself), tetrahedral meshing of open inputs (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
 
