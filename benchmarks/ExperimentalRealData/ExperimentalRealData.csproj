@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);G3EXP006;G3EXP007;G3EXP008</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+    <ProjectReference Include="..\..\addons\geometry3Sharp.Clipper2\geometry3Sharp.Clipper2.csproj" />
+    <ProjectReference Include="..\..\addons\geometry3Sharp.Godot\geometry3Sharp.Godot.csproj" />
+  </ItemGroup>
+</Project>
