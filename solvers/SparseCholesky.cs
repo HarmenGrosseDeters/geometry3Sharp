@@ -119,11 +119,13 @@ namespace g3
 
         /// <summary>
         /// Add v to A[r,c] and, by symmetry, to A[c,r]: each off-diagonal entry is added once, in either order.
+        /// The matrix has changed, so IsValid is false until the next Factorize().
         /// </summary>
         public void Add(int r, int c, double v)
         {
             if (r < c) { int t = r; r = c; c = t; }
             tRow.Add(r); tCol.Add(c); tVal.Add(v);
+            factored = false;
         }
 
         /// <summary> remove all entries (the ordering of the previous Factorize is kept for reuse) </summary>

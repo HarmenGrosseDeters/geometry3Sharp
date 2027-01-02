@@ -199,10 +199,14 @@ namespace g3
                 colors[vi + 1] = initial_color.y;
                 colors[vi + 2] = initial_color.z;
             }
+            updateTimeStamp(false);
         }
         public void DiscardVertexColors()
         {
+            if (!HasVertexColors)
+                return;
             colors = null;
+            updateTimeStamp(false);
         }
 
 

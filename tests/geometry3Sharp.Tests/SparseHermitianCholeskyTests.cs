@@ -208,5 +208,17 @@ namespace geometry3Sharp.Tests
             h.Solve(b, x1); fresh.Solve(b, x2);
             for (int k = 0; k < 200; ++k) Assert.Equal(BitConverter.DoubleToInt64Bits(x1[k]), BitConverter.DoubleToInt64Bits(x2[k]));
         }
+
+        [Fact]
+        public void Add_AfterFactorize_InvalidatesTheFactor()
+        {
+            var chol = new SparseHermitianCholesky(2);
+            chol.Add(0, 0, 4, 0); chol.Add(1, 1, 4, 0);
+            Assert.True(chol.Factorize());
+            chol.Add(0, 0, 4, 0);
+            Assert.False(chol.IsValid);
+            var x = new double[4];
+            Assert.Throws<InvalidOperationException>(() => chol.Solve(new[] { 8.0, 0, 8, 0 }, x));
+        }
     }
 }

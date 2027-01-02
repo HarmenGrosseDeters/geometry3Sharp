@@ -325,8 +325,8 @@ namespace gs
         // offset); the corners reuse the vertex distances and closest triangles
         bool compute_triangle_bounds(DMesh3 from)
         {
-            AxisAlignedBox3d box = from.CachedBounds;
-            box.Contain(refMesh.CachedBounds);
+            AxisAlignedBox3d box = MeshWallThickness.UsedBounds(from);
+            box.Contain(MeshWallThickness.UsedBounds(refMesh));
             // relative to the size of the meshes (as MeshHausdorffDistance), not to the coordinates
             double tol = (CertifiedTolerance > 0) ? CertifiedTolerance : 1e-4 * box.DiagonalLength;
             int NT = Mesh.MaxTriangleID;
@@ -462,7 +462,7 @@ namespace gs
                 refMesh = Reference;
                 refSpatial = ReferenceSpatial;
             } else if (MeshWallThickness.FarFromOrigin(Reference)) {
-                refOffset = Reference.CachedBounds.Center;
+                refOffset = MeshWallThickness.UsedBounds(Reference).Center;
                 refMesh = new DMesh3(Reference, false, MeshComponents.None);
                 MeshTransforms.Translate(refMesh, -refOffset);
                 double[] re = translation_errors(Reference, refOffset);
@@ -518,7 +518,7 @@ namespace gs
         {
             flippedMode = OrientInvertedParts;
             flipped = flippedMode ? MeshWallThickness.InvertedTriangles(refMesh) : null;
-            double diag = refMesh.CachedBounds.DiagonalLength;
+            double diag = MeshWallThickness.UsedBounds(refMesh).DiagonalLength;
             degenerateArea = 1e-12 * diag * diag;
             // the winding number decides where degenerate triangles leave no normal: build its cache now,
             // before the parallel queries

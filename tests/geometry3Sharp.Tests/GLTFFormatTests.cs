@@ -1199,6 +1199,40 @@ namespace geometry3Sharp.Tests
             Assert.Contains("MaxVertices", dupFail.message);
             Assert.Empty(dupFailBuilder.Meshes);
         }
+
+        [Fact]
+        public void Read_SharedAccessors_BackOfALoneTriangle_KeepsItsOwnVertices()
+        {
+            Vector3d[] verts = { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1) };
+            var prims = new IReadOnlyList<Index3i>[] { new[] { new Index3i(0, 2, 1) }, new[] { new Index3i(1, 2, 0) } };
+            string json = BuildMultiPrimitiveGltf(verts, prims, sharedAccessors: true);
+            Assert.Equal(8, Assert.Single(ReadJson(json, out _)).VertexCount);
+
+            // placed twice: the second placement needs its own vertices for the back side too
+            string twice = json.Replace("\"nodes\":[{\"mesh\":0}]", "\"nodes\":[{\"mesh\":0},{\"mesh\":0,\"translation\":[5,0,0]}]")
+                .Replace("\"scenes\":[{\"nodes\":[0]}]", "\"scenes\":[{\"nodes\":[0,1]}]");
+            Assert.Equal(new[] { 8, 8 }, ReadJson(twice, out _).Select(m => m.VertexCount));
+            foreach (int limit in new[] { 15, 16 }) {
+                var options = ReadOptions.Defaults;
+                options.Limits = new MeshReadLimits { MaxVertices = limit };
+                IOReadResult r = new GLTFReader().Read(new MemoryStream(Encoding.UTF8.GetBytes(twice)), options, new DMesh3Builder());
+                Assert.Equal(limit == 16 ? IOCode.Ok : IOCode.FileParsingError, r.code);
+            }
+        }
+
+        [Fact]
+        public void Read_SharedAccessors_EdgeWithTwoTrianglesOnOneSide_MatchesSeparateAccessors()
+        {
+            Vector3d[] verts = { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1), new Vector3d(0, -1, 0) };
+            Index3i one = new Index3i(0, 1, 2);
+            Index3i[] two = { new Index3i(1, 0, 3), new Index3i(1, 0, 4) };
+            foreach (var prims in new[] { new IReadOnlyList<Index3i>[] { new[] { one }, two }, new IReadOnlyList<Index3i>[] { two, new[] { one } } }) {
+                DMesh3 shared = Assert.Single(ReadJson(BuildMultiPrimitiveGltf(verts, prims, sharedAccessors: true), out _));
+                DMesh3 separate = Assert.Single(ReadJson(BuildMultiPrimitiveGltf(verts, prims, sharedAccessors: false), out _));
+                Assert.Equal(separate.VertexCount, shared.VertexCount);
+                Assert.Equal(separate.EdgeCount, shared.EdgeCount);
+            }
+        }
     }
 
 

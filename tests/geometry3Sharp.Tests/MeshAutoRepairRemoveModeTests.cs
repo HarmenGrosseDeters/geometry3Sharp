@@ -419,5 +419,37 @@ namespace geometry3Sharp.Tests
                     Assert.True(m.TriangleIndices().Count(t => m.GetTriCentroid(t).x > 1.5) >= 192);
                 }
         }
+
+        [Fact]
+        public void RemoveOccluded_GivenTreeOfAnotherMesh_IsNotUsed()
+        {
+            DMesh3 first = Box(Vector3d.Zero, 5);
+            var op = new RemoveOccludedTriangles(first, new DMeshAABBTree3(first, true));
+            Assert.True(op.Apply());
+            Assert.Empty(op.RemovedT);
+
+            DMesh3 second = Box(Vector3d.Zero, 2);
+            int count = second.TriangleCount;
+            op.Mesh = second;
+            op.RemoveFailed = true;     // left from an earlier call
+            Assert.True(op.Apply());
+            Assert.False(op.RemoveFailed);
+            Assert.Empty(op.RemovedT);
+            Assert.Equal(count, second.TriangleCount);
+        }
+
+        [Fact]
+        public void RemoveOccluded_AppliedTwiceWithAGivenTree_KeepsTheOuterBox()
+        {
+            DMesh3 mesh = Box(Vector3d.Zero, 5);
+            int outer = mesh.TriangleCount;
+            MeshEditor.Append(mesh, Box(Vector3d.Zero, 1));
+            var op = new RemoveOccludedTriangles(mesh, new DMeshAABBTree3(mesh, true));
+            Assert.True(op.Apply());
+            Assert.Equal(outer, mesh.TriangleCount);
+            Assert.True(op.Apply());        // the tree is of the mesh before the first call
+            Assert.Empty(op.RemovedT);
+            Assert.Equal(outer, mesh.TriangleCount);
+        }
     }
 }

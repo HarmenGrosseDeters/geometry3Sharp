@@ -108,5 +108,65 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(worst < 1e-6, $"inserted vertices up to {worst:E2} off the polygon");
         }
+
+        static DMesh3 UnitBoxWithNormals()
+        {
+            DMesh3 m = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), 0.5 * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
+            m.EnableVertexNormals(Vector3f.AxisY);
+            foreach (int vid in m.VertexIndices())
+                m.SetVertexNormal(vid, (Vector3f)(m.GetVertex(vid) - new Vector3d(0.5, 0.5, 0.5)).Normalized);
+            return m;
+        }
+
+        static double SignedVolume(DMesh3 m)
+        {
+            double sum = 0;
+            foreach (int tid in m.TriangleIndices()) {
+                Index3i t = m.GetTriangle(tid);
+                sum += m.GetVertex(t.a).Dot(m.GetVertex(t.b).Cross(m.GetVertex(t.c)));
+            }
+            return sum / 6;
+        }
+
+        [Fact]
+        public void ScaleMesh_FixOrientation_UpdatesNormalsAndOrientationInTheFrame()
+        {
+            // a frame turned 90 degrees about z: its x axis is the world's y
+            var f = new Frame3f(Vector3f.Zero, new Quaternionf(Vector3f.AxisZ, 90));
+            DMesh3 source = UnitBoxWithNormals();
+            Assert.Equal(1.0, SignedVolume(source), 6);
+
+            DMesh3 stretched = new DMesh3(source);
+            MeshUtil.ScaleMesh(stretched, f, new Vector3f(4, 1, 1), true);     // stretches the world's y
+            Assert.Equal(4.0, SignedVolume(stretched), 5);
+            foreach (int vid in source.VertexIndices()) {
+                Vector3f n = source.GetVertexNormal(vid);
+                Vector3f expected = new Vector3f(n.x, n.y / 4, n.z).Normalized;
+                Assert.True(stretched.GetVertexNormal(vid).Distance(expected) < 1e-5f);
+            }
+
+            DMesh3 mirrored = new DMesh3(source);
+            MeshUtil.ScaleMesh(mirrored, f, new Vector3f(-1, 1, 1), true);     // mirrors the world's y
+            Assert.Equal(1.0, SignedVolume(mirrored), 5);
+            foreach (int vid in source.VertexIndices()) {
+                Vector3f n = source.GetVertexNormal(vid);
+                Assert.True(mirrored.GetVertexNormal(vid).Distance(new Vector3f(n.x, -n.y, n.z)) < 1e-5f);
+            }
+        }
+
+        [Fact]
+        public void ScaleMesh_WithoutFixOrientation_ChangesPositionsOnly()
+        {
+            DMesh3 source = UnitBoxWithNormals();
+            DMesh3 two = new DMesh3(source), three = new DMesh3(source);
+            MeshUtil.ScaleMesh(two, Frame3f.Identity, new Vector3f(-1, 2, 1));
+            MeshUtil.ScaleMesh(three, Frame3f.Identity, new Vector3f(-1, 2, 1), false);
+            Assert.Equal(-2.0, SignedVolume(two), 6);
+            foreach (int vid in source.VertexIndices()) {
+                Assert.Equal(two.GetVertex(vid), three.GetVertex(vid));
+                Assert.Equal(source.GetVertexNormal(vid), three.GetVertexNormal(vid));
+            }
+            Assert.Equal(source.GetTriangle(0), three.GetTriangle(0));
+        }
     }
 }

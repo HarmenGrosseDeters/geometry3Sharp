@@ -43,6 +43,11 @@ namespace g3 {
 		}
 
 
+		/// <summary>
+		/// Scale vertex positions per axis of the frame f, in place. Only the positions change: vertex normals are kept
+		/// as they are, and a mirroring scale (negative product of the factors) turns the mesh inside out. Use the
+		/// overload with bFixOrientation to update both.
+		/// </summary>
 		public static void ScaleMesh(DMesh3 mesh, Frame3f f, Vector3f vScale) {
 			// (in double: upstream cast the vertex to float, which moved every vertex by up to 0.25 at UTM coordinates
 			// even for a scale of 1, docs/ROBUSTNESS_SWEEP.md S5)
@@ -50,9 +55,30 @@ namespace g3 {
 				Vector3d local = f.ToFrameP(mesh.GetVertex(vid));
 				Vector3d vNew = f.FromFrameP(new Vector3d(local.x * vScale.x, local.y * vScale.y, local.z * vScale.z));
 				mesh.SetVertex(vid, vNew);
-
-				// TODO: normals
 			}
+		}
+
+		/// <summary>
+		/// ScaleMesh(mesh, f, vScale), and with bFixOrientation also what MeshTransforms.Scale does with it, in the
+		/// frame f: vertex normals are transformed (inverse-transpose, renormalized), and a mirroring scale reverses the
+		/// triangle orientation so that the mesh is not turned inside out. A factor of zero flattens: the normals then
+		/// point across the flattened direction, and a normal without a direction is kept as it was.
+		/// </summary>
+		public static void ScaleMesh(DMesh3 mesh, Frame3f f, Vector3f vScale, bool bFixOrientation) {
+			ScaleMesh(mesh, f, vScale);
+			if (bFixOrientation == false)
+				return;
+			Vector3d scale = vScale;
+			if (mesh.HasVertexNormals) {
+				foreach (int vid in mesh.VertexIndices()) {
+					Vector3f local = f.ToFrameV(mesh.GetVertexNormal(vid));
+					if (MeshTransforms.scaled_normal(local, scale, out Vector3f normal))
+						mesh.SetVertexNormal(vid, f.FromFrameV(normal));
+				}
+			}
+			// from the signs of the factors: their product underflows for small ones
+			if ((scale.x < 0) ^ (scale.y < 0) ^ (scale.z < 0))
+				mesh.ReverseOrientation(false);     // keep the normals set above
 		}
 
 

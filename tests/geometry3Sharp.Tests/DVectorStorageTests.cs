@@ -748,5 +748,18 @@ namespace geometry3Sharp.Tests
             Assert.False(pq.Contains(a));
             Assert.Null(pq.First);
         }
+
+        [Fact]
+        public void GetBytes_UsesTheManagedSizeOfPrimitives()
+        {
+            Assert.Equal(new byte[] { 1, 0, 1 }, new DVector<bool>(new[] { true, false, true }).GetBytes());
+            var chars = new[] { 'A', 'B', 'C' };
+            byte[] bytes = new DVector<char>(chars).GetBytes();
+            Assert.Equal(6, bytes.Length);
+            var back = new char[3];
+            Buffer.BlockCopy(bytes, 0, back, 0, bytes.Length);
+            Assert.Equal(chars, back);
+            Assert.Equal(16, new DVector<double>(new[] { 1.0, 2.0 }).GetBytes().Length);
+        }
     }
 }

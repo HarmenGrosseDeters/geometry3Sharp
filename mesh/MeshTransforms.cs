@@ -137,7 +137,7 @@ namespace g3
             }
         }
         // the inverse transpose of the scale applied to n, unit length; false where there is no direction (n is kept)
-        static bool scaled_normal(Vector3f n, Vector3d scale, out Vector3f normal)
+        internal static bool scaled_normal(Vector3f n, Vector3d scale, out Vector3f normal)
         {
             // n / scale, where that can be computed (a zero factor makes the length infinite or NaN)
             Vector3d quotient = new Vector3d(n.x / scale.x, n.y / scale.y, n.z / scale.z);

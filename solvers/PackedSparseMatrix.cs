@@ -181,6 +181,9 @@ namespace g3
                 for (int k = 0; k < n; ++k) {
                     if (row[k].j == c) {
                         row[k].d = value;
+                        // Square() uses this*this^T for a symmetric matrix
+                        if (IsSymmetric && r != c && this[c, r] != value)
+                            IsSymmetric = false;
                         return;
                     }
                 }

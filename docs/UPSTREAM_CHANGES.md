@@ -198,6 +198,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `GLTFReader` multi-primitive meshes (fork-only, #1786) | Primitives referencing the same attribute accessors duplicated vertices, opening seams on multi-material closed solids | Identical attribute accessors share vertices only when primitives meet in plain seams (one triangle per side, opposite directions, no back-side triangle); differing accessors or other overlaps keep their own vertices (no position welding) |
 | `ThreeMFReader` untessellated beam lattices (fork-only, #1786) | With `TessellateBeamLattices = false`, raw beam-only nodes were appended as isolated vertices in the built mesh | Untessellated beam-lattice nodes stay only in `Extensions` and do not enter the built mesh; in objects with triangles and beams, `BeamLattice.Nodes` holds only beam-used nodes, so a node index is no longer the file's vertex index |
 | `StandardMeshReader` on 3MF with `t:trianglesets` (#1786) | Dropped triangle sets without a warning | Emits a warning via `warningEvent` that triangle sets are omitted (available via `ThreeMFReader.Extensions`), without turning sets into groups |
+| `MeshUtil.ScaleMesh` (#4614) | Positions only; no way to keep normals or orientation | The same, and a new overload with `bFixOrientation` that transforms vertex normals in the frame and turns the triangles under a mirroring scale, as `MeshTransforms.Scale` |
 
 ---
 
@@ -358,6 +359,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `WindingNumberOctree` (fork class, #3930) | After a build that threw (tree out of date), or a change of `CombineF`, of a mesh or of `FWNBeta`, building on the same grid could keep node values of the state before | They are computed again. After a build that threw, `SurfaceCells` is empty |
 | `MeshWallThickness.InscribedSphere` (fork class, #3930) | A rib, step or groove of few large triangles could get the value of the solid below (rib 2 wide on a plate of 10: 13). Triangles without area counted as walls, and a large `MaxDistance` ended the search early | The rib has 2. Only triangles that are large compared with the ball are read anew, so scans keep nearly all values; sizes taken from the values (`RemeshSizing`, `QuadRemesher`) fall with them |
 | `MeshWallThickness.InvertedTriangles`, `MeshDeviation` (fork classes, #3930) | Parts far from each other could be read as inside out, because the sign of their common volume was rounding. `MeshDeviation.SignedDistance` kept the pseudo-normals of an earlier `OrientInvertedParts` | The sign counts only above the rounding of the volume; the pseudo-normals are computed again |
+| `RemoveOccludedTriangles` with a given `Spatial` (#4614) | A mesh assigned later was tested against the tree of the old one and could be deleted whole | The tree is used only if it is of the current mesh and valid; `RemoveFailed` is reset on each call |
+| `MeshDeviation`, `MeshWallThickness` with unused vertices (fork-only; #4614) | One far away could turn the sign of a distance or spoil the thickness | Sizes come from the vertices that triangles use; results without unused vertices are the same bit for bit |
 
 ### Notes on Repair & Simplification Changes
 
@@ -669,6 +672,11 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `GraphSplitter2d.InsertLine` with an edge almost along the line (#3916) | Threw "got parallel edge case!" or "signs are different but ray did not it?" | Splits the edge where it crosses. Graphs that did not throw are unchanged |
 | `GraphSplitter2d.InsertLine` with a single crossing (#3930) | An edge without a second crossing on the line was not split, eg an open path that the line crosses once | Every edge that the line crosses is split. A closed outline without crossings at the same place is unchanged |
 | `FaceGroupOptimizer.FillEars`, `LocalOptimize` (#3930) | A triangle with two boundary edges never got the group of its only neighbour, and a neighbour in group -1 (no group given) counted as a boundary edge | Both work as the code comments say. A closed mesh with groups from 0 on is unchanged |
+| `DGraph2`, `DGraph3` `EnableVertexColors`, `DiscardVertexColors` (#4614) | `Timestamp` stayed | `Timestamp` counts up, `ShapeTimestamp` stays; discarding colors that are not there changes nothing |
+| `SparseCholesky.Add`, `SparseHermitianCholesky.Add` after `Factorize` (fork-only; #4614) | `Solve` answered for the old matrix | `IsValid` is false and `Solve` throws until the next `Factorize` |
+| `PackedSparseMatrix`: an entry set unlike its mirror (#4614) | `IsSymmetric` stayed, so `Square` returned the matrix times its transpose | `IsSymmetric` is cleared and `Square` returns the square |
+| `DVector<T>.GetBytes` of `bool` and `char` (#4614) | 4 bytes per `bool`, 1 per `char` (half lost) | 1 and 2 |
+| `DVector.GetBufferCast`, `Util.ToSecMilli` (#4614) | Used the current culture: `"1.5"` was 15 under `de-DE` | Invariant culture |
 
 ---
 
