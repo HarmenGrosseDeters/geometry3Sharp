@@ -9,6 +9,7 @@ import canary, figures, judge
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = 'https://huggingface.co/datasets/allenai/objaverse/resolve/556637099bf4fa79ea7b239d0d9c328b8a2e9ac8'
 LIMIT = 300  # seconds for one variant of one figure
+ONLY = ''  # a variant name prefix, '' for all
 
 
 def download(path):
@@ -40,7 +41,8 @@ def variants(uid, fig, work, ours, keep):
     np.savez(npz, P=P, F=F, W=W, B=B)
     judged = judge.Figure(P, W, B)
     commands = [(f'{name}-{mode}', ['dotnet', dll, binary, None, mode]) for name, dll in ours for mode in ('plain', 'groups')]
-    commands += [(f'blender-{how}', [sys.executable, os.path.join(HERE, 'blender_weights.py'), npz, None, how]) for how in ('merged', 'unmerged')]
+    commands += [(f'blender-{how}', [sys.executable, os.path.join(HERE, 'blender_weights.py'), npz, None, how]) for how in ('merged', 'unmerged', 'best')]
+    commands = [c for c in commands if c[0].startswith(ONLY)]
     for name, command in commands:
         out = os.path.join(work, uid + '.' + name + ('.npz' if name.startswith('blender') else '.w'))
         command[command.index(None)] = out
@@ -55,7 +57,7 @@ def variants(uid, fig, work, ours, keep):
             continue
         if name.startswith('blender'):
             z = np.load(out)
-            status, seconds, w = 'Success', float(z['seconds']), z['W']
+            status, seconds, w, used = 'Success', float(z['seconds']), z['W'], str(z['used'])
         else:
             with open(out, 'rb') as f:
                 data = f.read()
@@ -68,6 +70,8 @@ def variants(uid, fig, work, ours, keep):
         m = judged.measure(w)
         if m['unweighted'] > .01:
             status = 'unweighted'
+        if name.startswith('blender'):
+            m['used'] = used
         row(uid=uid, v=name, status=status, seconds=round(seconds, 2), wall=round(time.time() - start, 1), **m)
         if keep:
             np.save(os.path.join(work, uid + '.' + name + '.npy'), w)
@@ -80,7 +84,10 @@ def main():
     a.add_argument('--limit', type=int, default=0)
     a.add_argument('--data')
     a.add_argument('--keep', action='store_true')
+    a.add_argument('--only', default='')
     a = a.parse_args()
+    global ONLY
+    ONLY = a.only
     ours = [(x.split('=', 1)[0], os.path.abspath(x.split('=', 1)[1])) for x in a.ours]
     work = a.data or tempfile.mkdtemp()
     os.makedirs(work, exist_ok=True)
