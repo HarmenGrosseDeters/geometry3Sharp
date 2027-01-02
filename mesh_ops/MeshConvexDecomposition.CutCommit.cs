@@ -23,7 +23,9 @@ namespace gs
             out int usedIndex,
             out string lastError,
             ref long exactCutAttempts,
-            bool pastFilms = false)
+            bool pastFilms = false,
+            bool usePassengers = false,
+            double passengerMargin = 0.0)
         {
             // The first plane that cuts with both halves within their hulls (MaxCutCrossing); if none of the first planes does, the
             // first that cuts at all.
@@ -36,7 +38,7 @@ namespace gs
             for (int k = 0, first = 0; k < maxPlanes && (k == 0 || first < ranked.Count); ++k) {
                 List<CuttingPlane> rest = k == 0 ? ranked : ranked.GetRange(first, ranked.Count - first);
                 if (!TryCommitExactCutAnyCrossing(piece, rest, volumeWeight, out var nc, out var pc, out int index, out string err,
-                        out double crossing, ref localAttempts, ref exactCutAttempts, pastFilms)) {
+                        out double crossing, ref localAttempts, ref exactCutAttempts, pastFilms, usePassengers, passengerMargin)) {
                     if (k == 0)
                         lastError = err;
                     break;
@@ -66,9 +68,11 @@ namespace gs
             out double crossing,
             ref int localAttempts,
             ref long exactCutAttempts,
-            bool pastFilms)
+            bool pastFilms,
+            bool usePassengers,
+            double passengerMargin)
         {
-            if (!TryCommitExactCutAtPlane(piece, ranked, volumeWeight, out negComps, out posComps, out usedIndex, out lastError, out crossing, ref localAttempts, ref exactCutAttempts))
+            if (!TryCommitExactCutAtPlane(piece, ranked, volumeWeight, out negComps, out posComps, out usedIndex, out lastError, out crossing, ref localAttempts, ref exactCutAttempts, usePassengers, passengerMargin))
                 return false;
             if (!pastFilms)
                 return true;
@@ -87,7 +91,7 @@ namespace gs
                 if (height <= 0.0 || height > MaxFilmHeight * diag || localAttempts >= MaxExactCutsPerSplit)
                     continue;
                 // (the limit on moved is a safeguard: no input is known where a cut past a film crosses further)
-                if (TryNudgedCut(piece, cp.Normal, cp.Offset + side * (height + 1e-6 * diag), 1e-7 * pieceVol, out var nc, out var pc, out _, out double moved, ref localAttempts, ref exactCutAttempts)
+                if (TryNudgedCut(piece, cp.Normal, cp.Offset + side * (height + 1e-6 * diag), 1e-7 * pieceVol, out var nc, out var pc, out _, out double moved, ref localAttempts, ref exactCutAttempts, usePassengers, passengerMargin)
                     && moved <= Math.Max(crossing, MaxCutCrossing * diag) && !HasFilm(nc, pieceVol) && !HasFilm(pc, pieceVol) && !JoinsParts(nc, pc, negComps, posComps, pieceVol)) {
                     negComps = nc;
                     posComps = pc;
@@ -121,7 +125,9 @@ namespace gs
             out string lastError,
             out double crossing,
             ref int localAttempts,
-            ref long exactCutAttempts)
+            ref long exactCutAttempts,
+            bool usePassengers,
+            double passengerMargin)
         {
             const int maxAttemptsPerSplit = MaxExactCutsPerSplit;
             crossing = 0.0;
@@ -145,7 +151,7 @@ namespace gs
                 // so the coplanar face is cleared cleanly instead of slicing a thin wafer off the adjacent wall.
                 if (cp.IsConcaveEdge && cp.VoidSide != 0 && HasGrazingVertex(piece, cp.Normal, cp.Offset, diag)) {
                     double voidOff = cp.Offset + cp.VoidSide * 1e-6 * diag;
-                    if (TryNudgedCut(piece, cp.Normal, voidOff, minSolidVol, out var ncV, out var pcV, out string errV, out crossing, ref localAttempts, ref exactCutAttempts)) {
+                    if (TryNudgedCut(piece, cp.Normal, voidOff, minSolidVol, out var ncV, out var pcV, out string errV, out crossing, ref localAttempts, ref exactCutAttempts, usePassengers, passengerMargin)) {
                         negComps = ncV;
                         posComps = pcV;
                         usedIndex = i;
@@ -163,8 +169,8 @@ namespace gs
                 localAttempts++;
                 exactCutAttempts++;
                 if (ExactPlaneCut(piece, cp.Normal, cp.Offset, out DMesh3 neg0, out DMesh3 pos0, out bool nonSplit, out string err0, out double cross0)) {
-                    var nc0 = SplitCavityAwareSolids(neg0);
-                    var pc0 = SplitCavityAwareSolids(pos0);
+                    var nc0 = SplitAndReattachHalf(neg0, piece.HasTriangleGroups, usePassengers, passengerMargin);
+                    var pc0 = SplitAndReattachHalf(pos0, piece.HasTriangleGroups, usePassengers, passengerMargin);
                     if (ValidateCutSides(nc0, pc0, minSolidVol, out lastError)) {
                         if (cp.IsConcaveEdge) {
                             double sc0 = ScoreCutComponents(nc0, pc0, volumeWeight);
@@ -172,8 +178,8 @@ namespace gs
                                 double delta = 1e-6 * diag;
                                 List<DMesh3> ncP = null, pcP = null, ncM = null, pcM = null;
                                 double crP = 0.0, crM = 0.0;
-                                bool okP = localAttempts < maxAttemptsPerSplit && TryNudgedCut(piece, cp.Normal, cp.Offset + delta, minSolidVol, out ncP, out pcP, out _, out crP, ref localAttempts, ref exactCutAttempts);
-                                bool okM = localAttempts < maxAttemptsPerSplit && TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out ncM, out pcM, out _, out crM, ref localAttempts, ref exactCutAttempts);
+                                bool okP = localAttempts < maxAttemptsPerSplit && TryNudgedCut(piece, cp.Normal, cp.Offset + delta, minSolidVol, out ncP, out pcP, out _, out crP, ref localAttempts, ref exactCutAttempts, usePassengers, passengerMargin);
+                                bool okM = localAttempts < maxAttemptsPerSplit && TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out ncM, out pcM, out _, out crM, ref localAttempts, ref exactCutAttempts, usePassengers, passengerMargin);
                                 double bestSc = double.PositiveInfinity;
                                 List<DMesh3> bestNc = null, bestPc = null;
                                 if (okP && !JoinsParts(ncP, pcP, nc0, pc0, pieceVol)) {
@@ -213,11 +219,11 @@ namespace gs
                         return false;
                     }
                     double delta = mags[mi] * diag;
-                    bool okP = TryNudgedCut(piece, cp.Normal, cp.Offset + delta, minSolidVol, out var ncP, out var pcP, out string errP, out double crP, ref localAttempts, ref exactCutAttempts);
+                    bool okP = TryNudgedCut(piece, cp.Normal, cp.Offset + delta, minSolidVol, out var ncP, out var pcP, out string errP, out double crP, ref localAttempts, ref exactCutAttempts, usePassengers, passengerMargin);
                     List<DMesh3> ncM = null, pcM = null;
                     string errM = null;
                     double crM = 0.0;
-                    bool okM = localAttempts < maxAttemptsPerSplit && TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out ncM, out pcM, out errM, out crM, ref localAttempts, ref exactCutAttempts);
+                    bool okM = localAttempts < maxAttemptsPerSplit && TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out ncM, out pcM, out errM, out crM, ref localAttempts, ref exactCutAttempts, usePassengers, passengerMargin);
                     if (okP && okM) {
                         double scP = ScoreCutComponents(ncP, pcP, volumeWeight);
                         double scM = ScoreCutComponents(ncM, pcM, volumeWeight);
@@ -255,7 +261,8 @@ namespace gs
         static bool TryNudgedCut(
             DMesh3 piece, Vector3d normal, double offset, double minSolidVol,
             out List<DMesh3> nc, out List<DMesh3> pc, out string error, out double crossing,
-            ref int localAttempts, ref long exactCutAttempts)
+            ref int localAttempts, ref long exactCutAttempts,
+            bool usePassengers, double passengerMargin)
         {
             nc = null;
             pc = null;
@@ -263,8 +270,8 @@ namespace gs
             exactCutAttempts++;
             if (!ExactPlaneCut(piece, normal, offset, out DMesh3 neg, out DMesh3 pos, out _, out error, out crossing))
                 return false;
-            var negList = SplitCavityAwareSolids(neg);
-            var posList = SplitCavityAwareSolids(pos);
+            var negList = SplitAndReattachHalf(neg, piece.HasTriangleGroups, usePassengers, passengerMargin);
+            var posList = SplitAndReattachHalf(pos, piece.HasTriangleGroups, usePassengers, passengerMargin);
             if (!ValidateCutSides(negList, posList, minSolidVol, out error))
                 return false;
             nc = negList;
@@ -496,8 +503,14 @@ namespace gs
                 owners[ni] = bestOwner;
             }
             for (int ni = 0; ni < negShells.Count; ++ni) {
-                if (owners[ni] >= 0)
-                    MeshEditor.Append(posShells[owners[ni]].Mesh, negShells[ni].Mesh);
+                if (owners[ni] >= 0) {
+                    DMesh3 dst = posShells[owners[ni]].Mesh;
+                    DMesh3 src = negShells[ni].Mesh;
+                    if (dst.HasTriangleGroups)
+                        AppendMeshWithGroup(dst, src, overrideGroup: -1);
+                    else
+                        MeshEditor.Append(dst, src);
+                }
             }
 
             var outSolids = new List<DMesh3>(posShells.Count);
@@ -517,14 +530,20 @@ namespace gs
                     list.Add(new DMesh3(mesh));
                 return list;
             }
+            bool keepGroups = mesh.HasTriangleGroups;
             for (int i = 0; i < n; ++i) {
                 int[] tris = comps[i].Indices;
                 var sub = DMesh3.WithoutNormals();
+                if (keepGroups)
+                    sub.EnableTriangleGroups(0);
                 var map = new Dictionary<int, int>();
                 for (int k = 0; k < tris.Length; ++k) {
                     Index3i t = mesh.GetTriangle(tris[k]);
                     int a = MapSub(t.a), b = MapSub(t.b), c = MapSub(t.c);
-                    sub.AppendTriangle(a, b, c);
+                    if (keepGroups)
+                        sub.AppendTriangle(a, b, c, mesh.GetTriangleGroup(tris[k]));
+                    else
+                        sub.AppendTriangle(a, b, c);
                 }
                 list.Add(sub);
 
@@ -537,6 +556,385 @@ namespace gs
                 }
             }
             return list;
+        }
+
+        // Passenger rule (#4710): a solid with at most 1 % of a host solid's volume whose vertices all lie inside
+        // the host's convex hull or at most 0.25 * tau outside it travels with that host as one piece.
+        const double PassengerVolumeShare = 0.01;
+        const double PassengerMarginShare = 0.25;
+        const int HostTriangleGroup = 0;
+        const int PassengerTriangleGroup = 1;
+
+        static void AppendMeshWithGroup(DMesh3 dst, DMesh3 src, int overrideGroup)
+        {
+            bool useGroups = dst.HasTriangleGroups;
+            var map = new Dictionary<int, int>(src.VertexCount);
+            foreach (int tid in src.TriangleIndices()) {
+                Index3i t = src.GetTriangle(tid);
+                int a = MapV(t.a), b = MapV(t.b), c = MapV(t.c);
+                if (useGroups) {
+                    int g = overrideGroup >= 0 ? overrideGroup : (src.HasTriangleGroups ? src.GetTriangleGroup(tid) : HostTriangleGroup);
+                    dst.AppendTriangle(a, b, c, g);
+                } else {
+                    dst.AppendTriangle(a, b, c);
+                }
+            }
+
+            int MapV(int v)
+            {
+                if (map.TryGetValue(v, out int nv)) return nv;
+                nv = dst.AppendVertex(src.GetVertex(v));
+                map[v] = nv;
+                return nv;
+            }
+        }
+
+        static bool IsPassengerComponent(DMesh3 comp)
+        {
+            if (!comp.HasTriangleGroups)
+                return false;
+            foreach (int tid in comp.TriangleIndices())
+                if (comp.GetTriangleGroup(tid) == PassengerTriangleGroup)
+                    return true;
+            return false;
+        }
+
+        sealed class HostHullInfo
+        {
+            public DMesh3 Mesh;
+            public double Vol;
+            public AxisAlignedBox3d Box;
+            public ConvexHull3 Hull;
+            public double HullVol;
+            public Vector3d[] FacetNormals;
+            public Vector3d[] FacetOrigins;
+            public Vector3d[] FacetTriA, FacetTriB, FacetTriC;
+            public bool HasNeedleFacet;
+            public DMeshAABBTree3 HullTree;
+            public bool HullComputed;
+
+            public bool EnsureHull()
+            {
+                if (HullComputed)
+                    return Hull != null;
+                HullComputed = true;
+                var ch = new ConvexHull3(Mesh) { BuildMesh = true, MergeCoplanarFaces = true };
+                if (!ch.Compute() || ch.Result == null || ch.HullFacets == null || ch.HullFacets.Length < 4)
+                    return false;
+                Hull = ch;
+                HullVol = ch.Volume;
+                Vector3d[] verts = ch.HullVertices;
+                int nF = ch.HullFacets.Length;
+                var nList = new List<Vector3d>(nF);
+                var origList = new List<Vector3d>(nF);
+                var taList = new List<Vector3d>(nF);
+                var tbList = new List<Vector3d>(nF);
+                var tcList = new List<Vector3d>(nF);
+                for (int fi = 0; fi < nF; ++fi) {
+                    int[] f = ch.HullFacets[fi];
+                    Vector3d p0 = verts[f[0]];
+                    double bestSin = 0.0;
+                    int bestK = 0;
+                    Vector3d bestCross = Vector3d.Zero;
+                    for (int k = 1; k + 1 < f.Length; ++k) {
+                        Vector3d e1 = verts[f[k]] - p0;
+                        Vector3d e2 = verts[f[k + 1]] - p0;
+                        Vector3d cr = e1.Cross(e2);
+                        double len = cr.Length;
+                        double denom = e1.Length * e2.Length;
+                        if (denom > 0.0 && len / denom > bestSin) {
+                            bestSin = len / denom;
+                            bestK = k;
+                            bestCross = cr;
+                        }
+                    }
+                    if (bestK == 0) {
+                        for (int k = 1; k + 1 < f.Length && bestK == 0; ++k)
+                            if (!AreCollinear(p0, verts[f[k]], verts[f[k + 1]]))
+                                bestK = k;
+                        if (bestK == 0)
+                            continue;
+                    }
+                    taList.Add(p0);
+                    tbList.Add(verts[f[bestK]]);
+                    tcList.Add(verts[f[bestK + 1]]);
+                    if (bestSin >= 1e-6) {
+                        Vector3d n = bestCross / bestCross.Length;
+                        nList.Add(n);
+                        origList.Add(p0);
+                    } else {
+                        HasNeedleFacet = true;
+                    }
+                }
+                FacetNormals = nList.ToArray();
+                FacetOrigins = origList.ToArray();
+                FacetTriA = taList.ToArray();
+                FacetTriB = tbList.ToArray();
+                FacetTriC = tcList.ToArray();
+                return true;
+            }
+
+            // Returns: 0 = outside margin, 1 = sticks out of CH but within margin, 2 = all vertices inside or on CH (margin 0).
+            public int ClassifyContainment(DMesh3 cand, AxisAlignedBox3d candBox, double margin)
+            {
+                AxisAlignedBox3d exp = Box;
+                if (margin > 0.0)
+                    exp.Expand(margin);
+                if (candBox.Min.x < exp.Min.x || candBox.Max.x > exp.Max.x ||
+                    candBox.Min.y < exp.Min.y || candBox.Max.y > exp.Max.y ||
+                    candBox.Min.z < exp.Min.z || candBox.Max.z > exp.Max.z)
+                    return 0;
+                if (!EnsureHull())
+                    return 0;
+                double diag = Math.Max(Box.DiagonalLength, 1e-12);
+                double safeIn = -1e-9 * diag;
+                double safeOut = margin + 1e-9 * Math.Max(margin, diag);
+                bool allInside = true;
+                foreach (int vid in cand.VertexIndices()) {
+                    if (cand.GetVtxTriangleCount(vid) == 0)
+                        continue;
+                    Vector3d v = cand.GetVertex(vid);
+                    double maxSigned = double.NegativeInfinity;
+                    for (int f = 0; f < FacetNormals.Length; ++f) {
+                        double d = FacetNormals[f].Dot(v - FacetOrigins[f]);
+                        if (d > maxSigned) maxSigned = d;
+                    }
+                    if (maxSigned > safeOut)
+                        return 0;
+                    if (!HasNeedleFacet && maxSigned <= safeIn)
+                        continue;
+                    bool strictlyInsideOrOn = true;
+                    for (int f = 0; f < FacetTriA.Length; ++f) {
+                        if (ExactPredicates.Orient3d(FacetTriA[f], FacetTriB[f], FacetTriC[f], v) > 0) {
+                            strictlyInsideOrOn = false;
+                            break;
+                        }
+                    }
+                    if (strictlyInsideOrOn)
+                        continue;
+                    allInside = false;
+                    if (margin <= 0.0)
+                        return 0;
+                    if (HullTree == null)
+                        HullTree = new DMeshAABBTree3(Hull.Result, autoBuild: true);
+                    int nearestTid = HullTree.FindNearestTriangle(v, out double distSq);
+                    if (nearestTid == DMesh3.InvalidID || distSq > margin * margin)
+                        return 0;
+                }
+                return allInside ? 2 : 1;
+            }
+        }
+
+        // Picks the best qualifying host for `cand`: a host whose hull contains `cand` (margin 0) always wins
+        // over one that `cand` sticks out of; ties are broken by smallest HullVol, then lower index.
+        static int SelectBestHost(HostHullInfo[] hostInfos, int count, DMesh3 cand, AxisAlignedBox3d candBox, double margin, Func<int, bool> allowed)
+        {
+            int bestHost = -1;
+            bool bestInside = false;
+            double bestHVol = double.PositiveInfinity;
+            for (int i = 0; i < count; ++i) {
+                if (allowed != null && !allowed(i))
+                    continue;
+                double reqMargin = bestInside ? 0.0 : margin;
+                AxisAlignedBox3d exp = hostInfos[i].Box;
+                if (reqMargin > 0.0)
+                    exp.Expand(reqMargin);
+                if (candBox.Min.x < exp.Min.x || candBox.Max.x > exp.Max.x ||
+                    candBox.Min.y < exp.Min.y || candBox.Max.y > exp.Max.y ||
+                    candBox.Min.z < exp.Min.z || candBox.Max.z > exp.Max.z)
+                    continue;
+                if (!hostInfos[i].EnsureHull())
+                    continue;
+                bool worseVol = hostInfos[i].HullVol > bestHVol || (hostInfos[i].HullVol == bestHVol && i > bestHost);
+                if (bestInside && worseVol)
+                    continue;
+                double checkMargin = worseVol ? 0.0 : reqMargin;
+                int c = hostInfos[i].ClassifyContainment(cand, candBox, checkMargin);
+                if (c == 0)
+                    continue;
+                bool inside = c == 2;
+                if ((inside && !bestInside) || (inside == bestInside && !worseVol)) {
+                    bestHost = i;
+                    bestInside = inside;
+                    bestHVol = hostInfos[i].HullVol;
+                }
+            }
+            return bestHost;
+        }
+
+        // Full passenger rule (input and after cuts when the input has passengers): solid j is a passenger of host i iff
+        // Vol(j) <= 0.01 * Vol(i) and every vertex of j lies inside CH(i) or at most `margin` (0.25 * tau) outside it.
+        // Preference: containing host (margin 0) over protruding host, then smallest HullVol(i), then lower index i.
+        // Chains resolve to the root non-passenger host (verified within `margin`, else best directly qualifying non-passenger host).
+        internal static List<DMesh3> AttachPassengersFull(List<DMesh3> solids, double margin, out int passengerCount)
+        {
+            passengerCount = 0;
+            int n = solids.Count;
+            if (n <= 1)
+                return solids;
+
+            var infos = new HostHullInfo[n];
+            for (int i = 0; i < n; ++i) {
+                infos[i] = new HostHullInfo {
+                    Mesh = solids[i],
+                    Vol = SignedVolume(solids[i]),
+                    Box = UsedBounds(solids[i])
+                };
+            }
+
+            var hostOf = new int[n];
+            for (int j = 0; j < n; ++j)
+                hostOf[j] = -1;
+
+            for (int j = 0; j < n; ++j) {
+                if (infos[j].Vol <= 0.0)
+                    continue;
+                double vj = infos[j].Vol;
+                int jj = j;
+                hostOf[j] = SelectBestHost(infos, n, solids[j], infos[j].Box, margin,
+                    i => i != jj && infos[i].Vol > 0.0 && vj <= PassengerVolumeShare * infos[i].Vol);
+            }
+
+            // Resolve chains to root non-passenger hosts (acyclic because Vol > 0 strictly increases by >= 100x).
+            var rootHost = new int[n];
+            for (int j = 0; j < n; ++j) {
+                int h = hostOf[j];
+                if (h < 0) {
+                    rootHost[j] = -1;
+                    continue;
+                }
+                int r = h;
+                while (hostOf[r] >= 0)
+                    r = hostOf[r];
+                if (r != h && infos[r].ClassifyContainment(solids[j], infos[j].Box, margin) == 0) {
+                    // Fallback: best directly qualifying non-passenger host
+                    double vj = infos[j].Vol;
+                    int jj = j;
+                    r = SelectBestHost(infos, n, solids[j], infos[j].Box, margin,
+                        i => hostOf[i] < 0 && i != jj && infos[i].Vol > 0.0 && vj <= PassengerVolumeShare * infos[i].Vol);
+                }
+                rootHost[j] = r;
+                if (r >= 0)
+                    passengerCount++;
+            }
+
+            if (passengerCount == 0)
+                return solids;
+
+            // Assemble combined host meshes (only hosts with >= 1 attached passenger get TriangleGroups enabled).
+            var attachedByHost = new List<int>[n];
+            for (int j = 0; j < n; ++j) {
+                int r = rootHost[j];
+                if (r >= 0) {
+                    if (attachedByHost[r] == null) attachedByHost[r] = new List<int>();
+                    attachedByHost[r].Add(j);
+                }
+            }
+
+            var result = new List<DMesh3>(n - passengerCount);
+            for (int i = 0; i < n; ++i) {
+                if (rootHost[i] >= 0)
+                    continue;
+                if (attachedByHost[i] == null) {
+                    result.Add(solids[i]);
+                } else {
+                    DMesh3 comb = new DMesh3(solids[i]);
+                    if (!comb.HasTriangleGroups)
+                        comb.EnableTriangleGroups(HostTriangleGroup);
+                    foreach (int pj in attachedByHost[i])
+                        AppendMeshWithGroup(comb, solids[pj], overrideGroup: PassengerTriangleGroup);
+                    result.Add(comb);
+                }
+            }
+            return result;
+        }
+
+        static List<DMesh3> SplitAndReattachHalf(DMesh3 half, bool parentHadGroups, bool usePassengers, double passengerMargin)
+        {
+            var comps = SplitCavityAwareSolids(half);
+            if (!usePassengers)
+                return comps;
+
+            if (comps.Count <= 1) {
+                if (comps.Count == 1 && comps[0].HasTriangleGroups)
+                    comps[0].DiscardTriangleGroups();
+                return comps;
+            }
+
+            // Step A: separate tagged passenger pieces (group 1) from host pieces (group 0 / untagged)
+            // and re-attach each tagged passenger to the best host on this side (containing beats protruding,
+            // then smallest hull volume, then lower index).
+            var hosts = new List<DMesh3>();
+            var passPieces = new List<DMesh3>();
+            if (parentHadGroups) {
+                for (int i = 0; i < comps.Count; ++i) {
+                    if (IsPassengerComponent(comps[i]))
+                        passPieces.Add(comps[i]);
+                    else
+                        hosts.Add(comps[i]);
+                }
+            } else {
+                hosts.AddRange(comps);
+            }
+
+            var afterStepA = new List<DMesh3>(hosts.Count + passPieces.Count);
+            if (passPieces.Count > 0 && hosts.Count > 0) {
+                var hostInfos = new HostHullInfo[hosts.Count];
+                for (int i = 0; i < hosts.Count; ++i) {
+                    hostInfos[i] = new HostHullInfo {
+                        Mesh = hosts[i],
+                        Vol = SignedVolume(hosts[i]),
+                        Box = UsedBounds(hosts[i])
+                    };
+                }
+                var attached = new List<DMesh3>[hosts.Count];
+                var standalone = new List<DMesh3>();
+
+                for (int p = 0; p < passPieces.Count; ++p) {
+                    DMesh3 pm = passPieces[p];
+                    AxisAlignedBox3d pb = UsedBounds(pm);
+                    int bestH = SelectBestHost(hostInfos, hosts.Count, pm, pb, passengerMargin, allowed: null);
+                    if (bestH >= 0) {
+                        if (attached[bestH] == null) attached[bestH] = new List<DMesh3>();
+                        attached[bestH].Add(pm);
+                    } else {
+                        pm.DiscardTriangleGroups();
+                        standalone.Add(pm);
+                    }
+                }
+
+                for (int h = 0; h < hosts.Count; ++h) {
+                    if (attached[h] == null) {
+                        if (hosts[h].HasTriangleGroups)
+                            hosts[h].DiscardTriangleGroups();
+                        afterStepA.Add(hosts[h]);
+                    } else {
+                        DMesh3 comb = new DMesh3(hosts[h]);
+                        if (!comb.HasTriangleGroups)
+                            comb.EnableTriangleGroups(HostTriangleGroup);
+                        foreach (DMesh3 pm in attached[h])
+                            AppendMeshWithGroup(comb, pm, overrideGroup: PassengerTriangleGroup);
+                        afterStepA.Add(comb);
+                    }
+                }
+                afterStepA.AddRange(standalone);
+            } else {
+                for (int i = 0; i < hosts.Count; ++i) {
+                    if (hosts[i].HasTriangleGroups)
+                        hosts[i].DiscardTriangleGroups();
+                    afterStepA.Add(hosts[i]);
+                }
+                for (int i = 0; i < passPieces.Count; ++i) {
+                    passPieces[i].DiscardTriangleGroups();
+                    afterStepA.Add(passPieces[i]);
+                }
+            }
+
+            if (afterStepA.Count <= 1)
+                return afterStepA;
+
+            // Step B: also apply the full passenger rule to all cut-created components on this side.
+            return AttachPassengersFull(afterStepA, passengerMargin, out _);
         }
 
         static double ComputeHullDiameter(Vector3d[] hullVerts)

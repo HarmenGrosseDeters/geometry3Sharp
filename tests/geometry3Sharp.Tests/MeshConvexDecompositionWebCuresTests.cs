@@ -216,11 +216,14 @@ namespace geometry3Sharp.Tests
             DMesh3 centered = Translate(mesh, -center);
             Assert.NotEqual(string.Empty, MeshRobustRepair.NotCleanReason(centered, checkSelfIntersections: true));
 
-            var d0 = new MeshConvexDecomposition(mesh);
+            var stages = new StageRecorder();
+            var d0 = new MeshConvexDecomposition(mesh) { Progress = stages };
             Assert.True(d0.Compute(), d0.Status + ": " + d0.Error);
             Assert.Equal(ConvexDecompositionStatus.Success, d0.Status);
-            Assert.True(d0.UsedUncenteredFrame, "Cure 1 scale-only fallback must have triggered");
+            Assert.True(d0.UsedUncenteredFrame, "Unclean centered mesh must run scale-only frame first");
             Assert.False(d0.UsedOverlapFallback);
+            Assert.NotEmpty(stages.Stages);
+            Assert.All(stages.Stages, s => Assert.Contains("_uncentered", s));
             MeshConvexDecompositionOracleTests.AssertValidDecomposition(mesh, d0, checkCertifiedConcavity: false);
             Assert.All(d0.Pieces, p => Assert.True(p.ConcavityCertified));
             Assert.True(d0.MaxConcavity <= d0.ConcavityThreshold * d0.ReferenceScale);
@@ -236,12 +239,12 @@ namespace geometry3Sharp.Tests
             }
 
             // Reuse (test c): second Compute() on the same instance must reset uncenteredFrame,
-            // trigger Cure 1 again (UsedUncenteredFrame == true), and repeat bit-identically.
+            // take the scale-only frame again (UsedUncenteredFrame == true), and repeat bit-identically.
             var dAgain = new MeshConvexDecomposition(mesh);
             Assert.True(dAgain.Compute());
             Assert.True(dAgain.UsedUncenteredFrame);
             Assert.True(dAgain.Compute());
-            Assert.True(dAgain.UsedUncenteredFrame, "uncenteredFrame must be reset so the second Compute() also takes the fallback");
+            Assert.True(dAgain.UsedUncenteredFrame, "uncenteredFrame must be reset so the second Compute() also takes the scale-only frame");
             AssertBitIdenticalHulls(d0, dAgain);
         }
 
@@ -262,8 +265,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, d.Hulls.Count);
         }
 
-        // Test (a): when both the centered run (CutFailed) and the uncentered retry (BudgetExceeded) fail,
-        // the first result must be restored and UsedUncenteredFrame must stay false.
+        // Test (a): on an unclean-centered mesh with MaxHulls = 1, the uncentered run runs first (BudgetExceeded),
+        // then the centered fallback runs second (CutFailed); when both fail, the first result (BudgetExceeded) is kept
+        // and UsedUncenteredFrame stays false.
         [Fact]
         public void Cure1_WhenBothRunsFail_ReturnsFirstResultAndLeavesUsedUncenteredFrameFalse()
         {
@@ -274,8 +278,11 @@ namespace geometry3Sharp.Tests
                 Progress = stages
             };
             Assert.False(d.Compute());
-            Assert.Contains(stages.Stages, s => s.Contains("_uncentered"));
-            Assert.Equal(ConvexDecompositionStatus.CutFailed, d.Status);
+            int uncIdx = stages.Stages.FindIndex(s => s.Contains("_uncentered"));
+            int centIdx = stages.Stages.FindIndex(s => s == "split");
+            Assert.True(uncIdx >= 0, "Expected uncentered run to execute first");
+            Assert.True(centIdx > uncIdx, "Expected centered fallback run to execute after uncentered run failed");
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, d.Status);
             Assert.False(d.UsedUncenteredFrame);
         }
 
@@ -305,8 +312,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, d.Hulls.Count);
         }
 
-        // Test (d): cancelling from the progress callback at split_uncentered must report Cancelled
-        // (never restoring the first failure), and the next Compute() on the same instance must succeed.
+        // Test (d1): cancelling in the first (uncentered) run of an unclean-centered mesh reports Cancelled
+        // without starting the centered fallback, and the next Compute() on the same instance succeeds.
         [Fact]
         public void Cure1_CancelAtSplitUncentered_ReportsCancelledAndNextComputeSucceeds()
         {
@@ -322,6 +329,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.False(d.Compute());
             Assert.Contains("split_uncentered", stages.Stages);
+            Assert.DoesNotContain("split", stages.Stages);
             Assert.Equal(ConvexDecompositionStatus.Cancelled, d.Status);
             Assert.False(d.UsedUncenteredFrame);
 
@@ -332,6 +340,77 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ConvexDecompositionStatus.Success, d.Status);
             Assert.True(d.UsedUncenteredFrame);
             MeshConvexDecompositionOracleTests.AssertValidDecomposition(mesh, d, checkCertifiedConcavity: false);
+        }
+
+        // Test (d2): cancelling in the second (centered fallback) run after an uncentered-first failure reports
+        // Cancelled (never restoring the first run's BudgetExceeded), and the next Compute() succeeds.
+        [Fact]
+        public void Cure1_CancelInCenteredFallbackRun_ReportsCancelledAndNextComputeSucceeds()
+        {
+            DMesh3 mesh = MakeCenteringCollisionSolid();
+            using var cts = new CancellationTokenSource();
+            var stages = new StageRecorder(p => {
+                if (p.Stage == "split")
+                    cts.Cancel();
+            });
+            var d = new MeshConvexDecomposition(mesh) {
+                MaxHulls = 1,
+                Cancellation = cts.Token,
+                Progress = stages
+            };
+            Assert.False(d.Compute());
+            Assert.Contains("split_uncentered", stages.Stages);
+            Assert.Contains("split", stages.Stages);
+            Assert.Equal(ConvexDecompositionStatus.Cancelled, d.Status);
+            Assert.False(d.UsedUncenteredFrame);
+
+            d.MaxHulls = 64;
+            d.Cancellation = CancellationToken.None;
+            d.Progress = null;
+            Assert.True(d.Compute(), d.Status + ": " + d.Error);
+            Assert.Equal(ConvexDecompositionStatus.Success, d.Status);
+            Assert.True(d.UsedUncenteredFrame);
+            MeshConvexDecompositionOracleTests.AssertValidDecomposition(mesh, d, checkCertifiedConcavity: false);
+        }
+
+        // Test (d3): cancelling in the second (uncentered retry) run after a centered caller-frame failure reports
+        // Cancelled (never restoring the first run's CutFailed), and the next Compute() succeeds.
+        [Fact]
+        public void Cure1_CancelInUncenteredFallbackAfterCallerFailure_ReportsCancelledAndNextComputeSucceeds()
+        {
+            DMesh3 lShape = MakeSimpleLShape(scale: 1.0);
+            bool brokeFirst = false;
+            using var cts = new CancellationTokenSource();
+            var stages = new StageRecorder(p => {
+                if (p.Stage == "split_uncentered")
+                    cts.Cancel();
+            });
+            var d = new MeshConvexDecomposition(lShape) {
+                Cancellation = cts.Token,
+                Progress = stages,
+                CallerPartTestHook = part => {
+                    if (!brokeFirst) {
+                        brokeFirst = true;
+                        var broken = new DMesh3(part);
+                        broken.RemoveTriangle(broken.TriangleIndices().First());
+                        return broken;
+                    }
+                    return part;
+                }
+            };
+            Assert.False(d.Compute());
+            Assert.Contains("split", stages.Stages);
+            Assert.Contains("split_uncentered", stages.Stages);
+            Assert.Equal(ConvexDecompositionStatus.Cancelled, d.Status);
+            Assert.False(d.UsedUncenteredFrame);
+
+            d.Cancellation = CancellationToken.None;
+            d.Progress = null;
+            d.CallerPartTestHook = null;
+            Assert.True(d.Compute(), d.Status + ": " + d.Error);
+            Assert.Equal(ConvexDecompositionStatus.Success, d.Status);
+            Assert.False(d.UsedUncenteredFrame);
+            MeshConvexDecompositionOracleTests.AssertValidDecomposition(lShape, d, checkCertifiedConcavity: false);
         }
 
         // Test (e): a solid that fails while remaining clean when centred must NOT start a second run.
@@ -392,6 +471,106 @@ namespace geometry3Sharp.Tests
             Assert.True(
                 reportedTotalMs > secondRunWallMs + 50,
                 $"Expected summed total ({reportedTotalMs} ms) to include the first run (> second-run wall {secondRunWallMs} ms + 50 ms)");
+        }
+
+        // Test (f2): when an unclean-centered mesh runs uncentered first and falls back to centered,
+        // PhaseMilliseconds must sum both runs (kills dropping either run's PhaseMilliseconds).
+        [Fact]
+        public void Cure1_PhaseMilliseconds_SumsBothRunsWhenUncenteredFirst()
+        {
+            DMesh3 mesh = MakeCenteringCollisionSolid();
+            var sw = Stopwatch.StartNew();
+            long secondStartMs = -1;
+            bool sleptFirst = false;
+            bool sleptSecond = false;
+
+            var stages = new StageRecorder(p => {
+                if (!sleptFirst && p.Stage == "split_uncentered") {
+                    sleptFirst = true;
+                    Thread.Sleep(150);
+                }
+                if (secondStartMs < 0 && p.Stage == "validate")
+                    secondStartMs = sw.ElapsedMilliseconds;
+                if (!sleptSecond && p.Stage == "split") {
+                    sleptSecond = true;
+                    Thread.Sleep(150);
+                }
+            });
+
+            var d = new MeshConvexDecomposition(mesh) {
+                MaxHulls = 1,
+                Progress = stages
+            };
+            Assert.False(d.Compute());
+            long endMs = sw.ElapsedMilliseconds;
+            Assert.True(sleptFirst, "Expected uncentered first run to report split_uncentered");
+            Assert.True(sleptSecond, "Expected centered fallback run to report split");
+            Assert.True(secondStartMs >= 0, "Expected centered fallback run to start");
+
+            long firstRunWallMs = secondStartMs;
+            long secondRunWallMs = endMs - secondStartMs;
+            long maxSingleRunMs = Math.Max(firstRunWallMs, secondRunWallMs);
+            Assert.True(d.PhaseMilliseconds.TryGetValue("total", out long reportedTotalMs));
+            Assert.True(
+                reportedTotalMs > maxSingleRunMs + 50,
+                $"Expected summed total ({reportedTotalMs} ms) to exceed either single run alone (first={firstRunWallMs} ms, second={secondRunWallMs} ms)");
+        }
+
+        // Test (f3): when a grouped-passenger run fails and falls back to the apart run,
+        // PhaseMilliseconds must sum both runs.
+        [Fact]
+        public void ApartFallback_PhaseMilliseconds_SumsBothRuns()
+        {
+            DMesh3 host = MakeSimpleLShape(scale: 1.0);
+            DMesh3 stud = ExtrudeSimplePolygonXZ(new[] {
+                new Vector2d(0.62, 0.13), new Vector2d(0.66, 0.13),
+                new Vector2d(0.66, 0.17), new Vector2d(0.62, 0.17)
+            }, y0: 0.402, y1: 0.410);
+            var mesh = new DMesh3(host);
+            MeshEditor.Append(mesh, stud);
+
+            var sw = Stopwatch.StartNew();
+            long secondStartMs = -1;
+            bool failedFirst = false;
+
+            var stages = new StageRecorder(p => {
+                if (secondStartMs < 0 && p.Stage != null && p.Stage.EndsWith("_apart", StringComparison.Ordinal))
+                    secondStartMs = sw.ElapsedMilliseconds;
+            });
+
+            var d = new MeshConvexDecomposition(mesh) {
+                Progress = stages,
+                RankedPlanesTestHook = planes => {
+                    if (!failedFirst) {
+                        failedFirst = true;
+                        Thread.Sleep(150);
+                        return new List<MeshConvexDecomposition.CuttingPlane>();
+                    }
+                    return planes;
+                }
+            };
+            Assert.True(d.Compute(), d.Status + ": " + d.Error);
+            long endMs = sw.ElapsedMilliseconds;
+            Assert.True(secondStartMs >= 0, "Expected an _apart stage to be reported");
+
+            long secondRunWallMs = endMs - secondStartMs;
+            Assert.True(d.PhaseMilliseconds.TryGetValue("total", out long reportedTotalMs));
+            Assert.True(
+                reportedTotalMs > secondRunWallMs + 50,
+                $"Expected summed total ({reportedTotalMs} ms) to include the grouped first run (> second-run wall {secondRunWallMs} ms + 50 ms)");
+        }
+
+        [Fact]
+        public void SecondFrameGroupsPassengersAgain()
+        {
+            DMesh3 mesh = MakeCenteringCollisionSolid();
+            MeshEditor.Append(mesh, ExtrudeSimplePolygonXZ(new[] { new Vector2d(0.6, 0.5), new Vector2d(0.64, 0.5), new Vector2d(0.64, 0.54), new Vector2d(0.6, 0.54) }, y0: 0.5, y1: 0.54));
+            var stages = new StageRecorder();
+            var d = new MeshConvexDecomposition(mesh) { Progress = stages };
+            d.RankedPlanesTestHook = planes => stages.Stages.Last().Contains("_uncentered") ? new List<MeshConvexDecomposition.CuttingPlane>() : planes;
+            d.Compute();
+            Assert.Contains("split_uncentered_apart", stages.Stages);
+            Assert.Contains("split_apart", stages.Stages);   // the centred frame grouped the part again, failed, and ran apart
         }
 
         // =====================================================================

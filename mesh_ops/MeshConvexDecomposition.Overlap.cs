@@ -334,7 +334,8 @@ namespace gs
                 OverlapCutTestHook?.Invoke(plane);
                 long attempts = 0;
                 bool cut = TryCommitExactCut(target.Part, new List<CuttingPlane>(1) { plane }, VolumeWeight,
-                    out List<DMesh3> negComps, out List<DMesh3> posComps, out _, out _, ref attempts, cutPastFilms);
+                    out List<DMesh3> negComps, out List<DMesh3> posComps, out _, out _, ref attempts, cutPastFilms,
+                    usePassengers, passengerMargin);
                 result.ExactCutAttempts = attempts;
                 if (!cut)
                     return result;
