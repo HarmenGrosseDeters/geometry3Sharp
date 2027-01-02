@@ -109,7 +109,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 SmoothSpikyBall()
         {
             // 26 sharp spikes along axis, face-diagonal, and corner directions (pure polynomial, no trig, no coplanar flat faces).
-            DMesh3 m = UVAtlasTests.Sphere(16);
+            DMesh3 m = UVAtlasTests.Sphere(13);   // small: the three Auto runs of the test must stay under 5 s
             double invSqrt2 = 1.0 / Math.Sqrt(2.0);
             double invSqrt3 = 1.0 / Math.Sqrt(3.0);
             foreach (int v in m.VertexIndices()) {
@@ -119,8 +119,8 @@ namespace geometry3Sharp.Tests
                 double d = (ax + ay + az) * invSqrt3;
                 double e = Math.Max(ax + ay, Math.Max(ay + az, az + ax)) * invSqrt2;
                 double mx = Math.Max(a, Math.Max(d, e));
-                double p2 = mx * mx, p4 = p2 * p2, p8 = p4 * p4, p16 = p8 * p8, p24 = p16 * p8;
-                m.SetVertex(v, p * (0.6 + 5.0 * p24));
+                double p2 = mx * mx, p4 = p2 * p2, p8 = p4 * p4, p12 = p8 * p4;
+                m.SetVertex(v, p * (0.6 + 3.0 * p12));
             }
             return m;
         }

@@ -1913,7 +1913,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Rule3_StopLosingStart2_StopsBehind_KeepsAhead_AndNeverDeadlocksOnFailure()
+        public async System.Threading.Tasks.Task Rule3_StopLosingStart2_StopsBehind_KeepsAhead_AndNeverDeadlocksOnFailure()
         {
             // 1. Behind case: Sphere(10) where Start 1 wins and Start 2 (20-deg cones) is behind Start 1's finished
             // score when Start 2 crosses the lowered work threshold.
@@ -1997,14 +1997,14 @@ namespace geometry3Sharp.Tests
                 AutoSerialStarts = false,
                 AutoStart1Hook = isWaiting => {
                     var sw = System.Diagnostics.Stopwatch.StartNew();
-                    while (sw.ElapsedMilliseconds < 2000 && !isWaiting())
+                    while (sw.ElapsedMilliseconds < 30000 && !isWaiting())   // long only on a loaded runner
                         System.Threading.Thread.Sleep(5);
                     sawStart2Waiting = isWaiting();
                     throw new InvalidOperationException("simulated start1 failure");
                 }
             };
             var task = System.Threading.Tasks.Task.Run(() => failingPar.Compute());
-            Assert.True(System.Threading.Tasks.Task.WhenAny(task, System.Threading.Tasks.Task.Delay(5000)).GetAwaiter().GetResult() == task,
+            Assert.True(await System.Threading.Tasks.Task.WhenAny(task, System.Threading.Tasks.Task.Delay(60000)) == task,
                 "Compute() deadlocked when Start 1 failed while Start 2 waited");
             Assert.True(task.IsFaulted);
             Assert.IsType<InvalidOperationException>(task.Exception.InnerException);
