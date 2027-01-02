@@ -253,7 +253,7 @@ Full text: [Deformation, cutting and splines reference](deformation-and-cutting-
 **Experimental** (`G3EXP003`). Gives each vertex up to four bone weights, for game engines.
 
 - A vertex can end up on the wrong limb without any warning (6 of 20 test figures). Look at the bent mesh.
-- Set `BoneGroups` when limbs touch.
+- Missing `BoneGroups` and trunk `BoneAreas` are derived from `Bones` when the skeleton shows a trunk with two separated limb pairs (`DerivedBoneGroups`, `DerivedBoneAreaIndices`, `DerivedHintsReason`); pass your own hints (or an all-zero `BoneGroups` to opt out) when needed.
 
 Full text: [Deformation, cutting and splines reference](deformation-and-cutting-reference.md#skin-weights-for-bones-meshskinweights).
 

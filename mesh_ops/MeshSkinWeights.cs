@@ -15,12 +15,15 @@ namespace g3
     ///
     /// The mesh can be open, in many pieces and self-intersecting: the closed surface is a remeshed solid of it (<see cref="SolidResolution"/>),
     /// unless <see cref="ClosedMesh"/> is given. Bones are segments in the mesh's coordinates, joints inside the body (a bone outside moves nothing, unless <see cref="AllowedBones"/> leaves a vertex no other); nothing is searched or
-    /// moved. Bones of different <see cref="BoneGroups"/> (left leg, right leg) never move the same vertex.
+    /// moved. Bones of different <see cref="BoneGroups"/> (left leg, right leg) never move the same vertex. When <see cref="BoneGroups"/> or <see cref="BoneAreas"/>
+    /// is null, missing limb groups and trunk width are derived from <see cref="Bones"/> alone if the skeleton shows a clear central backbone with two separated pairs of limbs
+    /// (see <see cref="DerivedBoneGroups"/>, <see cref="DerivedBoneAreaIndices"/> and <see cref="DerivedHintsReason"/>); caller-supplied hints always win, and passing
+    /// an all-zero <see cref="BoneGroups"/> suppresses derivation. Known derivation limits: skeletons with only one pair of limbs abstain, steeply sloping shoulder bones may not register as trunk width, and straight clavicles longer than the upper arm stay part of the arm.
     /// The mesh is not modified. Experimental: where limbs touch, and on held objects and loose plates, a vertex can follow the wrong limb;
-    /// the guide says what to do: docs/guides/remeshing-and-deformation.md.
+    /// the guide says what to do: docs/guides/deformation-and-cutting-reference.md.
     /// </summary>
     [Experimental("G3EXP003")]
-    public class MeshSkinWeights
+    public partial class MeshSkinWeights
     {
         public enum Status
         {
@@ -53,16 +56,18 @@ namespace g3
         public IReadOnlyList<Segment3d> Bones;
 
         /// <summary>
-        /// One number per bone, or null for all 0. Group 0 (the trunk) can share a vertex with any bone; no vertex follows two other groups, however close
+        /// One number per bone, or null to derive groups from <see cref="Bones"/> when the skeleton shows a trunk with two separated pairs of limbs (otherwise all 0).
+        /// Group 0 (the trunk) can share a vertex with any bone; no vertex follows two other groups, however close
         /// they lie: what they would share goes to group 0 where that pulls too (the crotch), else to the stronger one (feet that touch). A
         /// separate piece of the mesh follows, besides group 0, only the groups whose bones run through its inside (a hand resting on a robe does not pull it); where only group 0 does, also the bones that start in it (a jacket follows the thighs, a vest the upper arms).
         /// If the upper arm is split into several bones, one of them can run through the vest, which then follows the whole arm.
+        /// Pass an all-zero array (<c>new int[Bones.Count]</c>) to disable both derived groups and derived trunk areas.
         /// </summary>
         public IReadOnlyList<int> BoneGroups;
 
         /// <summary>
-        /// Triangles that stand for a bone besides its segment, per bone, or null (also single entries): a trunk is as wide as its shoulders and
-        /// hips, and the middle line alone would leave its sides to the arms and legs.
+        /// Triangles that stand for a bone besides its segment, per bone, or null to derive trunk width from <see cref="Bones"/> when recognised (single entries may also be null):
+        /// a trunk is as wide as its shoulders and hips, and the middle line alone would leave its sides to the arms and legs.
         /// </summary>
         public IReadOnlyList<IReadOnlyList<Triangle3d>> BoneAreas;
 
@@ -85,6 +90,27 @@ namespace g3
         /// <summary>The weights of <see cref="BoneIndex"/>; those of a vertex sum to 1. Null unless Success.</summary>
         public double[] Weight { get; private set; }
 
+        static readonly IReadOnlyList<int> NoIndices = Array.AsReadOnly(new int[0]);
+
+        /// <summary>
+        /// Bone groups derived from <see cref="Bones"/> when <see cref="BoneGroups"/> is null: one number per bone (0 for the trunk, 1..4 for the limbs).
+        /// Null when <see cref="BoneGroups"/> was given, nothing was derived, or <see cref="ResultStatus"/> is not <see cref="Status.Success"/>.
+        /// </summary>
+        public IReadOnlyList<int> DerivedBoneGroups { get; private set; }
+
+        /// <summary>
+        /// Indices of the bones that received a derived trunk width when <see cref="BoneAreas"/> is null, in ascending order.
+        /// Empty when no bone received a derived width (including when <see cref="BoneAreas"/> was given, nothing was derived, or <see cref="ResultStatus"/> is not <see cref="Status.Success"/>).
+        /// </summary>
+        public IReadOnlyList<int> DerivedBoneAreaIndices { get; private set; } = NoIndices;
+
+        /// <summary>
+        /// Why no hints were derived from <see cref="Bones"/> on the last successful <see cref="Compute"/>: empty when groups or trunk width were derived,
+        /// or a short reason otherwise (for example, caller supplied hints, fewer than five bones, or no two separated limb pairs).
+        /// Empty when <see cref="ResultStatus"/> is not <see cref="Status.Success"/>.
+        /// </summary>
+        public string DerivedHintsReason { get; private set; } = "";
+
         // bones less than this share farther away than the nearest one warm a point too, fading out
         const double Together = 0.1;
         // share of group 0 from which on the groups that compete for a vertex hand their common part to it
@@ -93,6 +119,7 @@ namespace g3
         int[] group; // per bone, 0 .. groupCount-1; 0 is the shared one
         int groupCount;
         bool[] warming; // per bone: some point of the closed surface is warmed by it
+        IReadOnlyList<IReadOnlyList<Triangle3d>> activeAreas;
 
         public MeshSkinWeights(DMesh3 mesh, IReadOnlyList<Segment3d> bones)
         {
@@ -103,7 +130,15 @@ namespace g3
         public bool Compute()
         {
             BoneIndex = null; Weight = null;
+            DerivedBoneGroups = null;
+            DerivedBoneAreaIndices = NoIndices;
+            DerivedHintsReason = "";
             ResultStatus = Run();
+            if (ResultStatus != Status.Success) {
+                DerivedBoneGroups = null;
+                DerivedBoneAreaIndices = NoIndices;
+                DerivedHintsReason = "";
+            }
             return ResultStatus == Status.Success;
         }
 
@@ -112,11 +147,17 @@ namespace g3
         Status Run()
         {
             if (!ValidInput()) return Status.InvalidInput;
+            if (Cancelled) return Status.Cancelled;
+
+            IReadOnlyList<int> useGroups = BoneGroups;
+            activeAreas = BoneAreas;
+            ResolveDerivedHints(ref useGroups, ref activeAreas);
+
             var names = new List<int> { 0 };
             group = new int[Bones.Count];
-            for (int b = 0; b < group.Length && BoneGroups != null; b++) {
-                int i = names.IndexOf(BoneGroups[b]);
-                if (i < 0) { i = names.Count; names.Add(BoneGroups[b]); }
+            for (int b = 0; b < group.Length && useGroups != null; b++) {
+                int i = names.IndexOf(useGroups[b]);
+                if (i < 0) { i = names.Count; names.Add(useGroups[b]); }
                 group[b] = i;
             }
             groupCount = names.Count;
@@ -171,8 +212,8 @@ namespace g3
             for (int b = 0; b < Bones.Count; b++) {
                 at[b] = Bones[b].NearestPoint(p);
                 far[b] = at[b].Distance(p);
-                if (BoneAreas == null || BoneAreas[b] == null) continue;
-                foreach (var t in BoneAreas[b]) {
+                if (activeAreas == null || activeAreas[b] == null) continue;
+                foreach (var t in activeAreas[b]) {
                     var dist = new DistPoint3Triangle3(p, t);
                     double d = Math.Sqrt(dist.GetSquared());
                     if (d < far[b]) { far[b] = d; at[b] = dist.TriangleClosest; }
