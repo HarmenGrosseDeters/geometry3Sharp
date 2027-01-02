@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # ab.py <ids> <work> <rows.jsonl> <old build> <new build> --shard I --shards N --first F --count C
-# One repair per model, then both library versions (plain defaults) on the same mesh, and the new one without its coarse search copy
-# on meshes above 50,000 triangles; CoACD 1.0.14 as in run.py; all judged by ../judge.py (#4710). Rows are printed: ids, counts and distances only.
+# One repair per model, then both library versions (plain defaults) on the same mesh, plain; CoACD 1.0.14 as in run.py; all judged by ../judge.py (#4710). Rows are printed: ids, counts and distances only.
 import json, os, subprocess, sys, time, urllib.request
 import numpy as np
 from scipy.spatial import ConvexHull, distance
@@ -11,7 +10,7 @@ coacd = os.path.join(here, "../../ConvexDecompositionBenchmark/run_coacd.py")
 ids, work, out, old, new = sys.argv[1:6]
 opt = {k: int(sys.argv[sys.argv.index("--" + k) + 1]) for k in ("shard", "shards", "first", "count")}
 LIMIT = 120
-CANARY = ("000-003", "d80329427cbf44d6b27a15dae3d8d15e")   # known: old CutFailed, new Success after the second run
+CANARY = ("000-112", "02af312a60414ae98ec9f7cced6e4a7d")   # known: a blade with one tiny stud; old 6 hulls, new 1 hull (#4844)
 
 def call(cmd, limit, env=None):
     try:
@@ -63,7 +62,6 @@ def model(shard, uid, turn):
     row.update(json.loads(p.stdout.splitlines()[-1]))
     if "skipped" in row or os.environ.get("REPAIR_ONLY") == "true" and uid != CANARY[1]: return row
     arms = [("old", old, None), ("new", new, None)]
-    if row["tris"] > 50000: arms.append(("nogrid", new, {"G3_SET": "GridProxyTriangleThreshold=0"}))
     for name, build, env in (arms if turn % 2 == 0 else arms[::-1]):
         row[name] = decompose(build, binary, inp, os.path.join(work, f"{uid}.{name}.obj"), env)
     if uid != CANARY[1]: row["coacd"] = reference(inp, os.path.join(work, uid + ".ref.obj"))

@@ -86,7 +86,7 @@ jobs:
           SHARDS: ${{ inputs.shards }}
         run: |
           [[ "$REF" =~ ^[0-9a-f]{40}$ && "$OLD" =~ ^[0-9a-f]{40}$ ]] || { echo "ref and old must be full commit ids"; exit 1; }
-          [[ "$LIST" =~ ^(pilot|check)$ && "$COUNT" =~ ^[1-9][0-9]{0,2}$ && "$USABLE" =~ ^[1-9][0-9]{0,2}$ && "$SHARDS" =~ ^([1-9]|1[01])$ ]] || { echo "list, count, usable or shards out of range"; exit 1; }
+          [[ "$LIST" =~ ^(pilot|pilot4844|check|sealed)$ && "$COUNT" =~ ^[1-9][0-9]{0,2}$ && "$USABLE" =~ ^[1-9][0-9]{0,2}$ && "$SHARDS" =~ ^([1-9]|1[01])$ ]] || { echo "list, count, usable or shards out of range"; exit 1; }
           echo "shards=$(python3 -c "import json,os; print(json.dumps(list(range(int(os.environ['SHARDS'])))))")" >> "$GITHUB_OUTPUT"
           python3 -I guard/tools/dispatch_guard.py
 
@@ -147,5 +147,5 @@ jobs:
         with: { ref: '${{ github.sha }}', persist-credentials: false }
       - uses: actions/download-artifact@v4
         with: { path: rows }
-      - run: python3 benchmarks/ConvexShapeProbe/ab/ab_summary.py "$USABLE" "$COUNT" rows/*/rows.jsonl | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: python3 benchmarks/ConvexShapeProbe/ab/ab_summary.py "$USABLE" "$COUNT" rows/*/rows.jsonl | tee -a "$GITHUB_STEP_SUMMARY"; echo "== really repaired only" | tee -a "$GITHUB_STEP_SUMMARY"; python3 benchmarks/ConvexShapeProbe/ab/ab_summary.py "$USABLE" "$COUNT" rows/*/rows.jsonl --repaired | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash

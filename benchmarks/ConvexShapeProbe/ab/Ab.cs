@@ -68,7 +68,8 @@ static class Ab
         if (d.Hulls.Count > 0) Write(obj, d.Hulls);
         object Get(string name) => typeof(MeshConvexDecomposition).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(d);
         Row(new() { ["status"] = d.Status.ToString(), ["hulls"] = d.Hulls.Count, ["seconds"] = s, ["overlap"] = d.UsedOverlapFallback, ["error"] = d.Error, ["hash"] = Hash(d.Hulls),
-            ["uncentered"] = Get("UsedUncenteredFrame"), ["proxy"] = Get("ProxySearches"), ["proxy_back"] = Get("ProxyFallbacks"),
+            ["uncentered"] = typeof(MeshConvexDecomposition).GetProperty("UsedUncenteredFrame", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(d) ?? Get("UsedUncenteredFrame"),
+            ["passengers"] = d.Counts.TryGetValue("input_passengers", out long np) ? np : 0,
             ["ms"] = d.PhaseMilliseconds.Where(k => k.Value >= 500).ToDictionary(k => k.Key, k => k.Value) });
         return 0;
     }
