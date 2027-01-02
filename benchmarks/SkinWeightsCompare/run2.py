@@ -6,7 +6,7 @@ import canary,figures,judge,judge2
 from run import download,row
 a=argparse.ArgumentParser()
 for n,d in (('--old',None),('--new',None),('--shard','0/1'),('--kind','human'),('--data',None),('--uids',''),('--only','')): a.add_argument(n,default=d)
-a.add_argument('--limit',type=int,default=0); a.add_argument('--keep',action='store_true'); a.add_argument('--budget',type=float,default=1500); a=a.parse_args()
+a.add_argument('--limit',type=int,default=0); a.add_argument('--keep',action='store_true'); a.add_argument('--second',action='store_true'); a.add_argument('--budget',type=float,default=1500); a=a.parse_args()
 work=a.data or tempfile.mkdtemp(); os.makedirs(work,exist_ok=True); T0=time.time()
 
 def given(full):
@@ -33,7 +33,7 @@ def one(uid,rigname,P,F,S,groups,quads,to,judge17,jany,names):
     for name in names:
         if a.only and name not in a.only.split(','): continue
         out=os.path.join(work,f'{uid}.{rigname}.{name}'+('.npz' if name=='blender' else '.w'))
-        cmd=[sys.executable,os.path.join(HERE,'blender_weights.py'),npz,out,'best'] if name=='blender' else ['dotnet',a.old if name.startswith('old') else a.new,binary,out,'given' if name.endswith('given') else 'plain']
+        cmd=[sys.executable,os.path.join(HERE,'blender_weights.py'),npz,out,'best'] if name=='blender' else ['dotnet',a.old if name.startswith('old') else a.new,binary,out,'given' if name.endswith('given') else 'groups' if name.endswith('groups') else 'plain']
         t=time.time()
         try: r=subprocess.run(cmd,capture_output=True,timeout=240,text=True)
         except subprocess.TimeoutExpired: row(uid=uid,rig=rigname,v=name,status='timeout'); continue
@@ -46,9 +46,10 @@ def one(uid,rigname,P,F,S,groups,quads,to,judge17,jany,names):
             hashes[name]=hashlib.md5(data[9+n:]).hexdigest()
             info=dict(l.split(' ',1) if ' ' in l else (l,'') for l in r.stdout.splitlines())
             x['lib']=info.get('lib','')[:8]
-            if name=='new':
+            if name in('new','newgroups'):
                 x['why']=info.get('why',''); g=[int(q) for q in info.get('groups','').split(',') if q]; ar=[int(q) for q in info.get('areas','').split(',') if q]
-                x['found']=bool(g) or bool(ar); x['same_as_old']=hashes.get('old')==hashes['new']; x['areas']=len(ar)
+                x['found']=bool(g) or bool(ar); x['same_as_old']=hashes.get(name.replace('new','old'))==hashes[name]; x['areas']=len(ar)
+                if to is not None and ar: x['area_on_limb']=bool(any(figures.GROUP[max(to[i],0)]>0 for i in ar))
                 if g and groups is not None and to is not None:
                     tr=np.array([figures.GROUP[q] if q>=0 else 0 for q in to]); g=np.array(g); main=np.array(mainb(uid,rigname,to))
                     seen=[]; ok=True
@@ -103,6 +104,19 @@ for r in rows[i::n]:
         if len(full['S'])<5: raise figures.Reject('fewer than 5 bones with weight')
     except figures.Reject as e: row(uid=uid,v='file',status='left out: '+str(e)); continue
     except Exception as e: row(uid=uid,v='file',status='unread: '+type(e).__name__+' '+str(e)[:60]); continue
+    if a.second:
+        row(uid=uid,v='file',status='measured',bones=len(full['S']))
+        try:
+            for every in (False,True):
+                figures.ALL=every
+                if every: P,F,W,B,full=figures.load(data,True)
+                r='all' if every else 'full'; MAIN[uid,r]=[x is not None and x[0]!='Shoulder' for x in map(figures.label,full['names'])]; g,q=given(full)
+                one(uid,r,P,F,full['S'],g,q,full['b17'],judge.Figure(P,W,B),None,['old','new'] if every else ['oldgroups','newgroups'])
+        except Exception as e: row(uid=uid,v='harness',status=f'error {type(e).__name__}: {e}'[:200])
+        figures.ALL=False
+        for f in os.listdir(work):
+            if f.startswith(uid) and not a.keep: os.remove(os.path.join(work,f))
+        continue
     row(uid=uid,v='file',status='measured',vertices=len(P),triangles=len(F),bones=len(full['S']))
     try: figure(uid,P,F,W,B,full)
     except Exception as e: row(uid=uid,v='harness',status=f'error {type(e).__name__}: {e}'[:200])

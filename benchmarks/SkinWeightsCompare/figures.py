@@ -129,6 +129,9 @@ def header(g):
     return [x.get('name', '') for x in nodes], joints, parent
 
 
+ALL = False  # every joint of the skins, not only those with weight
+
+
 def load(data, human=True):
     """(P, F, W17, B17, full) where full = dict(W weights per used joint, S segments, par, names); W17 and B17 are None unless human"""
     g, bn = parse_glb(data)
@@ -259,7 +262,7 @@ def load(data, human=True):
     if some.mean() < .99:
         raise Reject('vertices without weight')
     use = {joints[k] for k in np.nonzero(WJ.max(0) > .01)[0]}
-    ids, S, par, _ = rig.skeleton(g, use)
+    ids, S, par, _ = rig.skeleton(g, None if ALL else use)
     WJ = WJ[:, [jat[j] for j in ids]]
     WJ = WJ / np.maximum(WJ.sum(1, keepdims=True), 1e-9)
     WJ[WJ.sum(1) < .5, 0] = 1

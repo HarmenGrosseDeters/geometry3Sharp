@@ -1,4 +1,4 @@
-// MeshSkinWeights on one figure written by run.py. Usage: figure.bin out.w plain|given
+// MeshSkinWeights on one figure written by run.py. Usage: figure.bin out.w plain|given|groups
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -27,8 +27,8 @@ var group = new int[nb]; var width = new Vector3d[nb][];
 for (int b = 0; b < nb; b++) { group[b] = input.ReadInt32(); if (input.ReadInt32() != 0) width[b] = new[] { V(), V(), V(), V() }; }
 
 var skin = new MeshSkinWeights(builder, bones);
+if (args[2] is "given" or "groups") skin.BoneGroups = group;
 if (args[2] == "given") {
-    skin.BoneGroups = group;
     skin.BoneAreas = width.Select(q => q == null ? null : (IReadOnlyList<Triangle3d>)new[] { new Triangle3d(q[0], q[1], q[3]), new Triangle3d(q[0], q[3], q[2]) }).ToArray();
 }
 var watch = Stopwatch.StartNew();
