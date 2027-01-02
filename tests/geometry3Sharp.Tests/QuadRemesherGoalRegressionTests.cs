@@ -503,7 +503,8 @@ namespace geometry3Sharp.Tests
             DMesh3 matchedMesh = null;
             foreach (var c in candidates) {
                 DMesh3 m = c.Make();
-                var attempt = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = c.Edge };
+                // Switch off the wall-keeping copy fallback to exercise the older path's clean low-volume measurement.
+                var attempt = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = c.Edge, RemeshedCopyKeepsWalls = false };
                 if (attempt.Compute() == QuadRemeshStatus.Success && attempt.NotCleanReason == null && attempt.VolumeRatio < QuadRemesher.MinFallbackVolumeRatio) {
                     qr = attempt;
                     matchedMesh = m;
