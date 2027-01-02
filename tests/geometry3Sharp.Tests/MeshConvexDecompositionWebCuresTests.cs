@@ -560,6 +560,19 @@ namespace geometry3Sharp.Tests
                 $"Expected summed total ({reportedTotalMs} ms) to include the grouped first run (> second-run wall {secondRunWallMs} ms + 50 ms)");
         }
 
+        [Fact]
+        public void SecondFrameGroupsPassengersAgain()
+        {
+            DMesh3 mesh = MakeCenteringCollisionSolid();
+            MeshEditor.Append(mesh, ExtrudeSimplePolygonXZ(new[] { new Vector2d(0.6, 0.5), new Vector2d(0.64, 0.5), new Vector2d(0.64, 0.54), new Vector2d(0.6, 0.54) }, y0: 0.5, y1: 0.54));
+            var stages = new StageRecorder();
+            var d = new MeshConvexDecomposition(mesh) { Progress = stages };
+            d.RankedPlanesTestHook = planes => stages.Stages.Last().Contains("_uncentered") ? new List<MeshConvexDecomposition.CuttingPlane>() : planes;
+            d.Compute();
+            Assert.Contains("split_uncentered_apart", stages.Stages);
+            Assert.Contains("split_apart", stages.Stages);   // the centred frame grouped the part again, failed, and ran apart
+        }
+
         // =====================================================================
         // Cure 2: offset-bucketed plane dedup vs original linear scan
         // =====================================================================
