@@ -36,7 +36,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ConeAttempts_RecordTheAcceptedAttempt_AndAreResetByCompute()
         {
-            var gen = new UVAtlasGenerator(UVAtlasTests.Sphere(8));
+            var gen = new UVAtlasGenerator(UVAtlasTests.Sphere(8)) { Method = UVAtlasGenerator.Methods.Cones };
             Assert.True(gen.Compute());
             var a = Assert.Single(gen.ConeAttempts);
             Assert.True(a.Accepted && a.Injective && a.WithinLimits);
@@ -54,7 +54,7 @@ namespace geometry3Sharp.Tests
             charts.Compute();
             Assert.Empty(charts.ConeAttempts);
             // too few cones allowed: the attempt is tried, kept in the diagnostics and not accepted
-            var few = new UVAtlasGenerator(UVAtlasTests.Sphere(8)) { MaxCones = 2 };
+            var few = new UVAtlasGenerator(UVAtlasTests.Sphere(8)) { Method = UVAtlasGenerator.Methods.Cones, MaxCones = 2 };
             few.Compute();
             var a = Assert.Single(few.ConeAttempts);
             Assert.False(a.Accepted);

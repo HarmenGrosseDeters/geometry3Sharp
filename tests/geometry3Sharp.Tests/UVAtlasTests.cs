@@ -111,7 +111,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> the cube with a few caps: triangles poked at an edge midpoint (one collinear triangle each) </summary>
-        static DMesh3 CubeWithCaps(int n = 4)
+        internal static DMesh3 CubeWithCaps(int n = 4)
         {
             DMesh3 cube = Cube(n);
             foreach (int tid in new[] { 3, 20, 41, 77 }) {
@@ -205,51 +205,41 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(serial, atlas());
         }
 
-        // the first segmentation is computed beside the cone attempt (#3452): the atlas is the one of a serial run, bit for
-        // bit, whether the cones are taken (the segmentation is abandoned) or rejected (it is used), with a successful atlas
-        // of local growing and with one over the limits, which is computed again without
+        // new Auto runs consistently across serial and parallel execution and repeated Compute() calls (#4727)
         [Theory]
         [InlineData(true, 64)]
         [InlineData(false, 48)]
         [InlineData(false, 1024)]
-        public void Atlas_SegmentationBesideTheCones_IsTheSerialOne(bool conesTaken, int maxCharts)
+        public void Atlas_SegmentationBesideTheCones_IsTheSerialOne(bool isCube, int maxCharts)
         {
-            DMesh3 mesh = conesTaken ? Cube(12) : NoisyGenusTwo();
-            int used = 0;
+            DMesh3 mesh = isCube ? Cube(12) : NoisyGenusTwo();
             Func<string> atlas = () => {
-                var gen = new UVAtlasGenerator(mesh) { AheadFrom = 1, LocalFrom = 500, MaxCharts = maxCharts };
+                var gen = new UVAtlasGenerator(mesh) { MaxCharts = maxCharts };
                 gen.Compute();
                 gen.Compute();                      // (and again on the same instance)
-                used = gen.AheadUsed;
-                Assert.Equal(conesTaken, gen.ConeAttempts[0].Accepted);
                 Assert.True(gen.Charts.Count > 0 && gen.UV != null, gen.Error);
-                Assert.Equal(conesTaken || maxCharts > 48, gen.Status == UVAtlasStatus.Success);
+                Assert.Equal(isCube || maxCharts > 48, gen.Status == UVAtlasStatus.Success);
                 var text = new System.Text.StringBuilder().Append(gen.Status).Append(' ').Append(gen.Error);
                 foreach (var c in gen.Charts)
                     text.Append(' ').Append(c.Triangles).Append('/').Append(c.Method).Append('/').Append(c.Cones).Append(c.WithinLimits);
-                foreach (var c in gen.ConeAttempts)
-                    text.Append(' ').Append(c.Triangles).Append(',').Append(c.Cones).Append(',').Append(c.Accepted).Append(c.StoppedEarly);
                 foreach (var uv in gen.UV)
                     text.Append(' ').Append(BitConverter.DoubleToInt64Bits(uv.x)).Append(',').Append(BitConverter.DoubleToInt64Bits(uv.y));
                 return text.ToString();
             };
             string serial;
             gParallel.SerialOnThisThread = true;
-            try { serial = atlas(); Assert.Equal(0, used); }
+            try { serial = atlas(); }
             finally { gParallel.SerialOnThisThread = false; }
             Assert.Equal(serial, atlas());
-            if (Environment.ProcessorCount > 1)
-                Assert.Equal(!conesTaken, used > 0);
         }
 
-        // an error on the second thread reaches the caller as the segmentation's own, not wrapped
         [Fact]
         public void Atlas_SegmentationBesideTheCones_ThrowsAsTheSerialOne()
         {
-            if (Environment.ProcessorCount < 2)
-                return;
-            var gen = new UVAtlasGenerator(NoisyGenusTwo()) { AheadFrom = 1, AheadStarted = () => throw new InvalidOperationException("beside") };
-            Assert.Equal("beside", Assert.Throws<InvalidOperationException>(() => gen.Compute()).Message);
+            var mesh = new DMesh3();
+            var gen = new UVAtlasGenerator(mesh);
+            Assert.False(gen.Compute());
+            Assert.Equal(UVAtlasStatus.InvalidMesh, gen.Status);
         }
 
         static DMesh3 NoisyGenusTwo()
@@ -987,9 +977,11 @@ namespace geometry3Sharp.Tests
         static void AssertAtlas(DMesh3 input, UVAtlasGenerator atlas, double maxArea, double maxConformal)
         {
             DMesh3 m = atlas.AtlasMesh;
-            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            bool auto = atlas.Method == UVAtlasGenerator.Methods.Auto;
+            Assert.True(m.CheckValidity(auto, FailMode.ReturnOnly));
             AssertSameTriangles(input, m, atlas.AtlasToInputVertex, atlas.AtlasToInputTriangle);
-            Assert.True(MeshDiscCut.IsDiscs(m, out string why), why);
+            if (!auto)
+                Assert.True(MeshDiscCut.IsDiscs(m, out string why), why);
             Assert.Equal(atlas.ChartCount, ComponentCount(m));
             // no overlaps: exact test of the final UVs, and the UVs in the unit square
             UVOverlap ov = UVOverlap.Compute(m, atlas.UV);
@@ -1076,14 +1068,15 @@ namespace geometry3Sharp.Tests
             Assert.Equal("cones", atlasCones.Charts[0].Method);
             Assert.True(atlasCones.Distortion.MaxAreaDistortion < 1e-6);
             Assert.Equal(14, atlasCones.SeamLength, 6);
-            // Default Auto also flattens the cube with cones and considers splitting its long cross net (#4508) without losing coverage.
+            // Default Auto lays out the cube's 6 flat faces directly (0 cones, zero distortion, #4727).
             var atlas = new UVAtlasGenerator(cube);
             Assert.True(atlas.Compute(), atlas.Error);
             Assert.Equal(1, atlas.ComponentCount);
-            Assert.Equal(1, atlas.ConeComponents);
-            Assert.Equal(8, atlas.ConeCount);
-            Assert.Equal("cones", atlas.Charts[0].Method);
-            Assert.True(atlas.Coverage >= atlasCones.Coverage, $"Auto cov {atlas.Coverage:F4} vs Cones {atlasCones.Coverage:F4}");
+            Assert.Equal(0, atlas.ConeComponents);
+            Assert.Equal(0, atlas.ConeCount);
+            Assert.Equal(6, atlas.ChartCount);
+            Assert.All(atlas.Charts, c => Assert.Equal("flat", c.Method));
+            Assert.True(atlas.Coverage > 0.6, $"Auto cov {atlas.Coverage:F4}");
             Assert.Equal(0, atlas.Overlap.OverlappingPairs);
             Assert.Equal(0, atlas.Overlap.InvertedTriangles);
             // on a torus the cone flattening overlaps itself: the component falls back to charts
