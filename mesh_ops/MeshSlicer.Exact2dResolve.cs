@@ -258,27 +258,34 @@ namespace g3
             if (ringCount == 0)
                 return false;
 
-            // Condition 3 (same-sign nesting) and Condition 4 (top-level negative ring).
+            // Condition 3 (same-sign nesting or mismatched multiplicity) and Condition 4 (top-level negative ring).
             // Directions == 3 rings are double-sided coincident surfaces (PR #4801) already normalized by parity.
             for (int i = 0; i < ringCount; ++i) {
                 if (rings[i].Directions == 3)
                     continue;
-                int sign = rings[i].SignedAreaS > 0.0 ? 1 : -1;
+                int deltaW = rings[i].SignedAreaS > 0.0 ? rings[i].PosCount : -rings[i].NegCount;
                 if (rings[i].Parent < 0) {
-                    if (sign < 0)
+                    if (deltaW < 0)
                         return true;
                 } else {
                     int ew = rings[i].ExtWinding;
-                    if ((ew > 0 && sign > 0) || (ew <= 0 && sign < 0))
+                    if ((ew > 0 && deltaW > 0) || (ew <= 0 && deltaW < 0) || (deltaW < 0 && ew + deltaW != 0))
                         return true;
                 }
             }
 
-            // Condition 1: proper edge crossing (between any two rings or within one ring) or self-crossing/self-overlap.
+            // Fast O(V0 + V1) zero-allocation exact check for clean two-ring hollow cross-sections
+            // (e.g. concentric spheres/cylinders): proves Conditions 1, 2 (ancestor), and 5 false at once.
+            if (ringCount == 2 && rings[1].Parent == 0 &&
+                IsTwoRingStrictlyNestedXMonotone(rings[0].ScaledPoly, rings[0].BoundsS, rings[1].ScaledPoly, rings[1].BoundsS))
+                return false;
+
+            // Condition 1: proper edge crossing (between any two rings outside touching wall tolerance, or within one ring)
+            // or same-ring self-touch/self-overlap.
             if (HasProperOrSelfEdgeCrossing(rings))
                 return true;
 
-            // Condition 2: partial overlap / mixed containment between distinct rings whose boxes meet.
+            // Condition 2: partial overlap / mixed containment between distinct rings (including ancestor pairs).
             // (Catches overlapping polygons that meet only at vertices or collinear edges, with no proper crossing.)
             if (ringCount > 1 && HasPartialOverlapBetweenRings(rings))
                 return true;
@@ -290,8 +297,12 @@ namespace g3
             return false;
         }
 
-        private static bool IsTwoChainXMonotoneSimpleRing(Polygon2d poly)
+        private static bool TryExtractTwoChainXMonotoneSimpleRing(
+            Polygon2d poly,
+            out int loStart, out int loEnd, out int loStep,
+            out int hiStart, out int hiEnd, out int hiStep)
         {
+            loStart = loEnd = loStep = hiStart = hiEnd = hiStep = 0;
             int n = poly.VertexCount;
             if (n < 3)
                 return false;
@@ -392,8 +403,15 @@ namespace g3
             // Two-pointer O(n) exact sweep over overlapping (Chain A, Chain B) edge pairs.
             int a0i = minEnd, a1i = Next(a0i);
             int b0i = minStart, b1i = Prev(b0i);
-            if (a0i == b0i && ExactPredicates.Orient2d(poly[a0i], poly[a1i], poly[b1i]) == 0)
-                return false;
+            bool chainAIsLower;
+            if (a0i == b0i) {
+                int ori = ExactPredicates.Orient2d(poly[a0i], poly[a1i], poly[b1i]);
+                if (ori == 0)
+                    return false;
+                chainAIsLower = ori > 0;
+            } else {
+                chainAIsLower = poly[a0i].y < poly[b0i].y;
+            }
 
             while (true) {
                 Vector2d a0 = poly[a0i], a1 = poly[a1i];
@@ -403,8 +421,9 @@ namespace g3
                     if (SegmentsMeetClosedExact(a0, a1, b0, b1))
                         return false;
                 } else if (a1i == b1i) {
-                    // Both chains meet at the single maxX vertex: verify non-collinear arrival.
-                    return ExactPredicates.Orient2d(poly[a1i], a0, b0) != 0;
+                    if (ExactPredicates.Orient2d(poly[a1i], a0, b0) == 0)
+                        return false;
+                    break;
                 }
 
                 if (a1.x < b1.x) {
@@ -415,7 +434,7 @@ namespace g3
                     b1i = Prev(b0i);
                 } else {
                     if (a1i == maxStart && b1i == maxEnd)
-                        return true;
+                        break;
                     if (a1 == b1)
                         return false;
                     a0i = a1i;
@@ -424,6 +443,177 @@ namespace g3
                     b1i = Prev(b0i);
                 }
             }
+
+            if (chainAIsLower) {
+                loStart = minEnd; loEnd = maxStart; loStep = 1;
+                hiStart = minStart; hiEnd = maxEnd; hiStep = -1;
+            } else {
+                loStart = minStart; loEnd = maxEnd; loStep = -1;
+                hiStart = minEnd; hiEnd = maxStart; hiStep = 1;
+            }
+            return true;
+        }
+
+        private static bool IsTwoChainXMonotoneSimpleRing(Polygon2d poly)
+        {
+            return TryExtractTwoChainXMonotoneSimpleRing(poly, out _, out _, out _, out _, out _, out _);
+        }
+
+        private static bool IsTwoRingStrictlyNestedXMonotone(
+            Polygon2d outer, in AxisAlignedBox2d outerBox,
+            Polygon2d inner, in AxisAlignedBox2d innerBox)
+        {
+            if (!(innerBox.Min.x > outerBox.Min.x && innerBox.Max.x < outerBox.Max.x &&
+                  innerBox.Min.y > outerBox.Min.y && innerBox.Max.y < outerBox.Max.y))
+                return false;
+
+            if (!TryExtractTwoChainXMonotoneSimpleRing(outer,
+                    out int oLoStart, out int oLoEnd, out int oLoStep,
+                    out int oHiStart, out int oHiEnd, out int oHiStep))
+                return false;
+
+            if (!TryExtractTwoChainXMonotoneSimpleRing(inner,
+                    out int iLoStart, out int iLoEnd, out int iLoStep,
+                    out int iHiStart, out int iHiEnd, out int iHiStep))
+                return false;
+
+            return IsChainStrictlyBelowChain(outer, oLoStart, oLoEnd, oLoStep, inner, iLoStart, iLoEnd, iLoStep) &&
+                   IsChainStrictlyBelowChain(inner, iHiStart, iHiEnd, iHiStep, outer, oHiStart, oHiEnd, oHiStep);
+        }
+
+        private static bool IsChainStrictlyBelowChain(
+            Polygon2d lowPoly, int lowStart, int lowEnd, int lowStep,
+            Polygon2d highPoly, int highStart, int highEnd, int highStep)
+        {
+            int nLow = lowPoly.VertexCount;
+            int nHigh = highPoly.VertexCount;
+            int AdvLow(int i) => lowStep > 0 ? (i + 1 == nLow ? 0 : i + 1) : (i == 0 ? nLow - 1 : i - 1);
+            int AdvHigh(int i) => highStep > 0 ? (i + 1 == nHigh ? 0 : i + 1) : (i == 0 ? nHigh - 1 : i - 1);
+
+            int a0i = lowStart, a1i = AdvLow(a0i);
+            int b0i = highStart, b1i = AdvHigh(b0i);
+
+            while (lowPoly[a1i].x <= highPoly[b0i].x) {
+                if (a1i == lowEnd)
+                    return false;
+                a0i = a1i;
+                a1i = AdvLow(a0i);
+            }
+            while (highPoly[b1i].x <= lowPoly[a0i].x) {
+                if (b1i == highEnd)
+                    return false;
+                b0i = b1i;
+                b1i = AdvHigh(b0i);
+            }
+
+            while (true) {
+                Vector2d a0 = lowPoly[a0i], a1 = lowPoly[a1i];
+                Vector2d b0 = highPoly[b0i], b1 = highPoly[b1i];
+
+                if (b0.x >= a0.x && b0.x <= a1.x && ExactPredicates.Orient2d(a0, a1, b0) <= 0)
+                    return false;
+                if (b1.x >= a0.x && b1.x <= a1.x && ExactPredicates.Orient2d(a0, a1, b1) <= 0)
+                    return false;
+                if (a0.x >= b0.x && a0.x <= b1.x && ExactPredicates.Orient2d(b0, b1, a0) >= 0)
+                    return false;
+                if (a1.x >= b0.x && a1.x <= b1.x && ExactPredicates.Orient2d(b0, b1, a1) >= 0)
+                    return false;
+
+                if (a1.x < b1.x) {
+                    if (a1i == lowEnd)
+                        return true;
+                    a0i = a1i;
+                    a1i = AdvLow(a0i);
+                } else if (b1.x < a1.x) {
+                    if (b1i == highEnd)
+                        return true;
+                    b0i = b1i;
+                    b1i = AdvHigh(b0i);
+                } else {
+                    if (a1i == lowEnd || b1i == highEnd)
+                        return true;
+                    a0i = a1i;
+                    a1i = AdvLow(a0i);
+                    b0i = b1i;
+                    b1i = AdvHigh(b0i);
+                }
+            }
+        }
+
+        private static double DistPointToLineSq(Vector2d p, Vector2d a, Vector2d b, double lenSq)
+        {
+            double dx = b.x - a.x;
+            double dy = b.y - a.y;
+            double cross = dx * (p.y - a.y) - dy * (p.x - a.x);
+            return (cross * cross) / lenSq;
+        }
+
+        private static bool EdgesAgreeAsWalls(Vector2d a0, Vector2d a1, Vector2d b0, Vector2d b1, double tol)
+        {
+            double ax = a1.x - a0.x, ay = a1.y - a0.y;
+            double bx = b1.x - b0.x, by = b1.y - b0.y;
+            double lenASq = ax * ax + ay * ay;
+            double lenBSq = bx * bx + by * by;
+            if (!(lenASq > 0.0) || !(lenBSq > 0.0))
+                return false;
+            // Require near-parallel walls (|sin(theta)| <= 1e-3) so perpendicular micro-edges cannot match.
+            double cross = ax * by - ay * bx;
+            if (cross * cross > 1e-6 * lenASq * lenBSq)
+                return false;
+            double tolSq = tol * tol;
+            if (lenASq <= lenBSq)
+                return DistPointToLineSq(a0, b0, b1, lenBSq) <= tolSq && DistPointToLineSq(a1, b0, b1, lenBSq) <= tolSq;
+            return DistPointToLineSq(b0, a0, a1, lenASq) <= tolSq && DistPointToLineSq(b1, a0, a1, lenASq) <= tolSq;
+        }
+
+        private static bool IsWallAgreeingTouch(
+            Polygon2d polyI, int edgeIdxI, Vector2d iA, Vector2d iB,
+            Polygon2d polyJ, int edgeIdxJ, Vector2d jA, Vector2d jB,
+            double tol)
+        {
+            if (!(tol > 0.0) || !MathUtil.IsFinite(tol))
+                return false;
+
+            // 1. Both edges run along the same wall within tol.
+            if (EdgesAgreeAsWalls(iA, iB, jA, jB, tol))
+                return true;
+
+            double tolSq = tol * tol;
+
+            // 2. Corner-to-corner touch within tol.
+            if (iA.DistanceSquared(jA) <= tolSq || iA.DistanceSquared(jB) <= tolSq ||
+                iB.DistanceSquared(jA) <= tolSq || iB.DistanceSquared(jB) <= tolSq)
+                return true;
+
+            // 3. Wall corner touching the interior of an agreeing wall: endpoint within tol of other edge
+            //    and its adjacent edge in the same ring runs along the other edge within tol.
+            var segJ = new Segment2d(jA, jB);
+            int ni = polyI.VertexCount;
+            if (segJ.DistanceSquared(iA) <= tolSq) {
+                Vector2d prevI = polyI[(edgeIdxI - 1 + ni) % ni];
+                if (EdgesAgreeAsWalls(prevI, iA, jA, jB, tol))
+                    return true;
+            }
+            if (segJ.DistanceSquared(iB) <= tolSq) {
+                Vector2d nextI = polyI[(edgeIdxI + 2) % ni];
+                if (EdgesAgreeAsWalls(iB, nextI, jA, jB, tol))
+                    return true;
+            }
+
+            var segI = new Segment2d(iA, iB);
+            int nj = polyJ.VertexCount;
+            if (segI.DistanceSquared(jA) <= tolSq) {
+                Vector2d prevJ = polyJ[(edgeIdxJ - 1 + nj) % nj];
+                if (EdgesAgreeAsWalls(prevJ, jA, iA, iB, tol))
+                    return true;
+            }
+            if (segI.DistanceSquared(jB) <= tolSq) {
+                Vector2d nextJ = polyJ[(edgeIdxJ + 2) % nj];
+                if (EdgesAgreeAsWalls(jB, nextJ, iA, iB, tol))
+                    return true;
+            }
+
+            return false;
         }
 
         private static bool HasProperOrSelfEdgeCrossing(List<RingInfo> rings)
@@ -436,6 +626,10 @@ namespace g3
                 totalEdges += rings[r].ScaledPoly.VertexCount;
             if (totalEdges < 2)
                 return false;
+
+            var ringTols = new double[rings.Count];
+            for (int r = 0; r < rings.Count; ++r)
+                ringTols[r] = ToleranceOf(rings[r].BoundsS);
 
             var edges = new SweepEdge2d[totalEdges];
             var keys = new double[totalEdges];
@@ -468,7 +662,8 @@ namespace g3
 
             for (int oi = 0; oi < totalEdges; ++oi) {
                 SweepEdge2d ei = edges[order[oi]];
-                int rni = rings[ei.RingIdx].ScaledPoly.VertexCount;
+                Polygon2d polyI = rings[ei.RingIdx].ScaledPoly;
+                int rni = polyI.VertexCount;
                 for (int oj = oi + 1; oj < totalEdges; ++oj) {
                     if (keys[oj] > ei.MaxX)
                         break;
@@ -486,27 +681,40 @@ namespace g3
                         continue;
                     }
 
-                    // Distinct rings: trigger on any strict proper crossing (external touches stay untouched).
+                    // Distinct rings: trigger on any strict proper crossing except walls agreeing within RingTolerance.
                     int o1 = ExactPredicates.Orient2d(ei.A, ei.B, ej.A);
                     int o2 = ExactPredicates.Orient2d(ei.A, ei.B, ej.B);
                     if ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) {
                         int o3 = ExactPredicates.Orient2d(ej.A, ej.B, ei.A);
                         int o4 = ExactPredicates.Orient2d(ej.A, ej.B, ei.B);
-                        if ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))
-                            return true;
+                        if ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0)) {
+                            double tol = Math.Max(ringTols[ei.RingIdx], ringTols[ej.RingIdx]);
+                            if (!IsWallAgreeingTouch(polyI, ei.EdgeIdx, ei.A, ei.B,
+                                                     rings[ej.RingIdx].ScaledPoly, ej.EdgeIdx, ej.A, ej.B, tol))
+                                return true;
+                        }
                     }
                 }
             }
             return false;
         }
 
-        private static bool HasWorldProperInterRingCrossing(List<RingInfo> rings)
+        private static bool HasWorldProperInterRingCrossing(List<RingInfo> rings, int exp)
         {
+            if (rings.Count == 2 && rings[1].Parent == 0 &&
+                IsTwoRingStrictlyNestedXMonotone(rings[0].WorldPoly, rings[0].WorldPoly.GetBounds(),
+                                                 rings[1].WorldPoly, rings[1].WorldPoly.GetBounds()))
+                return false;
+
             int totalEdges = 0;
             for (int r = 0; r < rings.Count; ++r)
                 totalEdges += rings[r].WorldPoly.VertexCount;
             if (totalEdges < 2)
                 return false;
+
+            var ringWorldTols = new double[rings.Count];
+            for (int r = 0; r < rings.Count; ++r)
+                ringWorldTols[r] = ScaleByPow2(ToleranceOf(rings[r].BoundsS), exp);
 
             var edges = new SweepEdge2d[totalEdges];
             var keys = new double[totalEdges];
@@ -539,6 +747,7 @@ namespace g3
 
             for (int oi = 0; oi < totalEdges; ++oi) {
                 SweepEdge2d ei = edges[order[oi]];
+                Polygon2d polyI = rings[ei.RingIdx].WorldPoly;
                 for (int oj = oi + 1; oj < totalEdges; ++oj) {
                     if (keys[oj] > ei.MaxX)
                         break;
@@ -552,8 +761,12 @@ namespace g3
                     if ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) {
                         int o3 = ExactPredicates.Orient2d(ej.A, ej.B, ei.A);
                         int o4 = ExactPredicates.Orient2d(ej.A, ej.B, ei.B);
-                        if ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))
-                            return true;
+                        if ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0)) {
+                            double tol = Math.Max(ringWorldTols[ei.RingIdx], ringWorldTols[ej.RingIdx]);
+                            if (!IsWallAgreeingTouch(polyI, ei.EdgeIdx, ei.A, ei.B,
+                                                     rings[ej.RingIdx].WorldPoly, ej.EdgeIdx, ej.A, ej.B, tol))
+                                return true;
+                        }
                     }
                 }
             }
@@ -577,11 +790,20 @@ namespace g3
             for (int i = 0; i < n; ++i) {
                 AxisAlignedBox2d bi = rings[i].BoundsS;
                 for (int j = i + 1; j < n; ++j) {
-                    if (IsRingAncestor(rings, i, j) || IsRingAncestor(rings, j, i))
-                        continue;
                     AxisAlignedBox2d bj = rings[j].BoundsS;
                     if (bi.Max.x < bj.Min.x || bj.Max.x < bi.Min.x || bi.Max.y < bj.Min.y || bj.Max.y < bi.Min.y)
                         continue;
+
+                    if (IsRingAncestor(rings, i, j)) {
+                        if (RingHasPointOutside(rings[i].ScaledPoly, bi, rings[j].ScaledPoly))
+                            return true;
+                        continue;
+                    }
+                    if (IsRingAncestor(rings, j, i)) {
+                        if (RingHasPointOutside(rings[j].ScaledPoly, bj, rings[i].ScaledPoly))
+                            return true;
+                        continue;
+                    }
 
                     if (RingHasInteriorPointInOther(rings[i].ScaledPoly, bi, rings[j].ScaledPoly) ||
                         RingHasInteriorPointInOther(rings[j].ScaledPoly, bj, rings[i].ScaledPoly))
@@ -591,96 +813,71 @@ namespace g3
             return false;
         }
 
-        private static bool RingHasInteriorPointInOther(Polygon2d outer, in AxisAlignedBox2d outerBox, Polygon2d probe)
+        private static bool RingHasPointOutside(Polygon2d outer, in AxisAlignedBox2d outerBox, Polygon2d desc)
         {
-            int m = probe.VertexCount;
-            bool sawInside = false;
-            bool sawOutside = false;
+            double tol = ToleranceOf(outerBox);
+            int hint = 0;
+            int no = outer.VertexCount;
+            int m = desc.VertexCount;
 
             for (int k = 0; k < m; ++k) {
-                Vector2d p = probe[k];
-                if (!outerBox.Contains(p)) {
-                    sawOutside = true;
-                    if (sawInside)
-                        return true;
+                Vector2d p = desc[k];
+                if (IsOnRing(outer, p, tol, ref hint))
                     continue;
-                }
-                int cls = PointInPolygonExact(outer, p);
-                if (cls > 0) {
-                    sawInside = true;
-                    if (sawOutside)
+                if (!outerBox.Contains(p) || PointInPolygonExact(outer, p) < 0)
+                    return true;
+            }
+
+            for (int k = 0; k < m; ++k) {
+                Vector2d a = desc[k];
+                Vector2d b = desc[(k + 1) % m];
+                Vector2d mid = new Vector2d(0.5 * a.x + 0.5 * b.x, 0.5 * a.y + 0.5 * b.y);
+                if (!IsOnRing(outer, mid, tol, ref hint)) {
+                    if (!outerBox.Contains(mid) || PointInPolygonExact(outer, mid) < 0)
                         return true;
-                } else if (cls < 0) {
-                    sawOutside = true;
-                    if (sawInside)
+                } else if (!EdgesAgreeAsWalls(a, b, outer[hint], outer[(hint + 1) % no], tol)) {
+                    // Midpoint grazed a non-collinear boundary vertex/edge; probe quarter-points along the segment.
+                    Vector2d q1 = new Vector2d(0.75 * a.x + 0.25 * b.x, 0.75 * a.y + 0.25 * b.y);
+                    if (!IsOnRing(outer, q1, tol, ref hint) && (!outerBox.Contains(q1) || PointInPolygonExact(outer, q1) < 0))
+                        return true;
+                    Vector2d q3 = new Vector2d(0.25 * a.x + 0.75 * b.x, 0.25 * a.y + 0.75 * b.y);
+                    if (!IsOnRing(outer, q3, tol, ref hint) && (!outerBox.Contains(q3) || PointInPolygonExact(outer, q3) < 0))
                         return true;
                 }
             }
+            return false;
+        }
 
-            // Check edge midpoints for polygons whose vertices all lie on the other ring's boundary (e.g. notched prisms).
+        private static bool RingHasInteriorPointInOther(Polygon2d outer, in AxisAlignedBox2d outerBox, Polygon2d probe)
+        {
             double tol = ToleranceOf(outerBox);
             int hint = 0;
+            int m = probe.VertexCount;
+
+            for (int k = 0; k < m; ++k) {
+                Vector2d p = probe[k];
+                if (!outerBox.Contains(p))
+                    continue;
+                if (IsOnRing(outer, p, tol, ref hint))
+                    continue;
+                if (PointInPolygonExact(outer, p) > 0)
+                    return true;
+            }
+
+            // Check edge midpoints for polygons whose vertices all lie on the other ring's boundary (e.g. notched prisms).
             for (int k = 0; k < m; ++k) {
                 Vector2d a = probe[k];
                 Vector2d b = probe[(k + 1) % m];
                 if (Math.Max(a.x, b.x) < outerBox.Min.x || Math.Min(a.x, b.x) > outerBox.Max.x ||
-                    Math.Max(a.y, b.y) < outerBox.Min.y || Math.Min(a.y, b.y) > outerBox.Max.y) {
-                    sawOutside = true;
-                    if (sawInside)
-                        return true;
+                    Math.Max(a.y, b.y) < outerBox.Min.y || Math.Min(a.y, b.y) > outerBox.Max.y)
                     continue;
-                }
                 Vector2d mid = new Vector2d(0.5 * a.x + 0.5 * b.x, 0.5 * a.y + 0.5 * b.y);
-                int cls = PointInPolygonExact(outer, mid);
-                if (cls != 0 && IsOnRing(outer, mid, tol, ref hint))
-                    cls = PointInPolygonExactMidpoint(outer, a, b);
-                if (cls > 0) {
-                    sawInside = true;
-                    if (sawOutside)
-                        return true;
-                } else if (cls < 0) {
-                    sawOutside = true;
-                    if (sawInside)
-                        return true;
-                }
+                if (IsOnRing(outer, mid, tol, ref hint))
+                    continue;
+                if (PointInPolygonExact(outer, mid) > 0)
+                    return true;
             }
-
-            // Also return true if every non-boundary vertex/midpoint of probe was strictly inside outer
-            // (a ring nested inside another ring that was not its direct parent, e.g., same-level overlap).
-            return sawInside;
-        }
-
-        private static int PointInPolygonExactMidpoint(Polygon2d poly, Vector2d pa, Vector2d pb)
-        {
-            ExactRat ax = ExactRat.FromDouble(pa.x), bx = ExactRat.FromDouble(pb.x);
-            ExactRat ay = ExactRat.FromDouble(pa.y), by = ExactRat.FromDouble(pb.y);
-            ExactRat mx = ExactRat.Create(ax.Num * bx.Den + bx.Num * ax.Den, (ax.Den * bx.Den) << 1);
-            ExactRat my = ExactRat.Create(ay.Num * by.Den + by.Num * ay.Den, (ay.Den * by.Den) << 1);
-            var pm = new ArrVert(mx, my);
-
-            int winding = 0;
-            int n = poly.VertexCount;
-            for (int i = 0; i < n; ++i) {
-                var va = new ArrVert(poly[i].x, poly[i].y);
-                var vb = new ArrVert(poly[(i + 1) % n].x, poly[(i + 1) % n].y);
-                int o = ArrOrient2d(va, vb, pm);
-                if (o == 0) {
-                    int minX = CompareArrVertX(va, vb) <= 0 ? CompareArrVertX(pm, va) : CompareArrVertX(pm, vb);
-                    int maxX = CompareArrVertX(va, vb) >= 0 ? CompareArrVertX(pm, va) : CompareArrVertX(pm, vb);
-                    int minY = CompareArrVertY(va, vb) <= 0 ? CompareArrVertY(pm, va) : CompareArrVertY(pm, vb);
-                    int maxY = CompareArrVertY(va, vb) >= 0 ? CompareArrVertY(pm, va) : CompareArrVertY(pm, vb);
-                    if (minX >= 0 && maxX <= 0 && minY >= 0 && maxY <= 0)
-                        return 0;
-                }
-                if (CompareArrVertY(va, pm) <= 0) {
-                    if (CompareArrVertY(vb, pm) > 0 && o > 0)
-                        winding++;
-                } else {
-                    if (CompareArrVertY(vb, pm) <= 0 && o < 0)
-                        winding--;
-                }
-            }
-            return winding != 0 ? 1 : -1;
+            return false;
         }
 
         private static bool HasOppositeSignNestedFlushWall(List<RingInfo> rings)
@@ -695,48 +892,94 @@ namespace g3
                     continue; // Same-sign nesting is Condition 3.
 
                 // Check whether child ring i and opposite-sign parent ring p share a positive-length collinear boundary stretch.
-                if (RingsShareCollinearStretchExact(rings[i].ScaledPoly, rings[p].ScaledPoly))
+                if (RingsShareCollinearStretchExact(rings[i].ScaledPoly, rings[i].BoundsS, rings[p].ScaledPoly))
                     return true;
             }
             return false;
         }
 
-        private static bool RingsShareCollinearStretchExact(Polygon2d a, Polygon2d b)
+        private static bool RingsShareCollinearStretchExact(Polygon2d a, in AxisAlignedBox2d boxA, Polygon2d b)
         {
-            AxisAlignedBox2d boxA = a.GetBounds();
             int na = a.VertexCount;
             int nb = b.VertexCount;
+
+            // Collect only edges of b whose bounding box intersects boxA.
+            var bCand = new List<int>();
             for (int j = 0; j < nb; ++j) {
                 Vector2d p = b[j];
                 Vector2d q = b[(j + 1) % nb];
                 double qMinX = p.x < q.x ? p.x : q.x, qMaxX = p.x > q.x ? p.x : q.x;
                 double qMinY = p.y < q.y ? p.y : q.y, qMaxY = p.y > q.y ? p.y : q.y;
-                if (qMaxX < boxA.Min.x || qMinX > boxA.Max.x || qMaxY < boxA.Min.y || qMinY > boxA.Max.y)
-                    continue;
+                if (qMaxX >= boxA.Min.x && qMinX <= boxA.Max.x && qMaxY >= boxA.Min.y && qMinY <= boxA.Max.y)
+                    bCand.Add(j);
+            }
+            if (bCand.Count == 0)
+                return false;
 
+            // Sweep-sort edges of a by MinX when na * bCand.Count is large.
+            if ((long)na * bCand.Count > 256) {
+                var aKeys = new double[na];
+                var aOrder = new int[na];
+                var aMaxX = new double[na];
                 for (int i = 0; i < na; ++i) {
-                    Vector2d u = a[i];
-                    Vector2d v = a[(i + 1) % na];
-                    if ((u.x < v.x ? v.x : u.x) < qMinX || (u.x < v.x ? u.x : v.x) > qMaxX ||
-                        (u.y < v.y ? v.y : u.y) < qMinY || (u.y < v.y ? u.y : v.y) > qMaxY)
-                        continue;
-                    if (ExactPredicates.Orient2d(u, v, p) != 0 || ExactPredicates.Orient2d(u, v, q) != 0)
-                        continue;
-                    // Collinear: check strict positive overlap length on the dominant coordinate axis.
-                    if (Math.Abs(v.x - u.x) >= Math.Abs(v.y - u.y)) {
-                        double lo = Math.Max(Math.Min(u.x, v.x), qMinX);
-                        double hi = Math.Min(Math.Max(u.x, v.x), qMaxX);
-                        if (hi > lo)
-                            return true;
-                    } else {
-                        double lo = Math.Max(Math.Min(u.y, v.y), qMinY);
-                        double hi = Math.Min(Math.Max(u.y, v.y), qMaxY);
-                        if (hi > lo)
+                    double x0 = a[i].x, x1 = a[(i + 1) % na].x;
+                    aKeys[i] = x0 < x1 ? x0 : x1;
+                    aMaxX[i] = x0 > x1 ? x0 : x1;
+                    aOrder[i] = i;
+                }
+                Array.Sort(aKeys, aOrder);
+
+                for (int bi = 0; bi < bCand.Count; ++bi) {
+                    int j = bCand[bi];
+                    Vector2d p = b[j];
+                    Vector2d q = b[(j + 1) % nb];
+                    double qMinX = p.x < q.x ? p.x : q.x, qMaxX = p.x > q.x ? p.x : q.x;
+                    double qMinY = p.y < q.y ? p.y : q.y, qMaxY = p.y > q.y ? p.y : q.y;
+                    for (int ai = 0; ai < na; ++ai) {
+                        if (aKeys[ai] > qMaxX)
+                            break;
+                        int i = aOrder[ai];
+                        if (aMaxX[i] < qMinX)
+                            continue;
+                        if (EdgesShareCollinearStretchExact(a[i], a[(i + 1) % na], p, q, qMinX, qMaxX, qMinY, qMaxY))
                             return true;
                     }
                 }
+                return false;
+            }
+
+            for (int bi = 0; bi < bCand.Count; ++bi) {
+                int j = bCand[bi];
+                Vector2d p = b[j];
+                Vector2d q = b[(j + 1) % nb];
+                double qMinX = p.x < q.x ? p.x : q.x, qMaxX = p.x > q.x ? p.x : q.x;
+                double qMinY = p.y < q.y ? p.y : q.y, qMaxY = p.y > q.y ? p.y : q.y;
+
+                for (int i = 0; i < na; ++i) {
+                    if (EdgesShareCollinearStretchExact(a[i], a[(i + 1) % na], p, q, qMinX, qMaxX, qMinY, qMaxY))
+                        return true;
+                }
             }
             return false;
+        }
+
+        private static bool EdgesShareCollinearStretchExact(
+            Vector2d u, Vector2d v, Vector2d p, Vector2d q,
+            double qMinX, double qMaxX, double qMinY, double qMaxY)
+        {
+            if ((u.x < v.x ? v.x : u.x) < qMinX || (u.x < v.x ? u.x : v.x) > qMaxX ||
+                (u.y < v.y ? v.y : u.y) < qMinY || (u.y < v.y ? u.y : v.y) > qMaxY)
+                return false;
+            if (ExactPredicates.Orient2d(u, v, p) != 0 || ExactPredicates.Orient2d(u, v, q) != 0)
+                return false;
+            if (Math.Abs(v.x - u.x) >= Math.Abs(v.y - u.y)) {
+                double lo = Math.Max(Math.Min(u.x, v.x), qMinX);
+                double hi = Math.Min(Math.Max(u.x, v.x), qMaxX);
+                return hi > lo;
+            }
+            double loY = Math.Max(Math.Min(u.y, v.y), qMinY);
+            double hiY = Math.Min(Math.Max(u.y, v.y), qMaxY);
+            return hiY > loY;
         }
 
         private static bool SegmentsMeetClosedExact(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
@@ -771,6 +1014,7 @@ namespace g3
             public double MaxX;
             public double MinY;
             public double MaxY;
+            public int Weight;
         }
 
         private struct ArrHalfEdge
@@ -794,24 +1038,32 @@ namespace g3
             volatileBool cancelledFlag,
             out List<GeneralPolygon2d> outPolys,
             out double netAreaS,
-            out bool hasPostRoundingCrossing)
+            out bool hasPostRoundingCrossing,
+            out bool hasNegativeWinding)
         {
             outPolys = new List<GeneralPolygon2d>();
             netAreaS = 0.0;
             hasPostRoundingCrossing = false;
+            hasNegativeWinding = false;
 
-            // 1. Collect directed segments of all rings.
+            // 1. Collect directed segments of all rings with their merged-ring multiplicity per direction.
             // Double-sided coincident surfaces (Directions == 3) that survived cancellation count once with
-            // CCW (+1) at top level and CW (-1) inside a Directions == 3 parent (matching PR #4801).
+            // CCW (+1) at even depth and CW (-1) at odd depth (matching PR #4801).
             var segs = new List<InputSeg2d>();
             for (int r = 0; r < rings.Count; ++r) {
                 Polygon2d poly = rings[r].ScaledPoly;
                 bool flipDir = false;
+                int weight;
                 if (rings[r].Directions == 3) {
-                    bool wantCCW = rings[r].Parent < 0;
+                    bool wantCCW = (rings[r].Depth & 1) == 0;
                     bool isCCW = rings[r].SignedAreaS > 0.0;
                     flipDir = wantCCW != isCCW;
+                    weight = 1;
+                } else {
+                    weight = rings[r].SignedAreaS > 0.0 ? rings[r].PosCount : rings[r].NegCount;
                 }
+                if (weight <= 0)
+                    continue;
                 int n = poly.VertexCount;
                 for (int i = 0; i < n; ++i) {
                     Vector2d a = flipDir ? poly[(i + 1) % n] : poly[i];
@@ -824,7 +1076,8 @@ namespace g3
                         MinX = a.x < b.x ? a.x : b.x,
                         MaxX = a.x > b.x ? a.x : b.x,
                         MinY = a.y < b.y ? a.y : b.y,
-                        MaxY = a.y > b.y ? a.y : b.y
+                        MaxY = a.y > b.y ? a.y : b.y,
+                        Weight = weight
                     });
                 }
             }
@@ -857,16 +1110,25 @@ namespace g3
 
             int totalSplits = 0;
             int cancelTicks = 0;
-            for (int oi = 0; oi < m; ++oi) {
-                if ((++cancelTicks & 255) == 0 && (cancelledFlag.Value || IsCancelled(cancelLock))) {
+            bool CheckCancelTick(int mask)
+            {
+                if ((++cancelTicks & mask) == 0 && (cancelledFlag.Value || IsCancelled(cancelLock))) {
                     cancelledFlag.Value = true;
-                    return ResolveOutcome.Cancelled;
+                    return true;
                 }
+                return false;
+            }
+
+            for (int oi = 0; oi < m; ++oi) {
+                if (CheckCancelTick(255))
+                    return ResolveOutcome.Cancelled;
                 int i = order[oi];
                 InputSeg2d si = segs[i];
                 for (int oj = oi + 1; oj < m; ++oj) {
                     if (keys[oj] > si.MaxX)
                         break;
+                    if (CheckCancelTick(4095))
+                        return ResolveOutcome.Cancelled;
                     int j = order[oj];
                     InputSeg2d sj = segs[j];
                     if (sj.MaxY < si.MinY || sj.MinY > si.MaxY)
@@ -932,12 +1194,12 @@ namespace g3
             var edgeNet = new Dictionary<long, int>(m, EdgeKeyComparer.Instance);
             int atomicCount = 0;
 
-            bool AddAtomic(int u, int v)
+            bool AddAtomic(int u, int v, int weight)
             {
                 if (u == v)
                     return true;
                 long k = MakeUndirectedKey(u, v);
-                int delta = u < v ? 1 : -1;
+                int delta = u < v ? weight : -weight;
                 if (!edgeNet.TryGetValue(k, out int cur)) {
                     atomicCount++;
                     if (atomicCount > maxSegmentsPerSlice)
@@ -950,14 +1212,12 @@ namespace g3
             }
 
             for (int i = 0; i < m; ++i) {
-                if ((i & 511) == 0 && (cancelledFlag.Value || IsCancelled(cancelLock))) {
-                    cancelledFlag.Value = true;
+                if (CheckCancelTick(255))
                     return ResolveOutcome.Cancelled;
-                }
                 InputSeg2d s = segs[i];
                 List<ExactRat>? sp = splits[i];
                 if (sp == null || sp.Count == 0) {
-                    if (!AddAtomic(GetDoubleVid(s.A.x, s.A.y), GetDoubleVid(s.B.x, s.B.y)))
+                    if (!AddAtomic(GetDoubleVid(s.A.x, s.A.y), GetDoubleVid(s.B.x, s.B.y), s.Weight))
                         return ResolveOutcome.ExceededMaxSegments;
                     continue;
                 }
@@ -970,6 +1230,8 @@ namespace g3
                 int prevV = GetDoubleVid(s.A.x, s.A.y);
                 ExactRat prevT = ExactRat.Zero;
                 for (int k = 0; k < sp.Count; ++k) {
+                    if (CheckCancelTick(255))
+                        return ResolveOutcome.Cancelled;
                     ExactRat t = sp[k];
                     if (t == prevT)
                         continue;
@@ -980,11 +1242,11 @@ namespace g3
                     BigInteger pyN = ay.Num * (t.Den * dyD) + (t.Num * dyN) * ay.Den;
                     BigInteger pyD = ay.Den * t.Den * dyD;
                     int curV = GetRatVid(ExactRat.Create(pxN, pxD), ExactRat.Create(pyN, pyD));
-                    if (!AddAtomic(prevV, curV))
+                    if (!AddAtomic(prevV, curV, s.Weight))
                         return ResolveOutcome.ExceededMaxSegments;
                     prevV = curV;
                 }
-                if (!AddAtomic(prevV, GetDoubleVid(s.B.x, s.B.y)))
+                if (!AddAtomic(prevV, GetDoubleVid(s.B.x, s.B.y), s.Weight))
                     return ResolveOutcome.ExceededMaxSegments;
             }
 
@@ -993,6 +1255,8 @@ namespace g3
             var outDeg = new int[verts.Count];
 
             foreach (var kv in edgeNet) {
+                if (CheckCancelTick(1023))
+                    return ResolveOutcome.Cancelled;
                 int net = kv.Value;
                 if (net == 0)
                     continue;
@@ -1022,6 +1286,8 @@ namespace g3
             var outPos = new int[hes.Count];
             var tempHighDeg = (List<int>?)null;
             for (int v = 0; v < verts.Count; ++v) {
+                if (CheckCancelTick(1023))
+                    return ResolveOutcome.Cancelled;
                 int start = outOffset[v];
                 int deg = outOffset[v + 1] - start;
                 if (deg == 0)
@@ -1054,6 +1320,8 @@ namespace g3
             }
 
             for (int i = 0; i < hes.Count; ++i) {
+                if (CheckCancelTick(1023))
+                    return ResolveOutcome.Cancelled;
                 ArrHalfEdge he = hes[i];
                 int start = outOffset[he.To];
                 int deg = outOffset[he.To + 1] - start;
@@ -1071,6 +1339,8 @@ namespace g3
                 var fhe = new List<int>();
                 int cur = i;
                 while (true) {
+                    if (CheckCancelTick(1023))
+                        return ResolveOutcome.Cancelled;
                     ArrHalfEdge he = hes[cur];
                     he.Face = fid;
                     hes[cur] = he;
@@ -1110,6 +1380,8 @@ namespace g3
                 faceComp[fid] = cid;
                 q.Enqueue(fid);
                 while (q.Count > 0) {
+                    if (CheckCancelTick(1023))
+                        return ResolveOutcome.Cancelled;
                     int f = q.Dequeue();
                     cfaces.Add(f);
                     List<int> fhe = faceHalfEdges[f];
@@ -1155,6 +1427,8 @@ namespace g3
                 localW[outerF] = 0;
                 q.Enqueue(outerF);
                 while (q.Count > 0) {
+                    if (CheckCancelTick(1023))
+                        return ResolveOutcome.Cancelled;
                     int f = q.Dequeue();
                     List<int> fhe = faceHalfEdges[f];
                     for (int k = 0; k < fhe.Count; ++k) {
@@ -1232,6 +1506,8 @@ namespace g3
                         // Check edge interior crossings of horizontal line y = probe.Y strictly left of probe.X.
                         List<int> oEdges = compEdges[oc];
                         for (int k = 0; k < oEdges.Count; ++k) {
+                            if (CheckCancelTick(1023))
+                                return ResolveOutcome.Cancelled;
                             int h = oEdges[k];
                             ArrVert va = verts[hes[h].From];
                             ArrVert vb = verts[hes[h].To];
@@ -1299,6 +1575,14 @@ namespace g3
                 }
             }
 
+            // Warn whenever any face in the exact planar arrangement has negative winding, because that region is dropped.
+            for (int f = 0; f < numFaces; ++f) {
+                if (globalW[f] < 0) {
+                    hasNegativeWinding = true;
+                    break;
+                }
+            }
+
             // 8. Mark kept boundary half-edges (w > 0 on left, w <= 0 on right) and group w > 0 faces into
             //    connected solid regions via Union-Find (so each outer CCW boundary pairs directly with its CW holes).
             var faceParent = new int[numFaces];
@@ -1322,6 +1606,8 @@ namespace g3
 
             bool anyKept = false;
             for (int i = 0; i < hes.Count; ++i) {
+                if (CheckCancelTick(1023))
+                    return ResolveOutcome.Cancelled;
                 ArrHalfEdge he = hes[i];
                 int fL = he.Face;
                 int fR = hes[he.Twin].Face;
@@ -1360,6 +1646,8 @@ namespace g3
 
                 int cur = i;
                 while (true) {
+                    if (CheckCancelTick(1023))
+                        return ResolveOutcome.Cancelled;
                     usedHe[cur] = true;
                     ArrHalfEdge he = hes[cur];
                     int vFrom = he.From;
@@ -1418,6 +1706,8 @@ namespace g3
             var solidGroups = new Dictionary<int, (List<ResolvedRing> Outers, List<ResolvedRing> Holes)>();
 
             for (int ci = 0; ci < rawCycles.Count; ++ci) {
+                if (CheckCancelTick(1023))
+                    return ResolveOutcome.Cancelled;
                 int solidRoot = rawCycles[ci].SolidRoot;
                 List<int> vids = rawCycles[ci].VertIds;
                 int n = vids.Count;
@@ -1441,6 +1731,8 @@ namespace g3
                 // Drop redundant degree-2 collinear rational vertices not shared with any other cycle.
                 var simplified = new List<int>(n);
                 for (int k = 0; k < n; ++k) {
+                    if (CheckCancelTick(1023))
+                        return ResolveOutcome.Cancelled;
                     int vCur = vids[k];
                     if (verts[vCur].IsRational && vertCycleUse[vCur] == 1) {
                         int vPrev = vids[(k - 1 + n) % n];
@@ -1549,7 +1841,7 @@ namespace g3
 
             // 11. Post-rounding exact crossing check on emitted world rings (Requirement 4).
             if (outPolys.Count > 0) {
-                if (!CheckPostRoundingCrossings(outPolys, cancelLock, cancelledFlag, out hasPostRoundingCrossing))
+                if (!CheckPostRoundingCrossings(outPolys, exp, cancelLock, cancelledFlag, out hasPostRoundingCrossing))
                     return ResolveOutcome.Cancelled;
             }
 
@@ -1741,6 +2033,7 @@ namespace g3
         private struct PostEdge2d
         {
             public int RingId;
+            public int EdgeIdx;
             public int Va;
             public int Vb;
             public Vector2d A;
@@ -1753,6 +2046,7 @@ namespace g3
 
         private bool CheckPostRoundingCrossings(
             List<GeneralPolygon2d> polys,
+            int exp,
             object? cancelLock,
             volatileBool cancelledFlag,
             out bool hasCrossing)
@@ -1770,6 +2064,13 @@ namespace g3
             }
             if (totalVerts < 2)
                 return true;
+
+            var ringWorldTols = new double[allRings.Count];
+            double scaledEpsTol = ScaleByPow2(16.0 * MathUtil.Epsilon, exp);
+            for (int r = 0; r < allRings.Count; ++r) {
+                AxisAlignedBox2d wb = allRings[r].GetBounds();
+                ringWorldTols[r] = RingTolerance * Math.Max(wb.Width, wb.Height) + scaledEpsTol;
+            }
 
             var ptToVid = new Dictionary<DoublePtKey, int>(totalVerts);
             var uniquePts = new List<Vector2d>(totalVerts);
@@ -1796,6 +2097,7 @@ namespace g3
                     }
                     edges[m++] = new PostEdge2d {
                         RingId = r,
+                        EdgeIdx = i,
                         Va = va,
                         Vb = vb,
                         A = a,
@@ -1844,6 +2146,10 @@ namespace g3
             }
 
             for (int v = 0; v < numPts; ++v) {
+                if ((v & 1023) == 0 && (cancelledFlag.Value || IsCancelled(cancelLock))) {
+                    cancelledFlag.Value = true;
+                    return false;
+                }
                 int e0 = vEdge0[v];
                 int e1 = vEdge1[v];
                 if (e1 < 0)
@@ -1866,7 +2172,12 @@ namespace g3
             }
 
             if (highDeg != null) {
+                int hdCount = 0;
                 foreach (var kv in highDeg) {
+                    if ((++hdCount & 255) == 0 && (cancelledFlag.Value || IsCancelled(cancelLock))) {
+                        cancelledFlag.Value = true;
+                        return false;
+                    }
                     int v = kv.Key;
                     List<int> inc = kv.Value;
                     Vector2d p = uniquePts[v];
@@ -1912,7 +2223,8 @@ namespace g3
                 }
             }
 
-            // 2. X-sorted sweep over all edge pairs that do NOT share an endpoint: any closed intersection is a crossing.
+            // 2. X-sorted sweep over all edge pairs that do NOT share an endpoint: any closed intersection is a crossing,
+            //    except distinct rings whose walls agree within the existing RingTolerance (touching bodies).
             var keys = new double[m];
             var order = new int[m];
             for (int i = 0; i < m; ++i) {
@@ -1936,6 +2248,12 @@ namespace g3
                     if (ei.Va == ej.Va || ei.Va == ej.Vb || ei.Vb == ej.Va || ei.Vb == ej.Vb)
                         continue;
                     if (SegmentsMeetClosedExact(ei.A, ei.B, ej.A, ej.B)) {
+                        if (ei.RingId != ej.RingId) {
+                            double tol = Math.Max(ringWorldTols[ei.RingId], ringWorldTols[ej.RingId]);
+                            if (IsWallAgreeingTouch(allRings[ei.RingId], ei.EdgeIdx, ei.A, ei.B,
+                                                    allRings[ej.RingId], ej.EdgeIdx, ej.A, ej.B, tol))
+                                continue;
+                        }
                         hasCrossing = true;
                         return true;
                     }
